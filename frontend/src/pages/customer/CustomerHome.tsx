@@ -83,7 +83,7 @@ export const CustomerHome: React.FC = () => {
               >
                 <Smartphone className="w-4 h-4 text-[#6D28D9] mb-1" />
                 <p className="font-semibold text-[#1E293B]">Connected Devices</p>
-                <span className="text-[10px] text-[#64748B]">{data?.connectedDevicesCount || 3} active clients</span>
+                <span className="text-[10px] text-[#64748B]">{data?.connectedDevicesCount ?? 0} active client{data?.connectedDevicesCount === 1 ? '' : 's'}</span>
               </button>
             </div>
           </div>

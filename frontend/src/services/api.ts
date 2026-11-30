@@ -185,10 +185,33 @@ class ApiService {
     });
   }
 
-  async customerLogin(phone?: string) {
+  async requestCustomerOtp(customerNumberOrPhone: string, tenantSlug?: string) {
+    const slug = tenantSlug || this.tenantSlug || 'apex';
+    return this.request('/auth/customer/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({
+        customerNumber: customerNumberOrPhone,
+        phone: customerNumberOrPhone,
+        username: customerNumberOrPhone,
+        tenantSlug: slug,
+      }),
+    });
+  }
+
+  async customerLogin(credentials: { customerNumber?: string; phone?: string; username?: string; password?: string; otp?: string; tenantSlug?: string } | string) {
+    const payload = typeof credentials === 'string'
+      ? { customerNumber: credentials, phone: credentials, tenantSlug: this.tenantSlug || 'apex' }
+      : {
+          customerNumber: credentials.customerNumber || credentials.username || credentials.phone,
+          phone: credentials.phone,
+          password: credentials.password,
+          otp: credentials.otp,
+          tenantSlug: credentials.tenantSlug || this.tenantSlug || 'apex',
+        };
+
     return this.request('/auth/customer/login', {
       method: 'POST',
-      body: JSON.stringify({ phone, tenantSlug: this.tenantSlug }),
+      body: JSON.stringify(payload),
     });
   }
 
@@ -1070,6 +1093,12 @@ class ApiService {
     });
   }
 
+  async forceCustomerWifiSync() {
+    return this.request('/customer/wifi/force-sync', {
+      method: 'POST',
+    });
+  }
+
   async getCustomerDevices() {
     return this.request('/customer/devices');
   }
@@ -1259,6 +1288,13 @@ class ApiService {
 
   async initiateCustomerPayment(payload: any) {
     return this.request('/customer/pay/initiate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async confirmCustomerInstantPayment(payload: { transactionId?: string; amount?: number; planName?: string; validityDays?: number }) {
+    return this.request('/customer/pay/confirm-instant', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

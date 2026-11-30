@@ -34,38 +34,46 @@ export const CustomerDevices: React.FC = () => {
     <MobileShell portalType="customer" title="Connected Home Devices">
       <StateWrapper isLoading={isLoading} isEmpty={devices.length === 0} emptyTitle="No Devices Connected">
         <div className="space-y-3">
-          {devices.map((d) => (
+          {devices.map((d, idx) => (
             <div
-              key={d.mac}
-              className="p-3.5 bg-white border border-[#E2E8F0] rounded-2xl flex items-center justify-between shadow-sm"
+              key={d.mac || d.ip || idx}
+              className="p-3.5 bg-white border border-[#E2E8F0] rounded-2xl flex items-center justify-between shadow-xs hover:border-slate-300 transition"
             >
               <div className="flex items-center space-x-3">
-                <div className="w-9 h-9 rounded-xl bg-[#F1F5F9] flex items-center justify-center text-[#1677FF]">
-                  <Smartphone className="w-5 h-5" />
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${d.interfaceType === '5GHz' ? 'bg-sky-50 text-sky-600' : d.interfaceType === 'Ethernet' ? 'bg-slate-100 text-slate-700' : 'bg-purple-50 text-purple-600'}`}>
+                  {d.interfaceType === 'Ethernet' ? <Shield className="w-4 h-4" /> : <Wifi className="w-4 h-4" />}
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-[#0F172A]">{d.hostname || 'Device'}</p>
-                  <p className="text-[11px] text-[#64748B] font-mono">{d.ip} • {d.interfaceType}</p>
+                  <div className="flex items-center space-x-2">
+                    <p className="text-xs font-bold text-[#0F172A]">{d.hostname || 'Connected Device'}</p>
+                    <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
+                      {d.interfaceType || '2.4GHz'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#64748B] font-mono mt-0.5">{d.ip} • {d.mac}</p>
                 </div>
               </div>
 
-              <Button
-                size="sm"
-                variant={d.isBlocked ? 'success' : 'outline'}
-                onClick={() => handleToggleBlock(d.mac, d.isBlocked)}
-              >
-                {d.isBlocked ? (
-                  <>
-                    <Play className="w-3.5 h-3.5 mr-1" />
-                    <span>Unpause</span>
-                  </>
-                ) : (
-                  <>
-                    <Pause className="w-3.5 h-3.5 mr-1 text-[#B45309]" />
-                    <span>Pause</span>
-                  </>
-                )}
-              </Button>
+              <div className="flex items-center space-x-2">
+                <Button
+                  size="sm"
+                  variant={d.isBlocked ? 'success' : 'outline'}
+                  onClick={() => handleToggleBlock(d.mac, d.isBlocked)}
+                  className="text-xs"
+                >
+                  {d.isBlocked ? (
+                    <>
+                      <Play className="w-3.5 h-3.5 mr-1" />
+                      <span>Unpause</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="w-3.5 h-3.5 mr-1 text-[#B45309]" />
+                      <span>Pause</span>
+                    </>
+                  )}
+                </Button>
+              </div>
             </div>
           ))}
         </div>

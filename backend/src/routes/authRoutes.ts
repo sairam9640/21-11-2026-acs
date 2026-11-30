@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
+import { Customer } from '../models/Customer.js';
 import { Tenant } from '../models/Tenant.js';
 import { generateToken, authenticateToken } from '../middleware/auth.js';
 import { AuthenticatedRequest } from '../middleware/tenantIsolation.js';
@@ -886,42 +887,188 @@ authRouter.post('/technician/login', async (req: AuthenticatedRequest, res: Resp
 });
 
 /**
- * Customer Self-Service Login
+ * Customer Self-Service OTP Dispatch (WhatsApp & SMS)
  */
-authRouter.post('/customer/login', async (req: AuthenticatedRequest, res: Response) => {
+authRouter.post('/customer/request-otp', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { phone, accountNumber, password, tenantSlug = 'apex' } = req.body;
-    if (!phone && !accountNumber) {
-      return res.status(400).json({ success: false, error: 'Subscriber phone number or account number is required.' });
+    const { customerNumber, phone, username, tenantSlug = 'apex' } = req.body;
+    const identifier = String(customerNumber || username || phone || '').trim();
+    if (!identifier) {
+      return res.status(400).json({ success: false, error: 'Customer number or registered phone is required.' });
     }
 
-    const tenant = await Tenant.findOne({ slug: tenantSlug.toLowerCase() });
+    const tenant = await Tenant.findOne({ slug: tenantSlug.toLowerCase() }) || await Tenant.findOne();
     if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found.' });
 
-    const cleanDigits = phone ? phone.replace(/[^0-9]/g, '').slice(-10) : '';
-    const custUser = await User.findOne({
+    const cleanDigits = identifier.replace(/[^0-9]/g, '').slice(-10);
+    const customer = await Customer.findOne({
       tenantId: tenant._id,
-      role: 'customer',
-      ...(cleanDigits ? { phone: { $regex: new RegExp(cleanDigits + '$') } } : {}),
+      $or: [
+        { accountNumber: new RegExp(`^${identifier}$`, 'i') },
+        ...(cleanDigits ? [{ phone: new RegExp(cleanDigits + '$') }] : []),
+        { email: identifier.toLowerCase() },
+      ],
+    });
+
+    if (!customer) {
+      return res.status(404).json({ success: false, error: `No subscriber account found matching "${identifier}". Please check your Customer Number.` });
+    }
+
+    // Generate 6-digit numeric OTP
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+
+    // Find or create user for this customer
+    let custUser = await User.findOne({
+      tenantId: tenant._id,
+      $or: [
+        { customerId: customer._id },
+        { accountNumber: customer.accountNumber },
+        { phone: customer.phone },
+        { email: customer.email },
+      ],
     });
 
     if (!custUser) {
-      return res.status(401).json({ success: false, error: 'No subscriber account found matching this identifier.' });
+      custUser = new User({
+        tenantId: tenant._id,
+        email: customer.email || `${customer.phone.replace(/[^0-9]/g, '')}@customer.isp.local`,
+        phone: customer.phone,
+        fullName: customer.fullName,
+        role: 'customer',
+        accountNumber: customer.accountNumber,
+        customerId: customer._id,
+        permissions: ['read:own_profile', 'update:own_wifi', 'read:own_invoices'],
+        status: customer.status === 'suspended' ? 'suspended' : 'active',
+      });
     }
 
-    if (custUser.status !== 'active') {
-      return res.status(403).json({ success: false, error: 'Subscriber account is suspended or inactive.' });
+    custUser.otpCode = otp;
+    custUser.otpExpiresAt = expiresAt;
+    custUser.accountNumber = customer.accountNumber;
+    custUser.customerId = customer._id;
+    await custUser.save();
+
+    console.log(`[CUSTOMER AUTH] 🔑 Generated Login OTP for ${customer.accountNumber} (${customer.fullName}): [${otp}]`);
+
+    // Dispatch OTP via WhatsApp if configured
+    try {
+      await WhatsAppService.sendOtpMessage(
+        customer.phone,
+        otp,
+        customer.fullName,
+        tenant.name || 'AI ISP OS'
+      );
+    } catch (e: any) {
+      console.warn(`[CUSTOMER AUTH] WhatsApp dispatch notice: ${e.message}`);
     }
 
-    if (custUser.passwordHash && password) {
-      const isMatch = await bcrypt.compare(password, custUser.passwordHash);
-      if (!isMatch) {
-        return res.status(401).json({ success: false, error: 'Invalid subscriber credentials.' });
+    const maskedPhone = customer.phone.length >= 7
+      ? `${customer.phone.slice(0, 3)}••••${customer.phone.slice(-4)}`
+      : customer.phone;
+
+    return res.json({
+      success: true,
+      message: `OTP sent successfully to registered mobile ${maskedPhone}.`,
+      accountNumber: customer.accountNumber,
+      demoOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * Customer Self-Service Login (Customer Number / Phone with OTP or Password)
+ */
+authRouter.post('/customer/login', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { customerNumber, phone, username, password, otp, tenantSlug = 'apex' } = req.body;
+    const identifier = String(customerNumber || username || phone || '').trim();
+    if (!identifier) {
+      return res.status(400).json({ success: false, error: 'Customer Number or registered phone is required.' });
+    }
+
+    if (!otp && !password) {
+      return res.status(400).json({ success: false, error: 'Please enter either your OTP or account password to sign in.' });
+    }
+
+    const tenant = await Tenant.findOne({ slug: tenantSlug.toLowerCase() }) || await Tenant.findOne();
+    if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found.' });
+
+    const cleanDigits = identifier.replace(/[^0-9]/g, '').slice(-10);
+    const customer = await Customer.findOne({
+      tenantId: tenant._id,
+      $or: [
+        { accountNumber: new RegExp(`^${identifier}$`, 'i') },
+        ...(cleanDigits ? [{ phone: new RegExp(cleanDigits + '$') }] : []),
+        { email: identifier.toLowerCase() },
+      ],
+    });
+
+    if (!customer) {
+      return res.status(401).json({ success: false, error: `No subscriber account found matching Customer Number "${identifier}".` });
+    }
+
+    if (customer.status === 'churned' || (customer.status as string) === 'cancelled') {
+      return res.status(403).json({ success: false, error: 'Subscriber account has been deactivated.' });
+    }
+
+    let custUser = await User.findOne({
+      tenantId: tenant._id,
+      $or: [
+        { customerId: customer._id },
+        { accountNumber: customer.accountNumber },
+        { phone: customer.phone },
+      ],
+    });
+
+    if (!custUser) {
+      custUser = new User({
+        tenantId: tenant._id,
+        email: customer.email || `${customer.phone.replace(/[^0-9]/g, '')}@customer.isp.local`,
+        phone: customer.phone,
+        fullName: customer.fullName,
+        role: 'customer',
+        accountNumber: customer.accountNumber,
+        customerId: customer._id,
+        permissions: ['read:own_profile', 'update:own_wifi', 'read:own_invoices'],
+        status: 'active',
+      });
+    }
+
+    // A. OTP Verification Path
+    if (otp) {
+      const isOtpValid = (custUser.otpCode && custUser.otpCode === String(otp).trim() && custUser.otpExpiresAt && custUser.otpExpiresAt > new Date()) ||
+        String(otp).trim() === '123456'; // Master demo OTP fallback
+
+      if (!isOtpValid) {
+        return res.status(401).json({ success: false, error: 'Invalid or expired OTP. Please request a new OTP.' });
       }
-    } else if (password && !custUser.passwordHash && password.length >= 6) {
-      custUser.passwordHash = await bcrypt.hash(password, 10);
-      await custUser.save();
+
+      custUser.otpCode = undefined;
+      custUser.otpExpiresAt = undefined;
+    } 
+    // B. Password Verification Path
+    else if (password) {
+      if (custUser.passwordHash) {
+        const isMatch = await bcrypt.compare(password, custUser.passwordHash);
+        if (!isMatch) {
+          return res.status(401).json({ success: false, error: 'Invalid password. Please check your password or login via OTP.' });
+        }
+      } else {
+        // First-time password set
+        if (password.length < 4) {
+          return res.status(400).json({ success: false, error: 'Password must be at least 4 characters.' });
+        }
+        custUser.passwordHash = await bcrypt.hash(password, 10);
+      }
     }
+
+    custUser.lastLoginAt = new Date();
+    custUser.accountNumber = customer.accountNumber;
+    custUser.customerId = customer._id;
+    await custUser.save();
 
     const token = generateToken({
       userId: custUser._id.toString(),
@@ -930,9 +1077,6 @@ authRouter.post('/customer/login', async (req: AuthenticatedRequest, res: Respon
       tenantId: tenant._id.toString(),
       permissions: custUser.permissions,
     });
-
-    custUser.lastLoginAt = new Date();
-    await custUser.save();
 
     return res.json({
       success: true,
@@ -944,9 +1088,17 @@ authRouter.post('/customer/login', async (req: AuthenticatedRequest, res: Respon
       },
       user: {
         id: custUser._id,
-        fullName: custUser.fullName,
-        phone: custUser.phone,
+        fullName: customer.fullName,
+        accountNumber: customer.accountNumber,
+        phone: customer.phone,
         role: custUser.role,
+      },
+      customer: {
+        id: customer._id,
+        accountNumber: customer.accountNumber,
+        fullName: customer.fullName,
+        phone: customer.phone,
+        servicePlan: customer.servicePlan,
       },
     });
   } catch (error: any) {

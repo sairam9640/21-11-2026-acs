@@ -32,6 +32,8 @@ export interface IUser extends Document {
   otpCode?: string;
   otpExpiresAt?: Date;
   twoFactorEnabled: boolean;
+  accountNumber?: string;
+  customerId?: Types.ObjectId;
   status: 'active' | 'inactive' | 'suspended';
   lastLoginAt?: Date;
   activeSessions: IUserSession[];
@@ -65,6 +67,8 @@ const UserSchema = new Schema<IUser>(
     otpCode: { type: String },
     otpExpiresAt: { type: Date },
     twoFactorEnabled: { type: Boolean, default: false },
+    accountNumber: { type: String, index: true },
+    customerId: { type: Schema.Types.ObjectId, ref: 'Customer', index: true },
     status: {
       type: String,
       enum: ['active', 'inactive', 'suspended'],

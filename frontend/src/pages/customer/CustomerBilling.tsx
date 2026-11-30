@@ -27,8 +27,9 @@ export const CustomerBilling: React.FC = () => {
 
   // Pay Modal
   const [isPayModalOpen, setIsPayModalOpen] = useState(false);
-  const [selectedGateway, setSelectedGateway] = useState('RAZORPAY');
+  const [selectedGateway, setSelectedGateway] = useState('UPI_INSTANT');
   const [isProcessingPay, setIsProcessingPay] = useState(false);
+  const [activeTxn, setActiveTxn] = useState<any>(null);
 
   const fetchBillingData = async (silent = false) => {
     if (!silent) setIsLoading(true);
@@ -44,10 +45,11 @@ export const CustomerBilling: React.FC = () => {
       if (homeRes.success) setData(homeRes);
       if (invRes.success) setInvoices(invRes.invoices || []);
       if (gwRes.success) {
-        setGateways(gwRes.gateways || []);
-        if (gwRes.gateways?.length > 0) {
-          setSelectedGateway(gwRes.gateways[0].gateway);
-        }
+        const gwList = gwRes.gateways?.length > 0 ? gwRes.gateways : [
+          { gateway: 'UPI_INSTANT', displayName: 'Instant UPI / QR & NetBanking (Zero Fee)', isEnabled: true },
+        ];
+        setGateways(gwList);
+        setSelectedGateway(gwList[0].gateway);
       }
     } catch (err: any) {
       if (!silent) {
@@ -66,18 +68,51 @@ export const CustomerBilling: React.FC = () => {
     try {
       const res: any = await api.initiateCustomerPayment({
         gateway: selectedGateway,
-        amount: data?.customer?.plan?.price || 699,
+        amount: data?.customer?.plan?.monthlyFee || data?.customer?.plan?.price || 699,
         planName: data?.customer?.plan?.name || 'Broadband 100M',
+        validityDays: 30,
+      });
+
+      if (res.success) {
+        if (selectedGateway === 'UPI_INSTANT') {
+          setActiveTxn(res);
+        } else {
+          setIsProcessingPay(false);
+          setIsPayModalOpen(false);
+          alert(`Payment initiated with ${selectedGateway}! Transaction: ${res.transactionId}`);
+          fetchBillingData();
+        }
+      } else {
+        alert(res.error || 'Failed to initiate payment.');
+      }
+    } catch (err: any) {
+      alert('Payment initiation failed: ' + err.message);
+    } finally {
+      setIsProcessingPay(false);
+    }
+  };
+
+  const handleConfirmInstantPay = async () => {
+    setIsProcessingPay(true);
+    try {
+      const res: any = await api.confirmCustomerInstantPayment({
+        transactionId: activeTxn?.transactionId,
+        amount: activeTxn?.amount || data?.customer?.plan?.monthlyFee || 699,
+        planName: data?.customer?.plan?.name || 'Broadband 100M',
+        validityDays: 30,
       });
       setIsProcessingPay(false);
       if (res.success) {
-        alert(`Payment initiated with ${selectedGateway}! Transaction: ${res.transactionId}`);
         setIsPayModalOpen(false);
+        setActiveTxn(null);
+        alert(res.message || 'Recharge successful! Your broadband validity has been extended.');
         fetchBillingData();
+      } else {
+        alert(res.error || 'Payment confirmation failed.');
       }
     } catch (err: any) {
       setIsProcessingPay(false);
-      alert('Payment initiation failed: ' + err.message);
+      alert('Confirmation error: ' + err.message);
     }
   };
 
@@ -179,58 +214,85 @@ export const CustomerBilling: React.FC = () => {
       {/* MODAL: CHOOSE GATEWAY & PAY */}
       <Modal
         isOpen={isPayModalOpen}
-        onClose={() => setIsPayModalOpen(false)}
-        title="Pay Broadband Bill Online"
-        subtitle="Instant renewal with zero transaction fee."
+        onClose={() => { setIsPayModalOpen(false); setActiveTxn(null); }}
+        title={activeTxn ? 'Complete Instant UPI Recharge' : 'Pay Broadband Bill Online'}
+        subtitle={activeTxn ? 'Scan with any UPI App or click confirm to recharge.' : 'Instant renewal with zero transaction fee.'}
       >
         <div className="space-y-4">
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
             <span className="text-slate-600 font-semibold">Total Payable Amount:</span>
-            <span className="font-mono font-black text-xl text-emerald-700">₹{plan?.price || 699}</span>
+            <span className="font-mono font-black text-xl text-emerald-700">₹{plan?.monthlyFee || plan?.price || 699}</span>
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-2">Select Payment Gateway</label>
-            <div className="space-y-2">
-              {gateways.length === 0 ? (
-                <p className="text-xs text-slate-400 italic">No online payment gateway currently active.</p>
-              ) : (
-                gateways.map((gw: any) => (
-                  <label
-                    key={gw.gateway}
-                    className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
-                      selectedGateway === gw.gateway ? 'border-sky-500 bg-sky-50/50 ring-2 ring-sky-500' : 'border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-center space-x-2.5">
-                      <input
-                        type="radio"
-                        name="gateway"
-                        value={gw.gateway}
-                        checked={selectedGateway === gw.gateway}
-                        onChange={() => setSelectedGateway(gw.gateway)}
-                        className="text-sky-600"
-                      />
-                      <span className="font-bold text-xs text-slate-900">{gw.displayName}</span>
-                    </div>
-                    <Badge variant="neutral" className="text-[10px] font-mono">UPI / Cards</Badge>
-                  </label>
-                ))
-              )}
+          {!activeTxn ? (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-2">Select Payment Gateway</label>
+              <div className="space-y-2">
+                {gateways.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">Loading active payment gateways...</p>
+                ) : (
+                  gateways.map((gw: any) => (
+                    <label
+                      key={gw.gateway}
+                      className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
+                        selectedGateway === gw.gateway ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500' : 'border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center space-x-2.5">
+                        <input
+                          type="radio"
+                          name="gateway"
+                          value={gw.gateway}
+                          checked={selectedGateway === gw.gateway}
+                          onChange={() => setSelectedGateway(gw.gateway)}
+                          className="text-emerald-600"
+                        />
+                        <span className="font-bold text-xs text-slate-900">{gw.displayName}</span>
+                      </div>
+                      <Badge variant="success" className="text-[10px] font-mono">UPI / Instant</Badge>
+                    </label>
+                  ))
+                )}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-3.5 p-3.5 bg-emerald-50/60 border border-emerald-200 rounded-xl text-center">
+              <span className="text-xs font-bold text-emerald-800 block">Scan to Pay via PhonePe, GPay, Paytm or BHIM</span>
+              <div className="p-3 bg-white inline-block rounded-xl border border-emerald-200 shadow-xs font-mono text-[11px] text-slate-700 break-all select-all">
+                {activeTxn.upiQrString || `upi://pay?pa=ispbilling@upi&am=${activeTxn.amount}&pn=Broadband`}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Transaction ID: <span className="font-mono font-bold text-slate-700">{activeTxn.transactionId}</span>
+              </p>
+            </div>
+          )}
 
           <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-            <Button type="button" variant="outline" onClick={() => setIsPayModalOpen(false)} className="text-xs">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => { setIsPayModalOpen(false); setActiveTxn(null); }}
+              className="text-xs"
+            >
               Cancel
             </Button>
-            <Button
-              onClick={handleInitiatePayment}
-              disabled={isProcessingPay || gateways.length === 0}
-              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-            >
-              {isProcessingPay ? 'Connecting Gateway...' : 'Proceed to Pay ₹' + (plan?.price || 699)}
-            </Button>
+            {!activeTxn ? (
+              <Button
+                onClick={handleInitiatePayment}
+                disabled={isProcessingPay || gateways.length === 0}
+                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+              >
+                {isProcessingPay ? 'Connecting Gateway...' : 'Proceed to Pay ₹' + (plan?.monthlyFee || plan?.price || 699)}
+              </Button>
+            ) : (
+              <Button
+                onClick={handleConfirmInstantPay}
+                disabled={isProcessingPay}
+                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+              >
+                {isProcessingPay ? 'Activating Plan...' : '✓ Confirm & Renew Subscription (30 Days)'}
+              </Button>
+            )}
           </div>
         </div>
       </Modal>
