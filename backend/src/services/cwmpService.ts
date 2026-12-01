@@ -5,6 +5,7 @@ import { PendingDeviceMapping } from '../models/PendingDeviceMapping.js';
 import { WhatsAppService } from './whatsAppService.js';
 import { CwmpVendorProfiles, CpeVendor } from './cwmpVendorProfiles.js';
 import { CwmpXmlParser, escapeXml } from './cwmpXmlParser.js';
+import { Tr069Spec, TR069_EVENT_CODES } from './tr069Spec.js';
 import { RedisService } from './redisService.js';
 import { ZtpService } from './ztpService.js';
 import { MetricsService } from './metricsService.js';
@@ -40,6 +41,15 @@ export interface CwmpInformData {
   lanHostCount?: number;
   connectedClients?: IConnectedClient[];
   events?: string[];
+  eventDetails?: Array<{ eventCode: string; commandKey: string }>;
+  cwmpNamespace?: string;
+  parameterKey?: string;
+  natDetected?: boolean;
+  udpConnectionRequestAddress?: string;
+  stunEnable?: boolean;
+  stunServerAddress?: string;
+  gatewayInfo?: { manufacturerOUI?: string; serialNumber?: string; productClass?: string };
+  manageableDevices?: Array<{ manufacturerOUI?: string; serialNumber?: string; productClass?: string }>;
   rawXml?: string;
 }
 
@@ -83,6 +93,7 @@ export interface ActiveSessionContext {
   supportedOpticalPath?: string;
   lastQueriedPaths?: string[];
   events?: string[];
+  cwmpNamespace?: string;
   timestamp: number;
 }
 
@@ -562,9 +573,10 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
    * Robust Inform XML Parser
    */
   static parseInformXml(xml: string): CwmpInformData {
-    const data: CwmpInformData = { rawXml: xml, events: [] };
+    const data: CwmpInformData = { rawXml: xml, events: [], eventDetails: [] };
     if (!xml || typeof xml !== 'string') return data;
 
+    data.cwmpNamespace = CwmpXmlParser.detectCwmpNamespace(xml);
     const { parameters: pMap } = CwmpXmlParser.extractParameterMap(xml);
 
     data.manufacturer =
@@ -583,10 +595,59 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       CwmpXmlParser.extractTag(xml, 'SerialNumber') ||
       this.getFirstParam(pMap, ['Device.DeviceInfo.SerialNumber', 'InternetGatewayDevice.DeviceInfo.SerialNumber']);
 
-    const eventMatches = xml.matchAll(/<(?:[a-zA-Z0-9_-]+:)?EventCode[^>]*>([^<]+)<\/(?:[a-zA-Z0-9_-]+:)?EventCode>/gi);
-    for (const em of eventMatches) {
-      if (em[1]) data.events?.push(em[1].trim());
+    const detailedEvents = CwmpXmlParser.extractEventsDetailed(xml);
+    data.eventDetails = detailedEvents;
+    data.events = detailedEvents.map((e) => e.eventCode);
+
+    data.parameterKey = this.getFirstParam(pMap, [
+      'InternetGatewayDevice.ManagementServer.ParameterKey',
+      'Device.ManagementServer.ParameterKey',
+    ]);
+
+    // Annex G (STUN / NAT Traversal) parameters
+    const rawNat = this.getFirstParam(pMap, [
+      'InternetGatewayDevice.ManagementServer.NATDetected',
+      'Device.ManagementServer.NATDetected',
+    ]);
+    if (rawNat !== undefined) {
+      data.natDetected = rawNat === '1' || rawNat.toLowerCase() === 'true';
     }
+    data.udpConnectionRequestAddress = this.getFirstParam(pMap, [
+      'InternetGatewayDevice.ManagementServer.UDPConnectionRequestAddress',
+      'Device.ManagementServer.UDPConnectionRequestAddress',
+    ]);
+    const rawStunEn = this.getFirstParam(pMap, [
+      'InternetGatewayDevice.ManagementServer.STUNEnable',
+      'Device.ManagementServer.STUNEnable',
+    ]);
+    if (rawStunEn !== undefined) {
+      data.stunEnable = rawStunEn === '1' || rawStunEn.toLowerCase() === 'true';
+    }
+    data.stunServerAddress = this.getFirstParam(pMap, [
+      'InternetGatewayDevice.ManagementServer.STUNServerAddress',
+      'Device.ManagementServer.STUNServerAddress',
+    ]);
+
+    // Annex F (Device-Gateway Association) GatewayInfo & ManageableDevice extraction
+    const gwOui = pMap.get('Device.GatewayInfo.ManufacturerOUI');
+    const gwSn = pMap.get('Device.GatewayInfo.SerialNumber');
+    const gwPc = pMap.get('Device.GatewayInfo.ProductClass');
+    if (gwOui || gwSn || gwPc) {
+      data.gatewayInfo = { manufacturerOUI: gwOui, serialNumber: gwSn, productClass: gwPc };
+    }
+    const mgDevices: Array<{ manufacturerOUI?: string; serialNumber?: string; productClass?: string }> = [];
+    for (const [k] of pMap.entries()) {
+      const m = k.match(/ManagementServer\.ManageableDevice\.(\d+)\.SerialNumber$/i);
+      if (m) {
+        const base = k.replace(/\.SerialNumber$/i, '');
+        mgDevices.push({
+          manufacturerOUI: pMap.get(`${base}.ManufacturerOUI`),
+          serialNumber: pMap.get(`${base}.SerialNumber`),
+          productClass: pMap.get(`${base}.ProductClass`),
+        });
+      }
+    }
+    if (mgDevices.length > 0) data.manageableDevices = mgDevices;
 
     data.softwareVersion =
       this.getFirstParam(pMap, ['Device.DeviceInfo.SoftwareVersion', 'InternetGatewayDevice.DeviceInfo.SoftwareVersion', 'InternetGatewayDevice.DeviceInfo.X_HW_SoftwareVersion']) ||
@@ -1547,6 +1608,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       tenantSlug: isTenantMismatch ? 'quarantine_mismatch' : tenantSlug,
       stage: isTenantMismatch ? 'MISMATCH_BLOCKED' : 'INFORM_ACKED',
       events: informData.events || [],
+      cwmpNamespace: informData.cwmpNamespace,
       timestamp: Date.now(),
     };
 
@@ -1608,6 +1670,24 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         if (informData.macAddress) device.macAddress = informData.macAddress;
         if (informData.productClass) device.modelName = informData.productClass;
         if (informData.connectionRequestUrl) device.connectionRequestUrl = informData.connectionRequestUrl;
+        if (informData.cwmpNamespace) (device as any).cwmpNamespace = informData.cwmpNamespace;
+        if (informData.parameterKey !== undefined) (device as any).parameterKey = informData.parameterKey;
+        if (informData.natDetected !== undefined) (device as any).natDetected = informData.natDetected;
+        if (informData.udpConnectionRequestAddress) (device as any).udpConnectionRequestAddress = informData.udpConnectionRequestAddress;
+        if (informData.stunEnable !== undefined) (device as any).stunEnable = informData.stunEnable;
+        if (informData.stunServerAddress) (device as any).stunServerAddress = informData.stunServerAddress;
+        if (informData.gatewayInfo) (device as any).gatewayInfo = informData.gatewayInfo;
+        if (informData.manageableDevices) (device as any).manageableDevices = informData.manageableDevices;
+
+        // TR-069 Table 7 (0 BOOTSTRAP): CPE factory reset / new ACS URL -> reset pending sync state
+        if ((informData.events || []).includes(TR069_EVENT_CODES.BOOTSTRAP)) {
+          (device as any).periodicInformConfigured = false;
+          (device as any).supportedParametersConfirmed = false;
+          if ((device as any).pendingConfig?.status === 'PENDING_PUSH') {
+            (device as any).pendingConfig.status = 'APPLIED';
+          }
+          console.log(`[CWMP ACS] 🔄 0 BOOTSTRAP received for ${rawSerial} — reset provisioning flags per TR-069 Table 7.`);
+        }
         const incomingCrUser = String((informData as any).connectionRequestUsername || '').trim();
         const incomingCrPass = String((informData as any).connectionRequestPassword || '').trim();
         if (incomingCrUser && !/^\*+$/.test(incomingCrUser)) device.connectionRequestUsername = incomingCrUser;
@@ -1711,13 +1791,39 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         resolvedDeviceId = device._id.toString();
         resolvedCustomerId = device.customerId?.toString();
 
-        // Check for CPE boot/reboot event confirmation and finalize any pending reboot commands
+        // Check for CPE boot/reboot, ScheduleInform, and DiagnosticsComplete event confirmations
         const hasRebootEvent = (informData.events || []).some((e: string) => /reboot/i.test(e) || /boot/i.test(e));
         if (hasRebootEvent) {
           console.log(`[CWMP ACS] CPE boot/reboot event detected (${informData.events?.join(', ')}). Clearing in-flight reboot commands for ${device.serialNumber}`);
           await DeviceCommand.updateMany(
             { deviceId: device._id, action: { $in: ['REBOOT_DEVICE', 'Reboot'] }, status: { $in: ['sending', 'sent', 'queued', 'pending'] } },
             { $set: { status: 'success', completedAt: new Date(), result: 'Router rebooted successfully (confirmed via CPE Inform boot event)' } }
+          );
+        }
+
+        const hasScheduledEvent = (informData.events || []).some(
+          (e: string) => e === TR069_EVENT_CODES.SCHEDULED || e === TR069_EVENT_CODES.M_SCHEDULE_INFORM
+        );
+        if (hasScheduledEvent) {
+          const schedKeys = (informData.eventDetails || [])
+            .filter((ed) => ed.eventCode === TR069_EVENT_CODES.M_SCHEDULE_INFORM && ed.commandKey)
+            .map((ed) => ed.commandKey);
+          await DeviceCommand.updateMany(
+            {
+              deviceId: device._id,
+              action: 'ScheduleInform',
+              status: { $in: ['sending', 'sent', 'queued', 'pending'] },
+              ...(schedKeys.length > 0 ? { $or: [{ commandKey: { $in: schedKeys } }, { _id: { $in: schedKeys.filter((k) => /^[0-9a-fA-F]{24}$/.test(k)) } }] } : {}),
+            },
+            { $set: { status: 'success', completedAt: new Date(), result: 'ScheduleInform executed by CPE (3 SCHEDULED)' } }
+          );
+        }
+
+        if ((informData.events || []).includes(TR069_EVENT_CODES.DIAGNOSTICS_COMPLETE)) {
+          console.log(`[CWMP ACS] 8 DIAGNOSTICS COMPLETE received for ${device.serialNumber}`);
+          await DeviceCommand.updateMany(
+            { deviceId: device._id, action: 'RUN_DIAGNOSTICS', status: { $in: ['sending', 'sent', 'applied_pending_verification'] } },
+            { $set: { status: 'success', completedAt: new Date(), result: 'Diagnostics completed (8 DIAGNOSTICS COMPLETE)' } }
           );
         }
 
@@ -1939,7 +2045,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       timestamp: new Date(),
     }).catch(() => {});
 
-    const informRespXml = this.buildInformResponse(incomingCwmpId);
+    const informRespXml = this.buildInformResponse(incomingCwmpId, informData.cwmpNamespace);
     CwmpSessionLog.create({
       tenantId: tenant?._id,
       serialNumber: rawSerial,
@@ -2269,6 +2375,89 @@ ${paramElements}
 
             console.log(`[Native CWMP OUT] Dispatched TR-069 <cwmp:SetParameterValues> for ${diagType} Diagnostics on ${session.serialNumber} (Host: ${host})`);
             return spvXml;
+          }
+
+          // TR-069 v1.1 Baseline & Optional RPC Dispatchers (GetRPCMethods, ScheduleInform, GetQueuedTransfers, Upload, Attributes, Vouchers, Options)
+          if (cmdAction === 'GetRPCMethods') {
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            await pendingCmd.save();
+            return Tr069Spec.buildGetRPCMethods('10', session.cwmpNamespace);
+          }
+
+          if (cmdAction === 'ScheduleInform') {
+            const delaySec = Number((pendingCmd as any).parameters?.delaySeconds || 30);
+            const cKey = (pendingCmd as any).parameters?.commandKey || (pendingCmd as any).commandKey || String(pendingCmd._id).slice(-24);
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            pendingCmd.commandKey = cKey;
+            await pendingCmd.save();
+            return Tr069Spec.buildScheduleInform(delaySec, cKey, '11', session.cwmpNamespace);
+          }
+
+          if (cmdAction === 'GetQueuedTransfers') {
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            await pendingCmd.save();
+            return Tr069Spec.buildGetQueuedTransfers('12', session.cwmpNamespace);
+          }
+
+          if (cmdAction === 'Upload') {
+            const p = (pendingCmd as any).parameters || {};
+            if (!p.url) {
+              pendingCmd.status = 'failed';
+              pendingCmd.errorMessage = 'Upload destination URL is required';
+              await pendingCmd.save();
+              return null;
+            }
+            const cKey = p.commandKey || (pendingCmd as any).commandKey || `UPL-${String(pendingCmd._id).slice(-16)}`;
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            pendingCmd.commandKey = cKey;
+            await pendingCmd.save();
+            return Tr069Spec.buildUpload({
+              commandKey: cKey,
+              fileType: p.fileType || '1 Vendor Configuration File',
+              url: p.url,
+              username: p.username || '',
+              password: p.password || '',
+              delaySeconds: Number(p.delaySeconds || 0),
+              cwmpId: '13',
+              cwmpNamespace: session.cwmpNamespace,
+            });
+          }
+
+          if (cmdAction === 'SetParameterAttributes') {
+            const attrs = (pendingCmd as any).parameters?.attributes || (pendingCmd as any).parameters?.parameterList || [];
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            await pendingCmd.save();
+            session.stage = 'SPA_SENT';
+            return Tr069Spec.buildSetParameterAttributes(attrs, '14', session.cwmpNamespace);
+          }
+
+          if (cmdAction === 'GetParameterAttributes') {
+            const names = (pendingCmd as any).parameters?.parameterNames || ['InternetGatewayDevice.DeviceInfo.'];
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            await pendingCmd.save();
+            return Tr069Spec.buildGetParameterAttributes(names, '15', session.cwmpNamespace);
+          }
+
+          if (cmdAction === 'SetVouchers') {
+            const vouchers = (pendingCmd as any).parameters?.voucherList || [];
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            await pendingCmd.save();
+            return Tr069Spec.buildSetVouchers(vouchers, '16', session.cwmpNamespace);
+          }
+
+          if (cmdAction === 'GetOptions') {
+            const optName = (pendingCmd as any).parameters?.optionName || '';
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            await pendingCmd.save();
+            return Tr069Spec.buildGetOptions(optName, '17', session.cwmpNamespace);
           }
 
           if (
@@ -2903,7 +3092,7 @@ ${stringElements}
     if (!cmd && session?.deviceId) {
       cmd = await DeviceCommand.findOne({
         deviceId: session.deviceId,
-        action: 'FIRMWARE_UPGRADE',
+        action: { $in: ['FIRMWARE_UPGRADE', 'Download', 'Upload'] },
         status: { $in: ['applied_pending_verification', 'sending', 'sent', 'verifying'] },
       }).sort({ queuedAt: -1, createdAt: -1 });
     }
@@ -2937,19 +3126,75 @@ ${stringElements}
       }
     }
 
-    // Extract cwmp ID from request or default to '7'
+    // Extract cwmp ID & namespace from request
     const cwmpId = CwmpXmlParser.extractTag(xml, 'ID') || '7';
+    const ns = session?.cwmpNamespace || CwmpXmlParser.detectCwmpNamespace(xml);
 
     // Build standard <cwmp:TransferCompleteResponse/>
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
-  <soapenv:Header>
-    <cwmp:ID soapenv:mustUnderstand="1">${escapeXml(cwmpId)}</cwmp:ID>
-  </soapenv:Header>
-  <soapenv:Body>
-    <cwmp:TransferCompleteResponse/>
-  </soapenv:Body>
-</soapenv:Envelope>`;
+    return Tr069Spec.buildTransferCompleteResponse(cwmpId, ns);
+  }
+
+  /**
+   * Handles CPE <cwmp:GetRPCMethods> (REQUIRED by TR-069 v1.1 Table 5)
+   */
+  static async handleGetRpcMethods(
+    xml: string,
+    clientIp: string,
+    incomingSessionId?: string,
+    connectionKey?: string
+  ): Promise<string> {
+    const session = await this.getSession(incomingSessionId, connectionKey, clientIp);
+    const cwmpId = CwmpXmlParser.extractTag(xml, 'ID') || '1';
+    const ns = session?.cwmpNamespace || CwmpXmlParser.detectCwmpNamespace(xml);
+    return Tr069Spec.buildGetRPCMethodsResponse(cwmpId, ns);
+  }
+
+  /**
+   * Handles CPE <cwmp:RequestDownload> (TR-069 v1.1 Annex A.4.2.2)
+   */
+  static async handleRequestDownload(
+    xml: string,
+    clientIp: string,
+    incomingSessionId?: string,
+    connectionKey?: string
+  ): Promise<string> {
+    const session = await this.getSession(incomingSessionId, connectionKey, clientIp);
+    const parsed = CwmpXmlParser.extractRequestDownload(xml);
+    const cwmpId = CwmpXmlParser.extractTag(xml, 'ID') || '1';
+    const ns = session?.cwmpNamespace || CwmpXmlParser.detectCwmpNamespace(xml);
+
+    console.log(
+      `[CWMP ACS] Ingested RequestDownload from ${session?.serialNumber || clientIp} | FileType: ${parsed.fileType} | Args: ${JSON.stringify(parsed.fileTypeArgs)}`
+    );
+
+    return Tr069Spec.buildRequestDownloadResponse(cwmpId, ns);
+  }
+
+  /**
+   * Handles CPE <cwmp:Kicked> (TR-069 v1.1 Annex A.4.2.1 / Annex D Web Identity Management)
+   */
+  static async handleKicked(
+    xml: string,
+    clientIp: string,
+    incomingSessionId?: string,
+    connectionKey?: string
+  ): Promise<string> {
+    const session = await this.getSession(incomingSessionId, connectionKey, clientIp);
+    const kicked = CwmpXmlParser.extractKicked(xml);
+    const cwmpId = CwmpXmlParser.extractTag(xml, 'ID') || '1';
+    const ns = session?.cwmpNamespace || CwmpXmlParser.detectCwmpNamespace(xml);
+
+    let nextUrl = kicked.next || '/';
+    if (session?.serialNumber && nextUrl) {
+      const sep = nextUrl.includes('?') ? '&' : '?';
+      nextUrl = `${nextUrl}${sep}cpeSerial=${encodeURIComponent(session.serialNumber)}`;
+    }
+
+    console.log(
+      `[CWMP ACS] Ingested Kicked RPC from ${session?.serialNumber || clientIp} | Command: ${kicked.command} | NextURL: ${nextUrl}`
+    );
+
+    return Tr069Spec.buildKickedResponse(nextUrl, cwmpId, ns);
   }
 
   /**
@@ -3851,6 +4096,60 @@ ${stringElements}
       return null;
     }
 
+    // 4b. Handle GetRPCMethodsResponse from CPE (Table 5 / A.3.1.1)
+    if (xml.includes('GetRPCMethodsResponse')) {
+      const methods = CwmpXmlParser.extractGetRPCMethodsResponse(xml);
+      console.log(`[Native CWMP IN] CPE ${device.serialNumber} supports RPCs: ${methods.join(', ')}`);
+      if (methods.length > 0) {
+        (device as any).supportedRpcMethods = methods;
+        await device.save().catch(() => {});
+      }
+      await DeviceCommand.updateMany(
+        { deviceId: device._id, action: 'GetRPCMethods', status: { $in: ['sent', 'sending', 'queued', 'pending'] } },
+        { $set: { status: 'success', completedAt: new Date(), result: `Supported RPCs: ${methods.join(', ')}` } }
+      );
+      return null;
+    }
+
+    // 4c. Handle GetQueuedTransfersResponse from CPE (A.4.1.1)
+    if (xml.includes('GetQueuedTransfersResponse')) {
+      const transfers = CwmpXmlParser.extractGetQueuedTransfersResponse(xml);
+      console.log(`[Native CWMP IN] CPE ${device.serialNumber} queued transfers: ${transfers.length}`);
+      (device as any).queuedTransfers = transfers;
+      await device.save().catch(() => {});
+      await DeviceCommand.updateMany(
+        { deviceId: device._id, action: 'GetQueuedTransfers', status: { $in: ['sent', 'sending', 'queued', 'pending'] } },
+        { $set: { status: 'success', completedAt: new Date(), result: `${transfers.length} queued transfers reported` } }
+      );
+      return null;
+    }
+
+    // 4d. Handle ScheduleInformResponse / SetVouchersResponse / GetOptionsResponse / GetParameterAttributesResponse
+    if (xml.includes('ScheduleInformResponse')) {
+      await DeviceCommand.updateMany(
+        { deviceId: device._id, action: 'ScheduleInform', status: { $in: ['sent', 'sending', 'queued', 'pending'] } },
+        { $set: { status: 'acknowledged', acknowledgedAt: new Date(), result: 'ScheduleInform acknowledged by CPE' } }
+      );
+      return null;
+    }
+
+    if (xml.includes('SetVouchersResponse') || xml.includes('GetOptionsResponse')) {
+      await DeviceCommand.updateMany(
+        { deviceId: device._id, action: { $in: ['SetVouchers', 'GetOptions'] }, status: { $in: ['sent', 'sending', 'queued', 'pending'] } },
+        { $set: { status: 'success', completedAt: new Date(), result: 'Voucher/Option response received from CPE' } }
+      );
+      return null;
+    }
+
+    if (xml.includes('GetParameterAttributesResponse')) {
+      const attrs = CwmpXmlParser.extractParameterAttributesResponse(xml);
+      await DeviceCommand.updateMany(
+        { deviceId: device._id, action: 'GetParameterAttributes', status: { $in: ['sent', 'sending', 'queued', 'pending'] } },
+        { $set: { status: 'success', completedAt: new Date(), result: `Returned attributes for ${attrs.length} parameters` } }
+      );
+      return null;
+    }
+
     // 5. Handle GetParameterNamesResponse from CPE
     if (xml.includes('GetParameterNamesResponse')) {
       console.log(`[Native CWMP IN] CPE returned GetParameterNamesResponse for ${device.serialNumber}`);
@@ -3906,23 +4205,26 @@ ${stringElements}
         `[CWMP ACS] CPE returned SOAP Fault ${fault.faultCode}: ${fault.faultString} during stage ${session?.stage}`
       );
 
-      // Extract specific SetParameterValuesFault parameter name and code if present
-      const spvFaultMatch = xml.match(/<SetParameterValuesFault>[\s\S]*?<ParameterName>([^<]+)<\/ParameterName>[\s\S]*?<FaultCode>([^<]+)<\/FaultCode>[\s\S]*?<FaultString>([^<]+)<\/FaultString>[\s\S]*?<\/SetParameterValuesFault>/i);
-      let detailedErrorMsg = fault.faultString || `CWMP Fault ${fault.faultCode}`;
-      if (spvFaultMatch) {
-        const paramName = spvFaultMatch[1].trim();
-        const fCode = spvFaultMatch[2].trim();
-        const fString = spvFaultMatch[3].trim();
-        detailedErrorMsg = `Fault ${fCode}: ${fString} (Parameter: ${paramName})`;
-        console.warn(`[CWMP ACS] 🛑 Extracted SetParameterValuesFault on '${paramName}': ${detailedErrorMsg}`);
-        const isCoreParam = /Username|Password|NATEnabled$/i.test(paramName);
-        if (!isCoreParam) {
-          SupportedParameterCache.findOneAndUpdate(
-            { vendor: session?.vendor || 'GENEXIS', modelName: session?.modelName || 'Platinum-4410', parameterPath: paramName },
-            { $set: { status: 'UNSUPPORTED', writable: false, lastSeenAt: new Date() } },
-            { upsert: true }
-          ).catch(() => {});
+      // Extract ALL SetParameterValuesFault parameter names and codes per TR-069 v1.1 Section 3.5 & A.3.2.1
+      const faultMeta = Tr069Spec.describeFault(fault.faultCode || '9002');
+      let detailedErrorMsg = fault.faultString || faultMeta.description || `CWMP Fault ${fault.faultCode}`;
+      const spvFaultList = fault.setParameterValuesFaults || [];
+      if (spvFaultList.length > 0) {
+        const summaries: string[] = [];
+        for (const item of spvFaultList) {
+          const itemMeta = Tr069Spec.describeFault(item.faultCode);
+          summaries.push(`Fault ${item.faultCode} (${itemMeta.description}): ${item.faultString} [${item.parameterName}]`);
+          const isCoreParam = /Username|Password|NATEnabled$/i.test(item.parameterName);
+          if (!isCoreParam) {
+            SupportedParameterCache.findOneAndUpdate(
+              { vendor: session?.vendor || 'GENEXIS', modelName: session?.modelName || 'Platinum-4410', parameterPath: item.parameterName },
+              { $set: { status: 'UNSUPPORTED', writable: false, lastSeenAt: new Date() } },
+              { upsert: true }
+            ).catch(() => {});
+          }
         }
+        detailedErrorMsg = summaries.join('; ');
+        console.warn(`[CWMP ACS] 🛑 Extracted ${spvFaultList.length} SetParameterValuesFault(s): ${detailedErrorMsg}`);
       }
       let extractedFaultParam = '';
       const failedParamMatch = xml.match(/<ParameterName>([^<]+)<\/ParameterName>/i);
@@ -5329,40 +5631,17 @@ ${stringElements}
     return null;
   }
 
-  static buildSoapFault(cwmpId = '1', faultCode = 9001, faultString = 'Request Denied: Unrecognized Device Hardware'): string {
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
-  <soapenv:Header>
-    <cwmp:ID soapenv:mustUnderstand="1">${cwmpId}</cwmp:ID>
-  </soapenv:Header>
-  <soapenv:Body>
-    <soapenv:Fault>
-      <faultcode>Client</faultcode>
-      <faultstring>CWMP fault</faultstring>
-      <detail>
-        <cwmp:Fault>
-          <FaultCode>${faultCode}</FaultCode>
-          <FaultString>${faultString}</FaultString>
-        </cwmp:Fault>
-      </detail>
-    </soapenv:Fault>
-  </soapenv:Body>
-</soapenv:Envelope>`;
+  static buildSoapFault(
+    cwmpId = '1',
+    faultCode = 9001,
+    faultString = 'Request Denied: Unrecognized Device Hardware',
+    cwmpNamespace?: string
+  ): string {
+    return Tr069Spec.buildSoapFault(cwmpId, faultCode, faultString, cwmpNamespace);
   }
 
-  static buildInformResponse(cwmpId = '1'): string {
-    const safeId = cwmpId ? cwmpId.replace(/[<>&"']/g, '') : '1';
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
-  <soapenv:Header>
-    <cwmp:ID soapenv:mustUnderstand="1">${safeId}</cwmp:ID>
-  </soapenv:Header>
-  <soapenv:Body>
-    <cwmp:InformResponse>
-      <MaxEnvelopes>1</MaxEnvelopes>
-    </cwmp:InformResponse>
-  </soapenv:Body>
-</soapenv:Envelope>`;
+  static buildInformResponse(cwmpId = '1', cwmpNamespace?: string, holdRequests?: boolean): string {
+    return Tr069Spec.buildInformResponse(cwmpId, cwmpNamespace, holdRequests);
   }
 
   static getStats(tenantSlug?: string, reqHost?: string, allowGlobal: boolean = false, tenantCwmpPassword?: string) {

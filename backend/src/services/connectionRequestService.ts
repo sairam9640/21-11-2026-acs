@@ -1,9 +1,11 @@
 import http from 'http';
 import https from 'https';
+import dgram from 'dgram';
 import crypto from 'crypto';
 import { Device } from '../models/Device.js';
 import { Tenant } from '../models/Tenant.js';
 import { resolveTenantCwmpCredentials } from '../utils/cwmpCredentials.js';
+import { Tr069Spec } from './tr069Spec.js';
 
 interface DigestChallenge {
   realm: string;
@@ -205,8 +207,55 @@ async function sendDirectConnectionRequest(
 }
 
 /**
- * Trigger on-demand TR-069 Connection Request via internal GenieACS NBI (port 7557)
- * or via direct RFC 2617 Digest Authenticated ConnectionRequestURL to force the ONT to check in immediately.
+ * TR-069 v1.1 Annex G.2.2.3: Send UDP Connection Request to NAT-bound CPE
+ * Sends 2 redundant identical datagrams containing HTTP/1.1 GET + HMAC-SHA1 signature.
+ */
+export async function sendUdpConnectionRequest(
+  udpAddress: string,
+  username: string,
+  password: string
+): Promise<boolean> {
+  if (!udpAddress || !udpAddress.includes('.')) return false;
+  try {
+    const packet = Tr069Spec.buildUdpConnectionRequestPacket({
+      udpAddress,
+      username,
+      password,
+    });
+    const buffer = Buffer.from(packet.payload, 'utf8');
+    const socket = dgram.createSocket('udp4');
+
+    const sendOnce = () =>
+      new Promise<boolean>((resolve) => {
+        socket.send(buffer, 0, buffer.length, packet.port, packet.host, (err) => {
+          if (err) {
+            console.warn(`[ConnectionRequest UDP/Annex G] Send error to ${packet.host}:${packet.port}: ${err.message}`);
+            resolve(false);
+          } else {
+            resolve(true);
+          }
+        });
+      });
+
+    const firstOk = await sendOnce();
+    // Annex G.2.2.3 recommends transmitting multiple identical copies to guard against UDP packet loss
+    await new Promise((r) => setTimeout(r, 150));
+    await sendOnce();
+    socket.close();
+
+    if (firstOk) {
+      console.log(`[ConnectionRequest UDP/Annex G] Dispatched signed UDP CR to ${packet.host}:${packet.port} (id=${packet.id})`);
+    }
+    return firstOk;
+  } catch (err: any) {
+    console.warn(`[ConnectionRequest UDP/Annex G] Failed for ${udpAddress}: ${err.message}`);
+    return false;
+  }
+}
+
+/**
+ * Trigger on-demand TR-069 Connection Request via internal GenieACS NBI (port 7557),
+ * direct RFC 2617 Digest Authenticated TCP ConnectionRequestURL, or Annex G STUN/UDP fallback.
  */
 export async function triggerGenieAcsConnectionRequest(serialNumber: string): Promise<boolean> {
   if (!serialNumber) return false;
@@ -273,40 +322,50 @@ export async function triggerGenieAcsConnectionRequest(serialNumber: string): Pr
       dev?.rawParameters?.['InternetGatewayDevice.ManagementServer.ConnectionRequestURL'] ||
       dev?.rawParameters?.['Device.ManagementServer.ConnectionRequestURL'];
 
+    const tenant = dev?.tenantId
+      ? await Tenant.findById(dev.tenantId).select('slug cwmpPassword').lean()
+      : null;
+    const tenantCreds = resolveTenantCwmpCredentials(tenant?.slug, (tenant as any)?.cwmpPassword);
+
+    const savedUser = (dev as any)?.connectionRequestUsername ||
+      dev?.rawParameters?.['InternetGatewayDevice.ManagementServer.ConnectionRequestUsername'] ||
+      dev?.rawParameters?.['Device.ManagementServer.ConnectionRequestUsername'];
+    const rawSavedPass = (dev as any)?.connectionRequestPassword ||
+      dev?.rawParameters?.['InternetGatewayDevice.ManagementServer.ConnectionRequestPassword'] ||
+      dev?.rawParameters?.['Device.ManagementServer.ConnectionRequestPassword'];
+    const savedPass = (rawSavedPass && !/^\*+$/.test(String(rawSavedPass).trim())) ? rawSavedPass : undefined;
+
+    const candidatePairs: Array<[string, string]> = [];
+    const addPair = (u?: string, p?: string) => {
+      if (!u || !p) return;
+      if (!candidatePairs.some(([eu, ep]) => eu === u && ep === p)) {
+        candidatePairs.push([u, p]);
+      }
+    };
+
+    addPair(savedUser, savedPass);
+    addPair(tenantCreds.connectionRequestUsername, tenantCreds.connectionRequestPassword);
+    addPair(savedUser || tenantCreds.connectionRequestUsername, 'cpe_password');
+    addPair('cpe', 'cpe_password');
+    if (dev?.cwmpUsername && dev?.cwmpPassword) addPair(dev.cwmpUsername, dev.cwmpPassword);
+    addPair(tenantCreds.acsUsername, tenantCreds.acsPassword);
+
     if (crUrl && typeof crUrl === 'string' && crUrl.startsWith('http')) {
-      const tenant = dev?.tenantId
-        ? await Tenant.findById(dev.tenantId).select('slug cwmpPassword').lean()
-        : null;
-      const tenantCreds = resolveTenantCwmpCredentials(tenant?.slug, (tenant as any)?.cwmpPassword);
-
-      const savedUser = (dev as any)?.connectionRequestUsername ||
-        dev?.rawParameters?.['InternetGatewayDevice.ManagementServer.ConnectionRequestUsername'] ||
-        dev?.rawParameters?.['Device.ManagementServer.ConnectionRequestUsername'];
-      const rawSavedPass = (dev as any)?.connectionRequestPassword ||
-        dev?.rawParameters?.['InternetGatewayDevice.ManagementServer.ConnectionRequestPassword'] ||
-        dev?.rawParameters?.['Device.ManagementServer.ConnectionRequestPassword'];
-      const savedPass = (rawSavedPass && !/^\*+$/.test(String(rawSavedPass).trim())) ? rawSavedPass : undefined;
-
-      const candidatePairs: Array<[string, string]> = [];
-      const addPair = (u?: string, p?: string) => {
-        if (!u || !p) return;
-        if (!candidatePairs.some(([eu, ep]) => eu === u && ep === p)) {
-          candidatePairs.push([u, p]);
-        }
-      };
-
-      addPair(savedUser, savedPass);
-      addPair(tenantCreds.connectionRequestUsername, tenantCreds.connectionRequestPassword);
-      addPair(savedUser || tenantCreds.connectionRequestUsername, 'cpe_password');
-      addPair('cpe', 'cpe_password');
-      if (dev?.cwmpUsername && dev?.cwmpPassword) addPair(dev.cwmpUsername, dev.cwmpPassword);
-      addPair(tenantCreds.acsUsername, tenantCreds.acsPassword);
-
       for (const [u, p] of candidatePairs) {
         const ok = await sendDirectConnectionRequest(crUrl, u, p);
         if (ok) return true;
       }
-      return false;
+    }
+
+    // 3. Annex G UDP Connection Request fallback if CPE is behind NAT and reported UDPConnectionRequestAddress
+    const udpAddr =
+      (dev as any)?.udpConnectionRequestAddress ||
+      dev?.rawParameters?.['InternetGatewayDevice.ManagementServer.UDPConnectionRequestAddress'] ||
+      dev?.rawParameters?.['Device.ManagementServer.UDPConnectionRequestAddress'];
+    if (udpAddr && typeof udpAddr === 'string') {
+      const [u, p] = candidatePairs[0] || [tenantCreds.connectionRequestUsername, tenantCreds.connectionRequestPassword];
+      const udpOk = await sendUdpConnectionRequest(udpAddr, u, p);
+      if (udpOk) return true;
     }
   } catch (err: any) {
     console.warn(`[ConnectionRequest] Direct ConnectionRequest exception for ${serialNumber}:`, err.message);

@@ -13,11 +13,19 @@ const fastParser = new XMLParser({
   trimValues: true,
 });
 
+export interface SetParameterValuesFaultItem {
+  parameterName: string;
+  faultCode: string;
+  faultString: string;
+}
+
 export interface ParsedSoapFault {
   isFault: boolean;
+  soapFaultCode?: string;
   faultCode?: string;
   faultString?: string;
   detail?: string;
+  setParameterValuesFaults?: SetParameterValuesFaultItem[];
 }
 
 export interface ExtractedParameterMap {
@@ -116,17 +124,86 @@ export class CwmpXmlParser {
     );
 
     const detail = this.extractTag(xml, 'Detail') || this.extractTag(xml, 'detail');
+    const soapFaultCode = this.extractTag(xml, 'faultcode');
+
+    // Parse all SetParameterValuesFault entries (Annex A.3.2.1 / Section 3.5)
+    const setParameterValuesFaults: SetParameterValuesFaultItem[] = [];
+    const spvRegex = /<(?:[a-zA-Z0-9_-]+:)?SetParameterValuesFault(?:\s+[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?SetParameterValuesFault>/gi;
+    let spvMatch: RegExpExecArray | null;
+    while ((spvMatch = spvRegex.exec(xml)) !== null) {
+      const block = spvMatch[1];
+      const pName = this.extractTag(block, 'ParameterName') || '';
+      const fCode = this.extractTag(block, 'FaultCode') || '9003';
+      const fStr = this.extractTag(block, 'FaultString') || 'Invalid parameter';
+      if (pName) {
+        setParameterValuesFaults.push({
+          parameterName: pName.trim(),
+          faultCode: fCode.trim(),
+          faultString: fStr.trim(),
+        });
+      }
+    }
 
     if (faultCode || faultString) {
       return {
         isFault: true,
+        soapFaultCode,
         faultCode: faultCode || 'SOAP_FAULT',
         faultString: faultString || 'Unknown CPE SOAP Fault',
         detail,
+        ...(setParameterValuesFaults.length > 0 ? { setParameterValuesFaults } : {}),
       };
     }
 
     return { isFault: false };
+  }
+
+  /**
+   * Detects incoming CWMP XML namespace URI (e.g. urn:broadband-forum-org:cwmp-1-0 or urn:dslforum-org:cwmp-1-0)
+   */
+  static detectCwmpNamespace(xml: string): string | undefined {
+    if (!xml || typeof xml !== 'string') return undefined;
+    const match = xml.match(/xmlns(?::[a-zA-Z0-9_-]+)?=["'](urn:(?:broadband-forum-org|dslforum-org):cwmp-\d+-\d+)["']/i);
+    return match ? match[1].trim() : undefined;
+  }
+
+  /**
+   * Basic XML/SOAP structure sanity check per Section 3.7.2.4
+   */
+  static isValidSoapEnvelope(xml: string): boolean {
+    if (!xml || typeof xml !== 'string') return false;
+    const trimmed = xml.trim();
+    if (!trimmed.startsWith('<')) return false;
+    const hasEnvelope = /<(?:[a-zA-Z0-9_-]+:)?Envelope\b/i.test(trimmed) && /<\/(?:[a-zA-Z0-9_-]+:)?Envelope>/i.test(trimmed);
+    const hasBody = /<(?:[a-zA-Z0-9_-]+:)?Body\b/i.test(trimmed);
+    return hasEnvelope && hasBody;
+  }
+
+  /**
+   * Extracts EventStruct array (EventCode + CommandKey) from Inform XML (Table 37)
+   */
+  static extractEventsDetailed(xml: string): Array<{ eventCode: string; commandKey: string }> {
+    const events: Array<{ eventCode: string; commandKey: string }> = [];
+    if (!xml) return events;
+
+    const structRegex = /<(?:[a-zA-Z0-9_-]+:)?EventStruct(?:\s+[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?EventStruct>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = structRegex.exec(xml)) !== null) {
+      const block = match[1];
+      const eventCode = (this.extractTag(block, 'EventCode') || '').trim();
+      const commandKey = (this.extractTag(block, 'CommandKey') || '').trim();
+      if (eventCode) {
+        events.push({ eventCode, commandKey });
+      }
+    }
+
+    if (events.length === 0) {
+      const codeMatches = xml.matchAll(/<(?:[a-zA-Z0-9_-]+:)?EventCode[^>]*>([^<]+)<\/(?:[a-zA-Z0-9_-]+:)?EventCode>/gi);
+      for (const m of codeMatches) {
+        if (m[1]) events.push({ eventCode: m[1].trim(), commandKey: '' });
+      }
+    }
+    return events;
   }
 
   /**
@@ -401,6 +478,126 @@ export class CwmpXmlParser {
       faultString,
       startTime,
       completeTime,
+    };
+  }
+
+  /**
+   * Extracts Status (0 = applied, 1 = committed/pending reboot) from SetParameterValuesResponse / DeleteObjectResponse
+   */
+  static extractRpcStatus(xml: string): number {
+    const s = this.extractTag(xml, 'Status');
+    const num = s !== undefined ? parseInt(s, 10) : 0;
+    return isNaN(num) ? 0 : num;
+  }
+
+  /**
+   * Extracts InstanceNumber & Status from AddObjectResponse (Table 27)
+   */
+  static extractAddObjectResponse(xml: string): { instanceNumber?: number; status: number } {
+    const instStr = this.extractTag(xml, 'InstanceNumber');
+    const instNum = instStr !== undefined ? parseInt(instStr, 10) : NaN;
+    return {
+      instanceNumber: !isNaN(instNum) ? instNum : undefined,
+      status: this.extractRpcStatus(xml),
+    };
+  }
+
+  /**
+   * Extracts MethodList array from GetRPCMethodsResponse (Table 11)
+   */
+  static extractGetRPCMethodsResponse(xml: string): string[] {
+    const methods: string[] = [];
+    if (!xml) return methods;
+    const regex = /<(?:[a-zA-Z0-9_-]+:)?string[^>]*>([^<]+)<\/(?:[a-zA-Z0-9_-]+:)?string>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(xml)) !== null) {
+      const val = decodeXmlEntities(match[1]);
+      if (val && !methods.includes(val)) methods.push(val);
+    }
+    return methods;
+  }
+
+  /**
+   * Extracts QueuedTransferStruct array from GetQueuedTransfersResponse (Table 43)
+   */
+  static extractGetQueuedTransfersResponse(xml: string): Array<{ commandKey: string; state: number }> {
+    const list: Array<{ commandKey: string; state: number }> = [];
+    if (!xml) return list;
+    const regex = /<(?:[a-zA-Z0-9_-]+:)?QueuedTransferStruct(?:\s+[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?QueuedTransferStruct>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(xml)) !== null) {
+      const block = match[1];
+      const commandKey = (this.extractTag(block, 'CommandKey') || '').trim();
+      const stateStr = this.extractTag(block, 'State');
+      const state = stateStr !== undefined ? parseInt(stateStr, 10) : 1;
+      list.push({ commandKey, state: isNaN(state) ? 1 : state });
+    }
+    return list;
+  }
+
+  /**
+   * Extracts ParameterAttributeStruct array from GetParameterAttributesResponse (Table 25)
+   */
+  static extractParameterAttributesResponse(xml: string): Array<{
+    name: string;
+    notification: number;
+    accessList: string[];
+  }> {
+    const list: Array<{ name: string; notification: number; accessList: string[] }> = [];
+    if (!xml) return list;
+    const regex = /<(?:[a-zA-Z0-9_-]+:)?ParameterAttributeStruct(?:\s+[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?ParameterAttributeStruct>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(xml)) !== null) {
+      const block = match[1];
+      const name = (this.extractTag(block, 'Name') || '').trim();
+      const notifStr = this.extractTag(block, 'Notification');
+      const notification = notifStr !== undefined ? parseInt(notifStr, 10) : 0;
+      const accessList: string[] = [];
+      const aclRegex = /<(?:[a-zA-Z0-9_-]+:)?string[^>]*>([^<]+)<\/(?:[a-zA-Z0-9_-]+:)?string>/gi;
+      let am: RegExpExecArray | null;
+      while ((am = aclRegex.exec(block)) !== null) {
+        if (am[1]) accessList.push(decodeXmlEntities(am[1]));
+      }
+      if (name) {
+        list.push({ name, notification: isNaN(notification) ? 0 : notification, accessList });
+      }
+    }
+    return list;
+  }
+
+  /**
+   * Extracts RequestDownload arguments from CPE (Table 57)
+   */
+  static extractRequestDownload(xml: string): {
+    fileType: string;
+    fileTypeArgs: Record<string, string>;
+  } {
+    const fileType = (this.extractTag(xml, 'FileType') || '1 Firmware Upgrade Image').trim();
+    const fileTypeArgs: Record<string, string> = {};
+    const argRegex = /<(?:[a-zA-Z0-9_-]+:)?ArgStruct(?:\s+[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?ArgStruct>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = argRegex.exec(xml)) !== null) {
+      const name = (this.extractTag(match[1], 'Name') || '').trim();
+      const val = (this.extractTag(match[1], 'Value') || '').trim();
+      if (name) fileTypeArgs[name] = val;
+    }
+    return { fileType, fileTypeArgs };
+  }
+
+  /**
+   * Extracts Kicked RPC arguments from CPE (Table 55 / Annex D)
+   */
+  static extractKicked(xml: string): {
+    command: string;
+    referer: string;
+    arg: string;
+    next: string;
+  } {
+    return {
+      command: (this.extractTag(xml, 'Command') || '').trim(),
+      referer: (this.extractTag(xml, 'Referer') || '').trim(),
+      arg: (this.extractTag(xml, 'Arg') || '').trim(),
+      next: (this.extractTag(xml, 'Next') || '').trim(),
     };
   }
 }

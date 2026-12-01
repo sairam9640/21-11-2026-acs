@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { CwmpService } from '../services/cwmpService.js';
+import { CwmpXmlParser } from '../services/cwmpXmlParser.js';
 import { UspService } from '../services/uspService.js';
 import { cwmpDigestAuthMiddleware } from '../middleware/cwmpAuth.js';
 import { authenticateToken } from '../middleware/auth.js';
@@ -65,6 +66,46 @@ async function handleCwmpPost(req: Request, res: Response) {
       return res.status(204).end();
     };
 
+    // Section 3.7.2.4: Non-empty invalid XML / non-SOAP body MUST receive HTTP 400 Bad Request (with NO SOAP content)
+    if (!isEmptyPost && !CwmpXmlParser.isValidSoapEnvelope(rawBody)) {
+      console.warn(`[Native CWMP REJECT] Invalid XML or SOAP structure from ${connectionKey} -> HTTP 400 Bad Request`);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      return res.status(400).send('Malformed XML or invalid TR-069 SOAP Envelope');
+    }
+
+    // 0. If GetRPCMethods from CPE (REQUIRED by TR-069 v1.1 Table 5)
+    if (/(?:<\s*|:\s*)GetRPCMethods[\s/>]/i.test(rawBody) && !rawBody.includes('GetRPCMethodsResponse')) {
+      const rpcRespXml = await CwmpService.handleGetRpcMethods(rawBody, clientIp, incomingSessionId, connectionKey);
+      if (incomingSessionId) {
+        res.setHeader('Set-Cookie', `cwmpSession=${incomingSessionId}; Path=/; HttpOnly`);
+      }
+      console.log(`[Native CWMP OUT] GetRPCMethodsResponse to ${connectionKey} | Status: 200`);
+      res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+      return res.status(200).send(rpcRespXml);
+    }
+
+    // 0b. If RequestDownload from CPE (Annex A.4.2.2)
+    if (/(?:<\s*|:\s*)RequestDownload[\s>]/i.test(rawBody) && !rawBody.includes('RequestDownloadResponse')) {
+      const reqDlResp = await CwmpService.handleRequestDownload(rawBody, clientIp, incomingSessionId, connectionKey);
+      if (incomingSessionId) {
+        res.setHeader('Set-Cookie', `cwmpSession=${incomingSessionId}; Path=/; HttpOnly`);
+      }
+      console.log(`[Native CWMP OUT] RequestDownloadResponse to ${connectionKey} | Status: 200`);
+      res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+      return res.status(200).send(reqDlResp);
+    }
+
+    // 0c. If Kicked from CPE (Annex A.4.2.1 / Annex D Web Identity Management)
+    if (/(?:<\s*|:\s*)Kicked[\s>]/i.test(rawBody) && !rawBody.includes('KickedResponse')) {
+      const kickedResp = await CwmpService.handleKicked(rawBody, clientIp, incomingSessionId, connectionKey);
+      if (incomingSessionId) {
+        res.setHeader('Set-Cookie', `cwmpSession=${incomingSessionId}; Path=/; HttpOnly`);
+      }
+      console.log(`[Native CWMP OUT] KickedResponse to ${connectionKey} | Status: 200`);
+      res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+      return res.status(200).send(kickedResp);
+    }
+
     // 1. If GetParameterNamesResponse from CPE
     if (rawBody.includes('GetParameterNamesResponse')) {
       const gpnNextRpc = await CwmpService.handleParameterNamesResponse(rawBody, clientIp, incomingSessionId, hostHeader, pathOrQuerySlug, connectionKey);
@@ -76,7 +117,7 @@ async function handleCwmpPost(req: Request, res: Response) {
       return endCwmpSession();
     }
 
-    // 1b. If TransferComplete from CPE (firmware transfer and flash reporting)
+    // 1b. If TransferComplete from CPE (firmware/upload transfer completion)
     if (rawBody.includes('TransferComplete') && !rawBody.includes('TransferCompleteResponse')) {
       const tcResponseXml = await CwmpService.handleTransferComplete(rawBody, clientIp, incomingSessionId, connectionKey);
       console.log(`[Native CWMP OUT] TransferCompleteResponse to ${connectionKey} | Status: 200`);
@@ -84,15 +125,25 @@ async function handleCwmpPost(req: Request, res: Response) {
       return res.status(200).send(tcResponseXml);
     }
 
-    // 1c. If DownloadResponse from CPE (firmware download started notification)
-    if (rawBody.includes('DownloadResponse')) {
+    // 1c. If DownloadResponse or UploadResponse from CPE
+    if (rawBody.includes('DownloadResponse') || rawBody.includes('UploadResponse')) {
       await CwmpService.handleDownloadResponse(rawBody, clientIp, incomingSessionId, connectionKey);
+      const nextAfterTransfer = await CwmpService.checkPendingRpcOrPoll(clientIp, incomingSessionId, hostHeader, pathOrQuerySlug, connectionKey);
+      if (nextAfterTransfer) {
+        res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+        return res.status(200).send(nextAfterTransfer);
+      }
       return endCwmpSession();
     }
 
-    // 1d. If RebootResponse / FactoryResetResponse from CPE
-    if (rawBody.includes('RebootResponse') || rawBody.includes('FactoryResetResponse')) {
-      console.log(`[Native CWMP IN] CPE returned RebootResponse/FactoryResetResponse from ${connectionKey}`);
+    // 1d. If RebootResponse / FactoryResetResponse / ScheduleInformResponse / SetVouchersResponse from CPE
+    if (
+      rawBody.includes('RebootResponse') ||
+      rawBody.includes('FactoryResetResponse') ||
+      rawBody.includes('ScheduleInformResponse') ||
+      rawBody.includes('SetVouchersResponse')
+    ) {
+      console.log(`[Native CWMP IN] CPE returned Reboot/FactoryReset/ScheduleInform/SetVouchers Response from ${connectionKey}`);
       if (incomingSessionId) {
         res.setHeader('Set-Cookie', `cwmpSession=${incomingSessionId}; Path=/; HttpOnly`);
       }
@@ -100,17 +151,18 @@ async function handleCwmpPost(req: Request, res: Response) {
       return endCwmpSession();
     }
 
-    // 2. If GetParameterValuesResponse / SetParameterValuesResponse / AddObjectResponse / SetParameterAttributesResponse / Fault from CPE
+    // 2. If GetParameterValuesResponse / SetParameterValuesResponse / AddObjectResponse / DeleteObjectResponse / ParameterAttributes / GetRPCMethodsResponse / GetQueuedTransfersResponse / GetOptionsResponse / Fault
     if (
       rawBody.includes('GetParameterValuesResponse') ||
       rawBody.includes('SetParameterValuesResponse') ||
-      rawBody.includes('RebootResponse') ||
-      rawBody.includes('FactoryResetResponse') ||
       rawBody.includes('AddObjectResponse') ||
       rawBody.includes('DeleteObjectResponse') ||
       rawBody.includes('SetParameterAttributesResponse') ||
       rawBody.includes('GetParameterAttributesResponse') ||
-      (rawBody.includes('Fault') && !rawBody.includes('<cwmp:Inform>'))
+      rawBody.includes('GetRPCMethodsResponse') ||
+      rawBody.includes('GetQueuedTransfersResponse') ||
+      rawBody.includes('GetOptionsResponse') ||
+      (rawBody.includes('Fault') && !/(?:<\s*|:\s*)Inform[\s>]/i.test(rawBody))
     ) {
       if (incomingSessionId) {
         res.setHeader('Set-Cookie', `cwmpSession=${incomingSessionId}; Path=/; HttpOnly`);
@@ -145,15 +197,15 @@ async function handleCwmpPost(req: Request, res: Response) {
       return endCwmpSession();
     }
 
-    // Default 200 OK fallback (echoes incoming cwmp:ID if present)
-    const idMatch = rawBody ? rawBody.match(/<(?:cwmp:)?ID[^>]*>([^<]+)<\/(?:cwmp:)?ID>/i) : null;
-    const fallbackId = idMatch ? idMatch[1].trim() : '1';
+    // Section 3.5 (fn 4) & Table 61: Unrecognized CWMP SOAP method MUST receive ACS Fault 8000 (Method not supported) with HTTP 200
+    const fallbackId = CwmpXmlParser.extractTag(rawBody, 'ID') || '1';
+    const incomingNs = CwmpXmlParser.detectCwmpNamespace(rawBody);
     res.setHeader('Content-Type', 'text/xml; charset=utf-8');
-    return res.status(200).send(CwmpService.buildInformResponse(fallbackId));
+    return res.status(200).send(CwmpService.buildSoapFault(fallbackId, 8000, 'Method not supported', incomingNs));
   } catch (error: any) {
     console.error('[Native CWMP Error]:', error);
     res.setHeader('Content-Type', 'text/xml; charset=utf-8');
-    return res.status(500).send(CwmpService.buildInformResponse());
+    return res.status(200).send(CwmpService.buildSoapFault('1', 8002, 'Internal error'));
   }
 }
 

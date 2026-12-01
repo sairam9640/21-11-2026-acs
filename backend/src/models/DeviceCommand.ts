@@ -20,7 +20,18 @@ export type CommandActionType =
   | 'REBOOT_DEVICE'
   | 'RUN_DIAGNOSTICS'
   | 'FIRMWARE_UPGRADE'
-  | 'FACTORY_RESET';
+  | 'FACTORY_RESET'
+  | 'GetRPCMethods'
+  | 'ScheduleInform'
+  | 'GetQueuedTransfers'
+  | 'Upload'
+  | 'SetParameterAttributes'
+  | 'GetParameterAttributes'
+  | 'SetVouchers'
+  | 'GetOptions'
+  | 'Download'
+  | 'Reboot'
+  | 'FactoryReset';
 
 export type CommandStatus =
   | 'pending'
@@ -120,6 +131,17 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
         'RUN_DIAGNOSTICS',
         'FIRMWARE_UPGRADE',
         'FACTORY_RESET',
+        'GetRPCMethods',
+        'ScheduleInform',
+        'GetQueuedTransfers',
+        'Upload',
+        'SetParameterAttributes',
+        'GetParameterAttributes',
+        'SetVouchers',
+        'GetOptions',
+        'Download',
+        'Reboot',
+        'FactoryReset',
       ],
       default: 'GET_PARAMETERS',
       index: true,

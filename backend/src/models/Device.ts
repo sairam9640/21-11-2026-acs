@@ -205,6 +205,28 @@ export interface IDevice extends Document {
   wanVlan?: number;
   opticalTelemetrySourcePath?: string;
   cwmpSessionId?: string;
+  // TR-069 v1.1 Protocol & Annex Fields
+  cwmpNamespace?: string;
+  parameterKey?: string;
+  supportedRpcMethods?: string[];
+  natDetected?: boolean;
+  udpConnectionRequestAddress?: string;
+  stunEnable?: boolean;
+  stunServerAddress?: string;
+  gatewayInfo?: {
+    manufacturerOUI?: string;
+    serialNumber?: string;
+    productClass?: string;
+  };
+  manageableDevices?: Array<{
+    manufacturerOUI?: string;
+    serialNumber?: string;
+    productClass?: string;
+  }>;
+  queuedTransfers?: Array<{
+    commandKey: string;
+    state: number;
+  }>;
   // Firmware capability flags — set by ACS after live probing
   addObjectNotSupported?: boolean; // true if firmware returns Fault 9003 on AddObject (e.g. Genexis P4410-V2-1.44)
   wanSlotPollPending?: boolean;   // true while ACS is waiting for WAN slot to appear after GUI provisioning
@@ -228,6 +250,16 @@ const DeviceSchema = new Schema<IDevice>(
     wanVlan: { type: Number },
     opticalTelemetrySourcePath: { type: String },
     cwmpSessionId: { type: String },
+    cwmpNamespace: { type: String },
+    parameterKey: { type: String },
+    supportedRpcMethods: [{ type: String }],
+    natDetected: { type: Boolean, default: false },
+    udpConnectionRequestAddress: { type: String },
+    stunEnable: { type: Boolean },
+    stunServerAddress: { type: String },
+    gatewayInfo: { type: Schema.Types.Mixed },
+    manageableDevices: { type: [Schema.Types.Mixed], default: [] },
+    queuedTransfers: { type: [Schema.Types.Mixed], default: [] },
     tenantId: { type: Schema.Types.ObjectId, ref: 'Tenant', required: true, index: true },
     deviceIdStr: { type: String, required: false, index: true },
     serialNumber: { type: String, required: true, index: true },
