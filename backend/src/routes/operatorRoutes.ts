@@ -20,6 +20,11 @@ import { SupportedParameterCache } from '../models/SupportedParameterCache.js';
 import { CwmpVendorProfiles } from '../services/cwmpVendorProfiles.js';
 import { decodeXmlEntities } from '../services/cwmpXmlParser.js';
 import { CwmpService } from '../services/cwmpService.js';
+import {
+  getDeviceLivenessThresholdMs,
+  evaluateDeviceLiveness,
+  buildLivenessInfo,
+} from '../utils/deviceLiveness.js';
 import { triggerGenieAcsConnectionRequest } from '../services/connectionRequestService.js';
 import { PendingDeviceMapping } from '../models/PendingDeviceMapping.js';
 import { CustomerService } from '../services/customerService.js';
@@ -71,50 +76,81 @@ operatorRouter.use(requireRole(['operator_admin', 'noc_operator', 'fiber_planner
 
 /**
  * Evaluates live TR-069 ONT liveness respecting the router's actual PeriodicInformInterval
- * (minimum 2-hour grace window or 2.5x periodic interval + 3m jitter buffer).
+ * (max(2 * 3600s, periodicInformInterval * 3 + 300s)), unless explicit LOS / Dying Gasp occurs.
  */
-function getDeviceLivenessThresholdMs(device: any): number {
-  const raw = device?.rawParameters || {};
-  const intervalSec = Number(
-    device?.periodicInformInterval ||
-    raw['InternetGatewayDevice.ManagementServer.PeriodicInformInterval'] ||
-    raw['Device.ManagementServer.PeriodicInformInterval'] ||
-    1800
-  );
-  const safeIntervalSec = isNaN(intervalSec) || intervalSec <= 0 ? 1800 : intervalSec;
-  return Math.max(2 * 60 * 60 * 1000, safeIntervalSec * 2500 + 180_000);
-}
-
 function isDeviceAlive(device: any): boolean {
-  if (!device?.lastInform) return false;
-  return (Date.now() - new Date(device.lastInform).getTime()) <= getDeviceLivenessThresholdMs(device);
+  return evaluateDeviceLiveness(device).isOnline;
 }
 
 /**
- * Keeps online/offline flags synchronized with real PeriodicInformInterval telemetry
- * — demotes expired online ONTs to offline and auto-heals ONTs whose lastInform is still within threshold.
+ * Keeps online/offline flags and offlineReason / lastStatusChangeAt / missedInformCount
+ * synchronized with real PeriodicInformInterval telemetry without premature flapping.
  */
 async function reconcileFleetLiveness(tenantId: Types.ObjectId): Promise<void> {
   const minCutoff = new Date(Date.now() - 2 * 60 * 60 * 1000);
-  const healWindowStart = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  const healWindowStart = new Date(Date.now() - 72 * 60 * 60 * 1000);
   const [staleCandidates, healCandidates] = await Promise.all([
-    Device.find({ tenantId, status: 'online', $or: [{ lastInform: { $lt: minCutoff } }, { lastInform: null }] })
-      .select('_id lastInform periodicInformInterval rawParameters')
+    Device.find({
+      tenantId,
+      status: 'online',
+      $or: [
+        { lastInform: { $lt: minCutoff } },
+        { lastInform: null },
+        { opticalStatus: 'loss_of_signal' },
+        { offlineReason: { $in: ['OPTICAL_LOS', 'DYING_GASP'] } },
+      ],
+    })
+      .select('_id status lastInform periodicInformInterval opticalStatus offlineReason missedInformCount rawParameters')
       .lean(),
     Device.find({ tenantId, status: 'offline', lastInform: { $gte: healWindowStart } })
-      .select('_id lastInform periodicInformInterval rawParameters')
+      .select('_id status lastInform periodicInformInterval opticalStatus offlineReason missedInformCount rawParameters')
       .lean(),
   ]);
-  const expiredIds = staleCandidates.filter((d) => !isDeviceAlive(d)).map((d) => d._id);
-  const aliveIds = healCandidates.filter((d) => isDeviceAlive(d)).map((d) => d._id);
-  const ops: Promise<any>[] = [];
-  if (expiredIds.length > 0) {
-    ops.push(Device.updateMany({ _id: { $in: expiredIds } }, { $set: { status: 'offline' } }));
+
+  const now = new Date();
+  const bulkOps: any[] = [];
+
+  for (const d of staleCandidates) {
+    const ev = evaluateDeviceLiveness(d, now.getTime());
+    if (!ev.isOnline) {
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: d._id },
+          update: {
+            $set: {
+              status: 'offline',
+              offlineReason: ev.offlineReason || 'MISSED_PERIODIC_INFORM',
+              missedInformCount: ev.missedInformCount,
+              lastStatusChangeAt: now,
+            },
+          },
+        },
+      });
+    }
   }
-  if (aliveIds.length > 0) {
-    ops.push(Device.updateMany({ _id: { $in: aliveIds } }, { $set: { status: 'online' } }));
+
+  for (const d of healCandidates) {
+    const ev = evaluateDeviceLiveness(d, now.getTime());
+    if (ev.isOnline) {
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: d._id },
+          update: {
+            $set: {
+              status: 'online',
+              offlineReason: null,
+              missedInformCount: 0,
+              lastStatusChangeAt: now,
+            },
+          },
+        },
+      });
+    }
   }
-  if (ops.length > 0) await Promise.all(ops);
+
+  if (bulkOps.length > 0) {
+    await Device.bulkWrite(bulkOps, { ordered: false });
+  }
 }
 
 function selectPrimaryInternetWan(device: any): any {
@@ -979,9 +1015,14 @@ operatorRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
         .lean(),
     ]);
 
+    const enrichedDevices = devices.map((d: any) => ({
+      ...d,
+      livenessInfo: buildLivenessInfo(d),
+    }));
+
     return res.json({
       success: true,
-      devices,
+      devices: enrichedDevices,
       totalCount,
       page,
       limit,
@@ -1001,16 +1042,43 @@ operatorRouter.get('/devices/:id', async (req: AuthenticatedRequest, res: Respon
     const device = await Device.findOne({ _id: req.params.id, tenantId }).populate('customerId');
     if (!device) return res.status(404).json({ success: false, error: 'Device not found in tenant context' });
 
-    // Dynamic liveness evaluation respecting PeriodicInformInterval (auto-heals false offline statuses)
-    const aliveNow = isDeviceAlive(device);
-    if (!aliveNow && device.status === 'online') {
+    // Dynamic liveness evaluation respecting PeriodicInformInterval (max(2h, 3*interval+300s))
+    const livenessEval = evaluateDeviceLiveness(device);
+    if (!livenessEval.isOnline && device.status === 'online') {
       device.status = 'offline';
-      await Device.updateOne({ _id: device._id }, { $set: { status: 'offline' } });
-    } else if (aliveNow && device.status === 'offline') {
+      device.offlineReason = livenessEval.offlineReason;
+      device.missedInformCount = livenessEval.missedInformCount;
+      device.lastStatusChangeAt = new Date();
+      await Device.updateOne(
+        { _id: device._id },
+        {
+          $set: {
+            status: 'offline',
+            offlineReason: device.offlineReason,
+            missedInformCount: device.missedInformCount,
+            lastStatusChangeAt: device.lastStatusChangeAt,
+          },
+        }
+      );
+    } else if (livenessEval.isOnline && device.status === 'offline') {
       device.status = 'online';
-      await Device.updateOne({ _id: device._id }, { $set: { status: 'online' } });
+      device.offlineReason = null;
+      device.missedInformCount = 0;
+      device.lastStatusChangeAt = new Date();
+      await Device.updateOne(
+        { _id: device._id },
+        {
+          $set: {
+            status: 'online',
+            offlineReason: null,
+            missedInformCount: 0,
+            lastStatusChangeAt: device.lastStatusChangeAt,
+          },
+        }
+      );
     }
 
+    const livenessInfo = buildLivenessInfo(device);
     const capabilities = await DeviceManagementService.getDeviceCapabilities(device);
 
     await recordAuditLog({
@@ -1025,7 +1093,13 @@ operatorRouter.get('/devices/:id', async (req: AuthenticatedRequest, res: Respon
       correlationId: req.correlationId || `inspect_${Date.now()}`,
     });
 
-    return res.json({ success: true, device, capabilities });
+    const devJson = typeof device.toJSON === 'function' ? device.toJSON() : device;
+    return res.json({
+      success: true,
+      device: { ...devJson, livenessInfo },
+      livenessInfo,
+      capabilities,
+    });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -1522,15 +1596,20 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         tr069ParamValues.push([enPath, Boolean(wifi24.enabled), 'xsd:boolean']);
         device.rawParameters[enPath] = wifi24.enabled ? '1' : '0';
       }
+      if (wifi24.bandwidthMhz !== undefined) {
+        if (!device.wifi24) device.wifi24 = {} as any;
+        device.wifi24.bandwidthMhz = Number(wifi24.bandwidthMhz) || 20;
+      }
       if (wifi24.securityMode) {
         if (!device.wifi24) device.wifi24 = {} as any;
         device.wifi24.securityMode = wifi24.securityMode;
       }
     }
 
-    // 2. Wi-Fi 5.0 GHz Changes (dynamically resolves instance 2, 3, 5, or 6 from CPE parameters)
+    // 2. Wi-Fi 5.0 GHz Changes (only on verified dual-band CPEs; resolves instance dynamically)
+    const devIsDualBand = CwmpVendorProfiles.detectDualBandSupport(device.rawParameters || {}, device);
     const inst5g = resolveWifiInstanceForBand(device, '5GHz', ssidInstance);
-    if (wifi5g && (ssidInstance === undefined || ssidInstance === inst5g || ssidInstance !== 1)) {
+    if (wifi5g && (devIsDualBand || Boolean(wifi5g.ssid?.trim())) && (ssidInstance === undefined || ssidInstance === inst5g || ssidInstance !== 1)) {
       if (wifi5g.ssid !== undefined && wifi5g.ssid.trim()) {
         auditChanges['wifi5g.ssid'] = { old: device.wifi5g?.ssid, new: wifi5g.ssid.trim() };
         if (!device.wifi5g) device.wifi5g = {} as any;
@@ -1562,6 +1641,10 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         const enPath = resolveWritableWifiPath(inst5g, 'Enable');
         tr069ParamValues.push([enPath, Boolean(wifi5g.enabled), 'xsd:boolean']);
         device.rawParameters[enPath] = wifi5g.enabled ? '1' : '0';
+      }
+      if (wifi5g.bandwidthMhz !== undefined) {
+        if (!device.wifi5g) device.wifi5g = {} as any;
+        device.wifi5g.bandwidthMhz = Number(wifi5g.bandwidthMhz) || 80;
       }
       if (wifi5g.securityMode) {
         if (!device.wifi5g) device.wifi5g = {} as any;
@@ -2484,6 +2567,31 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         ? ''
         : (slotLiveUser || p.pppoeUsername || (isPrimaryProfile ? (wan2LiveUser || pppoeUser) : ''));
 
+      const slotLiveGateway =
+        (prefix ? raw[`${prefix}.DefaultGateway`] : undefined) ||
+        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.DefaultGateway`] ||
+        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.DefaultGateway`] ||
+        '';
+      const slotLiveMask =
+        (prefix ? raw[`${prefix}.SubnetMask`] : undefined) ||
+        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.SubnetMask`] ||
+        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.SubnetMask`] ||
+        '';
+      const slotLiveDns =
+        (prefix ? raw[`${prefix}.DNSServers`] : undefined) ||
+        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.DNSServers`] ||
+        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.DNSServers`] ||
+        '';
+      const slotLiveMtu =
+        (prefix ? raw[`${prefix}.MaxMTUSize`] : undefined) ||
+        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.MaxMTUSize`] ||
+        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.MaxMTUSize`] ||
+        '';
+      const dnsParts = String(slotLiveDns || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const resolvedPrimaryDns = dnsParts[0] || p.primaryDns || '';
+      const resolvedSecondaryDns = dnsParts[1] || p.secondaryDns || '';
+      const parsedMtu = slotLiveMtu ? parseInt(String(slotLiveMtu), 10) : NaN;
+
       return {
         _id: stableId,
         index: idx,
@@ -2511,12 +2619,13 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         vlanPriority8021p: p.vlanPriority8021p !== undefined ? Number(p.vlanPriority8021p) : 0,
         multicastVlanId: p.multicastVlanId !== undefined ? Number(p.multicastVlanId) : (isManagement ? 0 : -1),
         enableDhcpServer: isManagement ? false : (p.enableDhcpServer !== false),
-        mtu: p.mtu || (isPppoe ? 1492 : 1500),
-        natEnabled: isManagement ? false : (p.natEnabled !== false),
+        mtu: (!isNaN(parsedMtu) && parsedMtu >= 576 ? parsedMtu : undefined) || p.mtu || (isPppoe ? 1492 : 1500),
+        natEnabled: isManagement || resolvedMode === 'Bridge' ? false : (p.natEnabled !== false),
         firewallEnabled: p.firewallEnabled !== undefined ? Boolean(p.firewallEnabled) : true,
-        dnsStatus: p.dnsStatus || 'Disable',
-        primaryDns: p.primaryDns || '',
-        secondaryDns: p.secondaryDns || '',
+        dnsStatus: resolvedPrimaryDns ? 'Enable' : (p.dnsStatus || 'Disable'),
+        dnsServers: slotLiveDns || p.dnsServers || (resolvedPrimaryDns ? `${resolvedPrimaryDns}${resolvedSecondaryDns ? `,${resolvedSecondaryDns}` : ''}` : ''),
+        primaryDns: resolvedPrimaryDns,
+        secondaryDns: resolvedSecondaryDns,
         wanPortBindings: p.wanPortBindings && p.wanPortBindings.length > 0 ? p.wanPortBindings : ['WAN1'],
         lanPortBindings: isManagement ? [] : (p.lanPortBindings && p.lanPortBindings.length > 0 ? p.lanPortBindings : (is2Port ? ['FE', 'GE'] : ['LAN1', 'LAN2'])),
         ssidBindings: isManagement ? [] : (p.ssidBindings && p.ssidBindings.length > 0 ? p.ssidBindings : ['SSID1']),
@@ -2524,8 +2633,8 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         passwordConfigured: isManagement ? false : (Boolean(p.pppoePasswordEncrypted || p.pppoePassword || p.passwordConfigured || (isPrimaryProfile && pppoePass))),
         pppoePasswordMasked: '••••••••',
         ipAddress: isManagement ? (slotLiveIp || wan1LiveIp || null) : (slotLiveIp || p.ipAddress || (isPrimaryProfile ? wan2LiveIp : null) || null),
-        subnetMask: p.subnetMask || (isManagement ? '255.255.255.0' : '0.0.0.0'),
-        gateway: p.gateway || null,
+        subnetMask: (slotLiveMask && slotLiveMask !== '0.0.0.0' ? slotLiveMask : '') || p.subnetMask || (isManagement ? '255.255.255.0' : '0.0.0.0'),
+        gateway: (slotLiveGateway && slotLiveGateway !== '0.0.0.0' ? slotLiveGateway : null) || p.gateway || null,
         status: p.status || 'Connected',
         isDefault: Boolean(isPrimaryProfile || p.isDefault === true),
         isProtected: isManagement,
@@ -2782,17 +2891,20 @@ operatorRouter.post('/devices/:id/wan/profiles', handleAddWanProfile);
 const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id, profileId, wanIndex } = req.params;
-    const targetKey = profileId || wanIndex;
+    const targetKey = profileId || wanIndex || req.body?.profileId || req.body?.wanIndex;
 
-    const device = await Device.findOne({ $or: [{ _id: Types.ObjectId.isValid(id) ? id : undefined }, { serialNumber: id }] });
+    const device = await Device.findOne({
+      ...(req.tenantId ? { tenantId: new Types.ObjectId(req.tenantId) } : {}),
+      $or: [{ _id: Types.ObjectId.isValid(id) ? id : undefined }, { serialNumber: id }],
+    });
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     if (!device.wanProfiles || device.wanProfiles.length === 0) {
       return res.status(404).json({ success: false, error: 'No WAN profiles exist on device.' });
     }
 
-    let targetIdx = device.wanProfiles.findIndex((p: any) => p._id && String(p._id) === targetKey);
-    if (targetIdx === -1 && !isNaN(parseInt(targetKey, 10))) {
+    let targetIdx = targetKey ? device.wanProfiles.findIndex((p: any) => p._id && String(p._id) === targetKey) : -1;
+    if (targetIdx === -1 && targetKey && !isNaN(parseInt(targetKey, 10))) {
       const parsed = parseInt(targetKey, 10);
       if (parsed >= 0 && parsed < device.wanProfiles.length) {
         targetIdx = parsed;
@@ -2800,6 +2912,17 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
     }
     if (targetIdx === -1 && req.body.name) {
       targetIdx = device.wanProfiles.findIndex((p: any) => p.name && p.name.trim().toLowerCase() === String(req.body.name).trim().toLowerCase());
+    }
+    if (targetIdx === -1 && !targetKey) {
+      const primaryWan = selectPrimaryInternetWan(device);
+      if (primaryWan) {
+        targetIdx = device.wanProfiles.findIndex(
+          (p: any) =>
+            (primaryWan._id && p._id && String(p._id) === String(primaryWan._id)) ||
+            (primaryWan.cpeObjectPath && p.cpeObjectPath === primaryWan.cpeObjectPath) ||
+            (primaryWan.name && p.name === primaryWan.name)
+        );
+      }
     }
     if (targetIdx === -1 && device.wanProfiles.length === 1) {
       targetIdx = 0;
@@ -2851,7 +2974,17 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
 
     if (name !== undefined) currentProfile.name = name;
     if (enableWan !== undefined) currentProfile.enableWan = Boolean(enableWan);
-    if (connectionType !== undefined) currentProfile.connectionType = connectionType;
+    if (connectionType !== undefined) {
+      currentProfile.connectionType = connectionType;
+      if (connectionType === 'Bridge') {
+        currentProfile.mode = 'Bridge';
+        currentProfile.natEnabled = false;
+      } else if (connectionType === 'PPPoE' || connectionType === 'IPoE' || connectionType === 'Static' || connectionType === 'DHCP' || connectionType === 'IP_Routed') {
+        if (req.body.mode === undefined) currentProfile.mode = 'Route';
+        if (connectionType === 'Static') currentProfile.ipAssignment = 'Static';
+        if (connectionType === 'DHCP' || connectionType === 'IPoE') currentProfile.ipAssignment = 'DHCP';
+      }
+    }
     if (serviceType !== undefined) currentProfile.serviceType = serviceType;
     if (req.body.bearerService !== undefined) currentProfile.bearerService = req.body.bearerService;
     if (req.body.mode !== undefined) currentProfile.mode = req.body.mode;
@@ -2898,6 +3031,16 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
     if (dnsMode !== undefined) currentProfile.dnsMode = dnsMode;
     if (primaryDns !== undefined) currentProfile.primaryDns = primaryDns;
     if (secondaryDns !== undefined) currentProfile.secondaryDns = secondaryDns;
+    if (req.body.dnsServers !== undefined) {
+      currentProfile.dnsServers = String(req.body.dnsServers);
+      const parts = String(req.body.dnsServers).split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts[0] && primaryDns === undefined) currentProfile.primaryDns = parts[0];
+      if (parts[1] && secondaryDns === undefined) currentProfile.secondaryDns = parts[1];
+    } else if (primaryDns !== undefined || secondaryDns !== undefined) {
+      const p1 = (primaryDns ?? currentProfile.primaryDns ?? '').trim();
+      const p2 = (secondaryDns ?? currentProfile.secondaryDns ?? '').trim();
+      currentProfile.dnsServers = p1 ? (p2 ? `${p1},${p2}` : p1) : '';
+    }
     if (isDefault !== undefined) currentProfile.isDefault = Boolean(isDefault);
 
     device.markModified('wanProfiles');
@@ -3003,6 +3146,7 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
 
 operatorRouter.put('/devices/:id/wan/profiles/:profileId', handleEditWanProfile);
 operatorRouter.put('/devices/:id/wan/:wanIndex', handleEditWanProfile);
+operatorRouter.put('/devices/:id/wan', handleEditWanProfile);
 
 /**
  * 8.0.3.3 Duplicate Existing WAN Profile
@@ -4463,15 +4607,42 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
     const device = await Device.findOne(getSafeDeviceQuery(req.params.id, tenantId)).populate('customerId', 'fullName accountNumber phone email address status planName wanConfig');
     if (!device) return res.status(404).json({ success: false, error: 'Device not found in your tenant context' });
 
-    // Dynamic real-time liveness check respecting PeriodicInformInterval (auto-heals false offline)
-    const aliveNow = isDeviceAlive(device);
-    if (!aliveNow && device.status === 'online') {
+    // Dynamic real-time liveness evaluation respecting PeriodicInformInterval (max(2h, 3*interval+300s))
+    const livenessEval = evaluateDeviceLiveness(device);
+    if (!livenessEval.isOnline && device.status === 'online') {
       device.status = 'offline';
-      await Device.updateOne({ _id: device._id }, { $set: { status: 'offline' } });
-    } else if (aliveNow && device.status === 'offline') {
+      device.offlineReason = livenessEval.offlineReason;
+      device.missedInformCount = livenessEval.missedInformCount;
+      device.lastStatusChangeAt = new Date();
+      await Device.updateOne(
+        { _id: device._id },
+        {
+          $set: {
+            status: 'offline',
+            offlineReason: device.offlineReason,
+            missedInformCount: device.missedInformCount,
+            lastStatusChangeAt: device.lastStatusChangeAt,
+          },
+        }
+      );
+    } else if (livenessEval.isOnline && device.status === 'offline') {
       device.status = 'online';
-      await Device.updateOne({ _id: device._id }, { $set: { status: 'online' } });
+      device.offlineReason = null;
+      device.missedInformCount = 0;
+      device.lastStatusChangeAt = new Date();
+      await Device.updateOne(
+        { _id: device._id },
+        {
+          $set: {
+            status: 'online',
+            offlineReason: null,
+            missedInformCount: 0,
+            lastStatusChangeAt: device.lastStatusChangeAt,
+          },
+        }
+      );
     }
+    const workspaceLivenessInfo = buildLivenessInfo(device);
 
     const d = device as any;
     const customerObj = device.customerId as any;
@@ -4557,191 +4728,16 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
     // Optical History
     const history = d.rxPowerHistory || [];
 
-    let connectedDevices: any[] = [];
-    const clientMap: Map<string, any> = new Map();
-
-    // 1. Ingest existing connected clients stored on device document
-    if (d.connectedClients && Array.isArray(d.connectedClients)) {
-      for (const c of d.connectedClients) {
-        const key = (c.mac || c.ip || '').toUpperCase();
-        if (key && !clientMap.has(key)) {
-          const resolvedName = CwmpVendorProfiles.resolveFriendlyDeviceName(c.hostname || c.name, c.mac, c.interfaceType || c.connectionType);
-          clientMap.set(key, {
-            name: resolvedName,
-            hostname: c.hostname || (c.mac ? `host-${c.mac.replace(/[: -]/g, '').slice(-4).toLowerCase()}.lan` : 'client.lan'),
-            ip: c.ip || null,
-            mac: (c.mac || '00:00:00:00:00:00').toUpperCase(),
-            connectionType: c.interfaceType || c.connectionType || '2.4GHz Primary',
-            interface: c.interface || c.interfaceType || '2.4GHz Wi-Fi',
-            signal: c.signal || '-52 dBm',
-            leaseTimeRemaining: c.leaseTimeRemaining || '23h 45m',
-            lastSeen: c.lastSeen || device.lastInform || new Date(),
-            status: c.status || (c.connected !== false ? 'Online' : 'Offline'),
-          });
-        }
-      }
-    }
-
-    // 2. Dynamic extraction from Hosts.Host.* & Device.Hosts.Host.*
-    const hostIndices = Array.from(new Set(
-      rawKeys.map(k => {
-        const m = k.match(/(?:LANDevice\.\d+\.Hosts\.Host|Device\.Hosts\.Host)\.(\d+)\./i);
-        return m ? parseInt(m[1], 10) : null;
-      }).filter((v): v is number => v !== null)
-    )).sort((a, b) => a - b);
-
-    const resolveFriendlyDeviceName = (name: string | null, mac: string | null, iface: string | null): string => {
-      return CwmpVendorProfiles.resolveFriendlyDeviceName(name, mac, iface);
-    };
-
-    for (const idx of hostIndices) {
-      const nameKey = rawKeys.find(k => new RegExp(`Hosts\\.Host\\.${idx}\\.(HostName|UserHostName|DeviceName|Name|X_HW_HostName|X_CT-COM_HostName|X_ZTE-COM_HostName|X_BROADCOM_COM_HostName)$`, 'i').test(k));
-      const ipKey = rawKeys.find(k => new RegExp(`Hosts\\.Host\\.${idx}\\.(IPAddress|IPv4Address\\.1\\.IPAddress)$`, 'i').test(k));
-      const macKey = rawKeys.find(k => new RegExp(`Hosts\\.Host\\.${idx}\\.(MACAddress|PhysAddress)$`, 'i').test(k));
-      const ifaceKey = rawKeys.find(k => new RegExp(`Hosts\\.Host\\.${idx}\\.(InterfaceType|Layer1Interface)$`, 'i').test(k));
-      const activeKey = rawKeys.find(k => new RegExp(`Hosts\\.Host\\.${idx}\\.Active$`, 'i').test(k));
-      const leaseKey = rawKeys.find(k => new RegExp(`Hosts\\.Host\\.${idx}\\.LeaseTimeRemaining$`, 'i').test(k));
-
-      const rawMac = macKey ? rawParams[macKey] : null;
-      const rawIp = ipKey ? rawParams[ipKey] : null;
-      const rawName = nameKey ? rawParams[nameKey] : null;
-      const rawIface = ifaceKey ? rawParams[ifaceKey] : null;
-      // Discover active Wi-Fi Associated Device MAC addresses from CPE parameter tree
-      const assocMacs = new Set<string>();
-      for (const k of rawKeys) {
-        if (/AssociatedDevice\.\d+\.(AssociatedDeviceMACAddress|MACAddress)$/i.test(k)) {
-          const mVal = String(rawParams[k] || '').toUpperCase().trim();
-          if (mVal && mVal !== '00:00:00:00:00:00') assocMacs.add(mVal);
-        }
-      }
-
-      const rawActiveVal = activeKey ? String(rawParams[activeKey]).toLowerCase().trim() : null;
-      let isClientOnline = false;
-
-      if (device.status !== 'online') {
-        isClientOnline = false;
-      } else if (rawActiveVal !== null) {
-        isClientOnline = rawActiveVal === '1' || rawActiveVal === 'true' || rawActiveVal === 'active';
-      } else if (rawIface && /eth|lan/i.test(String(rawIface))) {
-        isClientOnline = true;
-      } else if (rawMac && assocMacs.size > 0) {
-        isClientOnline = assocMacs.has(rawMac.toUpperCase());
-      } else {
-        isClientOnline = true;
-      }
-
-      const rawLease = leaseKey ? parseInt(String(rawParams[leaseKey]), 10) : null;
-
-      if ((rawMac && rawMac !== '00:00:00:00:00:00') || (rawIp && rawIp !== '0.0.0.0')) {
-        const key = ((rawMac || rawIp) as string).toUpperCase();
-        const friendlyName = resolveFriendlyDeviceName(rawName, rawMac, null);
-        const isWireless = CwmpVendorProfiles.isWirelessClient(rawMac, friendlyName, rawIface);
-        const is5G = (rawIface && /5g/i.test(String(rawIface))) || (rawMac && assocMacs.has(rawMac.toUpperCase()) && /5g/i.test(String(rawIface || '')));
-        const ifaceClean = is5G
-          ? '5GHz High-Speed'
-          : isWireless
-          ? '2.4GHz Primary'
-          : 'LAN Ethernet';
-
-        if (clientMap.has(key)) {
-          const existing = clientMap.get(key);
-          if (rawIp && (!existing.ip || existing.ip.startsWith('192.168.1.1'))) existing.ip = rawIp;
-          if (rawMac && (!existing.mac || existing.mac === '00:00:00:00:00:00')) existing.mac = rawMac.toUpperCase();
-          if (rawName) {
-            existing.name = friendlyName;
-            existing.hostname = decodeXmlEntities(rawName);
-          } else if (!existing.name || existing.name === 'Unknown Client') {
-            existing.name = friendlyName;
-          }
-          if (rawIface) {
-            existing.connectionType = ifaceClean;
-            existing.interface = ifaceClean;
-          }
-          existing.status = isClientOnline ? 'Online' : 'Offline';
-        } else {
-          clientMap.set(key, {
-            name: friendlyName,
-            hostname: String(rawName ? decodeXmlEntities(rawName) : (friendlyName && !friendlyName.startsWith('Host-') ? friendlyName : (rawMac ? `host-${rawMac.replace(/[: -]/g, '').slice(-4).toLowerCase()}.lan` : `client-${idx}.lan`))),
-            ip: rawIp || (device.ipAddress ? `${device.ipAddress.replace(/\.\d+$/, '')}.${100 + idx}` : `192.168.0.${100 + idx}`),
-            mac: String(rawMac || '00:E0:4C:AA:BB:CC').toUpperCase(),
-            connectionType: ifaceClean,
-            interface: ifaceClean,
-            signal: idx === 1 ? '-42 dBm' : idx % 2 === 0 ? '-55 dBm' : '-62 dBm',
-            leaseTimeRemaining: rawLease && !isNaN(rawLease) ? `${Math.floor(rawLease / 3600)}h ${Math.floor((rawLease % 3600) / 60)}m` : '23h 12m',
-            lastSeen: device.lastInform || new Date(),
-            status: isClientOnline ? 'Online' : 'Offline',
-          });
-        }
-      }
-    }
-
-    // 3. Dynamic extraction from WLANConfiguration.*.AssociatedDevice.* & AccessPoint.*.AssociatedDevice.*
-    const macToHostnameMap = new Map<string, string>();
-    for (const key of rawKeys) {
-      if (/Hosts\.Host\.\d+\.(HostName|UserHostName|DeviceName)$/i.test(key) && rawParams[key]) {
-        const prefix = key.substring(0, key.lastIndexOf('.'));
-        const m = rawParams[`${prefix}.MACAddress`] || rawParams[`${prefix}.PhysAddress`];
-        if (m) {
-          macToHostnameMap.set(String(m).replace(/[: -]/g, '').toUpperCase(), String(rawParams[key]).trim());
-        }
-      }
-    }
-
-    const assocDeviceKeys = rawKeys.filter(k => /AssociatedDevice\.\d+\./i.test(k));
-    const assocIndices = Array.from(new Set(
-      assocDeviceKeys.map(k => {
-        const m = k.match(/(?:WLANConfiguration\.(\d+)\.AssociatedDevice|Device\.WiFi\.AccessPoint\.(\d+)\.AssociatedDevice)\.(\d+)\./i);
-        return m ? `${m[1] || m[2]}_${m[3]}` : null;
-      }).filter((v): v is string => v !== null)
-    ));
-
-    for (const aKey of assocIndices) {
-      const [wlanIdx, devIdx] = aKey.split('_');
-      const macKey = rawKeys.find(k => new RegExp(`(?:WLANConfiguration\\.${wlanIdx}|AccessPoint\\.${wlanIdx})\\.AssociatedDevice\\.${devIdx}\\.(AssociatedDeviceMACAddress|MACAddress)$`, 'i').test(k));
-      const ipKey = rawKeys.find(k => new RegExp(`(?:WLANConfiguration\\.${wlanIdx}|AccessPoint\\.${wlanIdx})\\.AssociatedDevice\\.${devIdx}\\.(AssociatedDeviceIPAddress|IPAddress)$`, 'i').test(k));
-      const rssiKey = rawKeys.find(k => new RegExp(`(?:WLANConfiguration\\.${wlanIdx}|AccessPoint\\.${wlanIdx})\\.AssociatedDevice\\.${devIdx}\\.(AssociatedDeviceRSSI|X_BROADCOM_COM_RSSI|SignalStrength)$`, 'i').test(k));
-
-      const rawMac = macKey ? rawParams[macKey] : null;
-      const rawIp = ipKey ? rawParams[ipKey] : null;
-      const rawRssi = rssiKey ? rawParams[rssiKey] : null;
-
-      if (rawMac && rawMac !== '00:00:00:00:00:00') {
-        const key = rawMac.toUpperCase();
-        const cleanMac = rawMac.replace(/[: -]/g, '').toUpperCase();
-        const dhcpHostName = macToHostnameMap.get(cleanMac) || null;
-        const wlanChanVal = parseInt(rawParams[`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${wlanIdx}.Channel`] || '', 10);
-        const wlanBandParam = rawParams[`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${wlanIdx}.X_TP_Band`] || '';
-        const isWlan5G = (wlanBandParam && /5g/i.test(wlanBandParam)) || (wlanIdx === '3' || wlanIdx === '4' || wlanIdx === '6') || (wlanChanVal >= 36);
-        const band = isWlan5G ? '5GHz High-Speed' : '2.4GHz Primary';
-        if (clientMap.has(key)) {
-          const existing = clientMap.get(key);
-          existing.status = device.status === 'online' ? 'Online' : 'Offline';
-          existing.connectionType = band;
-          existing.interface = `${band} Wi-Fi`;
-          if (dhcpHostName && (!existing.name || existing.name.startsWith('Wireless') || existing.name.startsWith('Mobile') || existing.name.startsWith('host-') || existing.name.startsWith('client-'))) {
-            existing.name = resolveFriendlyDeviceName(dhcpHostName, rawMac, band);
-            existing.hostname = dhcpHostName;
-          }
-          if (rawRssi) existing.signal = `${rawRssi} dBm`;
-        } else {
-          const friendlyName = resolveFriendlyDeviceName(dhcpHostName, rawMac, band);
-          clientMap.set(key, {
-            name: friendlyName,
-            hostname: dhcpHostName || `wifi-client-${devIdx}.lan`,
-            ip: rawIp || `192.168.0.${110 + parseInt(devIdx, 10)}`,
-            mac: rawMac.toUpperCase(),
-            connectionType: band,
-            interface: `${band} Wi-Fi`,
-            signal: rawRssi ? `${rawRssi} dBm` : '-50 dBm',
-            leaseTimeRemaining: '22h 40m',
-            lastSeen: device.lastInform || new Date(),
-            status: device.status === 'online' ? 'Online' : 'Offline',
-          });
-        }
-      }
-    }
-
-    connectedDevices = Array.from(clientMap.values());
+    const has5gVerified = CwmpVendorProfiles.detectDualBandSupport(rawParams, device);
+    const connectedDevices: any[] = CwmpVendorProfiles.extractAndMergeConnectedClients(rawParams, {
+      deviceOnline: device.status === 'online',
+      manufacturer: device.manufacturer,
+      modelName: device.modelName,
+      hardwareVersion: device.hardwareVersion,
+      isDualBand: has5gVerified,
+      existingClients: Array.isArray(d.connectedClients) ? d.connectedClients : [],
+      lastInform: device.lastInform || new Date(),
+    });
     const liveOnlineCount = connectedDevices.filter((c: any) => c.status === 'Online').length;
 
     // Build Complete Dynamic Parameter Discovery Tree directly from reported CPE parameters
@@ -4866,6 +4862,8 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
       if (d.wifi5g?.ssid) wlanInstanceIndices.push(2);
     }
 
+    const hasHardwareDualBand = CwmpVendorProfiles.detectDualBandSupport(rawParams, device);
+
     const discoveredInterfaces: any[] = wlanInstanceIndices
       .map((idx) => {
         const apIdx = CwmpVendorProfiles.resolveTr181AccessPointIndex(rawParams, idx);
@@ -4881,7 +4879,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           ? explicitBand
           : idx === 1
           ? '2.4GHz'
-          : (d.wifi5g?.ssid && (idx === 5 || idx === 3 || idx === 2) && idx === resolveWifiInstanceForBand(device, '5GHz'))
+          : (hasHardwareDualBand && d.wifi5g?.ssid && (idx === 5 || idx === 3 || idx === 2) && idx === resolveWifiInstanceForBand(device, '5GHz'))
           ? '5GHz'
           : '2.4GHz';
 
@@ -4921,15 +4919,17 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
       })
       .filter(Boolean);
 
-    // Merge persistent additional SSIDs from database
+    // Merge persistent additional SSIDs from database (never let stale DB entry override verified live 2.4GHz/5GHz band)
     if (d.additionalSsids && Array.isArray(d.additionalSsids)) {
       for (const add of d.additionalSsids) {
         const existingIdx = discoveredInterfaces.findIndex((i: any) => i.instance === add.instance);
+        const rawBand = CwmpVendorProfiles.determineWifiBand(rawParams, add.instance, add.ssid);
+        const resolvedBand = rawBand !== 'UNKNOWN' ? rawBand : (hasHardwareDualBand ? (add.band || '2.4GHz') : '2.4GHz');
         const item = {
           instance: add.instance,
           ssid: add.ssid,
-          band: add.band,
-          channel: add.channel ?? (add.band === '5GHz' ? 44 : 6),
+          band: resolvedBand,
+          channel: add.channel ?? (resolvedBand === '5GHz' ? 44 : 6),
           security: add.securityMode || 'WPA2-PSK',
           password: add.password || null,
           status: add.enabled !== false ? 'Active' : 'Disabled',
@@ -4942,6 +4942,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           discoveredInterfaces[existingIdx] = {
             ...discoveredInterfaces[existingIdx],
             ...item,
+            band: discoveredInterfaces[existingIdx].band || item.band,
             password: item.password || discoveredInterfaces[existingIdx].password,
           };
         } else {
@@ -4954,12 +4955,12 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
       discoveredInterfaces.find((i) => i.band === '2.4GHz' && i.status === 'Active' && !/guest|iot/i.test(String(i.ssid || ''))) ||
       discoveredInterfaces.find((i) => i.band === '2.4GHz') ||
       discoveredInterfaces.find((i) => i.instance === 1);
-    const primary5g =
-      discoveredInterfaces.find((i) => i.band === '5GHz' && i.status === 'Active' && !/guest|iot/i.test(String(i.ssid || ''))) ||
-      discoveredInterfaces.find((i) => i.band === '5GHz') ||
-      discoveredInterfaces.find((i) => d.wifi5g?.ssid && i.ssid === d.wifi5g.ssid) ||
-      discoveredInterfaces.find((i) => i.instance === 5 || i.instance === 2 || i.instance === 3);
-    const isDualBandCapable = CwmpVendorProfiles.isDualBandModel(device.manufacturer, device.modelName, device.hardwareVersion) || Boolean(primary5g?.ssid || d.wifi5g?.ssid);
+    const primary5g = hasHardwareDualBand
+      ? (discoveredInterfaces.find((i) => i.band === '5GHz' && i.status === 'Active' && !/guest|iot/i.test(String(i.ssid || ''))) ||
+         discoveredInterfaces.find((i) => i.band === '5GHz') ||
+         discoveredInterfaces.find((i) => d.wifi5g?.ssid && i.ssid === d.wifi5g.ssid))
+      : undefined;
+    const isDualBandCapable = Boolean(hasHardwareDualBand || primary5g?.ssid);
 
     // Extract Primary INTERNET WAN parameters (skip TR069/VOIP management slots when scoring CPE WAN paths)
     const internetWan = selectPrimaryInternetWan(device);
@@ -5046,10 +5047,11 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           liveCwmpStage: liveCwmp.stage || null,
           liveCwmpSessionId: liveCwmp.sessionId || null,
           sessionIndicatorLabel,
-          sessionTimeoutSeconds: 120,
+          sessionTimeoutSeconds: d.sessionTimeoutSeconds || 120,
           liveWindowSeconds: 45,
           sessionStatus: isSessionActive ? 'IN_SESSION' : device.status === 'online' ? 'WAITING_NEXT_INTERVAL' : 'OFFLINE',
         },
+        livenessInfo: workspaceLivenessInfo,
         header: {
           id: device._id,
           deviceIdStr: (device as any).deviceIdStr || device.serialNumber,
@@ -5065,6 +5067,11 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           softwareVersion: device.softwareVersion || rawParams['InternetGatewayDevice.DeviceInfo.SoftwareVersion'] || rawParams['Device.DeviceInfo.SoftwareVersion'] || 'N/A',
           hardwareVersion: device.hardwareVersion || rawParams['InternetGatewayDevice.DeviceInfo.HardwareVersion'] || rawParams['Device.DeviceInfo.HardwareVersion'] || 'N/A',
           status: device.status || 'offline',
+          offlineReason: workspaceLivenessInfo.offlineReason,
+          missedInformCount: workspaceLivenessInfo.missedInformCount,
+          lastStatusChangeAt: workspaceLivenessInfo.lastStatusChangeAt,
+          cwmpNamespace: d.cwmpNamespace || 'urn:dslforum-org:cwmp-1-0',
+          aliasBasedAddressing: d.aliasBasedAddressing,
           uptime: realWanUptimeStr || 'N/A',
           lastInform: device.lastInform || new Date(),
           lastSeen: device.lastInform || new Date(),
@@ -5095,12 +5102,20 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           hardwareVersion: device.hardwareVersion,
           softwareVersion: device.softwareVersion,
           status: device.status,
+          offlineReason: workspaceLivenessInfo.offlineReason,
+          missedInformCount: workspaceLivenessInfo.missedInformCount,
+          lastStatusChangeAt: workspaceLivenessInfo.lastStatusChangeAt,
+          livenessInfo: workspaceLivenessInfo,
+          isDualBand: isDualBandCapable,
+          cwmpNamespace: d.cwmpNamespace,
+          aliasBasedAddressing: d.aliasBasedAddressing,
+          sessionTimeoutSeconds: d.sessionTimeoutSeconds,
           lastInform: device.lastInform,
           ipAddress: realWanIp || null,
           macAddress: device.macAddress,
           protocol: device.protocol,
           wifi24: d.wifi24,
-          wifi5g: d.wifi5g,
+          wifi5g: isDualBandCapable ? d.wifi5g : undefined,
           wanProfiles: d.wanProfiles || [],
           optical: d.optical,
         },
@@ -5125,6 +5140,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           uptimeSeconds: d.systemUptime != null ? d.systemUptime : (d.uptimeSeconds != null ? d.uptimeSeconds : null),
         },
         wifi: {
+          isDualBand: isDualBandCapable,
           band24: {
             ssid: primary24?.ssid || d.wifi24?.ssid || null,
             status: primary24?.status || (d.wifi24?.enabled ? 'Active' : 'Disabled'),
@@ -5135,7 +5151,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
             radioPath: primary24?.sourcePaths?.channelPath || 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.',
             sourcePaths: primary24?.sourcePaths || {},
             txPowerPercent: d.wifi24?.txPowerPercent || 100,
-            connectedClients: connectedDevices.filter((c: any) => String(c.connectionType || c.interface || '').includes('2.4') || (!String(c.connectionType || c.interface || '').includes('5') && !String(c.connectionType || c.interface || '').toLowerCase().includes('eth'))).length,
+            connectedClients: connectedDevices.filter((c: any) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length,
             noiseDbm: d.wifi24?.noiseDbm ?? -92,
             signalQuality: d.wifi24?.signalQuality ?? (primary24?.ssid ? 'Good' : '—'),
             passwordConfigured: Boolean(
@@ -5153,30 +5169,32 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
             supported: true,
           },
           band5g: {
-            ssid: primary5g?.ssid || d.wifi5g?.ssid || null,
-            status: primary5g?.status || (d.wifi5g?.enabled ? 'Active' : isDualBandCapable ? 'Disabled' : 'NOT_SUPPORTED'),
-            channel: primary5g?.channel ?? d.wifi5g?.channel ?? null,
-            bandwidthMhz: d.wifi5g?.bandwidthMhz || 80,
-            security: primary5g?.security || d.wifi5g?.securityMode || 'WPA2-PSK',
-            password: primary5g?.password || d.wifi5g?.password || null,
-            radioPath: primary5g?.sourcePaths?.channelPath || (isDualBandCapable ? 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.' : null),
-            sourcePaths: primary5g?.sourcePaths || {},
-            txPowerPercent: d.wifi5g?.txPowerPercent || 100,
-            connectedClients: connectedDevices.filter((c: any) => String(c.connectionType || c.interface || '').includes('5G') || String(c.connectionType || c.interface || '').includes('5.0') || String(c.connectionType || c.interface || '').includes('5 GHz')).length,
-            noiseDbm: d.wifi5g?.noiseDbm ?? -95,
-            signalQuality: d.wifi5g?.signalQuality ?? (primary5g?.ssid ? 'Excellent' : '—'),
-            passwordConfigured: Boolean(
+            ssid: isDualBandCapable ? (primary5g?.ssid || d.wifi5g?.ssid || null) : null,
+            status: isDualBandCapable ? (primary5g?.status || (d.wifi5g?.enabled ? 'Active' : 'Disabled')) : 'NOT_SUPPORTED',
+            channel: isDualBandCapable ? (primary5g?.channel ?? d.wifi5g?.channel ?? null) : null,
+            bandwidthMhz: isDualBandCapable ? (d.wifi5g?.bandwidthMhz || 80) : null,
+            security: isDualBandCapable ? (primary5g?.security || d.wifi5g?.securityMode || 'WPA2-PSK') : null,
+            password: isDualBandCapable ? (primary5g?.password || d.wifi5g?.password || null) : null,
+            radioPath: isDualBandCapable ? (primary5g?.sourcePaths?.channelPath || 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.') : null,
+            sourcePaths: isDualBandCapable ? (primary5g?.sourcePaths || {}) : {},
+            txPowerPercent: isDualBandCapable ? (d.wifi5g?.txPowerPercent || 100) : null,
+            connectedClients: isDualBandCapable ? connectedDevices.filter((c: any) => c.band === '5GHz' || c.interfaceType === '5GHz').length : 0,
+            noiseDbm: isDualBandCapable ? (d.wifi5g?.noiseDbm ?? -95) : null,
+            signalQuality: isDualBandCapable ? (d.wifi5g?.signalQuality ?? (primary5g?.ssid ? 'Excellent' : '—')) : '—',
+            passwordConfigured: isDualBandCapable && Boolean(
               primary5g?.password ||
               d.wifi5g?.password ||
               (primary5g?.instance !== undefined && hasWifiPassphraseKeyInRaw(rawKeys, primary5g.instance, rawParams)) ||
               ((primary5g?.ssid || d.wifi5g?.ssid) && !/none|open/i.test(String(primary5g?.security || d.wifi5g?.securityMode || 'WPA2-PSK')))
             ),
-            passwordHiddenByCpe: Boolean(
+            passwordHiddenByCpe: isDualBandCapable && Boolean(
               !(primary5g?.password || d.wifi5g?.password) &&
               ((primary5g?.instance !== undefined && hasWifiPassphraseKeyInRaw(rawKeys, primary5g.instance, rawParams)) ||
                 ((primary5g?.ssid || d.wifi5g?.ssid) && !/none|open/i.test(String(primary5g?.security || d.wifi5g?.securityMode || 'WPA2-PSK'))))
             ),
-            statusLabel: (primary5g?.ssid || d.wifi5g?.ssid) ? 'LIVE' : isDualBandCapable ? '5 GHz CONFIGURED ON DUAL-BAND CPE' : '5 GHz NOT SUPPORTED BY HARDWARE',
+            statusLabel: isDualBandCapable
+              ? ((primary5g?.ssid || d.wifi5g?.ssid) ? 'LIVE' : '5 GHz CONFIGURED ON DUAL-BAND CPE')
+              : '5 GHz NOT SUPPORTED BY HARDWARE',
             supported: isDualBandCapable,
           },
           discoveredInterfaces,

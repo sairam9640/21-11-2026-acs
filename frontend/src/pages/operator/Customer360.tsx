@@ -44,6 +44,9 @@ import {
   HardDrive,
   Copy,
   Check,
+  Edit3,
+  Pause,
+  Play,
 } from 'lucide-react';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
@@ -106,6 +109,106 @@ export const Customer360: React.FC = () => {
   const [isBindModalOpen, setIsBindModalOpen] = useState(false);
   const [bindMacOrSerial, setBindMacOrSerial] = useState('');
   const [bindLoading, setBindLoading] = useState(false);
+  const [blockingClientMac, setBlockingClientMac] = useState<string | null>(null);
+  const [isEditWanModalOpen, setIsEditWanModalOpen] = useState(false);
+  const [editWanSubmitting, setEditWanSubmitting] = useState(false);
+  const [editWanForm, setEditWanForm] = useState({
+    profileId: '',
+    name: '',
+    connectionType: 'PPPoE',
+    pppoeUsername: '',
+    pppoePassword: '',
+    vlanId: '100',
+    vlanEnabled: true,
+    natEnabled: true,
+    mtu: '1492',
+    primaryDns: '',
+    secondaryDns: '',
+    ipAddress: '',
+    subnetMask: '',
+    gateway: '',
+  });
+
+  const handleOpenEditWan = (wanProf: any) => {
+    setEditWanForm({
+      profileId: wanProf?._id || '',
+      name: wanProf?.name || 'INTERNET_PPPoE',
+      connectionType: wanProf?.connectionType || 'PPPoE',
+      pppoeUsername: wanProf?.pppoeUsername || data?.device?.pppoeUsername || data?.customer?.wanConfig?.pppoeUsername || '',
+      pppoePassword: '',
+      vlanId: wanProf?.vlanId != null ? String(wanProf.vlanId) : (data?.device?.wanVlan != null ? String(data.device.wanVlan) : ''),
+      vlanEnabled: wanProf?.vlanEnabled !== false,
+      natEnabled: wanProf?.natEnabled !== false,
+      mtu: String(wanProf?.mtu || (wanProf?.connectionType === 'PPPoE' ? 1492 : 1500)),
+      primaryDns: wanProf?.primaryDns || data?.customer?.wanConfig?.dnsPrimary || '',
+      secondaryDns: wanProf?.secondaryDns || data?.customer?.wanConfig?.dnsSecondary || '',
+      ipAddress: wanProf?.ipAddress || '',
+      subnetMask: wanProf?.subnetMask || '',
+      gateway: wanProf?.gateway || '',
+    });
+    setIsEditWanModalOpen(true);
+  };
+
+  const handleSaveWanEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!data?.device?._id) return;
+    setEditWanSubmitting(true);
+    try {
+      const payload: any = {
+        name: editWanForm.name.trim() || 'INTERNET_PPPoE',
+        connectionType: editWanForm.connectionType,
+        vlanMode: editWanForm.vlanEnabled ? 'TAG' : 'UNTAG',
+        vlanEnabled: editWanForm.vlanEnabled,
+        vlanId: editWanForm.vlanEnabled && editWanForm.vlanId ? Number(editWanForm.vlanId) : undefined,
+        natEnabled: editWanForm.connectionType === 'Bridge' ? false : editWanForm.natEnabled,
+        mtu: Number(editWanForm.mtu) || 1492,
+        primaryDns: editWanForm.primaryDns.trim(),
+        secondaryDns: editWanForm.secondaryDns.trim(),
+        pppoeUsername: editWanForm.pppoeUsername.trim(),
+      };
+      if (editWanForm.pppoePassword) payload.pppoePassword = editWanForm.pppoePassword;
+      if (editWanForm.connectionType === 'Static') {
+        payload.ipAddress = editWanForm.ipAddress.trim();
+        payload.subnetMask = editWanForm.subnetMask.trim();
+        payload.gateway = editWanForm.gateway.trim();
+      }
+      const res: any = editWanForm.profileId
+        ? await api.updateWanProfile(data.device._id, editWanForm.profileId, payload)
+        : await api.put(`/operator/devices/${data.device._id}/wan`, payload);
+      if (res?.success) {
+        setIsEditWanModalOpen(false);
+        setFeedback({ type: 'success', message: res.message || 'WAN configuration queued for TR-069 push.' });
+        await fetch360Data(true);
+      } else {
+        setFeedback({ type: 'error', message: res?.error || 'Failed to save WAN settings' });
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to update WAN profile' });
+    } finally {
+      setEditWanSubmitting(false);
+    }
+  };
+
+  const handleToggleClientBlock = async (mac: string, currentlyBlocked: boolean) => {
+    if (!data?.device?._id || !mac) return;
+    setBlockingClientMac(mac);
+    try {
+      const res: any = await api.blockDeviceClient(data.device._id, mac, !currentlyBlocked);
+      if (res?.success) {
+        setFeedback({
+          type: 'success',
+          message: !currentlyBlocked ? `Paused network access for ${mac}` : `Restored network access for ${mac}`,
+        });
+        await fetch360Data(true);
+      } else {
+        setFeedback({ type: 'error', message: res?.error || 'Failed to toggle client access' });
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Error updating client access rule' });
+    } finally {
+      setBlockingClientMac(null);
+    }
+  };
 
   const handleRefreshOntLive = async () => {
     if (!data?.device?._id) return;
@@ -674,7 +777,7 @@ export const Customer360: React.FC = () => {
                     </div>
                   </div>
 
-                  {Boolean(device?.isDualBand !== false && device?.wifi5g && (device.wifi5g.ssid || (device.wifi5g.channel && device.wifi5g.channel >= 36))) && (
+                  {Boolean(device?.isDualBand && device?.wifi5g && (device.wifi5g.ssid || (device.wifi5g.channel && device.wifi5g.channel >= 36))) && (
                     <div className="p-2.5 bg-slate-50 rounded-lg space-y-1">
                       <div className="flex justify-between items-center">
                         <span className="text-slate-500 font-sans">Wi-Fi 5 GHz:</span>
@@ -934,16 +1037,39 @@ export const Customer360: React.FC = () => {
 
                   return (
                     <Card className="p-5 border border-slate-200 bg-white rounded-2xl shadow-xs space-y-3">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <h3 className="text-xs font-bold uppercase text-slate-800 tracking-wider flex items-center">
                           <Server className="w-3.5 h-3.5 mr-1.5 text-purple-600" />
                           PPPoE & WAN Network Interface
                         </h3>
-                        <Badge variant={customerInternetWan?.status === 'Connected' || device?.status === 'online' ? 'success' : 'warning'}>
-                          {customerInternetWan?.status || (device?.status === 'online' ? 'Connected' : 'Disconnected')}
-                        </Badge>
+                        <div className="flex items-center space-x-2">
+                          <Badge variant={customerInternetWan?.status === 'Connected' || device?.status === 'online' ? 'success' : 'warning'}>
+                            {customerInternetWan?.status || (device?.status === 'online' ? 'Connected' : 'Disconnected')}
+                          </Badge>
+                          {device?._id && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleOpenEditWan(customerInternetWan)}
+                              className="text-[11px] px-2.5 py-1 h-7"
+                            >
+                              <Edit3 className="w-3 h-3 mr-1" />
+                              Edit WAN
+                            </Button>
+                          )}
+                        </div>
                       </div>
                       <div className="space-y-2 text-xs font-mono">
+                        <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
+                          <span className="text-slate-500 font-sans">Mode / Type:</span>
+                          <span className="font-bold text-slate-900">
+                            {customerInternetWan?.connectionType || customer?.wanConfig?.connectionType || 'PPPoE'}
+                            {' • '}
+                            {customerInternetWan?.natEnabled !== false ? 'NAT On' : 'NAT Off'}
+                            {' • '}
+                            MTU {customerInternetWan?.mtu || 1492}
+                          </span>
+                        </div>
                         <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
                           <span className="text-slate-500 font-sans">PPPoE Username:</span>
                           <span className="font-bold text-slate-900">{customerInternetWan?.pppoeUsername || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || 'Not Configured'}</span>
@@ -957,12 +1083,13 @@ export const Customer360: React.FC = () => {
                           <span className="font-bold text-slate-900">{customerInternetWan?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || 'Untagged'}</span>
                         </div>
                         <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
-                          <span className="text-slate-500 font-sans">Primary DNS:</span>
-                          <span className="font-bold text-slate-900">{customerInternetWan?.primaryDns || customer?.wanConfig?.dnsPrimary || 'N/A'}</span>
-                        </div>
-                        <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
-                          <span className="text-slate-500 font-sans">Secondary DNS:</span>
-                          <span className="font-bold text-slate-900">{customerInternetWan?.secondaryDns || customer?.wanConfig?.dnsSecondary || 'N/A'}</span>
+                          <span className="text-slate-500 font-sans">DNS Servers:</span>
+                          <span className="font-bold text-slate-900">
+                            {customerInternetWan?.primaryDns || customer?.wanConfig?.dnsPrimary || 'Auto'}
+                            {(customerInternetWan?.secondaryDns || customer?.wanConfig?.dnsSecondary)
+                              ? `, ${customerInternetWan?.secondaryDns || customer?.wanConfig?.dnsSecondary}`
+                              : ''}
+                          </span>
                         </div>
                       </div>
                     </Card>
@@ -1013,11 +1140,13 @@ export const Customer360: React.FC = () => {
                     <thead className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px] tracking-wider">
                       <tr>
                         <th className="py-3 px-4">Device Hostname</th>
-                        <th className="py-3 px-4">Connection Interface</th>
+                        <th className="py-3 px-4">Band / Interface</th>
+                        <th className="py-3 px-4">Signal Range</th>
+                        <th className="py-3 px-4">Link Rate</th>
                         <th className="py-3 px-4">Assigned IP</th>
                         <th className="py-3 px-4">MAC Address</th>
                         <th className="py-3 px-4 text-center">Status</th>
-                        <th className="py-3 px-4 text-right">Last Active</th>
+                        <th className="py-3 px-4 text-right">Access</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono">
@@ -1026,6 +1155,7 @@ export const Customer360: React.FC = () => {
                           if (!clientSearch) return true;
                           const q = clientSearch.toLowerCase();
                           return (
+                            (c.name && c.name.toLowerCase().includes(q)) ||
                             (c.hostname && c.hostname.toLowerCase().includes(q)) ||
                             (c.ip && c.ip.toLowerCase().includes(q)) ||
                             (c.mac && c.mac.toLowerCase().includes(q))
@@ -1035,7 +1165,7 @@ export const Customer360: React.FC = () => {
                         if (allClients.length === 0) {
                           return (
                             <tr>
-                              <td colSpan={6} className="py-8 text-center text-slate-400 font-sans">
+                              <td colSpan={8} className="py-8 text-center text-slate-400 font-sans">
                                 <Network className="w-8 h-8 mx-auto text-slate-300 mb-2" />
                                 <p className="font-semibold text-slate-600">No active client devices detected on LAN/Wi-Fi</p>
                                 <p className="text-xs text-slate-400 mt-1">Click "Refresh Live from ONT" to summon real-time host table from router</p>
@@ -1045,11 +1175,13 @@ export const Customer360: React.FC = () => {
                         }
 
                         return allClients.map((client: any, idx: number) => {
-                          const isWifi5G = client.interfaceType === '5GHz';
-                          const isEthernet = client.interfaceType === 'Ethernet';
+                          const bandVal = client.band || client.interfaceType || '2.4GHz';
+                          const isWifi5G = bandVal === '5GHz' || /5g/i.test(bandVal);
+                          const isEthernet = bandVal === 'Ethernet' || /eth|lan/i.test(bandVal);
                           const isOnline = client.connected !== false;
+                          const hasRssi = client.rssiSupported && client.signalDbm != null;
 
-                          const nameForCheck = (client.hostname || '').toLowerCase();
+                          const nameForCheck = `${client.name || ''} ${client.hostname || ''}`.toLowerCase();
                           const DeviceIcon = nameForCheck.match(/phone|iphone|galaxy|oppo|realme|vivo|xiaomi|redmi|poco|pixel|android|smartphone/i)
                             ? Smartphone
                             : nameForCheck.match(/desktop|pc|laptop|macbook|dell|lenovo|hp|thinkpad/i)
@@ -1059,46 +1191,92 @@ export const Customer360: React.FC = () => {
                             : isEthernet ? Globe : Wifi;
 
                           return (
-                            <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
+                            <tr key={client.mac || idx} className="hover:bg-slate-50/80 transition-colors">
                               <td className="py-3 px-4 font-sans font-bold text-slate-900 flex items-center space-x-2">
                                 <div className="p-1.5 rounded-lg bg-slate-100 text-slate-600">
                                   <DeviceIcon className="w-4 h-4" />
                                 </div>
                                 <div>
                                   <p className="text-xs font-bold text-slate-900 truncate max-w-[200px]">
-                                    {client.hostname || `Device (${client.mac?.slice(-5) || idx + 1})`}
+                                    {client.name || client.hostname || `Device (${client.mac?.slice(-5) || idx + 1})`}
                                   </p>
                                   <span className="text-[10px] font-mono text-slate-400 font-normal">
-                                    {client.isBlocked ? 'Blocked' : 'Authorized Client'}
+                                    {client.hostname || (client.isBlocked ? 'Paused' : 'Authorized Client')}
                                   </span>
                                 </div>
                               </td>
                               <td className="py-3 px-4 font-sans">
                                 <Badge
-                                  variant={isWifi5G ? 'info' : isEthernet ? 'warning' : 'neutral'}
+                                  variant={isWifi5G ? 'info' : isEthernet ? 'warning' : 'success'}
                                   className="text-[10px]"
                                 >
-                                  {isWifi5G ? '5 GHz Wi-Fi' : isEthernet ? 'Ethernet LAN' : '2.4 GHz Wi-Fi'}
+                                  {isWifi5G ? '5 GHz Wi-Fi' : isEthernet ? 'LAN Ethernet' : '2.4 GHz Wi-Fi'}
                                 </Badge>
                               </td>
+                              <td className="py-3 px-4 font-sans">
+                                {isEthernet ? (
+                                  <span className="text-[11px] text-slate-500">Wired Link</span>
+                                ) : hasRssi ? (
+                                  <div className="flex items-center space-x-1.5">
+                                    <span className={`font-mono font-bold text-[11px] ${
+                                      client.signalDbm >= -55 ? 'text-emerald-700' : client.signalDbm >= -70 ? 'text-amber-700' : 'text-rose-700'
+                                    }`}>
+                                      {client.signalDbm} dBm
+                                    </span>
+                                    {client.signalRange && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                        {client.signalRange}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400 italic">N/A (No RSSI)</span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-slate-700 font-semibold">
+                                {client.linkSpeedMbps != null && client.linkSpeedMbps > 0 ? `${client.linkSpeedMbps} Mbps` : '—'}
+                              </td>
                               <td className="py-3 px-4 font-bold text-slate-800">
-                                {client.ip || 'DHCP Dynamic'}
+                                {client.ip || client.ipAddress || 'DHCP Dynamic'}
                               </td>
                               <td className="py-3 px-4 text-slate-600 font-semibold">
                                 {client.mac || 'N/A'}
                               </td>
                               <td className="py-3 px-4 text-center">
                                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-sans ${
-                                  isOnline
+                                  client.isBlocked
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : isOnline
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : 'bg-slate-100 text-slate-600'
                                 }`}>
-                                  <span className={`w-1.5 h-1.5 rounded-full mr-1 ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`}></span>
-                                  {isOnline ? 'Connected' : 'Offline'}
+                                  <span className={`w-1.5 h-1.5 rounded-full mr-1 ${client.isBlocked ? 'bg-rose-500' : isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`}></span>
+                                  {client.isBlocked ? 'Paused' : isOnline ? 'Connected' : 'Offline'}
                                 </span>
                               </td>
-                              <td className="py-3 px-4 text-right text-slate-400 text-[11px] font-sans">
-                                {client.lastSeen ? `${new Date(client.lastSeen).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' })}, ${new Date(client.lastSeen).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}` : 'Live'}
+                              <td className="py-3 px-4 text-right font-sans">
+                                <button
+                                  type="button"
+                                  disabled={!client.mac || blockingClientMac === client.mac}
+                                  onClick={() => handleToggleClientBlock(client.mac, Boolean(client.isBlocked))}
+                                  className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold border transition disabled:opacity-50 ${
+                                    client.isBlocked
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                  }`}
+                                >
+                                  {client.isBlocked ? (
+                                    <>
+                                      <Play className="w-3 h-3 mr-1" />
+                                      Unpause
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Pause className="w-3 h-3 mr-1" />
+                                      Pause
+                                    </>
+                                  )}
+                                </button>
                               </td>
                             </tr>
                           );
@@ -1803,6 +1981,176 @@ export const Customer360: React.FC = () => {
             </Button>
             <Button type="submit" className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
               Dispatch WhatsApp Alert
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* MODAL: EDIT WAN PROFILE */}
+      <Modal
+        isOpen={isEditWanModalOpen}
+        onClose={() => setIsEditWanModalOpen(false)}
+        title="Edit WAN / PPPoE Configuration"
+        subtitle="Queues TR-069 SetParameterValues update directly to customer ONT"
+      >
+        <form onSubmit={handleSaveWanEdit} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Profile Name</label>
+              <input
+                type="text"
+                value={editWanForm.name}
+                onChange={(e) => setEditWanForm({ ...editWanForm, name: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Connection Type</label>
+              <select
+                value={editWanForm.connectionType}
+                onChange={(e) => setEditWanForm({ ...editWanForm, connectionType: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="PPPoE">PPPoE (Routed)</option>
+                <option value="IPoE">IPoE (DHCP)</option>
+                <option value="Static">Static IP</option>
+                <option value="Bridge">Bridge Mode</option>
+              </select>
+            </div>
+          </div>
+
+          {editWanForm.connectionType === 'PPPoE' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">PPPoE Username</label>
+                <input
+                  type="text"
+                  value={editWanForm.pppoeUsername}
+                  onChange={(e) => setEditWanForm({ ...editWanForm, pppoeUsername: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">PPPoE Password (leave blank to keep)</label>
+                <input
+                  type="password"
+                  placeholder="••••••••"
+                  value={editWanForm.pppoePassword}
+                  onChange={(e) => setEditWanForm({ ...editWanForm, pppoePassword: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+            </div>
+          )}
+
+          {editWanForm.connectionType === 'Static' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">IP Address</label>
+                <input
+                  type="text"
+                  value={editWanForm.ipAddress}
+                  onChange={(e) => setEditWanForm({ ...editWanForm, ipAddress: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Subnet Mask</label>
+                <input
+                  type="text"
+                  value={editWanForm.subnetMask}
+                  onChange={(e) => setEditWanForm({ ...editWanForm, subnetMask: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Default Gateway</label>
+                <input
+                  type="text"
+                  value={editWanForm.gateway}
+                  onChange={(e) => setEditWanForm({ ...editWanForm, gateway: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">VLAN Mode</label>
+              <select
+                value={editWanForm.vlanEnabled ? 'TAG' : 'UNTAG'}
+                onChange={(e) => setEditWanForm({ ...editWanForm, vlanEnabled: e.target.value === 'TAG' })}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="TAG">Tagged</option>
+                <option value="UNTAG">Untagged</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">VLAN ID</label>
+              <input
+                type="number"
+                min={1}
+                max={4094}
+                disabled={!editWanForm.vlanEnabled}
+                value={editWanForm.vlanId}
+                onChange={(e) => setEditWanForm({ ...editWanForm, vlanId: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono disabled:bg-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">MTU Size</label>
+              <input
+                type="number"
+                min={576}
+                max={1500}
+                value={editWanForm.mtu}
+                onChange={(e) => setEditWanForm({ ...editWanForm, mtu: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <label className="flex items-center space-x-2 text-xs font-bold text-slate-700 pb-2">
+              <input
+                type="checkbox"
+                checked={editWanForm.connectionType === 'Bridge' ? false : editWanForm.natEnabled}
+                disabled={editWanForm.connectionType === 'Bridge'}
+                onChange={(e) => setEditWanForm({ ...editWanForm, natEnabled: e.target.checked })}
+                className="rounded border-slate-300"
+              />
+              <span>Enable NAT</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Primary DNS</label>
+              <input
+                type="text"
+                placeholder="8.8.8.8"
+                value={editWanForm.primaryDns}
+                onChange={(e) => setEditWanForm({ ...editWanForm, primaryDns: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Secondary DNS</label>
+              <input
+                type="text"
+                placeholder="1.1.1.1"
+                value={editWanForm.secondaryDns}
+                onChange={(e) => setEditWanForm({ ...editWanForm, secondaryDns: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
+            <Button type="button" variant="outline" onClick={() => setIsEditWanModalOpen(false)} className="text-xs">
+              Cancel
+            </Button>
+            <Button type="submit" disabled={editWanSubmitting} className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-bold">
+              {editWanSubmitting ? 'Queuing Push...' : 'Save & Push to ONT'}
             </Button>
           </div>
         </form>

@@ -56,6 +56,8 @@ export const ONTList: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState(initialFilter);
   const [now, setNow] = useState(Date.now());
+  const [cwmpStats, setCwmpStats] = useState<any | null>(null);
+  const [copiedCwmpUrl, setCopiedCwmpUrl] = useState<string | null>(null);
 
   useEffect(() => {
     const opt = searchParams.get('opticalStatus');
@@ -373,6 +375,9 @@ export const ONTList: React.FC = () => {
 
   useEffect(() => {
     fetchDevices(devices.length > 0);
+    api.getCwmpStatus().then((res) => {
+      if (res?.success) setCwmpStats(res);
+    }).catch(() => {});
     const fleetInterval = setInterval(() => {
       fetchDevices(true);
     }, 8000);
@@ -573,9 +578,21 @@ export const ONTList: React.FC = () => {
     {
       header: 'Online State & Last Report',
       accessor: (d) => {
+        const liveness = d.livenessInfo;
         const lastInformTime = d.lastInform ? new Date(d.lastInform).getTime() : 0;
-        const elapsedSec = lastInformTime > 0 ? Math.max(0, Math.floor((now - lastInformTime) / 1000)) : null;
-        const isOnline = d.status === 'online' || (elapsedSec !== null && elapsedSec < 360);
+        const elapsedSec = liveness?.lastInformAgoSeconds != null
+          ? liveness.lastInformAgoSeconds
+          : (lastInformTime > 0 ? Math.max(0, Math.floor((now - lastInformTime) / 1000)) : null);
+        const isOnline = liveness ? Boolean(liveness.isOnline) : d.status === 'online';
+        const reasonCode = liveness?.offlineReason || d.offlineReason;
+        const reasonLabel =
+          reasonCode === 'OPTICAL_LOS' ? 'Optical LOS' :
+          reasonCode === 'DYING_GASP' ? 'Dying Gasp' :
+          reasonCode === 'NEVER_REPORTED' ? 'Never Reported' :
+          reasonCode === 'MISSED_PERIODIC_INFORM' ? `Missed Inform${liveness?.missedInformCount ? ` (${liveness.missedInformCount}x)` : ''}` :
+          '';
+        const intervalSec = liveness?.periodicIntervalSeconds || d.periodicInformInterval || 300;
+        const intervalLabel = intervalSec >= 3600 ? `${Math.round(intervalSec / 3600)}h` : `${Math.round(intervalSec / 60)}m`;
 
         let elapsedLabel = 'Never reported';
         if (elapsedSec !== null) {
@@ -586,14 +603,19 @@ export const ONTList: React.FC = () => {
 
         return (
           <div>
-            <div className="flex items-center space-x-1.5">
+            <div className="flex items-center flex-wrap gap-1.5">
               <Badge variant={isOnline ? 'success' : 'danger'} dot>
                 {isOnline ? 'Online' : 'Offline'}
               </Badge>
+              {!isOnline && reasonLabel && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                  {reasonLabel}
+                </span>
+              )}
               {elapsedSec !== null && (
                 <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${
                   elapsedSec < 120 ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
-                  elapsedSec < 360 ? 'bg-sky-50 text-sky-700 border border-sky-200' :
+                  elapsedSec <= (liveness?.livenessThresholdSeconds || 7200) ? 'bg-sky-50 text-sky-700 border border-sky-200' :
                   'bg-slate-100 text-slate-600 border border-slate-200'
                 }`}>
                   {elapsedLabel}
@@ -603,6 +625,7 @@ export const ONTList: React.FC = () => {
             <p className="text-[11px] text-[#64748B] font-mono mt-1 flex items-center space-x-1">
               <Clock className="w-3 h-3 inline text-slate-400 shrink-0" />
               <span>{d.lastInform ? new Date(d.lastInform).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Never reported'}</span>
+              <span className="text-[10px] text-slate-400">• Every {intervalLabel}</span>
             </p>
           </div>
         );
@@ -776,6 +799,42 @@ export const ONTList: React.FC = () => {
             <Server className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
           </div>
         </div>
+
+        {/* Active CWMP ACS Listener Endpoints Strip */}
+        {cwmpStats && (
+          <div className="bg-white border border-[#CBD5E1] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-xs">
+            <div className="flex items-center space-x-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="font-bold text-[#0F172A] uppercase tracking-wider text-[11px]">CWMP ACS Listeners Active:</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { key: '9090', label: 'Port 9090', url: cwmpStats.port9090CwmpUrl, badge: 'LISTENING', cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+                { key: '7547', label: 'Port 7547', url: cwmpStats.port7547CwmpUrl, badge: 'LISTENING', cls: 'bg-blue-50 border-blue-200 text-blue-800' },
+                { key: '80', label: 'HTTP /tr069 :80', url: cwmpStats.port80CwmpUrl || cwmpStats.cwmpPathUrl, badge: 'PROXIED', cls: 'bg-slate-50 border-slate-200 text-slate-700' },
+              ].filter((ep) => Boolean(ep.url)).map((ep) => (
+                <button
+                  key={ep.key}
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(ep.url);
+                    setCopiedCwmpUrl(ep.key);
+                    setTimeout(() => setCopiedCwmpUrl(null), 2000);
+                  }}
+                  title={`Click to copy ${ep.url}`}
+                  className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border font-mono text-[11px] hover:opacity-85 transition ${ep.cls}`}
+                >
+                  <span className="font-bold">{ep.label}</span>
+                  <span className="text-[9px] font-extrabold px-1 py-0.2 rounded bg-white/80">{ep.badge}</span>
+                  <span className="hidden xl:inline text-[10px] opacity-80 truncate max-w-[200px]">{ep.url}</span>
+                  <span className="text-[10px] font-sans font-bold underline">
+                    {copiedCwmpUrl === ep.key ? 'Copied!' : 'Copy'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Filters */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 border border-[#CBD5E1] rounded-xl">

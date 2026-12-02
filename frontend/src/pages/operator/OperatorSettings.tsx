@@ -189,25 +189,67 @@ export const OperatorSettings: React.FC = () => {
             </div>
 
             <div className="space-y-4 text-xs">
-              {/* Unified Single TR-069 / CWMP ACS URL */}
-              <div className="space-y-2">
+              {/* Unified TR-069 / CWMP ACS Endpoints (Ports 9090, 7547, 80) */}
+              <div className="space-y-2.5">
                 <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5 shadow-sm">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">TR-069 CWMP ACS URL (ONT / Router Config)</span>
-                    <span className="text-[9px] bg-emerald-200 text-emerald-900 font-extrabold px-2 py-0.5 rounded-full">ACTIVE</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Primary TR-069 CWMP ACS URL (Port 9090 — Dedicated Listener)</span>
+                    <span className="text-[9px] bg-emerald-200 text-emerald-900 font-extrabold px-2 py-0.5 rounded-full">PORT 9090 LISTENING</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-sm text-emerald-950 select-all break-all">{acsUrl}</span>
+                    <span className="font-mono font-bold text-sm text-emerald-950 select-all break-all">{cwmpStats?.port9090CwmpUrl || acsUrl}</span>
                     <Button
                       type="button"
                       size="sm"
                       variant="secondary"
-                      onClick={() => handleCopyText(acsUrl, 'acsUrl')}
+                      onClick={() => handleCopyText(cwmpStats?.port9090CwmpUrl || acsUrl, 'acsUrl')}
                       className="h-7 text-xs shrink-0 ml-2"
                     >
                       {copiedField === 'acsUrl' ? <Check className="w-3.5 h-3.5 text-emerald-600 mr-1" /> : <Copy className="w-3.5 h-3.5 mr-1" />}
                       <span>{copiedField === 'acsUrl' ? 'Copied' : 'Copy'}</span>
                     </Button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3 bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase text-slate-600">Standard IANA Port 7547</span>
+                      <span className="text-[9px] bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded">7547 OPEN</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-[#0F172A] text-[11px] select-all truncate">
+                        {cwmpStats?.port7547CwmpUrl || `http://${window.location.hostname || 'localhost'}:7547/tr069/${tenantSlug}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(cwmpStats?.port7547CwmpUrl || `http://${window.location.hostname || 'localhost'}:7547/tr069/${tenantSlug}`, 'port7547')}
+                        className="p-1 text-slate-500 hover:text-blue-600 rounded transition shrink-0"
+                        title="Copy Port 7547 URL"
+                      >
+                        {copiedField === 'port7547' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase text-slate-600">HTTP Port 80 Reverse Proxy</span>
+                      <span className="text-[9px] bg-slate-200 text-slate-800 font-bold px-1.5 py-0.5 rounded">HTTP /tr069</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-[#0F172A] text-[11px] select-all truncate">
+                        {cwmpStats?.port80CwmpUrl || cwmpStats?.cwmpPathUrl || `http://${window.location.hostname || 'localhost'}/tr069/${tenantSlug}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(cwmpStats?.port80CwmpUrl || cwmpStats?.cwmpPathUrl || `http://${window.location.hostname || 'localhost'}/tr069/${tenantSlug}`, 'port80')}
+                        className="p-1 text-slate-500 hover:text-blue-600 rounded transition shrink-0"
+                        title="Copy HTTP Port 80 URL"
+                      >
+                        {copiedField === 'port80' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>

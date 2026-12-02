@@ -34,7 +34,12 @@ export interface IConnectedClient {
   hostname: string;
   ip: string;
   interfaceType: '2.4GHz' | '5GHz' | 'Ethernet';
-  signalDbm?: number;
+  band?: '2.4GHz' | '5GHz' | 'Ethernet';
+  signalDbm?: number | null;
+  signalRange?: 'Excellent' | 'Good' | 'Fair' | 'Weak' | null;
+  rssiSupported?: boolean;
+  linkSpeedMbps?: number | null;
+  leaseTimeRemaining?: string | null;
   connected: boolean;
   isBlocked: boolean;
   rxBytes?: number;
@@ -130,6 +135,7 @@ export interface IDevice extends Document {
   assigned: boolean;
 
   // Wi-Fi Dual-Band Configuration
+  isDualBand?: boolean;
   wifi24: IDeviceWifiBand;
   wifi5g: IDeviceWifiBand;
   additionalSsids?: {
@@ -200,13 +206,20 @@ export interface IDevice extends Document {
   lastLivePollAt?: Date; // Timestamp when operator last triggered a live poll (summon/refresh-telemetry)
   periodicInformInterval?: number;
   periodicInformConfigured?: boolean;
+  offlineReason?: 'MISSED_PERIODIC_INFORM' | 'OPTICAL_LOS' | 'DYING_GASP' | 'NEVER_REPORTED' | 'CONNECTION_TIMEOUT' | null;
+  lastStatusChangeAt?: Date;
+  missedInformCount?: number;
   supportedParametersConfirmed?: boolean;
   pppoeUsername?: string;
   wanVlan?: number;
   opticalTelemetrySourcePath?: string;
   cwmpSessionId?: string;
-  // TR-069 v1.1 Protocol & Annex Fields
+  // TR-069 v1.0–v1.3 Protocol, Session & Annex Fields
   cwmpNamespace?: string;
+  sessionTimeoutSeconds?: number;
+  aliasBasedAddressing?: boolean;
+  instanceMode?: string;
+  autoCreateInstances?: boolean;
   parameterKey?: string;
   supportedRpcMethods?: string[];
   natDetected?: boolean;
@@ -226,6 +239,10 @@ export interface IDevice extends Document {
   queuedTransfers?: Array<{
     commandKey: string;
     state: number;
+    isDownload?: boolean;
+    fileType?: string;
+    fileSize?: number;
+    targetFileName?: string;
   }>;
   // Firmware capability flags — set by ACS after live probing
   addObjectNotSupported?: boolean; // true if firmware returns Fault 9003 on AddObject (e.g. Genexis P4410-V2-1.44)
@@ -239,6 +256,10 @@ const DeviceSchema = new Schema<IDevice>(
   {
     periodicInformInterval: { type: Number, default: 300 },
     periodicInformConfigured: { type: Boolean, default: false },
+    offlineReason: { type: String, default: null },
+    lastStatusChangeAt: { type: Date },
+    missedInformCount: { type: Number, default: 0 },
+    isDualBand: { type: Boolean },
     rawParameters: { type: Schema.Types.Mixed, default: {} },
     lastRawInformXml: { type: String },
     lastRawGetParameterValuesResponseXml: { type: String },
@@ -435,6 +456,10 @@ const DeviceSchema = new Schema<IDevice>(
     connectionRequestUsername: { type: String },
     connectionRequestPassword: { type: String },
     acsUrl: { type: String },
+    sessionTimeoutSeconds: { type: Number },
+    aliasBasedAddressing: { type: Boolean },
+    instanceMode: { type: String },
+    autoCreateInstances: { type: Boolean },
     // Firmware capability flags
     addObjectNotSupported: { type: Boolean, default: false },
     wanSlotPollPending: { type: Boolean, default: false },

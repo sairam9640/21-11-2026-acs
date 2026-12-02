@@ -437,6 +437,7 @@ export const startServer = async () => {
       // Dedicated TR-069 CWMP Server (Port 7547 standard)
       if (CWMP_PORT !== Number(PORT)) {
         cwmpServer.listen(CWMP_PORT, '0.0.0.0', () => {
+          CwmpService.registerListeningPort(CWMP_PORT);
           console.log(`[CWMP Server] Dedicated TR-069 CWMP Engine running on port ${CWMP_PORT}`);
         });
         cwmpServer.on('error', (err: any) => {
@@ -455,6 +456,7 @@ export const startServer = async () => {
         altCwmpServer.headersTimeout = 75_000;
         altCwmpServer.requestTimeout = 120_000;
         altCwmpServer.listen(CWMP_ALT_PORT, '0.0.0.0', () => {
+          CwmpService.registerListeningPort(CWMP_ALT_PORT);
           console.log(`[CWMP Alt Server] Alternate TR-069 CWMP Engine running on port ${CWMP_ALT_PORT} (Unblocked ISP Port)`);
         });
         altCwmpServer.on('error', (err: any) => {

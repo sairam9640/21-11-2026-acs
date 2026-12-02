@@ -117,6 +117,14 @@ async function handleCwmpPost(req: Request, res: Response) {
       return endCwmpSession();
     }
 
+    // 1b-auto. If AutonomousTransferComplete from CPE (TR-069 v1.3 Table 5 REQUIRED - must precede TransferComplete check)
+    if (rawBody.includes('AutonomousTransferComplete') && !rawBody.includes('AutonomousTransferCompleteResponse')) {
+      const atcResponseXml = await CwmpService.handleAutonomousTransferComplete(rawBody, clientIp, incomingSessionId, connectionKey);
+      console.log(`[Native CWMP OUT] AutonomousTransferCompleteResponse to ${connectionKey} | Status: 200`);
+      res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+      return res.status(200).send(atcResponseXml);
+    }
+
     // 1b. If TransferComplete from CPE (firmware/upload transfer completion)
     if (rawBody.includes('TransferComplete') && !rawBody.includes('TransferCompleteResponse')) {
       const tcResponseXml = await CwmpService.handleTransferComplete(rawBody, clientIp, incomingSessionId, connectionKey);
@@ -125,8 +133,20 @@ async function handleCwmpPost(req: Request, res: Response) {
       return res.status(200).send(tcResponseXml);
     }
 
-    // 1c. If DownloadResponse or UploadResponse from CPE
-    if (rawBody.includes('DownloadResponse') || rawBody.includes('UploadResponse')) {
+    // 1b-du. If AutonomousDUStateChangeComplete or DUStateChangeComplete from CPE (TR-069 v1.3 Software Module Mgmt)
+    if (
+      (rawBody.includes('AutonomousDUStateChangeComplete') && !rawBody.includes('AutonomousDUStateChangeCompleteResponse')) ||
+      (rawBody.includes('DUStateChangeComplete') && !rawBody.includes('DUStateChangeCompleteResponse'))
+    ) {
+      const isAutonomous = rawBody.includes('AutonomousDUStateChangeComplete');
+      const duRespXml = await CwmpService.handleDUStateChangeComplete(rawBody, clientIp, incomingSessionId, connectionKey, isAutonomous);
+      console.log(`[Native CWMP OUT] ${isAutonomous ? 'AutonomousDUStateChangeCompleteResponse' : 'DUStateChangeCompleteResponse'} to ${connectionKey} | Status: 200`);
+      res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+      return res.status(200).send(duRespXml);
+    }
+
+    // 1c. If DownloadResponse, ScheduleDownloadResponse, or UploadResponse from CPE
+    if (rawBody.includes('DownloadResponse') || rawBody.includes('ScheduleDownloadResponse') || rawBody.includes('UploadResponse')) {
       await CwmpService.handleDownloadResponse(rawBody, clientIp, incomingSessionId, connectionKey);
       const nextAfterTransfer = await CwmpService.checkPendingRpcOrPoll(clientIp, incomingSessionId, hostHeader, pathOrQuerySlug, connectionKey);
       if (nextAfterTransfer) {
@@ -151,7 +171,7 @@ async function handleCwmpPost(req: Request, res: Response) {
       return endCwmpSession();
     }
 
-    // 2. If GetParameterValuesResponse / SetParameterValuesResponse / AddObjectResponse / DeleteObjectResponse / ParameterAttributes / GetRPCMethodsResponse / GetQueuedTransfersResponse / GetOptionsResponse / Fault
+    // 2. If GetParameterValuesResponse / SetParameterValuesResponse / AddObjectResponse / DeleteObjectResponse / ParameterAttributes / GetRPCMethodsResponse / GetQueuedTransfersResponse / GetAllQueuedTransfersResponse / CancelTransferResponse / ChangeDUStateResponse / GetOptionsResponse / Fault
     if (
       rawBody.includes('GetParameterValuesResponse') ||
       rawBody.includes('SetParameterValuesResponse') ||
@@ -160,7 +180,10 @@ async function handleCwmpPost(req: Request, res: Response) {
       rawBody.includes('SetParameterAttributesResponse') ||
       rawBody.includes('GetParameterAttributesResponse') ||
       rawBody.includes('GetRPCMethodsResponse') ||
+      rawBody.includes('GetAllQueuedTransfersResponse') ||
       rawBody.includes('GetQueuedTransfersResponse') ||
+      rawBody.includes('CancelTransferResponse') ||
+      rawBody.includes('ChangeDUStateResponse') ||
       rawBody.includes('GetOptionsResponse') ||
       (rawBody.includes('Fault') && !/(?:<\s*|:\s*)Inform[\s>]/i.test(rawBody))
     ) {

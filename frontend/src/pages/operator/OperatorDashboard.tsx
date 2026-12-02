@@ -103,6 +103,7 @@ export const OperatorDashboard: React.FC = () => {
   const activeHost = window.location.hostname || 'localhost';
   const tenantSlug = (tenant?.slug || '').trim().toLowerCase();
   const port9090CwmpUrl = cwmpStats?.port9090CwmpUrl || `http://${activeHost}:9090/tr069/${tenantSlug}`;
+  const port7547CwmpUrl = cwmpStats?.port7547CwmpUrl || `http://${activeHost}:7547/tr069/${tenantSlug}`;
   const port80CwmpUrl = cwmpStats?.port80CwmpUrl || `http://${activeHost}/tr069/${tenantSlug}`;
   const activeCwmpUrl = cwmpStats?.port9090CwmpUrl || port9090CwmpUrl;
 
@@ -650,6 +651,20 @@ export const OperatorDashboard: React.FC = () => {
                 <Button size="sm" variant="primary" onClick={() => handleCopyText(port9090CwmpUrl, 'url9090')} className="h-7 text-xs shrink-0 ml-2 bg-blue-600 hover:bg-blue-700 text-white">
                   {copiedField === 'url9090' ? <Check className="w-3.5 h-3.5 mr-1" /> : <Copy className="w-3.5 h-3.5 mr-1" />}
                   <span>{copiedField === 'url9090' ? 'Copied' : 'Copy 9090'}</span>
+                </Button>
+              </div>
+            </div>
+
+            <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-1 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">Standard IANA Port 7547 CWMP URL</span>
+                <span className="text-[9px] bg-indigo-200 text-indigo-900 font-bold px-2 py-0.5 rounded-full">PORT 7547</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="font-mono font-medium text-xs text-indigo-950 select-all break-all">{port7547CwmpUrl}</span>
+                <Button size="sm" variant="secondary" onClick={() => handleCopyText(port7547CwmpUrl, 'url7547')} className="h-6 text-[11px] shrink-0 ml-2">
+                  {copiedField === 'url7547' ? <Check className="w-3 h-3 text-emerald-600 mr-1" /> : <Copy className="w-3 h-3 mr-1" />}
+                  <span>{copiedField === 'url7547' ? 'Copied' : 'Copy 7547'}</span>
                 </Button>
               </div>
             </div>

@@ -359,7 +359,7 @@ export function validateWanParameters(
   const omittedOptional: string[] = [];
 
   // Optional parameter patterns (never fail command if absent/unsupported)
-  const optionalRegex = /NATEnabled$|MulticastVlan$|DNSServers$|ExternalIPAddress$|SubnetMask$|DefaultGateway$|X_CT-COM_LanInterface/i;
+  const optionalRegex = /NATEnabled$|MulticastVlan$|DNSServers$|ExternalIPAddress$|SubnetMask$|DefaultGateway$|MaxMTUSize$|X_CT-COM_ServiceList$|AddressingType$|X_CT-COM_LanInterface/i;
 
   // Required parameter patterns for PPPoE/WAN
   const requiredRegex = /Username$|Password$|Enable$|ConnectionType$/i;
@@ -519,6 +519,16 @@ export async function buildDynamicTr098WanParams(
     if (pPassword) {
       rawCandidateParams.push([`${basePath}.Password`, String(pPassword), 'xsd:string']);
     }
+    if (profile.natEnabled !== undefined) {
+      rawCandidateParams.push([`${basePath}.NATEnabled`, Boolean(profile.natEnabled), 'xsd:boolean']);
+    }
+    if (profile.mtu && Number(profile.mtu) >= 576) {
+      rawCandidateParams.push([`${basePath}.MaxMTUSize`, Number(profile.mtu), 'xsd:unsignedInt']);
+    }
+    if (profile.primaryDns) {
+      const dnsStr = `${profile.primaryDns}${profile.secondaryDns ? `,${profile.secondaryDns}` : ''}`;
+      rawCandidateParams.push([`${basePath}.DNSServers`, dnsStr, 'xsd:string']);
+    }
     // ConnectionType is read-only on most TR-098 ONTs (e.g. Genexis) and defaults to IP_Routed on WANPPPConnection. Omit to prevent Fault 9003.
   } else {
     const isBridged = profile.mode === 'Bridge' || profile.connectionType === 'Bridge' || Boolean(profile.bridgeMode);
@@ -527,6 +537,9 @@ export async function buildDynamicTr098WanParams(
       rawCandidateParams.push([`${basePath}.NATEnabled`, natVal, 'xsd:boolean']);
     } else if (isBridged) {
       rawCandidateParams.push([`${basePath}.NATEnabled`, false, 'xsd:boolean']);
+    }
+    if (profile.mtu && Number(profile.mtu) >= 576) {
+      rawCandidateParams.push([`${basePath}.MaxMTUSize`, Number(profile.mtu), 'xsd:unsignedInt']);
     }
     if (profile.connectionType === 'Static' || profile.ipAssignment === 'Static') {
       if (profile.ipAddress) rawCandidateParams.push([`${basePath}.ExternalIPAddress`, String(profile.ipAddress), 'xsd:string']);

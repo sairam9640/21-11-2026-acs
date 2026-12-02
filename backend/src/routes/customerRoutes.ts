@@ -101,132 +101,31 @@ async function getAuthenticatedCustomer(req: AuthenticatedRequest) {
  */
 function extractLiveConnectedClients(device: any): any[] {
   if (!device) return [];
-
-  // Return connectedClients if already populated with clients
-  if (Array.isArray(device.connectedClients) && device.connectedClients.length > 0) {
-    return device.connectedClients.map((c: any) => ({
-      mac: c.mac || c.macAddress || '',
-      ip: c.ip || c.ipAddress || '192.168.1.x',
-      hostname: c.hostname || c.hostName || CwmpVendorProfiles.resolveFriendlyDeviceName(c.hostname, c.mac, c.interfaceType),
-      interfaceType: c.interfaceType || (/5g/i.test(c.band || '') ? '5GHz' : '2.4GHz'),
-      connected: c.connected !== false,
-      isBlocked: Boolean(c.isBlocked),
-      signalDbm: c.signalDbm ?? -55,
-      lastSeen: c.lastSeen || new Date(),
-    }));
-  }
-
   const rawParams = device.rawParameters || {};
-  const rawKeys = Object.keys(rawParams);
-  const clientMap = new Map<string, any>();
+  const isDualBand = CwmpVendorProfiles.detectDualBandSupport(rawParams, device);
+  const extracted = CwmpVendorProfiles.extractAndMergeConnectedClients(rawParams, {
+    deviceOnline: device.status === 'online',
+    manufacturer: device.manufacturer,
+    modelName: device.modelName,
+    hardwareVersion: device.hardwareVersion,
+    isDualBand,
+    existingClients: Array.isArray(device.connectedClients) ? device.connectedClients : [],
+    lastInform: device.lastInform || new Date(),
+  });
 
-  // A. Scan LANDevice.1.Hosts.Host.* (TR-098 & TR-181)
-  const hostIndices = Array.from(new Set(
-    rawKeys.map((k) => {
-      const m = k.match(/(?:Hosts\.Host|Device\.Hosts\.Host)\.(\d+)\./i);
-      return m ? parseInt(m[1], 10) : null;
-    }).filter((v): v is number => v !== null)
-  )).sort((a, b) => a - b);
-
-  for (const idx of hostIndices) {
-    const macKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.(MACAddress|PhysAddress)$`, 'i').test(k));
-    const ipKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.(IPAddress|IPv4Address\\.1\\.IPAddress)$`, 'i').test(k));
-    const nameKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.(HostName|UserHostName|DeviceName)$`, 'i').test(k));
-    const ifaceKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.(InterfaceType|Layer1Interface)$`, 'i').test(k));
-    const activeKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.Active$`, 'i').test(k));
-
-    const rawMac = macKey ? rawParams[macKey] : null;
-    const rawIp = ipKey ? rawParams[ipKey] : null;
-    const rawName = nameKey ? rawParams[nameKey] : null;
-    const rawIface = ifaceKey ? rawParams[ifaceKey] : null;
-    const isActive = activeKey ? (rawParams[activeKey] === '1' || String(rawParams[activeKey]).toLowerCase() === 'true') : true;
-
-    if (rawMac && rawMac !== '00:00:00:00:00:00') {
-      const macClean = String(rawMac).toUpperCase().trim();
-      const friendly = CwmpVendorProfiles.resolveFriendlyDeviceName(rawName, macClean, rawIface);
-      const isWireless = CwmpVendorProfiles.isWirelessClient(macClean, friendly, rawIface);
-      let finalIface: '2.4GHz' | '5GHz' | 'Ethernet' = '2.4GHz';
-      if (rawIface === '5GHz' || /5g/i.test(String(rawIface))) {
-        finalIface = '5GHz';
-      } else if (isWireless) {
-        finalIface = '2.4GHz';
-      } else {
-        finalIface = 'Ethernet';
-      }
-
-      clientMap.set(macClean, {
-        mac: macClean,
-        ip: rawIp || '192.168.1.x',
-        hostname: friendly,
-        interfaceType: finalIface,
-        connected: isActive,
-        isBlocked: false,
-        signalDbm: -58,
-        lastSeen: new Date(),
-      });
-    }
-  }
-
-  // B. Scan WLANConfiguration.*.AssociatedDevice.* (TR-098 & TR-181)
-  const assocKeys = rawKeys.filter((k) => /(?:WLANConfiguration\.\d+\.AssociatedDevice|AccessPoint\.\d+\.AssociatedDevice)\.\d+\./i.test(k));
-  const assocIndices = Array.from(new Set(
-    assocKeys.map((k) => {
-      const m = k.match(/(?:WLANConfiguration\.(\d+)\.AssociatedDevice|AccessPoint\.(\d+)\.AssociatedDevice)\.(\d+)\./i);
-      return m ? `${m[1] || m[2]}_${m[3]}` : null;
-    }).filter((v): v is string => v !== null)
-  ));
-
-  for (const key of assocIndices) {
-    const [bandNum, devNum] = key.split('_');
-    const macKey = assocKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${bandNum}\\.AssociatedDevice|AccessPoint\\.${bandNum}\\.AssociatedDevice)\\.${devNum}\\.(?:AssociatedDeviceMACAddress|MACAddress)$`, 'i').test(k));
-    const ipKey = assocKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${bandNum}\\.AssociatedDevice|AccessPoint\\.${bandNum}\\.AssociatedDevice)\\.${devNum}\\.(?:AssociatedDeviceIPAddress|IPAddress)$`, 'i').test(k));
-    const nameKey = assocKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${bandNum}\\.AssociatedDevice|AccessPoint\\.${bandNum}\\.AssociatedDevice)\\.${devNum}\\.(?:AssociatedDeviceHostName|HostName)$`, 'i').test(k));
-    const stateKey = assocKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${bandNum}\\.AssociatedDevice|AccessPoint\\.${bandNum}\\.AssociatedDevice)\\.${devNum}\\.AssociatedDeviceAuthenticationState$`, 'i').test(k));
-    const rssiKey = assocKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${bandNum}\\.AssociatedDevice|AccessPoint\\.${bandNum}\\.AssociatedDevice)\\.${devNum}\\.(?:AssociatedDeviceRSSI|SignalStrength)$`, 'i').test(k));
-
-    const rawMac = macKey ? rawParams[macKey] : null;
-    if (rawMac && rawMac !== '00:00:00:00:00:00') {
-      const macClean = String(rawMac).toUpperCase().trim();
-      const rawIp = ipKey ? rawParams[ipKey] : null;
-      const rawName = nameKey ? rawParams[nameKey] : null;
-      const is5g = Number(bandNum) >= 2;
-      const iface = is5g ? '5GHz' : '2.4GHz';
-      const friendly = CwmpVendorProfiles.resolveFriendlyDeviceName(rawName, macClean, iface);
-      const isAuth = stateKey ? (rawParams[stateKey] === '1' || /true|authenticated/i.test(String(rawParams[stateKey]))) : true;
-      const rssiVal = rssiKey && rawParams[rssiKey] ? parseInt(String(rawParams[rssiKey]), 10) : -55;
-
-      if (clientMap.has(macClean)) {
-        const existing = clientMap.get(macClean);
-        if (rawIp && (!existing.ip || existing.ip.includes('x'))) existing.ip = rawIp;
-        if (friendly && (!existing.hostname || existing.hostname.startsWith('Device'))) existing.hostname = friendly;
-        existing.interfaceType = iface;
-        if (!isNaN(rssiVal)) existing.signalDbm = rssiVal;
-      } else {
-        clientMap.set(macClean, {
-          mac: macClean,
-          ip: rawIp || '192.168.1.x',
-          hostname: friendly,
-          interfaceType: iface,
-          connected: isAuth,
-          isBlocked: false,
-          signalDbm: !isNaN(rssiVal) ? rssiVal : -55,
-          lastSeen: new Date(),
-        });
-      }
-    }
-  }
-
-  const clients = Array.from(clientMap.values());
-  if (clients.length > 0 && device._id) {
+  if (extracted.length > 0 && device._id) {
     Device.findByIdAndUpdate(device._id, {
       $set: {
-        connectedClients: clients,
-        lanHostCount: clients.length,
-        totalClientsConnected: clients.length,
+        connectedClients: extracted,
+        wifiClients24: extracted.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length,
+        wifiClients5: extracted.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length,
+        lanClients: extracted.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length,
+        totalClientsConnected: extracted.length,
+        lanHostCount: extracted.length,
       },
     }).catch(() => {});
   }
-  return clients;
+  return extracted;
 }
 
 /**
@@ -318,11 +217,13 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
     const liveClients = extractLiveConnectedClients(devAny);
     const connectedCount = liveClients.length > 0 ? liveClients.length : (devAny?.lanHostCount || 0);
 
-    // Compute seconds until next periodic inform sync (60s cycle)
-    const periodicIntervalSec = 60;
+    // Compute seconds until next periodic inform sync using actual PeriodicInformInterval
+    const periodicIntervalSec = Number(devAny?.periodicInformInterval) > 0 ? Number(devAny.periodicInformInterval) : 300;
     const lastInformTime = devAny?.lastInform ? new Date(devAny.lastInform).getTime() : Date.now();
-    const elapsedSec = Math.floor((Date.now() - lastInformTime) / 1000);
+    const elapsedSec = Math.max(0, Math.floor((Date.now() - lastInformTime) / 1000));
     const nextInformSec = Math.max(5, periodicIntervalSec - (elapsedSec % periodicIntervalSec));
+
+    const resolvedDualBand = CwmpVendorProfiles.detectDualBandSupport(devAny?.rawParameters || {}, devAny);
 
     return res.json({
       success: true,
@@ -340,9 +241,10 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         opticalTxPowerDbm: tx,
         opticalStatus: devAny?.opticalStatus || (rx && rx < -27 ? 'critical' : rx && rx < -24.5 ? 'warning' : 'normal'),
         lastReported: devAny?.lastInform,
+        periodicInformIntervalSeconds: periodicIntervalSec,
       },
       wifi: {
-        isDualBand: devAny?.isDualBand ?? Boolean(devAny?.wifi5g?.ssid || wifi5gData.ssid),
+        isDualBand: resolvedDualBand,
         ssid24: wifi24Data.ssid,
         password24: wifi24Data.password,
         channel24: wifi24Data.channel,

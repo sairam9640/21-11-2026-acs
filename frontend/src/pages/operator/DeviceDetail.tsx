@@ -25,6 +25,7 @@ import {
   ArrowRight,
   Info,
   Play,
+  Pause,
   RotateCcw,
   Search,
   Filter,
@@ -551,10 +552,14 @@ export const DeviceDetail: React.FC = () => {
     wifi24Password: '',
     wifi24Channel: 6,
     wifi24Enabled: true,
+    wifi24BandwidthMhz: 20,
+    wifi24SecurityMode: 'WPA2-PSK',
     wifi5gSsid: '',
     wifi5gPassword: '',
     wifi5gChannel: 44,
     wifi5gEnabled: true,
+    wifi5gBandwidthMhz: 80,
+    wifi5gSecurityMode: 'WPA2-PSK',
     pppoeUsername: '',
     pppoePassword: '',
     vlanId: 100,
@@ -566,8 +571,12 @@ export const DeviceDetail: React.FC = () => {
   const [diagRunning, setDiagRunning] = useState(false);
   const [diagResult, setDiagResult] = useState<any | null>(null);
 
-  // Discovery Search
+  // Discovery Search & Category Filter
   const [discoverySearch, setDiscoverySearch] = useState('');
+  const [discoveryCategory, setDiscoveryCategory] = useState<string>('ALL');
+  const [cwmpStats, setCwmpStats] = useState<any | null>(null);
+  const [copiedCwmpUrl, setCopiedCwmpUrl] = useState<string | null>(null);
+  const [blockingClientMac, setBlockingClientMac] = useState<string | null>(null);
 
   // Actions Confirmation Modal
   const [actionConfirm, setActionConfirm] = useState<{ action: string; label: string; danger: boolean } | null>(null);
@@ -585,6 +594,27 @@ export const DeviceDetail: React.FC = () => {
   const [clientSearchTerm, setClientSearchTerm] = useState('');
   const [clientFilterBand, setClientFilterBand] = useState('ALL');
   const [clientCopiedIp, setClientCopiedIp] = useState<string | null>(null);
+
+  const handleToggleClientBlock = async (mac: string, currentlyBlocked: boolean) => {
+    if (!id || !mac) return;
+    setBlockingClientMac(mac);
+    try {
+      const res: any = await api.blockDeviceClient(id, mac, !currentlyBlocked);
+      if (res?.success) {
+        setPendingToast({
+          type: 'success',
+          message: !currentlyBlocked ? `Paused internet access for client ${mac}` : `Resumed internet access for client ${mac}`,
+        });
+        await fetchWorkspace(id, true);
+      } else {
+        setPendingToast({ type: 'warning', message: res?.error || 'Failed to update client rule' });
+      }
+    } catch (err: any) {
+      setPendingToast({ type: 'warning', message: err?.message || 'Error updating client access' });
+    } finally {
+      setBlockingClientMac(null);
+    }
+  };
 
   const handleRefreshClients = async () => {
     if (!id) return;
@@ -638,6 +668,9 @@ export const DeviceDetail: React.FC = () => {
     setDiagResult(null);
     if (id) {
       fetchWorkspace(id);
+      api.getCwmpStatus().then((res) => {
+        if (res?.success) setCwmpStats(res);
+      }).catch(() => {});
       // Silent real-time refresh every 15s so SESSION LIVE / SESSION OPENED updates automatically
       const pollInterval = setInterval(() => {
         fetchWorkspace(id, true);
@@ -809,15 +842,19 @@ export const DeviceDetail: React.FC = () => {
     setConfigError(null);
     setConfigSuccess(null);
     setConfigForm({
-      wifi24Ssid: workspace.wifi?.band24?.ssid !== 'Not configured' ? workspace.wifi?.band24?.ssid : '',
+      wifi24Ssid: workspace.wifi?.band24?.ssid && workspace.wifi?.band24?.ssid !== 'Not configured' ? workspace.wifi.band24.ssid : '',
       wifi24Password: '',
-      wifi24Channel: workspace.wifi?.band24?.channel || 6,
+      wifi24Channel: workspace.wifi?.band24?.channel ?? 6,
       wifi24Enabled: workspace.wifi?.band24?.status === 'Active',
-      wifi5gSsid: workspace.wifi?.band5g?.ssid !== 'Not configured' ? workspace.wifi?.band5g?.ssid : '',
+      wifi24BandwidthMhz: workspace.wifi?.band24?.bandwidthMhz || 20,
+      wifi24SecurityMode: workspace.wifi?.band24?.security || 'WPA2-PSK',
+      wifi5gSsid: workspace.wifi?.band5g?.ssid && workspace.wifi?.band5g?.ssid !== 'Not configured' ? workspace.wifi.band5g.ssid : '',
       wifi5gPassword: '',
-      wifi5gChannel: workspace.wifi?.band5g?.channel || 44,
+      wifi5gChannel: workspace.wifi?.band5g?.channel ?? 44,
       wifi5gEnabled: workspace.wifi?.band5g?.status === 'Active',
-      pppoeUsername: workspace.wan?.pppoeUsername !== 'N/A' ? workspace.wan?.pppoeUsername : '',
+      wifi5gBandwidthMhz: workspace.wifi?.band5g?.bandwidthMhz || 80,
+      wifi5gSecurityMode: workspace.wifi?.band5g?.security || 'WPA2-PSK',
+      pppoeUsername: workspace.wan?.pppoeUsername && workspace.wan?.pppoeUsername !== 'N/A' ? workspace.wan.pppoeUsername : '',
       pppoePassword: '',
       vlanId: workspace.wan?.vlanId || 100,
     });
@@ -837,17 +874,24 @@ export const DeviceDetail: React.FC = () => {
     setConfigSuccess(null);
 
     try {
+      const supports5g = workspace?.wifi?.band5g?.supported !== false;
       const payload: any = {
         wifi24: {
           ssid: configForm.wifi24Ssid,
           channel: Number(configForm.wifi24Channel),
           enabled: Boolean(configForm.wifi24Enabled),
+          bandwidthMhz: Number(configForm.wifi24BandwidthMhz) || 20,
+          securityMode: configForm.wifi24SecurityMode || 'WPA2-PSK',
         },
-        wifi5g: {
-          ssid: configForm.wifi5gSsid,
-          channel: Number(configForm.wifi5gChannel),
-          enabled: Boolean(configForm.wifi5gEnabled),
-        },
+        ...(supports5g ? {
+          wifi5g: {
+            ssid: configForm.wifi5gSsid,
+            channel: Number(configForm.wifi5gChannel),
+            enabled: Boolean(configForm.wifi5gEnabled),
+            bandwidthMhz: Number(configForm.wifi5gBandwidthMhz) || 80,
+            securityMode: configForm.wifi5gSecurityMode || 'WPA2-PSK',
+          },
+        } : {}),
         wan: {
           pppoeUsername: configForm.pppoeUsername,
           vlanId: Number(configForm.vlanId),
@@ -855,7 +899,7 @@ export const DeviceDetail: React.FC = () => {
       };
 
       if (configForm.wifi24Password) payload.wifi24.password = configForm.wifi24Password;
-      if (configForm.wifi5gPassword) payload.wifi5g.password = configForm.wifi5gPassword;
+      if (supports5g && configForm.wifi5gPassword && payload.wifi5g) payload.wifi5g.password = configForm.wifi5gPassword;
       if (configForm.pppoePassword) payload.wan.pppoePassword = configForm.pppoePassword;
 
       const res = await api.put(`/operator/devices/${id}/configuration`, payload);
@@ -1554,6 +1598,20 @@ export const DeviceDetail: React.FC = () => {
                     <Badge variant={isOnline ? 'success' : 'danger'} dot>
                       {isOnline ? 'ONLINE' : 'OFFLINE'}
                     </Badge>
+                    {!isOnline && (workspace.livenessInfo?.offlineReason || workspace.header?.offlineReason) && (
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                        <AlertTriangle className="w-3 h-3 mr-1 text-rose-600" />
+                        {(() => {
+                          const r = workspace.livenessInfo?.offlineReason || workspace.header?.offlineReason;
+                          const missed = workspace.livenessInfo?.missedInformCount || workspace.header?.missedInformCount || 0;
+                          if (r === 'OPTICAL_LOS') return 'Reason: Optical LOS';
+                          if (r === 'DYING_GASP') return 'Reason: Dying Gasp';
+                          if (r === 'NEVER_REPORTED') return 'Reason: Never Reported';
+                          if (r === 'MISSED_PERIODIC_INFORM') return `Reason: Missed Inform${missed > 0 ? ` (${missed}x)` : ''}`;
+                          return `Reason: ${r}`;
+                        })()}
+                      </span>
+                    )}
                     {(isSummoning || isUpdatingInterval) ? (
                       <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse">
                         ● OPENING SESSION...
@@ -1642,8 +1700,8 @@ export const DeviceDetail: React.FC = () => {
               </div>
             </div>
 
-            {/* 🔴 LIVE CWMP SESSION & REPORTING SCHEDULE TRACKER */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+            {/* LIVE CWMP SESSION, PORT LISTENERS & LIVENESS SCHEDULE TRACKER */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div className="flex items-start sm:items-center space-x-3">
                   <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
@@ -1651,14 +1709,14 @@ export const DeviceDetail: React.FC = () => {
                       ? 'bg-emerald-50 text-emerald-600 border border-emerald-200 animate-pulse'
                       : isOnline
                       ? 'bg-blue-50 text-blue-600 border border-blue-200'
-                      : 'bg-slate-100 text-slate-400 border border-slate-200'
+                      : 'bg-rose-50 text-rose-500 border border-rose-200'
                   }`}>
                     <Radio className="w-5 h-5" />
                   </div>
                   <div>
                     <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                       <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                        రౌటర్ లైవ్ CWMP సెషన్ ట్రాకర్ (Live Session Schedule)
+                        CWMP Session & Liveness Schedule
                       </span>
                       <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide ${
                         (isSummoning || isUpdatingInterval)
@@ -1667,55 +1725,59 @@ export const DeviceDetail: React.FC = () => {
                           ? 'bg-emerald-100 text-emerald-800 border border-emerald-400 animate-pulse'
                           : isOnline
                           ? 'bg-blue-50 text-blue-800 border border-blue-200'
-                          : 'bg-slate-100 text-slate-600 border border-slate-200'
+                          : 'bg-rose-50 text-rose-700 border border-rose-200'
                       }`}>
                         {(isSummoning || isUpdatingInterval)
                           ? '● OPENING SESSION...'
                           : (workspace.sessionTracker?.isSessionActive || workspace.sessionTracker?.isSessionOpened)
-                          ? '● SESSION LIVE — SESSION OPENED'
+                          ? '● SESSION LIVE — ACTIVE'
                           : isOnline
-                          ? 'WAITING NEXT INFORM (SESSION CLOSED)'
-                          : 'OFFLINE'}
+                          ? 'CONNECTED • NEXT SCHEDULED INFORM'
+                          : `OFFLINE • ${workspace.livenessInfo?.offlineReason || 'UNREACHABLE'}`}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      రిపోర్టింగ్ ఫ్రీక్వెన్సీ (Periodic Interval):{' '}
+                      Periodic Interval:{' '}
                       <strong className="font-mono text-slate-700">
-                        {workspace.sessionTracker?.periodicIntervalSeconds || 300} సెకన్లు (
+                        {workspace.sessionTracker?.periodicIntervalSeconds || 300}s (
                         {(workspace.sessionTracker?.periodicIntervalSeconds || 300) >= 60
-                          ? `${Math.round((workspace.sessionTracker?.periodicIntervalSeconds || 300) / 60)} నిమిషాలు`
+                          ? `${Math.round((workspace.sessionTracker?.periodicIntervalSeconds || 300) / 60)}m`
                           : `${workspace.sessionTracker?.periodicIntervalSeconds}s`}
                         )
                       </strong>
                       <span className="ml-2 text-slate-400">
-                        • మాన్యువల్ సెషన్ గరిష్టంగా {workspace.sessionTracker?.sessionTimeoutSeconds || 120}s ఓపెన్ అవుతుంది
+                        • Liveness Grace: {Math.round((workspace.livenessInfo?.livenessThresholdSeconds || 7200) / 60)}m
+                        {' • '}Session Timeout: {workspace.sessionTracker?.sessionTimeoutSeconds || 120}s
+                        {workspace.header?.cwmpNamespace && ` • ${workspace.header.cwmpNamespace.split(':').pop()}`}
                       </span>
                     </p>
                   </div>
                 </div>
 
-                {/* 3 Metric Badges: Last Inform, Next Inform, Interval Selector & Instant Wakeup */}
+                {/* Metric Badges: Last Inform, Next Inform, Interval Selector & Instant Wakeup */}
                 <div className="flex flex-wrap items-center gap-2.5">
                   {/* Last Inform */}
                   <div className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-left">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">గత రిపోర్ట్ సమయం (Last Inform)</span>
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Last Inform</span>
                     <span className="text-xs font-mono font-bold text-slate-900">
-                      {workspace.sessionTracker?.lastInformAt ? new Date(workspace.sessionTracker.lastInformAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'N/A'}
+                      {workspace.sessionTracker?.lastInformAt ? new Date(workspace.sessionTracker.lastInformAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Never'}
                     </span>
                     <span className="text-[10px] text-slate-500 ml-1.5">
                       (
                       {workspace.sessionTracker?.lastInformAgoSeconds != null
                         ? workspace.sessionTracker.lastInformAgoSeconds < 60
-                          ? `${workspace.sessionTracker.lastInformAgoSeconds}s క్రితం`
-                          : `${Math.round(workspace.sessionTracker.lastInformAgoSeconds / 60)}m క్రితం`
-                        : 'రాలేదు'}
+                          ? `${workspace.sessionTracker.lastInformAgoSeconds}s ago`
+                          : workspace.sessionTracker.lastInformAgoSeconds < 3600
+                          ? `${Math.round(workspace.sessionTracker.lastInformAgoSeconds / 60)}m ago`
+                          : `${Math.round(workspace.sessionTracker.lastInformAgoSeconds / 3600)}h ago`
+                        : 'No telemetry'}
                       )
                     </span>
                   </div>
 
                   {/* Next Scheduled Inform */}
                   <div className="px-3.5 py-2 bg-blue-50/70 border border-blue-200 rounded-xl text-left">
-                    <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">తదుపరి సెషన్ సమయం (Next Report)</span>
+                    <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">Next Scheduled Inform</span>
                     <span className="text-xs font-mono font-bold text-blue-900">
                       {workspace.sessionTracker?.nextScheduledInformAt ? new Date(workspace.sessionTracker.nextScheduledInformAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'N/A'}
                     </span>
@@ -1723,8 +1785,8 @@ export const DeviceDetail: React.FC = () => {
                       (
                       {workspace.sessionTracker?.secondsUntilNextInform != null
                         ? workspace.sessionTracker.secondsUntilNextInform < 60
-                          ? `${workspace.sessionTracker.secondsUntilNextInform}s లో`
-                          : `${Math.round(workspace.sessionTracker.secondsUntilNextInform / 60)} నిమిషాల్లో`
+                          ? `in ${workspace.sessionTracker.secondsUntilNextInform}s`
+                          : `in ${Math.round(workspace.sessionTracker.secondsUntilNextInform / 60)}m`
                         : 'N/A'}
                       )
                     </span>
@@ -1751,7 +1813,7 @@ export const DeviceDetail: React.FC = () => {
                       isLoading={isUpdatingInterval}
                       disabled={!isOnline || isUpdatingInterval}
                       className="text-[11px] px-2 py-1"
-                      title="Periodic Inform Interval సెట్ చేసి Connection Request ద్వారా తక్షణమే వర్తింపజేయండి"
+                      title="Set PeriodicInformInterval and push immediately via Connection Request"
                     >
                       Apply
                     </Button>
@@ -1765,13 +1827,44 @@ export const DeviceDetail: React.FC = () => {
                     isLoading={isSummoning}
                     disabled={!isOnline || isSummoning}
                     className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs"
-                    title="CPE Connection Request ద్వారా తక్షణమే సెషన్ ఓపెన్ చేయండి (గరిష్టంగా 120s)"
+                    title="Trigger immediate Connection Request to open live CWMP session"
                   >
                     <Zap className="w-3.5 h-3.5 mr-1" />
-                    <span>ఇప్పుడే సెషన్ ఓపెన్ చేయి</span>
+                    <span>Open Session Now</span>
                   </Button>
                 </div>
               </div>
+
+              {/* Active CWMP Endpoints Strip */}
+              {cwmpStats && (
+                <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-slate-600 uppercase tracking-wider text-[10px]">
+                    Active ACS CWMP Endpoints:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { k: '9090', label: 'Port 9090', url: cwmpStats.port9090CwmpUrl, cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+                      { k: '7547', label: 'Port 7547', url: cwmpStats.port7547CwmpUrl, cls: 'bg-blue-50 border-blue-200 text-blue-800' },
+                      { k: '80', label: 'HTTP /tr069 :80', url: cwmpStats.port80CwmpUrl || cwmpStats.cwmpPathUrl, cls: 'bg-slate-50 border-slate-200 text-slate-700' },
+                    ].filter((ep) => Boolean(ep.url)).map((ep) => (
+                      <button
+                        key={ep.k}
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(ep.url);
+                          setCopiedCwmpUrl(ep.k);
+                          setTimeout(() => setCopiedCwmpUrl(null), 2000);
+                        }}
+                        className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border font-mono hover:opacity-85 transition ${ep.cls}`}
+                      >
+                        <span className="font-bold">{ep.label}</span>
+                        <span className="hidden md:inline opacity-75 truncate max-w-[210px]">{ep.url}</span>
+                        {copiedCwmpUrl === ep.k ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 opacity-70" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Auto-Sync & Router Telemetry Report Banner */}
@@ -2153,6 +2246,90 @@ export const DeviceDetail: React.FC = () => {
                     )}
                   </div>
                 </div>
+
+                {/* 4. WAN Profiles & Routing Overview Card */}
+                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[#E2E8F0]">
+                    <div>
+                      <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
+                        <Globe className="w-4 h-4 text-[#1677FF]" />
+                        <span>WAN Profiles & Interface Summary ({(workspace.wan?.profiles || []).length})</span>
+                      </h3>
+                      <p className="text-xs text-[#64748B] mt-0.5">Live WAN instances synchronized from TR-069 (Protected TR-069 vs Customer INTERNET)</p>
+                    </div>
+                    <Button size="sm" variant="primary" onClick={() => setActiveTab('wan')}>
+                      <Edit3 className="w-3.5 h-3.5 mr-1.5" />
+                      <span>Manage & Edit WAN Profiles</span>
+                    </Button>
+                  </div>
+
+                  {(workspace.wan?.profiles || []).length > 0 ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs font-sans">
+                        <thead className="bg-[#F8FAFC] text-[#64748B] border-b border-[#E2E8F0] font-semibold text-[11px]">
+                          <tr>
+                            <th className="py-2.5 px-3">Interface</th>
+                            <th className="py-2.5 px-3">Type / Mode</th>
+                            <th className="py-2.5 px-3">Service</th>
+                            <th className="py-2.5 px-3">VLAN / NAT</th>
+                            <th className="py-2.5 px-3">IP / Gateway</th>
+                            <th className="py-2.5 px-3">DNS Servers</th>
+                            <th className="py-2.5 px-3 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1F5F9]">
+                          {(workspace.wan?.profiles || []).map((prof: any, pIdx: number) => (
+                            <tr key={prof._id || pIdx} className="hover:bg-[#F8FAFC]">
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-[#0F172A]">{prof.name}</div>
+                                <div className="text-[10px] font-mono text-[#64748B]">{prof.pppoeUsername || prof.cpeObjectPath || '—'}</div>
+                              </td>
+                              <td className="py-2.5 px-3 font-mono font-semibold text-[#334155]">
+                                {prof.connectionType || 'PPPoE'} ({prof.mode || 'Route'})
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  prof.isProtected || prof.serviceType === 'TR069'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                }`}>
+                                  {prof.isProtected || prof.serviceType === 'TR069' ? 'TR069 PROTECTED' : (prof.serviceType || 'INTERNET')}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-[#334155]">
+                                {prof.vlanId ? `VLAN ${prof.vlanId}` : 'Untagged'} • {prof.natEnabled !== false ? 'NAT' : 'No NAT'}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-[11px]">
+                                <div className="text-[#1677FF] font-bold">{prof.ipAddress || 'Unassigned'}</div>
+                                <div className="text-[#64748B]">GW: {prof.gateway || '—'}</div>
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-[11px] text-[#334155]">
+                                {prof.dnsServers || prof.dns || 'Auto'}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleOpenEditProfile(prof);
+                                    setActiveTab('wan');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] text-[#1677FF] hover:bg-[#DBEAFE] text-[11px] font-bold transition"
+                                >
+                                  Edit
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="p-4 bg-[#F8FAFC] rounded-xl text-xs text-[#64748B] flex items-center justify-between">
+                      <span>Primary WAN IP: <strong className="font-mono text-[#0F172A]">{workspace.wan?.ip || 'Unassigned'}</strong> • VLAN: <strong className="font-mono">{workspace.wan?.vlanId ?? 'Untagged'}</strong></span>
+                      <Button size="sm" variant="outline" onClick={() => setActiveTab('wan')}>Add WAN Profile</Button>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -2329,7 +2506,7 @@ export const DeviceDetail: React.FC = () => {
                     {/* Card Header */}
                     <div className="flex justify-between items-center pb-1">
                       <div className="flex items-center space-x-2">
-                        <Wifi className="w-4 h-4 text-[#8B5CF6]" />
+                        <Wifi className={`w-4 h-4 ${workspace.wifi?.band5g?.supported === false ? 'text-slate-400' : 'text-[#8B5CF6]'}`} />
                         <h3 className="text-xs font-bold text-[#0F172A] tracking-wider uppercase">5.0 GHz HIGH-SPEED RADIO</h3>
                       </div>
                       <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -2339,108 +2516,119 @@ export const DeviceDetail: React.FC = () => {
                           ? 'bg-[#F5F3FF] text-[#6D28D9] border border-[#DDD6FE]'
                           : 'bg-[#F1F5F9] text-[#64748B] border border-[#E2E8F0]'
                       }`}>
-                        {workspace.wifi?.band5g?.supported === false ? 'Not Supported' : workspace.wifi?.band5g?.status || 'Active'}
+                        {workspace.wifi?.band5g?.supported === false ? 'Hardware Not Supported' : workspace.wifi?.band5g?.status || 'Active'}
                       </span>
                     </div>
 
-                    {/* BSSID Box */}
-                    <div className="p-3.5 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex justify-between items-center">
-                      <div>
-                        <span className="text-[10px] text-[#64748B] block font-semibold uppercase tracking-wider">BSSID</span>
-                        <span className="font-bold text-[#0F172A] text-sm">
-                          {workspace.wifi?.band5g?.ssid || (workspace.wifi?.band5g?.supported === false ? 'Hardware Not Supported' : 'Not Configured')}
-                        </span>
+                    {workspace.wifi?.band5g?.supported === false ? (
+                      <div className="p-6 bg-[#F8FAFC] border border-dashed border-[#CBD5E1] rounded-xl text-center space-y-2">
+                        <Wifi className="w-7 h-7 text-slate-400 mx-auto" />
+                        <p className="text-xs font-bold text-slate-700">Single-Band 2.4 GHz CPE Hardware</p>
+                        <p className="text-[11px] text-slate-500">
+                          Verified TR-069 radio telemetry indicates this device has no 5.0 GHz RF frontend ({workspace.header?.vendor} {workspace.header?.model}). Secondary SSIDs run on 2.4 GHz.
+                        </p>
                       </div>
-                      <div className="flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#F5F3FF] text-[#6D28D9] border border-[#DDD6FE]">
-                        <span>{workspace.wifi?.band5g?.connectedClients ?? workspace.connectedDevices?.filter((c: any) => String(c.connectionType || '').includes('5')).length ?? 0} Connected Devices</span>
-                        <ChevronDown className="w-3 h-3 ml-0.5 opacity-70" />
-                      </div>
-                    </div>
-
-                    {/* 2x2 Telemetry Info Grid */}
-                    <div className="grid grid-cols-2 gap-3">
-                      {/* Security */}
-                      <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center space-x-3">
-                        <Shield className="w-4 h-4 text-[#1677FF] shrink-0" />
-                        <div>
-                          <span className="text-[10px] text-[#64748B] block font-medium">Security</span>
-                          <span className="text-xs font-bold text-[#0F172A]">{workspace.wifi?.band5g?.supported === false ? '—' : workspace.wifi?.band5g?.security || 'WPA2-PSK'}</span>
+                    ) : (
+                      <>
+                        {/* BSSID Box */}
+                        <div className="p-3.5 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex justify-between items-center">
+                          <div>
+                            <span className="text-[10px] text-[#64748B] block font-semibold uppercase tracking-wider">BSSID</span>
+                            <span className="font-bold text-[#0F172A] text-sm">
+                              {workspace.wifi?.band5g?.ssid || 'Not Configured'}
+                            </span>
+                          </div>
+                          <div className="flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#F5F3FF] text-[#6D28D9] border border-[#DDD6FE]">
+                            <span>{workspace.wifi?.band5g?.connectedClients ?? 0} Connected Device{(workspace.wifi?.band5g?.connectedClients ?? 0) === 1 ? '' : 's'}</span>
+                            <ChevronDown className="w-3 h-3 ml-0.5 opacity-70" />
+                          </div>
                         </div>
-                      </div>
 
-                      {/* Width */}
-                      <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center space-x-3">
-                        <BarChart2 className="w-4 h-4 text-[#1677FF] shrink-0" />
-                        <div>
-                          <span className="text-[10px] text-[#64748B] block font-medium">Width</span>
-                          <span className="text-xs font-bold text-[#0F172A]">{workspace.wifi?.band5g?.supported === false ? '—' : workspace.wifi?.band5g?.bandwidthMhz ? `${workspace.wifi.band5g.bandwidthMhz} MHz` : '80 MHz'}</span>
+                        {/* 2x2 Telemetry Info Grid */}
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center space-x-3">
+                            <Shield className="w-4 h-4 text-[#1677FF] shrink-0" />
+                            <div>
+                              <span className="text-[10px] text-[#64748B] block font-medium">Security</span>
+                              <span className="text-xs font-bold text-[#0F172A]">{workspace.wifi?.band5g?.security || 'WPA2-PSK'}</span>
+                            </div>
+                          </div>
+
+                          <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center space-x-3">
+                            <BarChart2 className="w-4 h-4 text-[#1677FF] shrink-0" />
+                            <div>
+                              <span className="text-[10px] text-[#64748B] block font-medium">Width / Ch</span>
+                              <span className="text-xs font-bold text-[#0F172A]">
+                                {workspace.wifi?.band5g?.bandwidthMhz ? `${workspace.wifi.band5g.bandwidthMhz} MHz` : '80 MHz'}
+                                {workspace.wifi?.band5g?.channel != null ? ` · Ch ${workspace.wifi.band5g.channel === 0 ? 'Auto' : workspace.wifi.band5g.channel}` : ''}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center space-x-3">
+                            <Activity className="w-4 h-4 text-[#64748B] shrink-0" />
+                            <div>
+                              <span className="text-[10px] text-[#64748B] block font-medium">Noise Floor</span>
+                              <span className="text-xs font-bold text-[#0F172A]">{workspace.wifi?.band5g?.noiseDbm != null ? `${workspace.wifi.band5g.noiseDbm} dBm` : '—'}</span>
+                            </div>
+                          </div>
+
+                          <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center space-x-3">
+                            <Radio className="w-4 h-4 text-[#047857] shrink-0" />
+                            <div>
+                              <span className="text-[10px] text-[#64748B] block font-medium">Signal Quality</span>
+                              <span className="text-xs font-bold text-[#047857]">{workspace.wifi?.band5g?.signalQuality || (workspace.wifi?.band5g?.ssid ? 'Excellent' : '—')}</span>
+                            </div>
+                          </div>
                         </div>
-                      </div>
 
-                      {/* Noise Floor */}
-                      <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center space-x-3">
-                        <Activity className="w-4 h-4 text-[#64748B] shrink-0" />
-                        <div>
-                          <span className="text-[10px] text-[#64748B] block font-medium">Noise Floor</span>
-                          <span className="text-xs font-bold text-[#0F172A]">{workspace.wifi?.band5g?.noiseDbm != null ? `${workspace.wifi.band5g.noiseDbm} dBm` : '—'}</span>
+                        {/* Wi-Fi Password Box */}
+                        <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center justify-between">
+                          <div>
+                            <span className="text-[10px] text-[#64748B] block font-medium">Wi-Fi Password</span>
+                            <span className="font-mono text-xs font-bold text-[#0F172A] tracking-wider">
+                              {show5gPassword
+                                ? (workspace.wifi?.band5g?.password ||
+                                   workspace.device?.wifi5g?.password ||
+                                  (workspace.wifi?.band5g?.passwordHiddenByCpe || workspace.wifi?.band5g?.passwordConfigured
+                                    ? 'Protected by Router (TR-069 Write-Only)'
+                                    : 'Not Configured'))
+                                : '••••••••••'}
+                            </span>
+                            {show5gPassword && !(workspace.wifi?.band5g?.password || workspace.device?.wifi5g?.password) && (workspace.wifi?.band5g?.passwordHiddenByCpe || workspace.wifi?.band5g?.passwordConfigured) && (
+                              <span className="block text-[10px] text-[#64748B] mt-0.5">
+                                Router masks read-back — click Edit Config to set/sync password
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center space-x-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setShow5gPassword(!show5gPassword)}
+                              className="p-1.5 rounded-lg border border-[#CBD5E1] bg-white text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition"
+                              title={show5gPassword ? 'Hide Password' : 'Show Password'}
+                            >
+                              {show5gPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const p = workspace.wifi?.band5g?.password || workspace.device?.wifi5g?.password;
+                                if (p) {
+                                  navigator.clipboard.writeText(p);
+                                  setWifiCopied('5g');
+                                  setTimeout(() => setWifiCopied(null), 2000);
+                                }
+                              }}
+                              className="p-1.5 rounded-lg border border-[#CBD5E1] bg-white text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition"
+                              title="Copy Password"
+                            >
+                              {wifiCopied === '5g' ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
+                            </button>
+                          </div>
                         </div>
-                      </div>
-
-                      {/* Signal Quality */}
-                      <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center space-x-3">
-                        <Radio className="w-4 h-4 text-[#047857] shrink-0" />
-                        <div>
-                          <span className="text-[10px] text-[#64748B] block font-medium">Signal Quality</span>
-                          <span className="text-xs font-bold text-[#047857]">{workspace.wifi?.band5g?.signalQuality || (workspace.wifi?.band5g?.ssid ? 'Excellent' : '—')}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Wi-Fi Password Box */}
-                    <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] flex items-center justify-between">
-                      <div>
-                        <span className="text-[10px] text-[#64748B] block font-medium">Wi-Fi Password</span>
-                        <span className="font-mono text-xs font-bold text-[#0F172A] tracking-wider">
-                          {show5gPassword
-                            ? (workspace.wifi?.band5g?.password ||
-                               workspace.device?.wifi5g?.password ||
-                              (workspace.wifi?.band5g?.passwordHiddenByCpe || workspace.wifi?.band5g?.passwordConfigured
-                                ? 'Protected by Router (TR-069 Write-Only)'
-                                : 'Not Configured'))
-                            : '••••••••••'}
-                        </span>
-                        {show5gPassword && !(workspace.wifi?.band5g?.password || workspace.device?.wifi5g?.password) && (workspace.wifi?.band5g?.passwordHiddenByCpe || workspace.wifi?.band5g?.passwordConfigured) && (
-                          <span className="block text-[10px] text-[#64748B] mt-0.5">
-                            Router masks read-back — click Edit SSID to set/sync password
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center space-x-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setShow5gPassword(!show5gPassword)}
-                          className="p-1.5 rounded-lg border border-[#CBD5E1] bg-white text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition"
-                          title={show5gPassword ? 'Hide Password' : 'Show Password'}
-                        >
-                          {show5gPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const p = workspace.wifi?.band5g?.password || workspace.device?.wifi5g?.password;
-                            if (p) {
-                              navigator.clipboard.writeText(p);
-                              setWifiCopied('5g');
-                              setTimeout(() => setWifiCopied(null), 2000);
-                            }
-                          }}
-                          className="p-1.5 rounded-lg border border-[#CBD5E1] bg-white text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition"
-                          title="Copy Password"
-                        >
-                          {wifiCopied === '5g' ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-                    </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -2931,16 +3119,17 @@ export const DeviceDetail: React.FC = () => {
                               <th className="py-3 px-3">Device / Hostname</th>
                               <th className="py-3 px-3">IP Address</th>
                               <th className="py-3 px-3">MAC Address</th>
-                              <th className="py-3 px-3">Connection Interface</th>
-                              <th className="py-3 px-3">Signal (RSSI)</th>
-                              <th className="py-3 px-3">Lease Time</th>
-                              <th className="py-3 px-3 text-right">Status</th>
+                              <th className="py-3 px-3">Band / Interface</th>
+                              <th className="py-3 px-3">Signal Range (RSSI)</th>
+                              <th className="py-3 px-3">Link Speed</th>
+                              <th className="py-3 px-3 text-right">Status & Control</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#F1F5F9] font-mono text-xs">
                             {filteredClients.map((client: any, idx: number) => {
-                              const is5G = String(client.connectionType || client.interface || '').includes('5G') || String(client.connectionType || client.interface || '').includes('5.0');
-                              const isEth = String(client.connectionType || client.interface || '').toLowerCase().includes('eth') || String(client.connectionType || client.interface || '').toLowerCase().includes('lan');
+                              const bandVal = client.band || client.interfaceType || '2.4GHz';
+                              const is5G = bandVal === '5GHz' || String(client.connectionType || client.interface || '').includes('5G') || String(client.connectionType || client.interface || '').includes('5.0');
+                              const isEth = bandVal === 'Ethernet' || String(client.connectionType || client.interface || '').toLowerCase().includes('eth') || String(client.connectionType || client.interface || '').toLowerCase().includes('lan');
                               
                               const bandBadge = is5G
                                 ? 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]'
@@ -2948,12 +3137,25 @@ export const DeviceDetail: React.FC = () => {
                                 ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]'
                                 : 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]';
 
-                              const rssiNum = parseInt(String(client.signal || '').replace(/[^0-9-]/g, ''), 10);
-                              const signalColor = !isNaN(rssiNum) && rssiNum >= -55
-                                ? 'text-[#047857] font-bold'
-                                : !isNaN(rssiNum) && rssiNum >= -70
-                                ? 'text-[#0D9488]'
-                                : 'text-[#D97706]';
+                              const rssiVal = client.signalDbm !== undefined && client.signalDbm !== null
+                                ? Number(client.signalDbm)
+                                : (client.rssiSupported && client.signal ? parseInt(String(client.signal).replace(/[^0-9-]/g, ''), 10) : NaN);
+                              const hasRealRssi = !isEth && !isNaN(rssiVal) && (client.rssiSupported !== false);
+                              const derivedQuality = client.signalRange || (
+                                !hasRealRssi ? null :
+                                rssiVal >= -55 ? 'Excellent' :
+                                rssiVal >= -67 ? 'Good' :
+                                rssiVal >= -77 ? 'Fair' : 'Weak'
+                              );
+                              const signalPct = hasRealRssi ? Math.min(100, Math.max(10, Math.round(((rssiVal + 95) / 60) * 100))) : 0;
+                              const barColor = !hasRealRssi ? 'bg-slate-200' :
+                                derivedQuality === 'Excellent' ? 'bg-emerald-500' :
+                                derivedQuality === 'Good' ? 'bg-teal-500' :
+                                derivedQuality === 'Fair' ? 'bg-amber-500' : 'bg-rose-500';
+                              const signalTextColor = !hasRealRssi ? 'text-slate-400' :
+                                derivedQuality === 'Excellent' ? 'text-emerald-700 font-bold' :
+                                derivedQuality === 'Good' ? 'text-teal-700 font-bold' :
+                                derivedQuality === 'Fair' ? 'text-amber-700 font-bold' : 'text-rose-700 font-bold';
 
                               const DeviceIcon = String(client.name + ' ' + (client.hostname || '')).match(/iphone|android|phone|galaxy|redmi|poco|pixel|mobile|vivo|oppo|realme|watch/i)
                                 ? Smartphone
@@ -2970,25 +3172,29 @@ export const DeviceDetail: React.FC = () => {
                                   <td className="py-3 px-3 font-sans">
                                     <div className="font-bold text-[#0F172A] flex items-center space-x-1.5">
                                       <DeviceIcon className="w-3.5 h-3.5 text-[#1677FF]" />
-                                      <span>{client.name}</span>
+                                      <span>{client.name || client.hostname || 'Connected Host'}</span>
                                     </div>
-                                    <div className="text-[10px] text-[#94A3B8] font-mono pl-5">{client.hostname || 'dhcp-client.lan'}</div>
+                                    <div className="text-[10px] text-[#94A3B8] font-mono pl-5">
+                                      {client.hostname || 'dhcp-client.lan'}{client.leaseTimeRemaining ? ` • Lease ${client.leaseTimeRemaining}` : ''}
+                                    </div>
                                   </td>
                                   <td className="py-3 px-3">
                                     <div className="flex items-center space-x-1.5">
-                                      <span className="font-bold text-[#1677FF]">{client.ip}</span>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          navigator.clipboard.writeText(client.ip);
-                                          setClientCopiedIp(client.ip);
-                                          setTimeout(() => setClientCopiedIp(null), 2000);
-                                        }}
-                                        className="text-[#94A3B8] hover:text-[#0F172A] transition"
-                                        title="Copy IP"
-                                      >
-                                        {clientCopiedIp === client.ip ? <Check className="w-3 h-3 text-green-600" /> : <Copy className="w-3 h-3" />}
-                                      </button>
+                                      <span className="font-bold text-[#1677FF]">{client.ip || 'DHCP'}</span>
+                                      {client.ip && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            navigator.clipboard.writeText(client.ip);
+                                            setClientCopiedIp(client.ip);
+                                            setTimeout(() => setClientCopiedIp(null), 2000);
+                                          }}
+                                          className="text-[#94A3B8] hover:text-[#0F172A] transition"
+                                          title="Copy IP"
+                                        >
+                                          {clientCopiedIp === client.ip ? <Check className="w-3 h-3 text-green-600" /> : <Copy className="w-3 h-3" />}
+                                        </button>
+                                      )}
                                     </div>
                                   </td>
                                   <td className="py-3 px-3 text-[#334155]">
@@ -2996,24 +3202,64 @@ export const DeviceDetail: React.FC = () => {
                                   </td>
                                   <td className="py-3 px-3 font-sans">
                                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${bandBadge}`}>
-                                      {client.connectionType || client.interface || '2.4GHz Primary'}
+                                      {is5G ? '5 GHz Wi-Fi' : isEth ? 'LAN Ethernet' : '2.4 GHz Wi-Fi'}
                                     </span>
                                   </td>
-                                  <td className="py-3 px-3">
-                                    <span className={signalColor}>{client.signal || '-50 dBm'}</span>
+                                  <td className="py-3 px-3 font-sans min-w-[140px]">
+                                    {isEth ? (
+                                      <span className="text-[11px] text-slate-500 font-medium">Wired Gigabit/FE</span>
+                                    ) : hasRealRssi ? (
+                                      <div className="space-y-1">
+                                        <div className="flex items-center justify-between text-[11px]">
+                                          <span className={`font-mono ${signalTextColor}`}>{rssiVal} dBm</span>
+                                          <span className={`text-[10px] font-bold ${signalTextColor}`}>{derivedQuality}</span>
+                                        </div>
+                                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                          <div className={`h-full rounded-full ${barColor}`} style={{ width: `${signalPct}%` }} />
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <span className="text-[11px] text-slate-400 italic" title="CPE did not return RSSI for this client">N/A (CPE omitted)</span>
+                                    )}
                                   </td>
-                                  <td className="py-3 px-3 text-[#64748B] font-sans text-[11px]">
-                                    {client.leaseTimeRemaining || '23h 45m'}
+                                  <td className="py-3 px-3 text-[#334155] font-semibold">
+                                    {client.linkSpeedMbps != null && client.linkSpeedMbps > 0 ? `${client.linkSpeedMbps} Mbps` : '—'}
                                   </td>
-                                  <td className="py-3 px-3 text-right">
-                                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${
-                                      client.status === 'Online'
-                                        ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
-                                        : 'bg-[#F1F5F9] text-[#64748B] border border-[#CBD5E1]'
-                                    }`}>
-                                      <span className={`w-1.5 h-1.5 rounded-full mr-1 ${client.status === 'Online' ? 'bg-[#10B981]' : 'bg-[#94A3B8]'}`} />
-                                      {client.status || 'Online'}
-                                    </span>
+                                  <td className="py-3 px-3 text-right font-sans">
+                                    <div className="inline-flex items-center space-x-2">
+                                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${
+                                        client.isBlocked
+                                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                          : client.status === 'Online'
+                                          ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                                          : 'bg-[#F1F5F9] text-[#64748B] border border-[#CBD5E1]'
+                                      }`}>
+                                        <span className={`w-1.5 h-1.5 rounded-full mr-1 ${client.isBlocked ? 'bg-rose-500' : client.status === 'Online' ? 'bg-[#10B981]' : 'bg-[#94A3B8]'}`} />
+                                        {client.isBlocked ? 'Paused' : client.status || 'Online'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        disabled={!client.mac || blockingClientMac === client.mac}
+                                        onClick={() => handleToggleClientBlock(client.mac, Boolean(client.isBlocked))}
+                                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border transition disabled:opacity-50 ${
+                                          client.isBlocked
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                        }`}
+                                      >
+                                        {client.isBlocked ? (
+                                          <>
+                                            <Play className="w-2.5 h-2.5 mr-1" />
+                                            Resume
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Pause className="w-2.5 h-2.5 mr-1" />
+                                            Pause
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
                                   </td>
                                 </tr>
                               );
@@ -3360,14 +3606,45 @@ export const DeviceDetail: React.FC = () => {
                     <h3 className="text-sm font-bold text-[#0F172A]">TR-098 / TR-181 Parameter Tree Explorer</h3>
                     <p className="text-xs text-[#64748B]">Real parameters returned by CPE ({workspace.rawParametersCount || workspace.discoveryTree?.length || 0} paths discovered)</p>
                   </div>
-                  <div className="w-full sm:w-64">
-                    <Input
-                      placeholder="Search parameter path..."
-                      value={discoverySearch}
-                      onChange={(e) => setDiscoverySearch(e.target.value)}
-                      icon={Search}
-                    />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={handleFetchParameters}
+                      isLoading={isFetchingParams}
+                      disabled={!isOnline || isFetchingParams}
+                      className="text-xs"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isFetchingParams ? 'animate-spin' : ''}`} />
+                      <span>{isFetchingParams ? 'Syncing GPN -> GPV...' : 'Summon & Resync Tree'}</span>
+                    </Button>
+                    <div className="w-full sm:w-64">
+                      <Input
+                        placeholder="Search parameter path..."
+                        value={discoverySearch}
+                        onChange={(e) => setDiscoverySearch(e.target.value)}
+                        icon={Search}
+                      />
+                    </div>
                   </div>
+                </div>
+
+                {/* Category Filter Pills */}
+                <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                  {(['ALL', 'IDENTITY', 'WIFI', 'WAN', 'OPTICAL', 'HOSTS', 'PORTS', 'SYSTEM'] as const).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setDiscoveryCategory(cat)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                        discoveryCategory === cat
+                          ? 'bg-[#1677FF] text-white border-[#1677FF]'
+                          : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] hover:bg-[#F1F5F9]'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
                 </div>
 
                 <div className="overflow-x-auto">
@@ -3385,7 +3662,20 @@ export const DeviceDetail: React.FC = () => {
                     <tbody className="divide-y divide-[#EEF2F7]">
                       {workspace.discoveryTree && workspace.discoveryTree.length > 0 ? (
                         workspace.discoveryTree
-                          .filter((p: any) => p.path.toLowerCase().includes(discoverySearch.toLowerCase()) || (p.category && p.category.toLowerCase().includes(discoverySearch.toLowerCase())))
+                          .filter((p: any) => {
+                            const matchesSearch = !discoverySearch || p.path.toLowerCase().includes(discoverySearch.toLowerCase()) || (p.category && p.category.toLowerCase().includes(discoverySearch.toLowerCase()));
+                            if (!matchesSearch) return false;
+                            if (discoveryCategory === 'ALL') return true;
+                            const catUp = String(p.category || '').toUpperCase();
+                            const pathLow = String(p.path || '').toLowerCase();
+                            if (discoveryCategory === 'HOSTS') return catUp.includes('HOST') || catUp.includes('LAN') || pathLow.includes('hosts.host') || pathLow.includes('associateddevice');
+                            if (discoveryCategory === 'WIFI') return catUp.includes('WI') || pathLow.includes('wlanconfiguration') || pathLow.includes('wifi.');
+                            if (discoveryCategory === 'WAN') return catUp.includes('WAN') || catUp.includes('PPP') || catUp.includes('VLAN') || pathLow.includes('wanconnectiondevice') || pathLow.includes('device.ppp') || pathLow.includes('device.ip');
+                            if (discoveryCategory === 'OPTICAL') return catUp.includes('OPTIC') || pathLow.includes('rxpower') || pathLow.includes('txpower') || pathLow.includes('optical');
+                            if (discoveryCategory === 'IDENTITY') return catUp.includes('IDENT') || catUp.includes('DEVICE') || pathLow.includes('deviceinfo.');
+                            if (discoveryCategory === 'PORTS') return catUp.includes('PORT') || catUp.includes('ETH') || pathLow.includes('ethernet');
+                            return catUp.includes(discoveryCategory);
+                          })
                           .map((param: any, idx: number) => (
                             <tr key={idx} className="hover:bg-[#F8FAFC]">
                               <td className="p-3 text-[#1D4ED8] font-semibold">{param.path}</td>
@@ -3876,7 +4166,7 @@ export const DeviceDetail: React.FC = () => {
                 onChange={(e) => setConfigForm({ ...configForm, wifi24Password: e.target.value })}
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="text-xs font-medium text-[#334155] block mb-1">Channel</label>
                 <select
@@ -3884,9 +4174,33 @@ export const DeviceDetail: React.FC = () => {
                   onChange={(e) => setConfigForm({ ...configForm, wifi24Channel: Number(e.target.value) })}
                   className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
                 >
+                  <option value={0}>Auto (0)</option>
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((ch) => (
                     <option key={ch} value={ch}>Channel {ch}</option>
                   ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-[#334155] block mb-1">Bandwidth</label>
+                <select
+                  value={configForm.wifi24BandwidthMhz}
+                  onChange={(e) => setConfigForm({ ...configForm, wifi24BandwidthMhz: Number(e.target.value) })}
+                  className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
+                >
+                  <option value={20}>20 MHz</option>
+                  <option value={40}>40 MHz</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-[#334155] block mb-1">Security</label>
+                <select
+                  value={configForm.wifi24SecurityMode}
+                  onChange={(e) => setConfigForm({ ...configForm, wifi24SecurityMode: e.target.value })}
+                  className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
+                >
+                  <option value="WPA2-PSK">WPA2-PSK</option>
+                  <option value="WPA/WPA2-PSK">WPA/WPA2-PSK</option>
+                  <option value="WPA3-PSK">WPA3-PSK</option>
                 </select>
               </div>
               <div>
@@ -3903,50 +4217,76 @@ export const DeviceDetail: React.FC = () => {
             </div>
           </div>
 
-          {/* Wi-Fi 5.0 GHz Section */}
-          <div className="p-3.5 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] space-y-3">
-            <h4 className="text-xs font-bold text-[#6D28D9] uppercase tracking-wider">Wi-Fi 5.0 GHz Configuration</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label="5.0 GHz SSID"
-                value={configForm.wifi5gSsid}
-                onChange={(e) => setConfigForm({ ...configForm, wifi5gSsid: e.target.value })}
-                required
-              />
-              <Input
-                label="New 5G Password (leave empty to keep)"
-                type="password"
-                placeholder="••••••••"
-                value={configForm.wifi5gPassword}
-                onChange={(e) => setConfigForm({ ...configForm, wifi5gPassword: e.target.value })}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-[#334155] block mb-1">Channel</label>
-                <select
-                  value={configForm.wifi5gChannel}
-                  onChange={(e) => setConfigForm({ ...configForm, wifi5gChannel: Number(e.target.value) })}
-                  className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
-                >
-                  {[36, 40, 44, 48, 149, 153, 157, 161].map((ch) => (
-                    <option key={ch} value={ch}>Channel {ch}</option>
-                  ))}
-                </select>
+          {/* Wi-Fi 5.0 GHz Section (Only when hardware supports Dual-Band) */}
+          {workspace?.wifi?.band5g?.supported !== false && (
+            <div className="p-3.5 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] space-y-3">
+              <h4 className="text-xs font-bold text-[#6D28D9] uppercase tracking-wider">Wi-Fi 5.0 GHz Configuration</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="5.0 GHz SSID"
+                  value={configForm.wifi5gSsid}
+                  onChange={(e) => setConfigForm({ ...configForm, wifi5gSsid: e.target.value })}
+                />
+                <Input
+                  label="New 5G Password (leave empty to keep)"
+                  type="password"
+                  placeholder="••••••••"
+                  value={configForm.wifi5gPassword}
+                  onChange={(e) => setConfigForm({ ...configForm, wifi5gPassword: e.target.value })}
+                />
               </div>
-              <div>
-                <label className="text-xs font-medium text-[#334155] block mb-1">State</label>
-                <select
-                  value={configForm.wifi5gEnabled ? 'true' : 'false'}
-                  onChange={(e) => setConfigForm({ ...configForm, wifi5gEnabled: e.target.value === 'true' })}
-                  className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
-                >
-                  <option value="true">Enabled</option>
-                  <option value="false">Disabled</option>
-                </select>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="text-xs font-medium text-[#334155] block mb-1">Channel</label>
+                  <select
+                    value={configForm.wifi5gChannel}
+                    onChange={(e) => setConfigForm({ ...configForm, wifi5gChannel: Number(e.target.value) })}
+                    className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
+                  >
+                    <option value={0}>Auto (0)</option>
+                    {[36, 40, 44, 48, 149, 153, 157, 161].map((ch) => (
+                      <option key={ch} value={ch}>Channel {ch}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-[#334155] block mb-1">Bandwidth</label>
+                  <select
+                    value={configForm.wifi5gBandwidthMhz}
+                    onChange={(e) => setConfigForm({ ...configForm, wifi5gBandwidthMhz: Number(e.target.value) })}
+                    className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
+                  >
+                    <option value={20}>20 MHz</option>
+                    <option value={40}>40 MHz</option>
+                    <option value={80}>80 MHz</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-[#334155] block mb-1">Security</label>
+                  <select
+                    value={configForm.wifi5gSecurityMode}
+                    onChange={(e) => setConfigForm({ ...configForm, wifi5gSecurityMode: e.target.value })}
+                    className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
+                  >
+                    <option value="WPA2-PSK">WPA2-PSK</option>
+                    <option value="WPA/WPA2-PSK">WPA/WPA2-PSK</option>
+                    <option value="WPA3-PSK">WPA3-PSK</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-[#334155] block mb-1">State</label>
+                  <select
+                    value={configForm.wifi5gEnabled ? 'true' : 'false'}
+                    onChange={(e) => setConfigForm({ ...configForm, wifi5gEnabled: e.target.value === 'true' })}
+                    className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
+                  >
+                    <option value="true">Enabled</option>
+                    <option value="false">Disabled</option>
+                  </select>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* WAN PPPoE & VLAN */}
           <div className="p-3.5 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] space-y-3">

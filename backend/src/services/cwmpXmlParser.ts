@@ -159,12 +159,24 @@ export class CwmpXmlParser {
   }
 
   /**
-   * Detects incoming CWMP XML namespace URI (e.g. urn:broadband-forum-org:cwmp-1-0 or urn:dslforum-org:cwmp-1-0)
+   * Detects incoming CWMP XML namespace URI (e.g. urn:dslforum-org:cwmp-1-0, cwmp-1-1, cwmp-1-2)
    */
   static detectCwmpNamespace(xml: string): string | undefined {
     if (!xml || typeof xml !== 'string') return undefined;
     const match = xml.match(/xmlns(?::[a-zA-Z0-9_-]+)?=["'](urn:(?:broadband-forum-org|dslforum-org):cwmp-\d+-\d+)["']/i);
     return match ? match[1].trim() : undefined;
+  }
+
+  /**
+   * Extracts Table 4 SOAP Header SessionTimeout (integer seconds >= 30)
+   */
+  static extractSessionTimeout(xml: string): number | undefined {
+    if (!xml || typeof xml !== 'string') return undefined;
+    const raw = this.extractTag(xml, 'SessionTimeout');
+    if (raw === undefined) return undefined;
+    const parsed = parseInt(String(raw).trim(), 10);
+    if (isNaN(parsed) || parsed < 30) return undefined;
+    return parsed;
   }
 
   /**
@@ -599,5 +611,135 @@ export class CwmpXmlParser {
       arg: (this.extractTag(xml, 'Arg') || '').trim(),
       next: (this.extractTag(xml, 'Next') || '').trim(),
     };
+  }
+
+  /**
+   * Extracts AutonomousTransferComplete details (TR-069 v1.3 REQUIRED ACS RPC)
+   */
+  static extractAutonomousTransferComplete(xml: string): {
+    announceURL?: string;
+    transferURL?: string;
+    isDownload: boolean;
+    fileType: string;
+    fileSize: number;
+    targetFileName: string;
+    faultCode: number;
+    faultString?: string;
+    startTime?: string;
+    completeTime?: string;
+  } {
+    const isDlRaw = (this.extractTag(xml, 'IsDownload') || '1').trim().toLowerCase();
+    const sizeStr = this.extractTag(xml, 'FileSize');
+    const fileSize = sizeStr !== undefined ? parseInt(sizeStr, 10) : 0;
+    const faultCodeStr = this.extractTag(xml, 'FaultCode');
+    const faultCode = faultCodeStr !== undefined ? parseInt(faultCodeStr, 10) : 0;
+    return {
+      announceURL: this.extractTag(xml, 'AnnounceURL'),
+      transferURL: this.extractTag(xml, 'TransferURL'),
+      isDownload: isDlRaw === '1' || isDlRaw === 'true',
+      fileType: (this.extractTag(xml, 'FileType') || '').trim(),
+      fileSize: isNaN(fileSize) ? 0 : fileSize,
+      targetFileName: (this.extractTag(xml, 'TargetFileName') || '').trim(),
+      faultCode: isNaN(faultCode) ? 0 : faultCode,
+      faultString: this.extractTag(xml, 'FaultString'),
+      startTime: this.extractTag(xml, 'StartTime'),
+      completeTime: this.extractTag(xml, 'CompleteTime'),
+    };
+  }
+
+  /**
+   * Extracts AllQueuedTransferStruct array from GetAllQueuedTransfersResponse (TR-069 v1.3)
+   */
+  static extractGetAllQueuedTransfersResponse(xml: string): Array<{
+    commandKey: string;
+    state: number;
+    isDownload: boolean;
+    fileType: string;
+    fileSize: number;
+    targetFileName: string;
+  }> {
+    const list: Array<{
+      commandKey: string;
+      state: number;
+      isDownload: boolean;
+      fileType: string;
+      fileSize: number;
+      targetFileName: string;
+    }> = [];
+    if (!xml) return list;
+    const regex = /<(?:[a-zA-Z0-9_-]+:)?AllQueuedTransferStruct(?:\s+[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?AllQueuedTransferStruct>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(xml)) !== null) {
+      const block = match[1];
+      const commandKey = (this.extractTag(block, 'CommandKey') || '').trim();
+      const stateStr = this.extractTag(block, 'State');
+      const state = stateStr !== undefined ? parseInt(stateStr, 10) : 1;
+      const isDlRaw = (this.extractTag(block, 'IsDownload') || '1').trim().toLowerCase();
+      const sizeStr = this.extractTag(block, 'FileSize');
+      const fileSize = sizeStr !== undefined ? parseInt(sizeStr, 10) : 0;
+      list.push({
+        commandKey,
+        state: isNaN(state) ? 1 : state,
+        isDownload: isDlRaw === '1' || isDlRaw === 'true',
+        fileType: (this.extractTag(block, 'FileType') || '').trim(),
+        fileSize: isNaN(fileSize) ? 0 : fileSize,
+        targetFileName: (this.extractTag(block, 'TargetFileName') || '').trim(),
+      });
+    }
+    return list;
+  }
+
+  /**
+   * Extracts OpResultStruct array from DUStateChangeComplete / AutonomousDUStateChangeComplete (TR-069 v1.3)
+   */
+  static extractDUStateChangeComplete(xml: string): {
+    commandKey?: string;
+    results: Array<{
+      uuid: string;
+      deploymentUnitRef: string;
+      version: string;
+      currentState: string;
+      resolved: boolean;
+      executionUnitRefList: string;
+      startTime?: string;
+      completeTime?: string;
+      faultCode: number;
+      faultString?: string;
+    }>;
+  } {
+    const commandKey = this.extractTag(xml, 'CommandKey');
+    const results: Array<{
+      uuid: string;
+      deploymentUnitRef: string;
+      version: string;
+      currentState: string;
+      resolved: boolean;
+      executionUnitRefList: string;
+      startTime?: string;
+      completeTime?: string;
+      faultCode: number;
+      faultString?: string;
+    }> = [];
+    const regex = /<(?:[a-zA-Z0-9_-]+:)?OpResultStruct(?:\s+[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?OpResultStruct>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(xml)) !== null) {
+      const block = match[1];
+      const fCodeStr = this.extractTag(block, 'FaultCode');
+      const faultCode = fCodeStr !== undefined ? parseInt(fCodeStr, 10) : 0;
+      const resRaw = (this.extractTag(block, 'Resolved') || '1').trim().toLowerCase();
+      results.push({
+        uuid: (this.extractTag(block, 'UUID') || '').trim(),
+        deploymentUnitRef: (this.extractTag(block, 'DeploymentUnitRef') || '').trim(),
+        version: (this.extractTag(block, 'Version') || '').trim(),
+        currentState: (this.extractTag(block, 'CurrentState') || '').trim(),
+        resolved: resRaw === '1' || resRaw === 'true',
+        executionUnitRefList: (this.extractTag(block, 'ExecutionUnitRefList') || '').trim(),
+        startTime: this.extractTag(block, 'StartTime'),
+        completeTime: this.extractTag(block, 'CompleteTime'),
+        faultCode: isNaN(faultCode) ? 0 : faultCode,
+        faultString: this.extractTag(block, 'FaultString'),
+      });
+    }
+    return { commandKey, results };
   }
 }

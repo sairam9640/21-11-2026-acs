@@ -152,14 +152,80 @@ export class CwmpVendorProfiles {
   }
 
   /**
-   * Checks whether a given CPE model supports dual-band 2.4 GHz + 5.0 GHz Wi-Fi
+   * Returns true if the CPE hardware model is known to be single-band (2.4 GHz only) or bridge-only.
+   */
+  static isSingleBandModel(vendor?: string, modelName?: string, productClass?: string): boolean {
+    const text = `${vendor || ''} ${modelName || ''} ${productClass || ''}`.toLowerCase();
+    return /single[-_ ]?band|1t1r|bridge[-_ ]?ont|onu[-_ ]?1ge|earth[-_ ]?(1000|1010|2022)|\bearth\b|\b2022\b|platinum[-_ ]?4410|\b4410\b|\b1110[-_ ]?wd|\b1010[-_ ]?wd|\b1020[-_ ]?wd|hg8310|hg8546|eg8141|hg8245h|f601|f660(?!l)|hg323rgw|v2801|v2802gw|v2804rgw|tx[-_ ]?6610|wr840/i.test(text);
+  }
+
+  /**
+   * Returns true if the CPE hardware model is known to support dual-band 2.4 GHz + 5.0 GHz Wi-Fi.
+   * Unknown/generic models default to false unless verified via TR-069 radio parameters.
    */
   static isDualBandModel(vendor?: string, modelName?: string, productClass?: string): boolean {
+    if (this.isSingleBandModel(vendor, modelName, productClass)) return false;
     const text = `${vendor || ''} ${modelName || ''} ${productClass || ''}`.toLowerCase();
-    // Explicit single-band ONLY if specifically tagged as single-band / bridge-only / earth-2022
-    if (/single[-_ ]?band|1t1r|bridge[-_ ]?ont|onu[-_ ]?1ge|earth|\b2022\b/i.test(text)) return false;
-    // All modern GPON / XPON HGUs (Genexis, Huawei, ZTE, Syrotech, VSOL, RicherLink, TP-Link, Netlink) support dual-band or have multi-SSID
-    return true;
+    return /dual[-_ ]?band|titanium|2122|4222|wadont|2020|4020|g[-_ ]?2425|g[-_ ]?1425|g[-_ ]?1426|g[-_ ]?140|g[-_ ]?240|hg8145|eg8145|optix|f670|f680|xc220|archer|ac1200|ac1750|ac1900|ax1500|ax1800|ax3000|\bdac\b|v2804ax|v2802dac|rh821|rl821|5ghz|\b5g\b/i.test(text);
+  }
+
+  /**
+   * Evaluates authoritative dual-band support from live TR-069/TR-181 radio evidence + hardware model.
+   * Never promotes guest 2.4GHz SSIDs on index 2/3/5 to 5GHz.
+   */
+  static detectDualBandSupport(
+    rawParams: Record<string, any> = {},
+    device?: { manufacturer?: string; modelName?: string; hardwareVersion?: string; isDualBand?: boolean; wifi5g?: any }
+  ): boolean {
+    const rawKeys = Object.keys(rawParams || {});
+    const wlanIndices = Array.from(
+      new Set(
+        rawKeys
+          .map((k) => {
+            const m = k.match(/WLANConfiguration\.(\d+)\./i) || k.match(/Device\.WiFi\.SSID\.(\d+)\./i);
+            return m ? parseInt(m[1], 10) : null;
+          })
+          .filter((v): v is number => v !== null)
+      )
+    );
+
+    let hasExplicit5gRadio = rawKeys.some((k) => /^Device\.WiFi\.Radio\.2\./i.test(k));
+    let hasUnclassifiedSecondaryWlan = false;
+    let secondaryAllProven24g = true;
+
+    for (const idx of wlanIndices) {
+      const ssidKey = rawKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${idx}\\.SSID|Device\\.WiFi\\.SSID\\.${idx}\\.SSID)$`, 'i').test(k));
+      const ssid = ssidKey ? String(rawParams[ssidKey] || '') : '';
+      const band = this.determineWifiBand(rawParams, idx, ssid);
+      if (band === '5GHz' || band === '6GHz') {
+        hasExplicit5gRadio = true;
+      } else if (idx !== 1) {
+        if (band === 'UNKNOWN') {
+          hasUnclassifiedSecondaryWlan = true;
+          secondaryAllProven24g = false;
+        }
+      }
+    }
+
+    if (hasExplicit5gRadio) return true;
+
+    const isSingleModel = this.isSingleBandModel(device?.manufacturer, device?.modelName, device?.hardwareVersion);
+    if (isSingleModel) return false;
+
+    const isDualModel = this.isDualBandModel(device?.manufacturer, device?.modelName, device?.hardwareVersion);
+    if (wlanIndices.length > 0 && secondaryAllProven24g && !hasUnclassifiedSecondaryWlan && !isDualModel) {
+      return false;
+    }
+
+    if (isDualModel) return true;
+
+    // Only trust stored wifi5g / isDualBand when not contradicted by all-2.4GHz radio tree
+    if (device?.isDualBand === true && !(wlanIndices.length > 0 && secondaryAllProven24g && !hasUnclassifiedSecondaryWlan)) {
+      return true;
+    }
+    if (device?.wifi5g?.channel && Number(device.wifi5g.channel) >= 36) return true;
+
+    return false;
   }
 
   /**
@@ -731,9 +797,10 @@ export class CwmpVendorProfiles {
     const radioIdx = linkedRadioMatch ? Number(linkedRadioMatch[1]) : instance;
 
     // 1. Explicit Band Parameter (Universal + Vendor extensions e.g. TP-Link, Huawei, ZTE, Realtek, Syrotech)
+    // Check active operating band parameters BEFORE SupportedFrequencyBands (which may list both bands on a single object)
     const bandKey = rawKeys.find((k) =>
       new RegExp(
-        `(WLANConfiguration\\.${instance}\\.(X_TP_Band|X_RFBand|RFBand|Band|X_CT-COM_RFBand|X_HW_RFBand|X_ZTE-COM_RFBand|OperatingFrequencyBand|SupportedFrequencyBands|X_HW_WorkMode)|Device\\.WiFi\\.Radio\\.${radioIdx}\\.OperatingFrequencyBand)`,
+        `(WLANConfiguration\\.${instance}\\.(X_TP_Band|X_RFBand|RFBand|Band|X_CT[-_]COM_RFBand|X_HW_RFBand|X_ZTE[-_]COM_RFBand|X_ALU_COM_RFBand|X_SYROTECH_Band|X_REALTEK_Band|OperatingFrequencyBand|X_HW_WorkMode)|Device\\.WiFi\\.Radio\\.${radioIdx}\\.OperatingFrequencyBand)$`,
         'i'
       ).test(k)
     );
@@ -742,6 +809,20 @@ export class CwmpVendorProfiles {
       if (val.includes('6g') || val.includes('6ghz')) return '6GHz';
       if (val.includes('5g') || val.includes('5ghz') || val.includes('5.0') || val.trim() === '5') return '5GHz';
       if (val.includes('2.4') || val.includes('2g') || val.includes('2.4ghz')) return '2.4GHz';
+    }
+
+    const supportedBandKey = rawKeys.find((k) =>
+      new RegExp(
+        `(WLANConfiguration\\.${instance}\\.SupportedFrequencyBands|Device\\.WiFi\\.Radio\\.${radioIdx}\\.SupportedFrequencyBands)$`,
+        'i'
+      ).test(k)
+    );
+    if (supportedBandKey && rawParams[supportedBandKey]) {
+      const val = String(rawParams[supportedBandKey]).toLowerCase();
+      const has5 = /5g|5ghz|5\.0/i.test(val);
+      const has24 = /2\.4|2g/i.test(val);
+      if (has5 && !has24) return '5GHz';
+      if (has24 && !has5) return '2.4GHz';
     }
 
     // 2. Explicit Operating Channel Numbers (1-14 = 2.4G, 36-165 = 5G; 0 = Auto -> check evidence below)
@@ -779,25 +860,25 @@ export class CwmpVendorProfiles {
     // 4. Operating Channel Bandwidth (80MHz / 160MHz only exist on 5GHz/6GHz)
     const bwKey = rawKeys.find((k) =>
       new RegExp(
-        `(WLANConfiguration\\.${instance}\\.(OperatingChannelBandwidth|X_CT-COM_ChannelWidth|ChannelWidth)|Device\\.WiFi\\.Radio\\.${radioIdx}\\.OperatingChannelBandwidth)$`,
+        `(WLANConfiguration\\.${instance}\\.(OperatingChannelBandwidth|X_CT[-_]COM_ChannelWidth|X_HW_ChannelWidth|ChannelWidth)|Device\\.WiFi\\.Radio\\.${radioIdx}\\.OperatingChannelBandwidth)$`,
         'i'
       ).test(k)
     );
     if (bwKey && rawParams[bwKey]) {
       const bw = String(rawParams[bwKey]).toLowerCase();
-      if (/80mhz|160mhz|80\+|\/80/.test(bw)) return '5GHz';
+      if (/80mhz|160mhz|80\+|\/80|\b80\b|\b160\b/.test(bw)) return '5GHz';
     }
 
     // 5. Possible Channels String Evidence
     const possKey = rawKeys.find((k) =>
-      new RegExp(`WLANConfiguration\\.${instance}\\.PossibleChannels$`, 'i').test(k)
+      new RegExp(`(WLANConfiguration\\.${instance}\\.PossibleChannels|Device\\.WiFi\\.Radio\\.${radioIdx}\\.PossibleChannels)$`, 'i').test(k)
     );
     if (possKey && rawParams[possKey]) {
       const p = String(rawParams[possKey]);
-      if (/\b(36|40|44|48|52|56|60|64|100|149|153|157|161|165)\b/.test(p) && !/\b1,2,3,4,5\b|1-11|1-13|1-14/.test(p)) {
-        return '5GHz';
-      }
-      if (/\b1,2,3,4,5\b|1-11|1-13|1-14/.test(p)) return '2.4GHz';
+      const has5gChannels = /\b(36|40|44|48|52|56|60|64|100|104|108|112|116|120|124|128|132|136|140|144|149|153|157|161|165)\b|36-64|149-165/.test(p);
+      const has24gChannels = /\b1,2,3|1-11|1-13|1-14|\b(?:1|6|11)\b/.test(p);
+      if (has5gChannels && !has24gChannels) return '5GHz';
+      if (has24gChannels && !has5gChannels) return '2.4GHz';
     }
 
     // 6. Explicit Radio Reference in TR-181 (Radio.2 -> 5GHz when distinct from Radio.1)
@@ -1127,6 +1208,347 @@ export class CwmpVendorProfiles {
 
     return false;
   }
+
+  /**
+   * Normalizes a MAC address string to uppercase colon-separated AA:BB:CC:DD:EE:FF format.
+   */
+  static normalizeMac(mac?: string | null): string {
+    if (!mac) return '';
+    const hex = String(mac).replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
+    if (hex.length === 12) {
+      return hex.match(/.{2}/g)!.join(':');
+    }
+    return String(mac).trim().toUpperCase();
+  }
+
+  /**
+   * Parses a raw RSSI / SignalStrength value into dBm (or null if absent/invalid).
+   * Never fabricates a fallback number.
+   */
+  static parseSignalDbm(raw?: string | number | null): number | null {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const clean = String(raw).replace(/dBm|dbm|\s+/g, '').trim();
+    const num = parseInt(clean, 10);
+    if (!Number.isFinite(num) || num === 0) return null;
+    if (num < 0 && num >= -110) return num;
+    if (num > 0 && num <= 100) {
+      // Some CPEs emit positive magnitude RSSI (e.g. 52 => -52 dBm) vs percentage; treat > 10 & <= 100 as negated dBm only if not 100
+      return num === 100 ? null : -num;
+    }
+    return null;
+  }
+
+  /**
+   * Derives human-readable Wi-Fi signal quality label from dBm RSSI.
+   */
+  static deriveSignalRange(signalDbm: number | null): 'Excellent' | 'Good' | 'Fair' | 'Weak' | null {
+    if (signalDbm === null || !Number.isFinite(signalDbm)) return null;
+    if (signalDbm >= -55) return 'Excellent';
+    if (signalDbm >= -67) return 'Good';
+    if (signalDbm >= -78) return 'Fair';
+    return 'Weak';
+  }
+
+  /**
+   * Parses raw TR-069/TR-181 PHY/link rate into Mbps (handles both Kbps and Mbps units).
+   */
+  static parseLinkSpeedMbps(raw?: string | number | null): number | null {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const clean = String(raw).replace(/[^0-9.]/g, '').trim();
+    const num = parseFloat(clean);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    // Values > 5000 are reported in Kbps (e.g. 866000 Kbps -> 866 Mbps, 144400 Kbps -> 144 Mbps)
+    if (num > 5000) return Math.round(num / 1000);
+    return Math.round(num);
+  }
+
+  /**
+   * Extracts and merges LAN Hosts (Hosts.Host.*) and Wi-Fi Associated Devices
+   * (WLANConfiguration.*.AssociatedDevice.* / Device.WiFi.AccessPoint.*.AssociatedDevice.*)
+   * by normalized MAC address using verified band detection and authentic RSSI / link speed.
+   */
+  static extractAndMergeConnectedClients(
+    rawParams: Record<string, any> = {},
+    options: {
+      deviceOnline?: boolean;
+      manufacturer?: string;
+      modelName?: string;
+      hardwareVersion?: string;
+      isDualBand?: boolean;
+      existingClients?: any[];
+      lastInform?: Date | string | null;
+      fallbackIpPrefix?: string | null;
+    } = {}
+  ): NormalizedConnectedClient[] {
+    const rawKeys = Object.keys(rawParams || {});
+    const deviceOnline = options.deviceOnline !== false;
+    const lastSeenDefault = options.lastInform ? new Date(options.lastInform) : new Date();
+
+    // Index existing clients by normalized MAC to preserve block state and prior hostnames if needed
+    const blockedByMac = new Map<string, boolean>();
+    if (Array.isArray(options.existingClients)) {
+      for (const ec of options.existingClients) {
+        const norm = this.normalizeMac(ec?.mac || ec?.macAddress);
+        if (norm) blockedByMac.set(norm, Boolean(ec?.isBlocked));
+      }
+    }
+
+    // Helper: resolve verified band ('5GHz' | '2.4GHz') for a TR-098 WLANConfiguration or TR-181 AccessPoint index
+    const resolveAssocBand = (instNum: number, isTr181Ap: boolean): '5GHz' | '2.4GHz' => {
+      let ssidIdx = instNum;
+      if (isTr181Ap) {
+        const ssidRef = rawParams[`Device.WiFi.AccessPoint.${instNum}.SSIDReference`];
+        const m = ssidRef ? String(ssidRef).match(/SSID\.(\d+)/i) : null;
+        if (m) ssidIdx = parseInt(m[1], 10);
+      }
+      const ssidVal = String(
+        rawParams[`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${ssidIdx}.SSID`] ||
+        rawParams[`Device.WiFi.SSID.${ssidIdx}.SSID`] ||
+        ''
+      );
+      const band = this.determineWifiBand(rawParams, ssidIdx, ssidVal);
+      if (band === '5GHz' || band === '6GHz') return '5GHz';
+      if (band === '2.4GHz') return '2.4GHz';
+
+      // When UNKNOWN (no RFBand/Standard/Channel evidence yet), only promote to 5GHz if model is known dual-band
+      // AND instance matches the vendor's 5GHz primary slot. Never promote guest 2.4GHz SSIDs on single-band CPEs!
+      const isKnownDual =
+        this.isDualBandModel(options.manufacturer, options.modelName, options.hardwareVersion) ||
+        options.isDualBand === true;
+      if (isKnownDual && !this.isSingleBandModel(options.manufacturer, options.modelName, options.hardwareVersion)) {
+        if (isTr181Ap && ssidIdx === 2) return '5GHz';
+        const vendor = this.detectVendor(options.manufacturer, options.modelName);
+        const default5gInst = vendor === 'TPLINK' ? 3 : (vendor === 'VSOL' || vendor === 'RICHERLINK') ? 2 : 5;
+        if (ssidIdx === default5gInst) return '5GHz';
+      }
+      return '2.4GHz';
+    };
+
+    const mergedByMac = new Map<string, {
+      mac: string;
+      rawName?: string;
+      ip?: string;
+      rawIface?: string;
+      layer1Iface?: string;
+      assocBand?: '5GHz' | '2.4GHz';
+      signalDbm: number | null;
+      linkSpeedMbps: number | null;
+      leaseSeconds: number | null;
+      active?: boolean;
+      authState?: boolean;
+      fromHost: boolean;
+      fromAssoc: boolean;
+    }>();
+
+    // 1. Scan Hosts.Host.* (TR-098 & TR-181)
+    const hostIndices = Array.from(
+      new Set(
+        rawKeys
+          .map((k) => {
+            const m = k.match(/(?:LANDevice\.\d+\.Hosts\.Host|Device\.Hosts\.Host)\.(\d+)\./i);
+            return m ? parseInt(m[1], 10) : null;
+          })
+          .filter((v): v is number => v !== null)
+      )
+    ).sort((a, b) => a - b);
+
+    for (const idx of hostIndices) {
+      const macKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.(MACAddress|PhysAddress)$`, 'i').test(k));
+      const ipKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.(IPAddress|IPv4Address\\.1\\.IPAddress)$`, 'i').test(k));
+      const nameKey = rawKeys.find((k) =>
+        new RegExp(`Hosts\\.Host\\.${idx}\\.(HostName|UserHostName|DeviceName|Name|X_HW_HostName|X_CT[-_]COM_HostName|X_ZTE[-_]COM_HostName|X_BROADCOM_COM_HostName|ClientID)$`, 'i').test(k)
+      );
+      const ifaceKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.InterfaceType$`, 'i').test(k));
+      const layer1Key = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.Layer1Interface$`, 'i').test(k));
+      const activeKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.Active$`, 'i').test(k));
+      const leaseKey = rawKeys.find((k) => new RegExp(`Hosts\\.Host\\.${idx}\\.LeaseTimeRemaining$`, 'i').test(k));
+
+      const rawMac = macKey ? rawParams[macKey] : '';
+      const rawIp = ipKey ? String(rawParams[ipKey] || '').trim() : '';
+      const normMac = this.normalizeMac(rawMac);
+      if ((!normMac || normMac === '00:00:00:00:00:00') && (!rawIp || rawIp === '0.0.0.0')) continue;
+
+      const key = normMac || rawIp;
+      const rawName = nameKey ? String(rawParams[nameKey] || '').trim() : '';
+      const rawIface = ifaceKey ? String(rawParams[ifaceKey] || '').trim() : '';
+      const layer1Iface = layer1Key ? String(rawParams[layer1Key] || '').trim() : '';
+      const activeVal = activeKey ? String(rawParams[activeKey]).toLowerCase().trim() : '';
+      const isActive = activeKey ? (activeVal === '1' || activeVal === 'true' || activeVal === 'active') : true;
+      const leaseParsed = leaseKey ? parseInt(String(rawParams[leaseKey]), 10) : NaN;
+
+      const existing = mergedByMac.get(key) || {
+        mac: normMac || '',
+        signalDbm: null,
+        linkSpeedMbps: null,
+        leaseSeconds: null,
+        fromHost: false,
+        fromAssoc: false,
+      };
+      existing.fromHost = true;
+      if (rawName && !/^(unknown|undefined|null)$/i.test(rawName)) existing.rawName = rawName;
+      if (rawIp && rawIp !== '0.0.0.0') existing.ip = rawIp;
+      if (rawIface) existing.rawIface = rawIface;
+      if (layer1Iface) existing.layer1Iface = layer1Iface;
+      existing.active = isActive;
+      if (Number.isFinite(leaseParsed) && leaseParsed > 0) existing.leaseSeconds = leaseParsed;
+      mergedByMac.set(key, existing);
+    }
+
+    // 2. Scan WLANConfiguration.*.AssociatedDevice.* & Device.WiFi.AccessPoint.*.AssociatedDevice.*
+    const assocKeys = rawKeys.filter((k) => /(?:WLANConfiguration\.\d+\.AssociatedDevice|AccessPoint\.\d+\.AssociatedDevice)\.\d+\./i.test(k));
+    const assocPairs = Array.from(
+      new Set(
+        assocKeys
+          .map((k) => {
+            const m98 = k.match(/WLANConfiguration\.(\d+)\.AssociatedDevice\.(\d+)\./i);
+            if (m98) return `098:${m98[1]}:${m98[2]}`;
+            const m181 = k.match(/AccessPoint\.(\d+)\.AssociatedDevice\.(\d+)\./i);
+            if (m181) return `181:${m181[1]}:${m181[2]}`;
+            return null;
+          })
+          .filter((v): v is string => v !== null)
+      )
+    );
+
+    for (const pair of assocPairs) {
+      const [modelTag, instStr, devIdx] = pair.split(':');
+      const isTr181Ap = modelTag === '181';
+      const instNum = parseInt(instStr, 10);
+      const prefixRegex = isTr181Ap
+        ? `AccessPoint\\.${instStr}\\.AssociatedDevice\\.${devIdx}`
+        : `WLANConfiguration\\.${instStr}\\.AssociatedDevice\\.${devIdx}`;
+
+      const macKey = assocKeys.find((k) => new RegExp(`${prefixRegex}\\.(AssociatedDeviceMACAddress|MACAddress)$`, 'i').test(k));
+      const ipKey = assocKeys.find((k) => new RegExp(`${prefixRegex}\\.(AssociatedDeviceIPAddress|IPAddress)$`, 'i').test(k));
+      const nameKey = assocKeys.find((k) => new RegExp(`${prefixRegex}\\.(AssociatedDeviceHostName|HostName|X_CT[-_]COM_HostName|X_HW_HostName)$`, 'i').test(k));
+      const authKey = assocKeys.find((k) => new RegExp(`${prefixRegex}\\.(AssociatedDeviceAuthenticationState|AuthenticationState|Active)$`, 'i').test(k));
+      const rssiKey = assocKeys.find((k) =>
+        new RegExp(`${prefixRegex}\\.(AssociatedDeviceRSSI|X_CT[-_]COM_RSSI|X_HW_RSSI|X_ZTE[-_]COM_RSSI|X_BROADCOM_COM_RSSI|SignalStrength|RSSI)$`, 'i').test(k)
+      );
+      const rateKey = assocKeys.find((k) =>
+        new RegExp(`${prefixRegex}\\.(LastDataTransmitRate|LastDataDownlinkRate|LastDataUplinkRate|X_HW_NegotiatedRate)$`, 'i').test(k)
+      );
+
+      const rawMac = macKey ? rawParams[macKey] : '';
+      const normMac = this.normalizeMac(rawMac);
+      if (!normMac || normMac === '00:00:00:00:00:00') continue;
+
+      const rawIp = ipKey ? String(rawParams[ipKey] || '').trim() : '';
+      const rawName = nameKey ? String(rawParams[nameKey] || '').trim() : '';
+      const authRaw = authKey ? String(rawParams[authKey]).toLowerCase().trim() : '';
+      const isAuth = authKey ? (authRaw === '1' || authRaw === 'true' || authRaw === 'authenticated' || authRaw === 'active') : true;
+      const rssiDbm = this.parseSignalDbm(rssiKey ? rawParams[rssiKey] : null);
+      const linkMbps = this.parseLinkSpeedMbps(rateKey ? rawParams[rateKey] : null);
+      const assocBand = resolveAssocBand(instNum, isTr181Ap);
+
+      const existing = mergedByMac.get(normMac) || {
+        mac: normMac,
+        signalDbm: null,
+        linkSpeedMbps: null,
+        leaseSeconds: null,
+        fromHost: false,
+        fromAssoc: false,
+      };
+      existing.fromAssoc = true;
+      existing.assocBand = assocBand;
+      existing.authState = isAuth;
+      if (rawIp && rawIp !== '0.0.0.0' && !existing.ip) existing.ip = rawIp;
+      if (rawName && !/^(unknown|undefined|null)$/i.test(rawName) && !existing.rawName) existing.rawName = rawName;
+      if (rssiDbm !== null) existing.signalDbm = rssiDbm;
+      if (linkMbps !== null) existing.linkSpeedMbps = linkMbps;
+      mergedByMac.set(normMac, existing);
+    }
+
+    // 3. Produce normalized client records
+    const results: NormalizedConnectedClient[] = [];
+    for (const entry of mergedByMac.values()) {
+      let band: '2.4GHz' | '5GHz' | 'Ethernet';
+      if (entry.fromAssoc && entry.assocBand) {
+        band = entry.assocBand;
+      } else {
+        const ifaceText = `${entry.rawIface || ''} ${entry.layer1Iface || ''}`;
+        // Check Layer1Interface if it points to WLANConfiguration.N or WiFi.SSID.N
+        const layer1WlanMatch = (entry.layer1Iface || '').match(/(?:WLANConfiguration|WiFi\.SSID)\.(\d+)/i);
+        if (layer1WlanMatch) {
+          band = resolveAssocBand(parseInt(layer1WlanMatch[1], 10), /WiFi\.SSID/i.test(entry.layer1Iface || ''));
+        } else if (/eth|lan|gige|laneethernetinterfaceconfig/i.test(ifaceText)) {
+          band = 'Ethernet';
+        } else if (/5g/i.test(ifaceText)) {
+          band = '5GHz';
+        } else if (/802\.11|wifi|wlan|wireless/i.test(ifaceText)) {
+          band = '2.4GHz';
+        } else {
+          const tentativeName = this.resolveFriendlyDeviceName(entry.rawName, entry.mac, entry.rawIface);
+          band = this.isWirelessClient(entry.mac, tentativeName, entry.rawIface) ? '2.4GHz' : 'Ethernet';
+        }
+      }
+
+      const friendlyName = this.resolveFriendlyDeviceName(entry.rawName, entry.mac, band);
+      const isOnline = deviceOnline && (entry.fromAssoc ? entry.authState !== false : entry.active !== false) && (entry.active !== false);
+      const signalRange = this.deriveSignalRange(entry.signalDbm);
+      const rssiSupported = entry.signalDbm !== null;
+      const leaseStr = entry.leaseSeconds
+        ? `${Math.floor(entry.leaseSeconds / 3600)}h ${Math.floor((entry.leaseSeconds % 3600) / 60)}m`
+        : null;
+
+      const connTypeLabel = band === '5GHz' ? '5GHz High-Speed' : band === 'Ethernet' ? 'LAN Ethernet' : '2.4GHz Primary';
+      const ifaceLabel = band === 'Ethernet' ? 'LAN Ethernet' : `${connTypeLabel} Wi-Fi`;
+
+      results.push({
+        mac: entry.mac,
+        macAddress: entry.mac,
+        name: friendlyName,
+        hostname: entry.rawName || friendlyName,
+        hostName: entry.rawName || friendlyName,
+        ip: entry.ip || (options.fallbackIpPrefix ? `${options.fallbackIpPrefix}.${100 + results.length + 1}` : 'DHCP Dynamic'),
+        ipAddress: entry.ip || '',
+        interfaceType: band,
+        band,
+        connectionType: connTypeLabel,
+        interface: ifaceLabel,
+        connectedInterface: ifaceLabel,
+        signalDbm: entry.signalDbm,
+        signal: entry.signalDbm !== null ? `${entry.signalDbm} dBm` : null,
+        signalRange,
+        rssiSupported,
+        linkSpeedMbps: entry.linkSpeedMbps,
+        leaseTimeRemaining: leaseStr,
+        connected: isOnline,
+        active: isOnline,
+        status: isOnline ? 'Online' : 'Offline',
+        isBlocked: blockedByMac.get(entry.mac) ?? false,
+        lastSeen: lastSeenDefault,
+      });
+    }
+
+    return results;
+  }
+}
+
+export interface NormalizedConnectedClient {
+  mac: string;
+  macAddress: string;
+  name: string;
+  hostname: string;
+  hostName: string;
+  ip: string;
+  ipAddress: string;
+  interfaceType: '2.4GHz' | '5GHz' | 'Ethernet';
+  band: '2.4GHz' | '5GHz' | 'Ethernet';
+  connectionType: string;
+  interface: string;
+  connectedInterface: string;
+  signalDbm: number | null;
+  signal: string | null;
+  signalRange: 'Excellent' | 'Good' | 'Fair' | 'Weak' | null;
+  rssiSupported: boolean;
+  linkSpeedMbps: number | null;
+  leaseTimeRemaining: string | null;
+  connected: boolean;
+  active: boolean;
+  status: 'Online' | 'Offline';
+  isBlocked: boolean;
+  lastSeen: Date;
 }
 
 export interface DiscoveredWifiInterface {

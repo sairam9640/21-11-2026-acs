@@ -611,7 +611,9 @@ superAdminRouter.post('/tenants', async (req: AuthenticatedRequest, res: Respons
       tenant,
       cwmpUrl: urls.primaryUrl,
       cwmpPathUrl: urls.cwmpPathUrl,
+      port7547CwmpUrl: urls.port7547Url,
       port80CwmpUrl: urls.port80Url,
+      port9090CwmpUrl: urls.port9090Url,
       cwmpSubdomainUrl: urls.subdomainUrl,
       acsCredentials,
     });
@@ -645,7 +647,9 @@ superAdminRouter.get('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
       tenant,
       cwmpUrl: urls.primaryUrl,
       cwmpPathUrl: urls.cwmpPathUrl,
+      port7547CwmpUrl: urls.port7547Url,
       port80CwmpUrl: urls.port80Url,
+      port9090CwmpUrl: urls.port9090Url,
       cwmpSubdomainUrl: urls.subdomainUrl,
       acsCredentials,
       usage: {
@@ -853,7 +857,9 @@ superAdminRouter.put('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
       tenant,
       cwmpUrl: urls.primaryUrl,
       cwmpPathUrl: urls.cwmpPathUrl,
+      port7547CwmpUrl: urls.port7547Url,
       port80CwmpUrl: urls.port80Url,
+      port9090CwmpUrl: urls.port9090Url,
       cwmpSubdomainUrl: urls.subdomainUrl,
       acsCredentials,
     });

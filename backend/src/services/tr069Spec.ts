@@ -2,7 +2,8 @@ import crypto from 'crypto';
 import { escapeXml } from './cwmpXmlParser.js';
 
 /**
- * TR-069 CPE WAN Management Protocol v1.1 (Issue 1 Amendment 1, Nov 2006)
+ * TR-069 CPE WAN Management Protocol v1.3 (Issue 1 Amendment 4, July 2011)
+ * Backward-compatible with v1.0, v1.1, and v1.2.
  * Canonical Constants, Fault Codes, Event Codes, Namespaces, RPC Builders & Annex Utilities.
  */
 
@@ -15,26 +16,58 @@ export const TR069_NAMESPACES = {
   CWMP_DSL_1_0: 'urn:dslforum-org:cwmp-1-0',
   CWMP_BBF_1_1: 'urn:broadband-forum-org:cwmp-1-1',
   CWMP_DSL_1_1: 'urn:dslforum-org:cwmp-1-1',
-  CWMP_DSL_1_2: 'urn:dslforum-org:cwmp-1-2',
+  CWMP_BBF_1_2: 'urn:broadband-forum-org:cwmp-1-2',
+  CWMP_DSL_1_2: 'urn:dslforum-org:cwmp-1-2', // Shared by CWMP v1.2 and v1.3 (cwmp-1-2.xsd / cwmp-1-3.xsd)
   XML_DSIG: 'http://www.w3.org/2000/09/xmldsig#',
 } as const;
 
 export const TR069_CONSTANTS = {
+  PROTOCOL_VERSION: '1.3',
+  SUPPORTED_XSD_SCHEMAS: ['cwmp-1-0.xsd', 'cwmp-1-1.xsd', 'cwmp-1-2.xsd', 'cwmp-1-3.xsd'] as readonly string[],
   IANA_PORT: 7547,
   MIN_SOAP_ENVELOPE_BYTES: 32768,
   MIN_COOKIE_STORAGE_BYTES: 512,
   MAX_CONSECUTIVE_REDIRECTS: 5,
   MIN_SESSION_TIMEOUT_SEC: 30,
   DHCP_UNREACHABLE_TIMEOUT_SEC: 300,
-  DHCP_OPTION_60_VENDOR_CLASS: 'broadband-forum.org',
+  DHCP_OPTION_60_VENDOR_CLASS: 'dslforum.org',
+  DHCP_OPTION_60_ALT_VENDOR_CLASS: 'broadband-forum.org',
   DHCP_OPTION_43_ACS_URL: 1,
   DHCP_OPTION_43_PROVISIONING_CODE: 2,
+  DHCP_OPTION_43_RETRY_MIN_WAIT_INTERVAL: 3, // ManagementServer.CWMPRetryMinimumWaitInterval (default 5s)
+  DHCP_OPTION_43_RETRY_INTERVAL_MULTIPLIER: 4, // ManagementServer.CWMPRetryIntervalMultiplier (default 2000)
+  DEFAULT_CWMP_RETRY_MIN_WAIT_SEC: 5,
+  DEFAULT_CWMP_RETRY_INTERVAL_MULTIPLIER: 2000,
   DHCP_OPTION_125_BBF_ENTERPRISE_NUM: 3561,
   STUN_ATTR_CONNECTION_REQUEST_BINDING: 0xc001,
   STUN_ATTR_CONNECTION_REQUEST_BINDING_VALUE: 'broadband-forum.org/TR-111 ',
   STUN_ATTR_BINDING_CHANGE: 0xc002,
   SIGNED_PACKAGE_PREAMBLE_HEX: '32574952455F5350', // 2WIRE_SP
   UNKNOWN_DATETIME: '0001-01-01T00:00:00Z',
+} as const;
+
+export const TR069_WINDOW_MODES = {
+  AT_ANY_TIME: '1 At Any Time',
+  IMMEDIATELY: '2 Immediately',
+  WHEN_IDLE: '3 When Idle',
+  CONFIRMATION_NEEDED: '4 Confirmation Needed',
+} as const;
+
+export const TR069_UPLOAD_FILE_TYPES = {
+  VENDOR_CONFIG: '1 Vendor Configuration File',
+  VENDOR_LOG: '2 Vendor Log File',
+  VENDOR_CONFIG_INSTANCE: '3 Vendor Configuration File', // Append " <i>" per v1.3
+  VENDOR_LOG_INSTANCE: '4 Vendor Log File', // Append " <i>" per v1.3
+} as const;
+
+export const TR069_AUTONOMOUS_FILE_TYPES = {
+  FIRMWARE_IMAGE: '1 Firmware Upgrade Image',
+  WEB_CONTENT: '2 Web Content',
+  VENDOR_CONFIG: '3 Vendor Configuration File',
+  TONE_FILE: '4 Tone File',
+  RINGER_FILE: '5 Ringer File',
+  VENDOR_CONFIG_INSTANCE: '6 Vendor Configuration File', // "6 Vendor Configuration File <i>"
+  VENDOR_LOG_INSTANCE: '7 Vendor Log File', // "7 Vendor Log File <i>"
 } as const;
 
 /**
@@ -54,7 +87,7 @@ export const TR069_RETRY_INTERVALS: Array<{ attempt: number; minSec: number; max
 ];
 
 /**
- * Table 7 - Standard Inform Event Codes
+ * Table 7 - Standard Inform Event Codes (TR-069 v1.0–v1.3 Amendment 4)
  */
 export const TR069_EVENT_CODES = {
   BOOTSTRAP: '0 BOOTSTRAP',
@@ -67,14 +100,19 @@ export const TR069_EVENT_CODES = {
   TRANSFER_COMPLETE: '7 TRANSFER COMPLETE',
   DIAGNOSTICS_COMPLETE: '8 DIAGNOSTICS COMPLETE',
   REQUEST_DOWNLOAD: '9 REQUEST DOWNLOAD',
+  AUTONOMOUS_TRANSFER_COMPLETE: '10 AUTONOMOUS TRANSFER COMPLETE',
+  DU_STATE_CHANGE_COMPLETE: '11 DU STATE CHANGE COMPLETE',
+  AUTONOMOUS_DU_STATE_CHANGE_COMPLETE: '12 AUTONOMOUS DU STATE CHANGE COMPLETE',
   M_REBOOT: 'M Reboot',
   M_SCHEDULE_INFORM: 'M ScheduleInform',
   M_DOWNLOAD: 'M Download',
+  M_SCHEDULE_DOWNLOAD: 'M ScheduleDownload',
   M_UPLOAD: 'M Upload',
+  M_CHANGE_DU_STATE: 'M ChangeDUState',
 } as const;
 
 /**
- * Table 60 - CPE Fault Codes (9000-9013) & Table 61 - ACS Fault Codes (8000-8005)
+ * Table 84 (Amendment 4) - CPE Fault Codes (9000-9032) & ACS Fault Codes (8000-8005)
  */
 export const TR069_FAULT_CODES: Record<
   number,
@@ -87,7 +125,7 @@ export const TR069_FAULT_CODES: Record<
   8003: { description: 'Invalid arguments', soapFaultCode: 'Client', source: 'ACS' },
   8004: { description: 'Resources exceeded', soapFaultCode: 'Server', source: 'ACS' },
   8005: { description: 'Retry request', soapFaultCode: 'Server', source: 'ACS' },
-  // CPE Fault Codes (9000-9013)
+  // CPE Fault Codes (9000-9032)
   9000: { description: 'Method not supported', soapFaultCode: 'Server', source: 'CPE' },
   9001: { description: 'Request denied (no reason specified)', soapFaultCode: 'Server', source: 'CPE' },
   9002: { description: 'Internal error', soapFaultCode: 'Server', source: 'CPE' },
@@ -102,15 +140,37 @@ export const TR069_FAULT_CODES: Record<
   9011: { description: 'Upload failure', soapFaultCode: 'Server', source: 'CPE' },
   9012: { description: 'File transfer server authentication failure', soapFaultCode: 'Server', source: 'CPE' },
   9013: { description: 'Unsupported protocol for file transfer', soapFaultCode: 'Server', source: 'CPE' },
+  9014: { description: 'File transfer failure: unable to join multicast group', soapFaultCode: 'Server', source: 'CPE' },
+  9015: { description: 'File transfer failure: unable to contact file server', soapFaultCode: 'Server', source: 'CPE' },
+  9016: { description: 'File transfer failure: unable to access file', soapFaultCode: 'Server', source: 'CPE' },
+  9017: { description: 'File transfer failure: unable to complete download', soapFaultCode: 'Server', source: 'CPE' },
+  9018: { description: 'File transfer failure: file corrupted', soapFaultCode: 'Server', source: 'CPE' },
+  9019: { description: 'File transfer failure: file authentication failure', soapFaultCode: 'Server', source: 'CPE' },
+  9020: { description: 'File transfer failure: unable to complete download within specified time windows', soapFaultCode: 'Server', source: 'CPE' },
+  9021: { description: 'Cancelation of file transfer not permitted in current transfer state', soapFaultCode: 'Server', source: 'CPE' },
+  9022: { description: 'Invalid UUID format', soapFaultCode: 'Client', source: 'CPE' },
+  9023: { description: 'Unknown Execution Environment', soapFaultCode: 'Client', source: 'CPE' },
+  9024: { description: 'Disabled Execution Environment', soapFaultCode: 'Server', source: 'CPE' },
+  9025: { description: 'Deployment Unit to Execution Environment mismatch', soapFaultCode: 'Client', source: 'CPE' },
+  9026: { description: 'Duplicate Deployment Unit', soapFaultCode: 'Client', source: 'CPE' },
+  9027: { description: 'System resources exceeded', soapFaultCode: 'Server', source: 'CPE' },
+  9028: { description: 'Unknown Deployment Unit', soapFaultCode: 'Client', source: 'CPE' },
+  9029: { description: 'Invalid Deployment Unit State', soapFaultCode: 'Server', source: 'CPE' },
+  9030: { description: 'Invalid Deployment Unit Update - Downgrade not permitted', soapFaultCode: 'Server', source: 'CPE' },
+  9031: { description: 'Invalid Deployment Unit Update - Version not specified', soapFaultCode: 'Client', source: 'CPE' },
+  9032: { description: 'Invalid Deployment Unit Update - Version already exists', soapFaultCode: 'Client', source: 'CPE' },
 };
 
 /**
- * Table 5 - Baseline + Optional ACS Supported RPC Methods
+ * Table 5 - Baseline + Optional ACS Supported RPC Methods (TR-069 v1.3)
  */
 export const ACS_SUPPORTED_RPC_METHODS: string[] = [
   'Inform',
   'GetRPCMethods',
   'TransferComplete',
+  'AutonomousTransferComplete',
+  'DUStateChangeComplete',
+  'AutonomousDUStateChangeComplete',
   'RequestDownload',
   'Kicked',
 ];
@@ -126,22 +186,33 @@ export const CPE_BASELINE_AND_OPTIONAL_RPC_METHODS: string[] = [
   'DeleteObject',
   'Reboot',
   'Download',
+  'ScheduleDownload',
+  'CancelTransfer',
   'Upload',
   'FactoryReset',
   'GetQueuedTransfers',
+  'GetAllQueuedTransfers',
   'ScheduleInform',
+  'ChangeDUState',
   'SetVouchers',
   'GetOptions',
 ];
 
 export class Tr069Spec {
   /**
-   * Resolves the CWMP XML namespace to use when replying to a CPE
-   * Defaults to urn:dslforum-org:cwmp-1-0 for broad ONT compatibility,
-   * or mirrors urn:broadband-forum-org:cwmp-1-0 / cwmp-1-1 / cwmp-1-2 if sent by the CPE.
+   * Resolves the CWMP XML namespace to use when replying to a CPE (Sec 3.5 / 3.7.2.1):
+   * - Maintains strict v1.0 fallback: if an Inform / session began in cwmp-1-0, reply in cwmp-1-0
+   *   and never upgrade namespaces mid-session.
+   * - Otherwise mirrors urn:broadband-forum-org or urn:dslforum-org cwmp-1-0 / cwmp-1-1 / cwmp-1-2.
    */
-  static resolveCwmpNamespace(preferred?: string): string {
-    if (preferred && /^urn:(?:broadband-forum-org|dslforum-org):cwmp-\d+-\d+$/i.test(preferred.trim())) {
+  static resolveCwmpNamespace(preferred?: string, lockedSessionNamespace?: string): string {
+    const isValid = (val?: string): val is string =>
+      Boolean(val && /^urn:(?:broadband-forum-org|dslforum-org):cwmp-\d+-\d+$/i.test(val.trim()));
+
+    if (isValid(lockedSessionNamespace)) {
+      return lockedSessionNamespace.trim();
+    }
+    if (isValid(preferred)) {
       return preferred.trim();
     }
     return TR069_NAMESPACES.CWMP_DSL_1_0;
@@ -182,16 +253,18 @@ export class Tr069Spec {
   }
 
   /**
-   * Wraps a CWMP SOAP Body payload in a TR-069 v1.1 compliant SOAP 1.1 Envelope
+   * Wraps a CWMP SOAP Body payload in a TR-069 v1.0–v1.3 compliant SOAP 1.1 Envelope
    */
   static wrapSoapEnvelope(options: {
     bodyXml: string;
     cwmpId?: string;
     cwmpNamespace?: string;
+    lockedSessionNamespace?: string;
     holdRequests?: boolean;
+    sessionTimeout?: number;
     includeXsd?: boolean;
   }): string {
-    const ns = this.resolveCwmpNamespace(options.cwmpNamespace);
+    const ns = this.resolveCwmpNamespace(options.cwmpNamespace, options.lockedSessionNamespace);
     const safeId = (options.cwmpId || '1').replace(/[<>&"']/g, '');
     const xsdAttrs = options.includeXsd
       ? ` xmlns:xsd="${TR069_NAMESPACES.XSD}" xmlns:xsi="${TR069_NAMESPACES.XSI}"`
@@ -199,11 +272,15 @@ export class Tr069Spec {
     const holdHeader = options.holdRequests !== undefined
       ? `\n    <cwmp:HoldRequests soapenv:mustUnderstand="1">${options.holdRequests ? '1' : '0'}</cwmp:HoldRequests>`
       : '';
+    const timeoutVal = options.sessionTimeout !== undefined ? Math.floor(Number(options.sessionTimeout)) : NaN;
+    const timeoutHeader = !isNaN(timeoutVal) && timeoutVal >= TR069_CONSTANTS.MIN_SESSION_TIMEOUT_SEC
+      ? `\n    <cwmp:SessionTimeout soapenv:mustUnderstand="0">${timeoutVal}</cwmp:SessionTimeout>`
+      : '';
 
     return `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="${TR069_NAMESPACES.SOAP_ENV}" xmlns:soapenc="${TR069_NAMESPACES.SOAP_ENC}" xmlns:cwmp="${ns}"${xsdAttrs}>
   <soapenv:Header>
-    <cwmp:ID soapenv:mustUnderstand="1">${safeId}</cwmp:ID>${holdHeader}
+    <cwmp:ID soapenv:mustUnderstand="1">${safeId}</cwmp:ID>${holdHeader}${timeoutHeader}
   </soapenv:Header>
   <soapenv:Body>
     ${options.bodyXml}
@@ -263,6 +340,39 @@ export class Tr069Spec {
   }
 
   /**
+   * TR-069 v1.3 REQUIRED ACS RPC: AutonomousTransferCompleteResponse
+   */
+  static buildAutonomousTransferCompleteResponse(cwmpId = '1', cwmpNamespace?: string): string {
+    return this.wrapSoapEnvelope({
+      cwmpId,
+      cwmpNamespace,
+      bodyXml: `<cwmp:AutonomousTransferCompleteResponse/>`,
+    });
+  }
+
+  /**
+   * TR-069 v1.3 Software Module Management: DUStateChangeCompleteResponse
+   */
+  static buildDUStateChangeCompleteResponse(cwmpId = '1', cwmpNamespace?: string): string {
+    return this.wrapSoapEnvelope({
+      cwmpId,
+      cwmpNamespace,
+      bodyXml: `<cwmp:DUStateChangeCompleteResponse/>`,
+    });
+  }
+
+  /**
+   * TR-069 v1.3 Software Module Management: AutonomousDUStateChangeCompleteResponse
+   */
+  static buildAutonomousDUStateChangeCompleteResponse(cwmpId = '1', cwmpNamespace?: string): string {
+    return this.wrapSoapEnvelope({
+      cwmpId,
+      cwmpNamespace,
+      bodyXml: `<cwmp:AutonomousDUStateChangeCompleteResponse/>`,
+    });
+  }
+
+  /**
    * A.4.2.1 KickedResponse (Annex D Web Identity Management)
    */
   static buildKickedResponse(nextUrl: string, cwmpId = '1', cwmpNamespace?: string): string {
@@ -294,6 +404,137 @@ export class Tr069Spec {
       cwmpId,
       cwmpNamespace,
       bodyXml: `<cwmp:GetQueuedTransfers/>`,
+    });
+  }
+
+  /**
+   * TR-069 v1.3 Optional CPE RPC: GetAllQueuedTransfers
+   */
+  static buildGetAllQueuedTransfers(cwmpId = '1', cwmpNamespace?: string): string {
+    return this.wrapSoapEnvelope({
+      cwmpId,
+      cwmpNamespace,
+      bodyXml: `<cwmp:GetAllQueuedTransfers/>`,
+    });
+  }
+
+  /**
+   * TR-069 v1.3 Optional CPE RPC: CancelTransfer
+   */
+  static buildCancelTransfer(commandKey: string, cwmpId = '1', cwmpNamespace?: string): string {
+    const safeKey = String(commandKey || '').slice(0, 32);
+    return this.wrapSoapEnvelope({
+      cwmpId,
+      cwmpNamespace,
+      bodyXml: `<cwmp:CancelTransfer>
+      <CommandKey>${escapeXml(safeKey)}</CommandKey>
+    </cwmp:CancelTransfer>`,
+    });
+  }
+
+  /**
+   * TR-069 v1.3 Optional CPE RPC: ScheduleDownload (TimeWindowStruct[1:2])
+   */
+  static buildScheduleDownload(params: {
+    commandKey?: string;
+    fileType?: string;
+    url: string;
+    username?: string;
+    password?: string;
+    fileSize?: number;
+    targetFileName?: string;
+    timeWindowList: Array<{
+      windowStart: number;
+      windowEnd: number;
+      windowMode: '1 At Any Time' | '2 Immediately' | '3 When Idle' | '4 Confirmation Needed' | string;
+      userMessage?: string;
+      maxRetries?: number;
+    }>;
+    cwmpId?: string;
+    cwmpNamespace?: string;
+  }): string {
+    const windows = (params.timeWindowList && params.timeWindowList.length > 0
+      ? params.timeWindowList.slice(0, 2)
+      : [{ windowStart: 0, windowEnd: 3600, windowMode: TR069_WINDOW_MODES.AT_ANY_TIME, userMessage: '', maxRetries: -1 }]
+    );
+    const windowStructs = windows
+      .map((w) => `<TimeWindowStruct>
+        <WindowStart>${Math.max(0, Math.floor(Number(w.windowStart || 0)))}</WindowStart>
+        <WindowEnd>${Math.max(0, Math.floor(Number(w.windowEnd || 3600)))}</WindowEnd>
+        <WindowMode>${escapeXml((w.windowMode || TR069_WINDOW_MODES.AT_ANY_TIME).slice(0, 64))}</WindowMode>
+        <UserMessage>${escapeXml((w.userMessage || '').slice(0, 256))}</UserMessage>
+        <MaxRetries>${w.maxRetries !== undefined ? Math.floor(Number(w.maxRetries)) : -1}</MaxRetries>
+      </TimeWindowStruct>`)
+      .join('\n      ');
+
+    return this.wrapSoapEnvelope({
+      cwmpId: params.cwmpId || '1',
+      cwmpNamespace: params.cwmpNamespace,
+      includeXsd: true,
+      bodyXml: `<cwmp:ScheduleDownload>
+      <CommandKey>${escapeXml((params.commandKey || '').slice(0, 32))}</CommandKey>
+      <FileType>${escapeXml((params.fileType || '1 Firmware Upgrade Image').slice(0, 64))}</FileType>
+      <URL>${escapeXml(params.url.slice(0, 256))}</URL>
+      <Username>${escapeXml((params.username || '').slice(0, 256))}</Username>
+      <Password>${escapeXml((params.password || '').slice(0, 256))}</Password>
+      <FileSize>${Math.max(0, Math.floor(Number(params.fileSize || 0)))}</FileSize>
+      <TargetFileName>${escapeXml((params.targetFileName || '').slice(0, 256))}</TargetFileName>
+      <TimeWindowList soapenc:arrayType="cwmp:TimeWindowStruct[${windows.length}]">
+      ${windowStructs}
+      </TimeWindowList>
+    </cwmp:ScheduleDownload>`,
+    });
+  }
+
+  /**
+   * TR-069 v1.3 Software Module Management: ChangeDUState (InstallOpStruct | UpdateOpStruct | UninstallOpStruct)
+   */
+  static buildChangeDUState(params: {
+    commandKey?: string;
+    operations: Array<
+      | { type: 'Install'; url: string; uuid?: string; username?: string; password?: string; executionEnvRef?: string }
+      | { type: 'Update'; uuid?: string; version?: string; url?: string; username?: string; password?: string }
+      | { type: 'Uninstall'; uuid: string; version?: string; executionEnvRef?: string }
+    >;
+    cwmpId?: string;
+    cwmpNamespace?: string;
+  }): string {
+    const opsXml = (params.operations || []).map((op) => {
+      if (op.type === 'Install') {
+        const uuid = op.uuid || this.buildUuidV3FromName(op.url);
+        return `<Operations xsi:type="cwmp:InstallOpStruct">
+        <URL>${escapeXml(op.url.slice(0, 1024))}</URL>
+        <UUID>${escapeXml(uuid)}</UUID>
+        <Username>${escapeXml((op.username || '').slice(0, 256))}</Username>
+        <Password>${escapeXml((op.password || '').slice(0, 256))}</Password>
+        <ExecutionEnvRef>${escapeXml((op.executionEnvRef || '').slice(0, 256))}</ExecutionEnvRef>
+      </Operations>`;
+      }
+      if (op.type === 'Update') {
+        const uuid = op.uuid || (op.url ? this.buildUuidV3FromName(op.url) : '');
+        return `<Operations xsi:type="cwmp:UpdateOpStruct">
+        <UUID>${escapeXml(uuid)}</UUID>
+        <Version>${escapeXml((op.version || '').slice(0, 32))}</Version>
+        <URL>${escapeXml((op.url || '').slice(0, 1024))}</URL>
+        <Username>${escapeXml((op.username || '').slice(0, 256))}</Username>
+        <Password>${escapeXml((op.password || '').slice(0, 256))}</Password>
+      </Operations>`;
+      }
+      return `<Operations xsi:type="cwmp:UninstallOpStruct">
+        <UUID>${escapeXml(op.uuid)}</UUID>
+        <Version>${escapeXml((op.version || '').slice(0, 32))}</Version>
+        <ExecutionEnvRef>${escapeXml((op.executionEnvRef || '').slice(0, 256))}</ExecutionEnvRef>
+      </Operations>`;
+    }).join('\n      ');
+
+    return this.wrapSoapEnvelope({
+      cwmpId: params.cwmpId || '1',
+      cwmpNamespace: params.cwmpNamespace,
+      includeXsd: true,
+      bodyXml: `<cwmp:ChangeDUState>
+      ${opsXml}
+      <CommandKey>${escapeXml((params.commandKey || '').slice(0, 32))}</CommandKey>
+    </cwmp:ChangeDUState>`,
     });
   }
 
@@ -342,7 +583,7 @@ export class Tr069Spec {
   }
 
   /**
-   * A.4.1.5 Upload (1 Vendor Configuration File | 2 Vendor Log File | X <OUI> <id>)
+   * A.4.1.5 Upload (1 Vendor Config | 2 Vendor Log | 3 Vendor Config <i> | 4 Vendor Log <i> | X <OUI> <id>)
    */
   static buildUpload(params: {
     commandKey?: string;
@@ -484,5 +725,53 @@ export class Tr069Spec {
     const payload = `GET ${requestUri} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`;
 
     return { payload, host, port, ts, id };
+  }
+
+  /**
+   * TR-069 v1.3 Software Module Management: RFC 4122 Version 3 UUID generator (MD5 namespace-based)
+   */
+  static buildUuidV3FromName(
+    name: string,
+    namespaceUuid = '6ba7b810-9dad-11d1-80b4-00c04fd430c8' // RFC 4122 DNS namespace
+  ): string {
+    const cleanNs = namespaceUuid.replace(/[^0-9a-f]/gi, '');
+    const nsBytes = Buffer.from(cleanNs.padEnd(32, '0').slice(0, 32), 'hex');
+    const hash = crypto.createHash('md5').update(Buffer.concat([nsBytes, Buffer.from(name || '', 'utf8')])).digest();
+    hash[6] = (hash[6] & 0x0f) | 0x30; // Version 3
+    hash[8] = (hash[8] & 0x3f) | 0x80; // RFC 4122 variant
+    const hex = hash.toString('hex');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  }
+
+  /**
+   * Sec 3.2.1.1 / Table 3 Dynamic Retry Formula:
+   * min = m * (k / 1000)^(n - 1), max = m * (k / 1000)^n (n clamped to 1..10)
+   * Defaults: CWMPRetryMinimumWaitInterval m=5s (DHCP Opt 3), CWMPRetryIntervalMultiplier k=2000 (DHCP Opt 4).
+   */
+  static computeRetryIntervalRange(
+    attempt: number,
+    minWaitIntervalSec: number = TR069_CONSTANTS.DEFAULT_CWMP_RETRY_MIN_WAIT_SEC,
+    multiplier: number = TR069_CONSTANTS.DEFAULT_CWMP_RETRY_INTERVAL_MULTIPLIER
+  ): { attempt: number; minSec: number; maxSec: number } {
+    const n = Math.min(10, Math.max(1, Math.floor(attempt || 1)));
+    const m = minWaitIntervalSec > 0 ? minWaitIntervalSec : TR069_CONSTANTS.DEFAULT_CWMP_RETRY_MIN_WAIT_SEC;
+    const factor = (multiplier >= 1000 ? multiplier : TR069_CONSTANTS.DEFAULT_CWMP_RETRY_INTERVAL_MULTIPLIER) / 1000;
+    const minSec = Math.round(m * Math.pow(factor, n - 1));
+    const maxSec = Math.round(m * Math.pow(factor, n));
+    return { attempt: n, minSec, maxSec };
+  }
+
+  /**
+   * Sec 3.6.1 / App II: Ensures ACS never emits `[alias]` instance addressing in TR-069 RPCs
+   * unless `ManagementServer.AliasBasedAddressing === true` was reported by the CPE.
+   */
+  static sanitizeAliasPathForAddressing(path: string, aliasBasedAddressing?: boolean): string {
+    if (!path || aliasBasedAddressing === true) return path;
+    // Strip bracketed `[alias]` instance segments if CPE has not enabled AliasBasedAddressing
+    return path.replace(/\.\[[^\]]+\]\./g, '.').replace(/\.\[[^\]]+\]$/g, '');
+  }
+
+  static hasAliasAddressingToken(path: string): boolean {
+    return /\.\[[^\]]+\](?:\.|$)/.test(path || '');
   }
 }

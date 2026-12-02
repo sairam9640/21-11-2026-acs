@@ -10,6 +10,7 @@ export interface TenantCwmpCredentials {
 export interface CwmpUrlSet {
   primaryUrl: string;
   cwmpPathUrl: string;
+  port7547Url: string;
   port80Url: string;
   port9090Url: string;
   subdomainUrl: string;
@@ -58,22 +59,25 @@ export function buildPrimaryCwmpUrls(rawHost?: string, tenantSlug?: string): Cwm
   const cleanSlug = normalizeTenantSlug(tenantSlug);
   const pathSuffix = cleanSlug ? `/tr069/${cleanSlug}` : '/tr069';
 
-  const cwmpPathUrl = `http://${host}:7547${pathSuffix}`;
+  const cwmpPort = parseInt(process.env.CWMP_PORT || '7547', 10) || 7547;
+  const cwmpAltPort = parseInt(process.env.CWMP_ALT_PORT || '9090', 10) || 9090;
+  const port7547Url = `http://${host}:${cwmpPort}${pathSuffix}`;
   const port80Url = `http://${host}${pathSuffix}`;
-  const port9090Url = `http://${host}:9090${pathSuffix}`;
+  const port9090Url = `http://${host}:${cwmpAltPort}${pathSuffix}`;
   const isIpOrLocalhost =
     /^(\d{1,3}\.){3}\d{1,3}$/.test(host) ||
     host === 'localhost' ||
     host.includes(':');
 
   const subdomainUrl = (!isIpOrLocalhost && cleanSlug)
-    ? `http://${cleanSlug}.${host}:7547`
-    : cwmpPathUrl;
+    ? `http://${cleanSlug}.${host}:${cwmpPort}`
+    : port7547Url;
 
-  // Port 9090 is configured per operator request to bypass ISP port blocks (7547/80)
+  // Exposes port 9090 (ISP block bypass), port 7547 (TR-069 standard), and port 80 (/tr069 HTTP)
   return {
     primaryUrl: port80Url,
     cwmpPathUrl: port80Url,
+    port7547Url,
     port80Url,
     port9090Url,
     subdomainUrl: isIpOrLocalhost ? port80Url : subdomainUrl,
