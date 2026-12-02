@@ -375,6 +375,15 @@ operatorRouter.get('/dashboard/summary', async (req: AuthenticatedRequest, res: 
       activeTechnicians,
       onlineDevicesList,
       offlineDevicesList,
+      pendingTasksCount,
+      cwmpFaultsCount,
+      provisioningDevices,
+      avgRxAgg,
+      recentCwmpTasks,
+      recentAlerts,
+      oltsSummary,
+      recentCwmpLogs,
+      inventoryPreview,
     ] = await Promise.all([
       Customer.countDocuments({ tenantId }),
       Customer.countDocuments({ tenantId, status: 'active' }),
@@ -423,11 +432,69 @@ operatorRouter.get('/dashboard/summary', async (req: AuthenticatedRequest, res: 
       User.countDocuments({ tenantId, role: 'technician', status: 'active' }),
       Device.find({ tenantId, status: 'online' }).sort({ lastInform: -1 }).limit(6).populate('customerId', 'fullName accountNumber'),
       Device.find({ tenantId, status: { $ne: 'online' } }).sort({ updatedAt: -1 }).limit(6).populate('customerId', 'fullName accountNumber'),
+      DeviceCommand.countDocuments({ tenantId, status: { $in: ['pending', 'created', 'authorized', 'queued', 'dispatching', 'sending', 'sent', 'acknowledged', 'verifying', 'applied_pending_verification', 'waiting_for_wan_slot'] } }),
+      DeviceCommand.countDocuments({ tenantId, status: { $in: ['failed', 'rejected', 'verification_failed', 'timed_out'] } }),
+      Device.countDocuments({ tenantId, status: 'provisioning' }),
+      Device.aggregate([
+        { $match: { tenantId, currentRxPowerDbm: { $type: 'number' } } },
+        { $group: { _id: null, avgRx: { $avg: '$currentRxPowerDbm' }, count: { $sum: 1 } } },
+      ]),
+      DeviceCommand.find({ tenantId })
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .populate('deviceId', 'macAddress serialNumber modelName manufacturer')
+        .lean(),
+      Incident.find({ tenantId }).sort({ createdAt: -1 }).limit(8).lean(),
+      OLT.find({ tenantId }).select('name ipAddress vendor model status ponPorts').limit(6).lean(),
+      CwmpSessionLog.find({ tenantId, timestamp: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } })
+        .select('rpcMethod faultCode durationMs timestamp direction')
+        .sort({ timestamp: 1 })
+        .limit(1000)
+        .lean(),
+      Device.find({ tenantId })
+        .sort({ lastInform: -1, updatedAt: -1 })
+        .limit(8)
+        .populate('customerId', 'fullName accountNumber')
+        .lean(),
     ]);
 
     const offlineDevices = Math.max(0, totalDevices - onlineDevices);
     const unassignedDevices = Math.max(0, totalDevices - assignedDevices);
     const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 100;
+    const avgRxPowerDbm =
+      Array.isArray(avgRxAgg) && avgRxAgg.length > 0 && typeof avgRxAgg[0].avgRx === 'number'
+        ? Number(avgRxAgg[0].avgRx.toFixed(2))
+        : null;
+
+    // Build real 24h hourly CWMP session activity & latency telemetry buckets from CwmpSessionLog
+    const nowMs = Date.now();
+    const cwmpSeriesMap = new Map<string, { label: string; informs: number; rpcs: number; faults: number; latencySum: number; latencyCount: number }>();
+    for (let h = 23; h >= 0; h--) {
+      const bucketDate = new Date(nowMs - h * 3600 * 1000);
+      const key = `${bucketDate.getUTCHours().toString().padStart(2, '0')}:00`;
+      cwmpSeriesMap.set(key, { label: key, informs: 0, rpcs: 0, faults: 0, latencySum: 0, latencyCount: 0 });
+    }
+    for (const log of recentCwmpLogs || []) {
+      const ts = new Date((log as any).timestamp || (log as any).createdAt || nowMs);
+      const key = `${ts.getUTCHours().toString().padStart(2, '0')}:00`;
+      const bucket = cwmpSeriesMap.get(key);
+      if (bucket) {
+        if ((log as any).rpcMethod === 'Inform') bucket.informs += 1;
+        else bucket.rpcs += 1;
+        if ((log as any).faultCode) bucket.faults += 1;
+        if (typeof (log as any).durationMs === 'number' && (log as any).durationMs > 0) {
+          bucket.latencySum += (log as any).durationMs;
+          bucket.latencyCount += 1;
+        }
+      }
+    }
+    const cwmpTelemetrySeries = Array.from(cwmpSeriesMap.values()).map((b) => ({
+      label: b.label,
+      informs: b.informs,
+      rpcs: b.rpcs,
+      faults: b.faults,
+      avgLatencyMs: b.latencyCount > 0 ? Math.round(b.latencySum / b.latencyCount) : 0,
+    }));
 
     const cpus = os.cpus();
     const totalMem = os.totalmem();
@@ -487,6 +554,30 @@ operatorRouter.get('/dashboard/summary', async (req: AuthenticatedRequest, res: 
         systemMetrics,
         reportingDevices: onlineDevicesList || [],
         offlineDevicesList: offlineDevicesList || [],
+        pendingTasksCount: pendingTasksCount || 0,
+        cwmpFaultsCount: cwmpFaultsCount || 0,
+        provisioningDevices: provisioningDevices || 0,
+        avgRxPowerDbm,
+        recentCwmpTasks: (recentCwmpTasks || []).map((t: any) => ({
+          _id: t._id,
+          action: t.action,
+          status: t.status,
+          errorMessage: t.errorMessage || null,
+          createdAt: t.createdAt,
+          completedAt: t.completedAt || null,
+          device: t.deviceId
+            ? {
+                _id: t.deviceId._id,
+                macAddress: t.deviceId.macAddress,
+                serialNumber: t.deviceId.serialNumber,
+                modelName: t.deviceId.modelName,
+              }
+            : null,
+        })),
+        recentAlerts: recentAlerts || [],
+        oltsSummary: oltsSummary || [],
+        cwmpTelemetrySeries,
+        inventoryPreview: inventoryPreview || [],
         aiIncidentSummary:
           opticalWarnings > 0
             ? `${opticalWarnings} ONT optical power warnings detected. AI recommends inspection of optical connector interfaces.`
@@ -8532,6 +8623,95 @@ operatorRouter.post('/leads/:id/convert', async (req: AuthenticatedRequest, res:
     );
 
     return res.json({ success: true, data: newCustomer });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * TR-069 Tenant-Scoped Command/Task Queue & Faults List
+ */
+operatorRouter.get('/tr069/tasks', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const { status, search, page = '1', limit = '50' } = req.query;
+    const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 50));
+
+    const query: any = { tenantId };
+    if (status === 'faults') {
+      query.status = { $in: ['failed', 'rejected', 'verification_failed', 'timed_out'] };
+    } else if (status === 'pending') {
+      query.status = { $in: ['pending', 'created', 'authorized', 'queued', 'dispatching', 'sending', 'sent', 'acknowledged', 'verifying', 'applied_pending_verification', 'waiting_for_wan_slot'] };
+    } else if (status && status !== 'all') {
+      query.status = String(status);
+    }
+
+    if (search) {
+      const rx = new RegExp(String(search).trim(), 'i');
+      query.$or = [{ action: rx }, { errorMessage: rx }, { cwmpRequestId: rx }];
+    }
+
+    const [tasks, total, pendingCount, faultCount] = await Promise.all([
+      DeviceCommand.find(query)
+        .sort({ createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .populate('deviceId', 'macAddress serialNumber modelName manufacturer status')
+        .lean(),
+      DeviceCommand.countDocuments(query),
+      DeviceCommand.countDocuments({
+        tenantId,
+        status: { $in: ['pending', 'created', 'authorized', 'queued', 'dispatching', 'sending', 'sent', 'acknowledged', 'verifying', 'applied_pending_verification', 'waiting_for_wan_slot'] },
+      }),
+      DeviceCommand.countDocuments({
+        tenantId,
+        status: { $in: ['failed', 'rejected', 'verification_failed', 'timed_out'] },
+      }),
+    ]);
+
+    return res.json({
+      success: true,
+      tasks,
+      total,
+      pendingCount,
+      faultCount,
+      page: pageNum,
+      limit: limitNum,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * TR-069 Tenant-Scoped CWMP Session & Inform History
+ */
+operatorRouter.get('/tr069/informs', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const { rpcMethod, faultsOnly, search, limit = '60' } = req.query;
+    const limitNum = Math.min(200, Math.max(1, parseInt(String(limit), 10) || 60));
+
+    const query: any = { tenantId };
+    if (rpcMethod && rpcMethod !== 'all') {
+      query.rpcMethod = String(rpcMethod);
+    }
+    if (faultsOnly === 'true') {
+      query.faultCode = { $exists: true, $ne: null };
+    }
+    if (search) {
+      const rx = new RegExp(String(search).trim(), 'i');
+      query.$or = [{ serialNumber: rx }, { rpcMethod: rx }, { faultCode: rx }, { faultString: rx }];
+    }
+
+    const logs = await CwmpSessionLog.find(query)
+      .select('-rawXml')
+      .sort({ timestamp: -1 })
+      .limit(limitNum)
+      .lean();
+
+    return res.json({ success: true, logs });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
