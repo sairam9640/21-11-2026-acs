@@ -7,9 +7,10 @@ import { Button, Input } from '../../components/ui/Button.js';
 
 export const CustomerLogin: React.FC = () => {
   const [customerNumber, setCustomerNumber] = useState('');
-  const [slug, setSlug] = useState('apex');
-  const [authMode, setAuthMode] = useState<'otp' | 'password'>('otp');
+  const [slug, setSlug] = useState('');
+  const [authMode, setAuthMode] = useState<'otp' | 'password' | 'set_password'>('otp');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpMessage, setOtpMessage] = useState<string | null>(null);
@@ -23,7 +24,7 @@ export const CustomerLogin: React.FC = () => {
 
   const handleRequestOtp = async () => {
     if (!customerNumber.trim()) {
-      setError('Please enter your Customer Number or registered mobile number first.');
+      setError('Please enter your Customer Number, email, or registered mobile number first.');
       return;
     }
     setError(null);
@@ -31,11 +32,11 @@ export const CustomerLogin: React.FC = () => {
     setOtpMessage(null);
 
     try {
-      api.setTenantSlug(slug);
-      const res: any = await api.requestCustomerOtp(customerNumber.trim(), slug);
+      if (slug.trim()) api.setTenantSlug(slug.trim());
+      const res: any = await api.requestCustomerOtp(customerNumber.trim(), slug.trim() || undefined);
       if (res.success) {
         setOtpSent(true);
-        setOtpMessage(res.message || 'OTP sent successfully to your registered mobile and WhatsApp!');
+        setOtpMessage(res.message || '6-digit verification OTP dispatched to your registered mobile / WhatsApp.');
       } else {
         setError(res.error || 'Could not find subscriber account with this Customer Number.');
       }
@@ -52,28 +53,46 @@ export const CustomerLogin: React.FC = () => {
       setError('Please enter your Customer Number or registered mobile.');
       return;
     }
-    if (authMode === 'otp' && !otp.trim()) {
-      setError('Please enter the 6-digit verification OTP.');
+    if ((authMode === 'otp' || authMode === 'set_password') && (!otp.trim() || otp.trim().length < 6)) {
+      setError('Please request and enter the valid 6-digit verification OTP.');
       return;
     }
     if (authMode === 'password' && !password.trim()) {
       setError('Please enter your account password.');
       return;
     }
+    if (authMode === 'set_password') {
+      if (password.length < 6) {
+        setError('New password must be at least 6 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match. Please re-enter.');
+        return;
+      }
+    }
 
     setIsLoading(true);
     setError(null);
 
     try {
-      api.setTenantSlug(slug);
-      const res: any = await api.customerLogin({
-        customerNumber: customerNumber.trim(),
-        otp: authMode === 'otp' ? otp.trim() : undefined,
-        password: authMode === 'password' ? password : undefined,
-        tenantSlug: slug,
-      });
+      if (slug.trim()) api.setTenantSlug(slug.trim());
+      const res: any = authMode === 'set_password'
+        ? await api.customerSetPasswordWithOtp({
+            customerNumber: customerNumber.trim(),
+            otp: otp.trim(),
+            newPassword: password,
+            ...(slug.trim() ? { tenantSlug: slug.trim() } : {}),
+          })
+        : await api.customerLogin({
+            customerNumber: customerNumber.trim(),
+            otp: authMode === 'otp' ? otp.trim() : undefined,
+            password: authMode === 'password' ? password : undefined,
+            ...(slug.trim() ? { tenantSlug: slug.trim() } : {}),
+          });
 
       if (res.success && res.token) {
+        if (res.tenant?.slug) api.setTenantSlug(res.tenant.slug);
         login(res.token, res.user, res.tenant);
         navigate('/customer/home');
       } else {
@@ -130,7 +149,7 @@ export const CustomerLogin: React.FC = () => {
               type="button"
               onClick={() => { setAuthMode('password'); setError(null); }}
               className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center space-x-1.5 ${
-                authMode === 'password'
+                authMode === 'password' || authMode === 'set_password'
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
@@ -161,7 +180,7 @@ export const CustomerLogin: React.FC = () => {
               </p>
             </div>
 
-            {authMode === 'otp' && (
+            {(authMode === 'otp' || authMode === 'set_password') && (
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-bold text-slate-300">
@@ -181,7 +200,7 @@ export const CustomerLogin: React.FC = () => {
                   <input
                     type="text"
                     maxLength={6}
-                    placeholder="Enter 6-digit OTP (e.g. 123456)"
+                    placeholder="Enter 6-digit OTP"
                     value={otp}
                     onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, ''))}
                     className="w-full bg-slate-900 border border-slate-700 text-emerald-400 font-mono tracking-widest text-sm rounded-xl px-3.5 py-2.5 text-center focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 placeholder-slate-600"
@@ -203,31 +222,71 @@ export const CustomerLogin: React.FC = () => {
               </div>
             )}
 
-            {authMode === 'password' && (
-              <div className="space-y-1 pt-1">
-                <label className="block text-xs font-bold text-slate-300">
-                  Account Password
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    placeholder="Enter account password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 text-white placeholder-slate-500 text-xs rounded-xl px-3.5 py-2.5 pr-10 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-3 text-slate-500 hover:text-slate-300"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+            {(authMode === 'password' || authMode === 'set_password') && (
+              <div className="space-y-3 pt-1">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-bold text-slate-300">
+                      {authMode === 'set_password' ? 'New Account Password' : 'Account Password'}
+                    </label>
+                    {authMode === 'password' ? (
+                      <button
+                        type="button"
+                        onClick={() => { setAuthMode('set_password'); setError(null); }}
+                        className="text-[11px] font-bold text-emerald-400 hover:underline"
+                      >
+                        Set / Reset Password via OTP
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => { setAuthMode('password'); setError(null); }}
+                        className="text-[11px] font-bold text-slate-400 hover:underline"
+                      >
+                        Back to Password Login
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      placeholder={authMode === 'set_password' ? 'Create password (min 6 chars)' : 'Enter account password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 text-white placeholder-slate-500 text-xs rounded-xl px-3.5 py-2.5 pr-10 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-3 text-slate-500 hover:text-slate-300"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
-                <p className="text-[10px] text-slate-400">
-                  First time logging in? Enter any password of 4+ characters to set your account password.
-                </p>
+
+                {authMode === 'set_password' && (
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-300">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      placeholder="Re-enter new password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 text-white placeholder-slate-500 text-xs rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                )}
+
+                {authMode === 'password' && (
+                  <p className="text-[10px] text-slate-400">
+                    Need to set or reset your password? Click &ldquo;Set / Reset Password via OTP&rdquo; above.
+                  </p>
+                )}
               </div>
             )}
 
@@ -237,7 +296,13 @@ export const CustomerLogin: React.FC = () => {
                 className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 text-xs shadow-lg shadow-emerald-600/20"
                 isLoading={isLoading}
               >
-                <span>{authMode === 'otp' ? 'Verify OTP & Enter Portal' : 'Sign In with Password'}</span>
+                <span>
+                  {authMode === 'otp'
+                    ? 'Verify OTP & Enter Portal'
+                    : authMode === 'set_password'
+                    ? 'Set Password & Sign In'
+                    : 'Sign In with Password'}
+                </span>
                 <ArrowRight className="w-4 h-4 ml-2" />
               </Button>
             </div>

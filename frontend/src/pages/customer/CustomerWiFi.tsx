@@ -25,6 +25,9 @@ export const CustomerWiFi: React.FC = () => {
   const [ssid24, setSsid24] = useState('');
   const [pass24, setPass24] = useState('');
   const [channel24, setChannel24] = useState<number | string>(6);
+  const [ssids, setSsids] = useState<any[]>([]);
+  const [revealedSlots, setRevealedSlots] = useState<{ [key: string]: boolean }>({});
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isDualBand, setIsDualBand] = useState(true);
   const [showPass5g, setShowPass5g] = useState(false);
   const [showPass24, setShowPass24] = useState(false);
@@ -49,6 +52,7 @@ export const CustomerWiFi: React.FC = () => {
         setSsid5g(res.wifi.ssid5g || '');
         setPass5g(res.wifi.password5g || '');
         setChannel5g(res.wifi.channel5g || 44);
+        setSsids(Array.isArray(res.wifi.ssids) ? res.wifi.ssids : []);
         setIsDualBand(res.wifi.isDualBand !== false && Boolean(res.wifi.ssid5g || res.wifi.password5g));
 
         if (res.wifi.pendingConfig?.status === 'PENDING_PUSH') {
@@ -349,6 +353,70 @@ export const CustomerWiFi: React.FC = () => {
               <span>Apply Wi-Fi Changes to Router</span>
             </Button>
           </form>
+
+          {/* All Discovered Active Wi-Fi SSIDs & Passwords Inventory */}
+          {ssids.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>All Router Wi-Fi Names (SSIDs) &amp; Passwords ({ssids.length})</span>
+                </h3>
+              </div>
+              <div className="space-y-2">
+                {ssids.map((s, idx) => {
+                  const keyId = `${s.band}-${s.ssid}-${idx}`;
+                  const revealed = Boolean(revealedSlots[keyId]);
+                  return (
+                    <div key={keyId} className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center flex-wrap gap-1.5">
+                          <span className="font-bold text-slate-900">{s.ssid}</span>
+                          <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${s.band === '5GHz' ? 'bg-sky-50 text-sky-700 border border-sky-200' : 'bg-purple-50 text-purple-700 border border-purple-200'}`}>
+                            {s.band}
+                          </span>
+                          <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${s.enabled !== false ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
+                            {s.enabled !== false ? 'Active' : 'Disabled'}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 font-mono">
+                          Ch {s.channel || 'Auto'} • Security: {s.securityMode || 'WPA2-PSK'}
+                        </p>
+                      </div>
+                      <div className="flex items-center space-x-2 font-mono">
+                        <span className="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-slate-800 text-[11px]">
+                          {s.password ? (revealed ? s.password : '••••••••') : (s.passwordConfigured ? 'Configured on Router' : 'Not Synced')}
+                        </span>
+                        {s.password && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setRevealedSlots((p) => ({ ...p, [keyId]: !p[keyId] }))}
+                              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-slate-800"
+                              title={revealed ? 'Hide password' : 'Show password'}
+                            >
+                              {revealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(s.password);
+                                setCopiedKey(keyId);
+                                setTimeout(() => setCopiedKey(null), 1500);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-sans font-bold"
+                            >
+                              {copiedKey === keyId ? 'Copied!' : 'Copy'}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </MobileShell>

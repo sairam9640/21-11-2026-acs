@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { Types } from 'mongoose';
+import bcrypt from 'bcryptjs';
 import { AuthenticatedRequest, requireTenant } from '../middleware/tenantIsolation.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
@@ -159,8 +160,31 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
 
     const rawParams = devAny?.rawParameters || {};
     const rawKeys = Object.keys(rawParams);
+
+    const pickNonMaskedPassword = (slotIdx: number): string => {
+      const passKeys = [
+        rawKeys.find((k) => new RegExp(`WLANConfiguration\\.${slotIdx}\\.PreSharedKey\\.1\\.KeyPassphrase$`, 'i').test(k)),
+        rawKeys.find((k) => new RegExp(`WLANConfiguration\\.${slotIdx}\\.KeyPassphrase$`, 'i').test(k)),
+        rawKeys.find((k) => new RegExp(`WLANConfiguration\\.${slotIdx}\\.PreSharedKey\\.1\\.PreSharedKey$`, 'i').test(k)),
+        rawKeys.find((k) => new RegExp(`WLANConfiguration\\.${slotIdx}\\.WEPKey\\.1\\.WEPKey$`, 'i').test(k)),
+        rawKeys.find((k) => new RegExp(`Device\\.WiFi\\.AccessPoint\\.${slotIdx}\\.Security\\.KeyPassphrase$`, 'i').test(k)),
+        rawKeys.find((k) => new RegExp(`Device\\.WiFi\\.AccessPoint\\.${slotIdx}\\.Security\\.PreSharedKey$`, 'i').test(k)),
+      ].filter(Boolean) as string[];
+      for (const pk of passKeys) {
+        const val = rawParams[pk];
+        if (val !== undefined && val !== null) {
+          const s = String(val).trim();
+          if (s && !/^\*+$/.test(s)) return s;
+        }
+      }
+      return '';
+    };
+
     const pickRawBand = (band: '2.4GHz' | '5GHz') => {
       const stored = band === '5GHz' ? devAny?.wifi5g : devAny?.wifi24;
+      const pendingBand = band === '5GHz' ? devAny?.pendingConfig?.wifi5g : devAny?.pendingConfig?.wifi24;
+      const storedPass = stored?.password && !/^\*+$/.test(String(stored.password).trim()) ? String(stored.password).trim() : '';
+      const pendingPass = pendingBand?.password && !/^\*+$/.test(String(pendingBand.password).trim()) ? String(pendingBand.password).trim() : '';
       const addEntry = Array.isArray(devAny?.additionalSsids)
         ? devAny.additionalSsids.find((s: any) => s.band === band && s.ssid && !/guest|iot/i.test(s.ssid)) ||
           devAny.additionalSsids.find((s: any) => s.band === band && s.ssid)
@@ -172,33 +196,108 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         if (CwmpVendorProfiles.determineWifiBand(rawParams, i, String(sVal)) === band) {
           const chanKey = rawKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${i}\\.Channel|Device\\.WiFi\\.Radio\\.${i}\\.Channel)$`, 'i').test(k));
           const enKey = rawKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${i}\\.Enable|Device\\.WiFi\\.SSID\\.${i}\\.Enable)$`, 'i').test(k));
+          const secKey = rawKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${i}\\.BeaconType|Device\\.WiFi\\.AccessPoint\\.${i}\\.Security\\.ModeEnabled)$`, 'i').test(k));
           const chanNum = chanKey ? parseInt(String(rawParams[chanKey]), 10) : NaN;
+          const rawPass = pickNonMaskedPassword(i);
           return {
             ssid: String(sVal),
-            password: stored?.password || addEntry?.password || '',
+            password: storedPass || rawPass || pendingPass || addEntry?.password || '',
             channel: !isNaN(chanNum) ? chanNum : (stored?.channel ?? (band === '5GHz' ? 44 : 6)),
             enabled: enKey ? !(rawParams[enKey] === '0' || rawParams[enKey] === false || rawParams[enKey] === 'false') : (stored?.enabled ?? true),
+            securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : (stored?.securityMode || 'WPA2-PSK'),
           };
         }
       }
       return {
         ssid: stored?.ssid || addEntry?.ssid || '',
-        password: stored?.password || addEntry?.password || '',
+        password: storedPass || pendingPass || addEntry?.password || '',
         channel: stored?.channel ?? addEntry?.channel ?? (band === '5GHz' ? 44 : 6),
         enabled: stored?.enabled ?? (addEntry?.enabled ?? true),
+        securityMode: stored?.securityMode || addEntry?.securityMode || 'WPA2-PSK',
       };
     };
 
     const wifi24Data = pickRawBand('2.4GHz');
     const wifi5gData = pickRawBand('5GHz');
 
+    // Collect all configured Wi-Fi SSIDs & passwords across radios (primary + guest/secondary)
+    const allSsidsMap = new Map<string, any>();
+    for (let i = 1; i <= 8; i++) {
+      const ssidKey = rawKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${i}\\.SSID|Device\\.WiFi\\.SSID\\.${i}\\.SSID)$`, 'i').test(k));
+      const sVal = ssidKey ? String(rawParams[ssidKey] || '').trim() : '';
+      if (!sVal) continue;
+      const band = CwmpVendorProfiles.determineWifiBand(rawParams, i, sVal) === '5GHz' ? '5GHz' : '2.4GHz';
+      const chanKey = rawKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${i}\\.Channel|Device\\.WiFi\\.Radio\\.${i}\\.Channel)$`, 'i').test(k));
+      const enKey = rawKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${i}\\.Enable|Device\\.WiFi\\.SSID\\.${i}\\.Enable)$`, 'i').test(k));
+      const secKey = rawKeys.find((k) => new RegExp(`(?:WLANConfiguration\\.${i}\\.BeaconType|Device\\.WiFi\\.AccessPoint\\.${i}\\.Security\\.ModeEnabled)$`, 'i').test(k));
+      const chanNum = chanKey ? parseInt(String(rawParams[chanKey]), 10) : NaN;
+      const enabled = enKey ? !(rawParams[enKey] === '0' || rawParams[enKey] === false || rawParams[enKey] === 'false') : true;
+      const addMatch = Array.isArray(devAny?.additionalSsids)
+        ? devAny.additionalSsids.find((a: any) => a.ssid === sVal || a.wlanIndex === i)
+        : undefined;
+      const primaryStored = band === '5GHz' ? wifi5gData : wifi24Data;
+      const pass = pickNonMaskedPassword(i) || (primaryStored.ssid === sVal ? primaryStored.password : '') || addMatch?.password || '';
+      allSsidsMap.set(`${band}:${sVal}`, {
+        slotIndex: i,
+        band,
+        ssid: sVal,
+        password: pass,
+        passwordConfigured: Boolean(pass || addMatch?.passwordConfigured),
+        channel: !isNaN(chanNum) ? chanNum : (band === '5GHz' ? 44 : 6),
+        enabled,
+        securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : 'WPA2-PSK',
+      });
+    }
+    if (wifi24Data.ssid && !allSsidsMap.has(`2.4GHz:${wifi24Data.ssid}`)) {
+      allSsidsMap.set(`2.4GHz:${wifi24Data.ssid}`, {
+        slotIndex: 1,
+        band: '2.4GHz',
+        ...wifi24Data,
+        passwordConfigured: Boolean(wifi24Data.password),
+      });
+    }
+    if (wifi5gData.ssid && !allSsidsMap.has(`5GHz:${wifi5gData.ssid}`)) {
+      allSsidsMap.set(`5GHz:${wifi5gData.ssid}`, {
+        slotIndex: 5,
+        band: '5GHz',
+        ...wifi5gData,
+        passwordConfigured: Boolean(wifi5gData.password),
+      });
+    }
+    if (Array.isArray(devAny?.additionalSsids)) {
+      for (const extra of devAny.additionalSsids) {
+        if (!extra?.ssid) continue;
+        const b = extra.band === '5GHz' ? '5GHz' : '2.4GHz';
+        if (!allSsidsMap.has(`${b}:${extra.ssid}`)) {
+          allSsidsMap.set(`${b}:${extra.ssid}`, {
+            slotIndex: extra.wlanIndex || 0,
+            band: b,
+            ssid: extra.ssid,
+            password: extra.password || '',
+            passwordConfigured: Boolean(extra.password || extra.passwordConfigured),
+            channel: extra.channel || (b === '5GHz' ? 44 : 6),
+            enabled: extra.enabled !== false,
+            securityMode: extra.securityMode || 'WPA2-PSK',
+          });
+        }
+      }
+    }
+
     const wanList = Array.isArray(devAny?.wanProfiles) ? devAny.wanProfiles : [];
     const internetWan =
-      wanList.find((p: any) => (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET') && p.connectionType === 'PPPoE' && p.status === 'Connected') ||
-      wanList.find((p: any) => (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET') && p.connectionType === 'PPPoE') ||
+      wanList.find((p: any) => !p.isProtected && p.serviceType !== 'TR069' && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET') && p.connectionType === 'PPPoE' && p.status === 'Connected') ||
+      wanList.find((p: any) => !p.isProtected && p.serviceType !== 'TR069' && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET') && p.connectionType === 'PPPoE') ||
       wanList.find((p: any) => p.serviceType !== 'TR069' && !p.isProtected && p.pppoeUsername) ||
       wanList.find((p: any) => p.serviceType !== 'TR069' && !p.isProtected) ||
       wanList[0];
+
+    const resolvedVlanId = internetWan?.vlanId ?? devAny?.wanVlan ?? customer.wanConfig?.vlanId ?? null;
+    const isVlanTagged = Boolean(
+      resolvedVlanId &&
+      Number(resolvedVlanId) > 0 &&
+      customer.wanConfig?.vlanMode !== 'UNTAG' &&
+      internetWan?.vlanMode !== 'UNTAG'
+    );
 
     let liveRawPppUser = '';
     for (const k of rawKeys) {
@@ -249,10 +348,13 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         password24: wifi24Data.password,
         channel24: wifi24Data.channel,
         enabled24: wifi24Data.enabled,
+        securityMode24: wifi24Data.securityMode,
         ssid5g: wifi5gData.ssid,
         password5g: wifi5gData.password,
         channel5g: wifi5gData.channel,
         enabled5g: wifi5gData.enabled,
+        securityMode5g: wifi5gData.securityMode,
+        ssids: Array.from(allSsidsMap.values()),
         enabled: wifi24Data.enabled,
         pendingConfig: devAny?.pendingConfig || null,
         nextInformSec,
@@ -267,7 +369,9 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         connectionType: internetWan?.connectionType || customer.wanConfig?.connectionType || 'PPPoE',
         pppoeUsername: internetWan?.pppoeUsername || liveRawPppUser || devAny?.pppoeUsername || customer.wanConfig?.pppoeUsername || '',
         ipAddress: internetWan?.ipAddress || devAny?.ipAddress || '',
-        vlanId: internetWan?.vlanId ?? devAny?.wanVlan ?? customer.wanConfig?.vlanId ?? null,
+        vlanId: resolvedVlanId,
+        vlanMode: isVlanTagged ? 'TAG' : 'UNTAG',
+        vlanEnabled: isVlanTagged,
         status: internetWan?.status || (devAny?.status === 'online' ? 'Connected' : 'Disconnected'),
       },
       connectedDevicesCount: connectedCount,
@@ -985,6 +1089,52 @@ customerRouter.get('/invoices/:id/download', async (req: AuthenticatedRequest, r
     return res.send(invoiceHtml);
   } catch (error: any) {
     return res.status(500).send('Error generating invoice');
+  }
+});
+
+/**
+ * 12.10 Authenticated Customer Password Setup / Change
+ */
+customerRouter.post('/change-password', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+
+    const { currentPassword, newPassword } = req.body;
+    if (!newPassword || String(newPassword).length < 6) {
+      return res.status(400).json({ success: false, error: 'New password must be at least 6 characters long.' });
+    }
+
+    let userDoc = await User.findById(req.user?.id);
+    if (!userDoc) {
+      userDoc = await User.findOne({ tenantId: customer.tenantId, $or: [{ customerId: customer._id }, { accountNumber: customer.accountNumber }] });
+    }
+    if (!userDoc) {
+      userDoc = new User({
+        tenantId: customer.tenantId,
+        email: customer.email || `${customer.phone.replace(/[^0-9]/g, '')}@customer.isp.local`,
+        phone: customer.phone,
+        fullName: customer.fullName,
+        role: 'customer',
+        accountNumber: customer.accountNumber,
+        customerId: customer._id,
+        permissions: ['read:own_profile', 'update:own_wifi', 'read:own_invoices'],
+        status: 'active',
+      });
+    }
+
+    if (userDoc.passwordHash && currentPassword) {
+      const ok = await bcrypt.compare(String(currentPassword), userDoc.passwordHash);
+      if (!ok) {
+        return res.status(401).json({ success: false, error: 'Current password is incorrect.' });
+      }
+    }
+
+    userDoc.passwordHash = await bcrypt.hash(String(newPassword), 10);
+    await userDoc.save();
+    return res.json({ success: true, message: 'Portal login password updated successfully.' });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 

@@ -186,30 +186,38 @@ class ApiService {
   }
 
   async requestCustomerOtp(customerNumberOrPhone: string, tenantSlug?: string) {
-    const slug = tenantSlug || this.tenantSlug || 'apex';
+    const slug = tenantSlug || (this.tenantSlug && this.tenantSlug !== 'apex' ? this.tenantSlug : undefined);
     return this.request('/auth/customer/request-otp', {
       method: 'POST',
       body: JSON.stringify({
         customerNumber: customerNumberOrPhone,
         phone: customerNumberOrPhone,
         username: customerNumberOrPhone,
-        tenantSlug: slug,
+        ...(slug ? { tenantSlug: slug } : {}),
       }),
     });
   }
 
   async customerLogin(credentials: { customerNumber?: string; phone?: string; username?: string; password?: string; otp?: string; tenantSlug?: string } | string) {
+    const fallbackSlug = this.tenantSlug && this.tenantSlug !== 'apex' ? this.tenantSlug : undefined;
     const payload = typeof credentials === 'string'
-      ? { customerNumber: credentials, phone: credentials, tenantSlug: this.tenantSlug || 'apex' }
+      ? { customerNumber: credentials, phone: credentials, ...(fallbackSlug ? { tenantSlug: fallbackSlug } : {}) }
       : {
           customerNumber: credentials.customerNumber || credentials.username || credentials.phone,
           phone: credentials.phone,
           password: credentials.password,
           otp: credentials.otp,
-          tenantSlug: credentials.tenantSlug || this.tenantSlug || 'apex',
+          ...(credentials.tenantSlug || fallbackSlug ? { tenantSlug: credentials.tenantSlug || fallbackSlug } : {}),
         };
 
     return this.request('/auth/customer/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async customerSetPasswordWithOtp(payload: { customerNumber: string; otp: string; newPassword: string; tenantSlug?: string }) {
+    return this.request('/auth/customer/set-password', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

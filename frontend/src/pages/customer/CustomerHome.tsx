@@ -12,6 +12,7 @@ export const CustomerHome: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showWifiPasswords, setShowWifiPasswords] = useState(false);
 
   const navigate = useNavigate();
 
@@ -84,7 +85,7 @@ export const CustomerHome: React.FC = () => {
               >
                 <Wifi className="w-4 h-4 text-[#1677FF] mb-1" />
                 <p className="font-semibold text-[#1E293B]">Wi-Fi Settings</p>
-                <span className="text-[10px] text-[#64748B]">Change password</span>
+                <span className="text-[10px] text-[#64748B]">Change SSID &amp; password</span>
               </button>
 
               <button
@@ -96,6 +97,45 @@ export const CustomerHome: React.FC = () => {
                 <span className="text-[10px] text-[#64748B]">{data?.connectedDevicesCount ?? 0} active client{data?.connectedDevicesCount === 1 ? '' : 's'}</span>
               </button>
             </div>
+
+            {/* Live Wi-Fi Names (SSIDs) & Passwords Summary */}
+            {(data?.wifi?.ssid24 || data?.wifi?.ssid5g || (data?.wifi?.ssids?.length > 0)) && (
+              <div className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
+                    <Wifi className="w-3.5 h-3.5 text-[#1677FF]" />
+                    <span>Home Wi-Fi Networks &amp; Passwords</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowWifiPasswords(!showWifiPasswords)}
+                    className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+                  >
+                    {showWifiPasswords ? 'Hide Passwords' : 'Show Passwords'}
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono">
+                  {data?.wifi?.ssid24 && (
+                    <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-sans font-bold text-purple-700 block">2.4 GHz SSID</span>
+                      <p className="font-bold text-slate-900 truncate">{data.wifi.ssid24}</p>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        Pass: {data.wifi.password24 ? (showWifiPasswords ? data.wifi.password24 : '••••••••') : 'Hidden / On Router'}
+                      </p>
+                    </div>
+                  )}
+                  {data?.wifi?.isDualBand && data?.wifi?.ssid5g && (
+                    <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-sans font-bold text-sky-700 block">5 GHz SSID</span>
+                      <p className="font-bold text-slate-900 truncate">{data.wifi.ssid5g}</p>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        Pass: {data.wifi.password5g ? (showWifiPasswords ? data.wifi.password5g : '••••••••') : 'Hidden / On Router'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Customer Live Speedtest Section */}

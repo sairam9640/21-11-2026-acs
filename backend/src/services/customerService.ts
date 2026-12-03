@@ -158,15 +158,59 @@ export class CustomerService {
       }
 
       // Extract Authoritative Internet WAN / PPPoE Configuration
+      const parseRawVlan = (slotNum?: string, prefix?: string, nameStr?: string) => {
+        const candidates = [
+          ...(prefix
+            ? [
+                rawParams[`${prefix}.X_CT-COM_VlanID`],
+                rawParams[`${prefix}.X_CT_COM_VlanID`],
+                rawParams[`${prefix}.X_CT-COM_VLAN`],
+                rawParams[`${prefix}.X_HW_VLAN`],
+                rawParams[`${prefix}.X_ZTE-COM_VLANID`],
+                rawParams[`${prefix}.X_BROADCOM_COM_VlanMuxID`],
+                rawParams[`${prefix}.VLANID`],
+              ]
+            : []),
+          ...(slotNum
+            ? [
+                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`],
+                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.VLANIDMark`],
+                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`],
+                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.VLANIDMark`],
+                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`],
+                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`],
+              ]
+            : []),
+        ];
+        for (const val of candidates) {
+          if (val !== undefined && val !== null && val !== '') {
+            const parsed = parseInt(String(val), 10);
+            if (!isNaN(parsed) && parsed > 0) return parsed;
+          }
+        }
+        const vidMatch = String(nameStr || '').match(/VID_(\d+)/i);
+        if (vidMatch) {
+          const parsed = parseInt(vidMatch[1], 10);
+          if (!isNaN(parsed) && parsed > 0) return parsed;
+        }
+        return undefined;
+      };
+
       if (!device.wanProfiles || device.wanProfiles.length === 0) {
         const pppoeUserKey = rawKeys.find((k) => /(?:WANPPPConnection\.\d+|Device\.PPP\.Interface\.\d+)\.Username$/i.test(k));
         const pppoeIpKey = rawKeys.find((k) => /(?:WAN(?:PPP|IP)Connection\.\d+\.ExternalIPAddress|Device\.(?:PPP|IP)\.Interface\.\d+\..*IPAddress)$/i.test(k));
-        const vlanKey = rawKeys.find((k) => /(?:VLANID|VLAN|X_CT-COM_VlanId|X_HW_VLANID|X_ZTE-COM_VLANID)$/i.test(k) && !/TR069|VOIP/i.test(k));
+        const vlanKey = rawKeys.find((k) => /(?:VLANIDMark|VLANID|X_CT-COM_VlanId|X_CT_COM_VlanId|X_HW_VLANID|X_ZTE-COM_VLANID)$/i.test(k) && !/TR069|VOIP/i.test(k));
         const dnsKey = rawKeys.find((k) => /(?:WAN(?:PPP|IP)Connection\.\d+\.DNSServers|Device\.DNS\.Client\.Server\.\d+\.DNSServer)$/i.test(k));
 
         const extractedUser = (pppoeUserKey && rawParams[pppoeUserKey]) || customer.wanConfig?.pppoeUsername || (device as any).pppoeUsername || `${customer.accountNumber.toLowerCase()}@isp`;
         const extractedIp = (pppoeIpKey && rawParams[pppoeIpKey] && rawParams[pppoeIpKey] !== '0.0.0.0') ? rawParams[pppoeIpKey] : (device.externalIpAddress || device.ipAddress || null);
-        const extractedVlan = vlanKey && rawParams[vlanKey] ? parseInt(String(rawParams[vlanKey]), 10) : (customer.wanConfig?.vlanId || (device as any).wanVlan || 100);
+        const parsedRawVlan = vlanKey && rawParams[vlanKey] ? parseInt(String(rawParams[vlanKey]), 10) : NaN;
+        const custVlan = customer.wanConfig?.vlanId ? Number(customer.wanConfig.vlanId) : NaN;
+        const devVlan = (device as any).wanVlan ? Number((device as any).wanVlan) : NaN;
+        const extractedVlan = (!isNaN(parsedRawVlan) && parsedRawVlan > 0)
+          ? parsedRawVlan
+          : ((!isNaN(devVlan) && devVlan > 0) ? devVlan : ((!isNaN(custVlan) && custVlan > 0) ? custVlan : 100));
+        const isCustUntagged = customer.wanConfig?.vlanMode === 'UNTAG' || customer.wanConfig?.vlanMode === 'TRANSPARENT' || customer.wanConfig?.vlanEnabled === false;
         const dnsList = dnsKey && rawParams[dnsKey] ? String(rawParams[dnsKey]).split(',') : [];
 
         device.wanProfiles = [
@@ -174,15 +218,50 @@ export class CustomerService {
             name: 'INTERNET_PPPoE',
             bearerService: 'INTERNET',
             serviceType: 'INTERNET',
-            connectionType: 'PPPoE',
+            connectionType: customer.wanConfig?.connectionType || 'PPPoE',
             pppoeUsername: extractedUser,
             ipAddress: extractedIp || '100.64.12.84',
-            vlanId: !isNaN(extractedVlan) ? extractedVlan : 100,
+            vlanId: isCustUntagged ? undefined : extractedVlan,
+            vlanMode: isCustUntagged ? 'UNTAG' : 'TAG',
+            vlanEnabled: !isCustUntagged && extractedVlan > 0,
             status: device.status === 'online' ? 'Connected' : 'Disconnected',
             primaryDns: dnsList[0]?.trim() || customer.wanConfig?.dnsPrimary || '8.8.8.8',
             secondaryDns: dnsList[1]?.trim() || customer.wanConfig?.dnsSecondary || '8.8.4.4',
           } as any,
         ];
+      } else {
+        device.wanProfiles = (device.wanProfiles as any[]).map((p: any, idx: number) => {
+          const slotMatch = String(p.cpeObjectPath || '').match(/WANConnectionDevice\.(\d+)\./i);
+          const slotNum = slotMatch ? slotMatch[1] : String(idx + 1);
+          const prefix = p.cpeObjectPath ? String(p.cpeObjectPath).replace(/\.$/, '') : '';
+          const combinedSvc = `${p.name || ''} ${p.serviceType || ''} ${p.bearerService || ''}`.toUpperCase();
+          const isMgmtOnly = (/TR069|MGMT/.test(combinedSvc) || p.isProtected) && !/INTERNET|VOIP|VOICE|IPTV/.test(combinedSvc);
+          const rawVlan = parseRawVlan(slotNum, prefix, p.name);
+          const custExplicitVlan = !isMgmtOnly && customer.wanConfig?.vlanId && customer.wanConfig?.vlanMode !== 'UNTAG' && customer.wanConfig?.vlanMode !== 'TRANSPARENT' && customer.wanConfig?.vlanEnabled !== false
+            ? Number(customer.wanConfig.vlanId)
+            : undefined;
+          const resolvedVlan = (p.vlanId && Number(p.vlanId) > 0 ? Number(p.vlanId) : undefined) || rawVlan || (!isMgmtOnly ? ((device as any).wanVlan || custExplicitVlan) : undefined);
+          const rawLinkMode =
+            rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`] ??
+            rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`] ??
+            rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`] ??
+            (prefix ? rawParams[`${prefix}.X_CT-COM_VLANEnabled`] : undefined);
+          const explicitUntag =
+            rawLinkMode !== undefined
+              ? /^(?:2|false|untag|transparent)$/i.test(String(rawLinkMode))
+              : (p.vlanMode === 'UNTAG' && !resolvedVlan);
+          const resolvedTagged = Boolean(resolvedVlan && resolvedVlan > 0 && !explicitUntag);
+          const liveUser = (prefix ? rawParams[`${prefix}.Username`] : undefined) || rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.Username`];
+          const liveIp = (prefix ? rawParams[`${prefix}.ExternalIPAddress`] : undefined) || rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.ExternalIPAddress`];
+          return {
+            ...p,
+            pppoeUsername: p.pppoeUsername || liveUser || (!isMgmtOnly ? customer.wanConfig?.pppoeUsername : '') || '',
+            ipAddress: (liveIp && liveIp !== '0.0.0.0' ? liveIp : null) || p.ipAddress,
+            vlanId: resolvedVlan,
+            vlanMode: resolvedTagged ? 'TAG' : 'UNTAG',
+            vlanEnabled: resolvedTagged,
+          };
+        });
       }
 
       // Extract Live Connected Devices from TR-069 Host & Associated Device Tables (strict MAC merge & verified band/RSSI)

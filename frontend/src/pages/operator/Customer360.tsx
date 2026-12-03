@@ -130,14 +130,16 @@ export const Customer360: React.FC = () => {
   });
 
   const handleOpenEditWan = (wanProf: any) => {
+    const resolvedVlan = wanProf?.vlanId ?? data?.device?.wanVlan ?? data?.customer?.wanConfig?.vlanId;
+    const isTagged = resolvedVlan != null && Number(resolvedVlan) > 0 && wanProf?.vlanMode !== 'UNTAG' && wanProf?.vlanMode !== 'TRANSPARENT' && (wanProf ? (wanProf.vlanEnabled !== false || wanProf.vlanMode === 'TAG' || Number(resolvedVlan) > 0) : true);
     setEditWanForm({
       profileId: wanProf?._id || '',
       name: wanProf?.name || 'INTERNET_PPPoE',
       connectionType: wanProf?.connectionType || 'PPPoE',
       pppoeUsername: wanProf?.pppoeUsername || data?.device?.pppoeUsername || data?.customer?.wanConfig?.pppoeUsername || '',
       pppoePassword: '',
-      vlanId: wanProf?.vlanId != null ? String(wanProf.vlanId) : (data?.device?.wanVlan != null ? String(data.device.wanVlan) : ''),
-      vlanEnabled: wanProf?.vlanEnabled !== false,
+      vlanId: resolvedVlan != null && Number(resolvedVlan) > 0 ? String(resolvedVlan) : '100',
+      vlanEnabled: isTagged,
       natEnabled: wanProf?.natEnabled !== false,
       mtu: String(wanProf?.mtu || (wanProf?.connectionType === 'PPPoE' ? 1492 : 1500)),
       primaryDns: wanProf?.primaryDns || data?.customer?.wanConfig?.dnsPrimary || '',
@@ -603,19 +605,23 @@ export const Customer360: React.FC = () => {
 
               {/* WAN & PPPoE */}
               {(() => {
-                const customerInternetWan = (device?.wanProfiles || []).find((p: any) =>
-                  p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET|PPP/i.test(p.name || '')
-                ) || (device?.wanProfiles || []).find((p: any) => !p.isProtected && p.serviceType !== 'TR069') || device?.wanProfiles?.[0];
+                const customerInternetWan = (device?.wanProfiles || []).find((p: any) => {
+                  const svc = `${p.name || ''} ${p.serviceType || ''} ${p.bearerService || ''}`.toUpperCase();
+                  const isMgmtOnly = (/TR069|MGMT/.test(svc) || p.isProtected) && !/INTERNET/.test(svc);
+                  return !isMgmtOnly && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET/i.test(p.name || ''));
+                }) || (device?.wanProfiles || []).find((p: any) => !p.isProtected && p.serviceType !== 'TR069') || device?.wanProfiles?.[0];
+                const resolvedVlan = customerInternetWan?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || null;
+                const isUntagged = customer?.wanConfig?.vlanMode === 'UNTAG' || (customerInternetWan?.vlanMode === 'UNTAG' && !resolvedVlan);
 
                 return (
                   <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-[#8B5CF6] tracking-wider">WAN & IP Session</span>
+                    <span className="text-[10px] uppercase font-bold text-[#8B5CF6] tracking-wider">WAN &amp; IP Session</span>
                     <p className="text-xs font-mono font-bold text-[#0F172A] truncate">
                       {customerInternetWan?.pppoeUsername || customerInternetWan?.username || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || `${customer?.accountNumber?.toLowerCase()}@isp`}
                     </p>
                     <div className="text-[11px] text-[#475569] font-mono space-y-0.5">
                       <p>PPPoE Pass: {isUnmasked ? (customer?.wanConfig?.pppoePassword || customerInternetWan?.password || '••••••••') : '••••••••'}</p>
-                      <p>VLAN: {customerInternetWan?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || 100} • IP: {customerInternetWan?.ipAddress || device?.externalIpAddress || 'No IP Assigned'}</p>
+                      <p>VLAN: {!isUntagged && resolvedVlan ? `${resolvedVlan} (Tagged)` : 'Untagged'} • IP: {customerInternetWan?.ipAddress || device?.externalIpAddress || 'No IP Assigned'}</p>
                     </div>
                   </div>
                 );
@@ -1027,9 +1033,13 @@ export const Customer360: React.FC = () => {
 
                 {/* PPPoE WAN Interface */}
                 {(() => {
-                  const customerInternetWan = (device?.wanProfiles || []).find((p: any) =>
-                    p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET|PPP/i.test(p.name || '')
-                  ) || (device?.wanProfiles || []).find((p: any) => !p.isProtected && p.serviceType !== 'TR069') || device?.wanProfiles?.[0];
+                  const customerInternetWan = (device?.wanProfiles || []).find((p: any) => {
+                    const svc = `${p.name || ''} ${p.serviceType || ''} ${p.bearerService || ''}`.toUpperCase();
+                    const isMgmtOnly = (/TR069|MGMT/.test(svc) || p.isProtected) && !/INTERNET/.test(svc);
+                    return !isMgmtOnly && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET/i.test(p.name || ''));
+                  }) || (device?.wanProfiles || []).find((p: any) => !p.isProtected && p.serviceType !== 'TR069') || device?.wanProfiles?.[0];
+                  const resolvedVlanId = customerInternetWan?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || null;
+                  const isVlanUntagged = customer?.wanConfig?.vlanMode === 'UNTAG' || (customerInternetWan?.vlanMode === 'UNTAG' && !resolvedVlanId);
 
                   return (
                     <Card className="p-5 border border-slate-200 bg-white rounded-2xl shadow-xs space-y-3">
@@ -1076,7 +1086,11 @@ export const Customer360: React.FC = () => {
                         </div>
                         <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
                           <span className="text-slate-500 font-sans">VLAN Tag:</span>
-                          <span className="font-bold text-slate-900">{customerInternetWan?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || 'Untagged'}</span>
+                          <span className="font-bold text-slate-900">
+                            {!isVlanUntagged && resolvedVlanId && Number(resolvedVlanId) > 0
+                              ? `${resolvedVlanId} (Tagged)`
+                              : 'Untagged'}
+                          </span>
                         </div>
                         <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
                           <span className="text-slate-500 font-sans">DNS Servers:</span>

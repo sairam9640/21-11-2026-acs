@@ -24,6 +24,7 @@ export const CustomerCreateEdit: React.FC = () => {
     phone: '',
     altPhone: '',
     email: '',
+    portalPassword: '',
     door: '',
     building: '',
     street: '',
@@ -32,12 +33,17 @@ export const CustomerCreateEdit: React.FC = () => {
     city: 'Hyderabad',
     state: 'Telangana',
     pincode: '500081',
-    planName: 'SuperFast 100 Mbps Unlimited',
+    planId: '',
+    planName: '',
     downloadSpeedMbps: 100,
+    uploadSpeedMbps: 100,
     monthlyFee: 699,
+    dataLimitGb: 0,
+    billingCycleDays: 30,
     assignedDeviceId: '',
     pppoeUsername: '',
     pppoePassword: '',
+    vlanMode: 'TAG' as 'TAG' | 'UNTAG',
     vlanId: 100,
     kycDocType: 'aadhaar',
     kycDocNumber: '',
@@ -47,28 +53,51 @@ export const CustomerCreateEdit: React.FC = () => {
   const [idBackPreview, setIdBackPreview] = useState<string | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
 
+  const [catalogPlans, setCatalogPlans] = useState<any[]>([]);
+  const [plansLoading, setPlansLoading] = useState(true);
   const [devices, setDevices] = useState<any[]>([]);
+  const [showOnlyUnassigned, setShowOnlyUnassigned] = useState(true);
+  const [deviceSearch, setDeviceSearch] = useState('');
   const [selectedDevDetails, setSelectedDevDetails] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
 
+  const resolveDeviceInternetWan = (dev: any) => {
+    const profiles = Array.isArray(dev?.wanProfiles) ? dev.wanProfiles : [];
+    return (
+      profiles.find((p: any) => {
+        const svc = `${p.name || ''} ${p.serviceType || ''} ${p.bearerService || ''}`.toUpperCase();
+        const isMgmtOnly = (/TR069|MGMT/.test(svc) || p.isProtected) && !/INTERNET/.test(svc);
+        return !isMgmtOnly && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET/i.test(p.name || ''));
+      }) ||
+      profiles.find((p: any) => !p.isProtected && p.serviceType !== 'TR069') ||
+      profiles[0]
+    );
+  };
+
   const handleDeviceSelect = (deviceId: string) => {
     const dev = devices.find((d) => d._id === deviceId);
     if (dev) {
-      const internetWan = (dev.wanProfiles || []).find((p: any) =>
-        p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET|PPP/i.test(p.name || '')
-      ) || dev.wanProfiles?.[0];
-
-      const pppoeUser = dev.pppoeUsername || internetWan?.pppoeUsername || (dev.macAddress ? `${dev.macAddress.replace(/[:.-]/g, '').slice(-8).toLowerCase()}@isp` : '');
-      const vlan = dev.wanVlan || internetWan?.vlanId || 100;
+      const internetWan = resolveDeviceInternetWan(dev);
+      const pppoeUser =
+        dev.pppoeUsername ||
+        internetWan?.pppoeUsername ||
+        (dev.macAddress ? `${dev.macAddress.replace(/[:.-]/g, '').slice(-8).toLowerCase()}@isp` : '');
+      const rawVlan = dev.wanVlan || internetWan?.vlanId;
+      const vidFromName = String(internetWan?.name || '').match(/VID_(\d+)/i);
+      const vlan = rawVlan && Number(rawVlan) > 0
+        ? Number(rawVlan)
+        : (vidFromName ? Number(vidFromName[1]) : 100);
+      const isUntagged = internetWan?.vlanMode === 'UNTAG' || internetWan?.vlanEnabled === false;
 
       setFormData((prev) => ({
         ...prev,
         assignedDeviceId: deviceId,
         pppoeUsername: pppoeUser || prev.pppoeUsername,
-        vlanId: vlan || prev.vlanId,
+        vlanMode: isUntagged && !rawVlan ? 'UNTAG' : 'TAG',
+        vlanId: vlan || prev.vlanId || 100,
       }));
-      setSelectedDevDetails(dev);
+      setSelectedDevDetails({ ...dev, _resolvedInternetWan: internetWan, _resolvedVlan: vlan });
     } else {
       setFormData((prev) => ({ ...prev, assignedDeviceId: '' }));
       setSelectedDevDetails(null);
@@ -76,13 +105,37 @@ export const CustomerCreateEdit: React.FC = () => {
   };
 
   useEffect(() => {
-    const fetchUnassignedDevices = async () => {
-      const res = await api.getDevices();
-      if (res.success) {
-        setDevices(res.devices || []);
+    const loadInitialCatalogAndInventory = async () => {
+      setPlansLoading(true);
+      const [plansRes, devRes] = await Promise.all([
+        api.getPlanCatalog({ status: 'active' }).catch(() => ({ success: false, plans: [] })),
+        api.getDevices({ limit: 500 }).catch(() => ({ success: false, devices: [] })),
+      ]);
+
+      if (plansRes?.success && Array.isArray(plansRes.plans)) {
+        const activePlans = plansRes.plans;
+        setCatalogPlans(activePlans);
+        if (activePlans.length > 0) {
+          const first = activePlans[0];
+          setFormData((prev) => ({
+            ...prev,
+            planId: first._id,
+            planName: first.name,
+            downloadSpeedMbps: Number(first.downloadSpeedMbps || 100),
+            uploadSpeedMbps: Number(first.uploadSpeedMbps || first.downloadSpeedMbps || 100),
+            monthlyFee: Number(first.price ?? 699),
+            dataLimitGb: Number(first.dataLimitGb ?? 0),
+            billingCycleDays: Number(first.billingCycleDays || 30),
+          }));
+        }
+      }
+      setPlansLoading(false);
+
+      if (devRes?.success) {
+        setDevices(devRes.devices || []);
       }
     };
-    fetchUnassignedDevices();
+    loadInitialCatalogAndInventory();
   }, []);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'front' | 'back' | 'photo') => {
@@ -107,10 +160,12 @@ export const CustomerCreateEdit: React.FC = () => {
       .filter(Boolean)
       .join(', ');
 
+    const cycleDays = Number(formData.billingCycleDays || 30);
     const res = await api.createCustomer({
       fullName: formData.fullName,
       phone: formData.phone,
       email: formData.email || `${formData.phone.replace(/[^0-9]/g, '')}@customer.isp.local`,
+      ...(formData.portalPassword.trim() ? { portalPassword: formData.portalPassword.trim() } : {}),
       address: {
         door: formData.door,
         building: formData.building,
@@ -131,20 +186,24 @@ export const CustomerCreateEdit: React.FC = () => {
         verifiedAt: new Date(),
       },
       servicePlan: {
-        planId: `plan_${formData.downloadSpeedMbps}m`,
-        name: formData.planName,
+        planId: formData.planId || `plan_${formData.downloadSpeedMbps}m`,
+        name: formData.planName || `${formData.downloadSpeedMbps} Mbps Broadband Plan`,
         downloadSpeedMbps: Number(formData.downloadSpeedMbps),
-        uploadSpeedMbps: Number(formData.downloadSpeedMbps),
+        uploadSpeedMbps: Number(formData.uploadSpeedMbps || formData.downloadSpeedMbps),
         monthlyFee: Number(formData.monthlyFee),
-        dataLimitGb: 0,
+        dataLimitGb: Number(formData.dataLimitGb || 0),
+        billingCycleDays: cycleDays,
         currentCycleUsageGb: 0,
         billingStatus: 'paid',
-        renewalDate: new Date(Date.now() + 30 * 86400000),
+        renewalDate: new Date(Date.now() + cycleDays * 86400000),
       },
       wanConfig: {
         connectionType: 'PPPoE',
         pppoeUsername: formData.pppoeUsername || `${formData.phone.replace(/[^0-9]/g, '')}@isp`,
-        vlanId: Number(formData.vlanId),
+        ...(formData.pppoePassword ? { pppoePassword: formData.pppoePassword } : {}),
+        vlanMode: formData.vlanMode,
+        vlanEnabled: formData.vlanMode === 'TAG',
+        vlanId: formData.vlanMode === 'TAG' ? Number(formData.vlanId) : 0,
         dnsPrimary: '8.8.8.8',
         dnsSecondary: '1.1.1.1',
       },
@@ -197,7 +256,7 @@ export const CustomerCreateEdit: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Input
                 label="Alternate Phone Number"
                 placeholder="+91 98450 54321"
@@ -210,6 +269,13 @@ export const CustomerCreateEdit: React.FC = () => {
                 placeholder="kiran.rao@example.com"
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              />
+              <Input
+                label="Portal Password (Optional)"
+                type="password"
+                placeholder="Min 4 chars for customer login"
+                value={formData.portalPassword}
+                onChange={(e) => setFormData({ ...formData, portalPassword: e.target.value })}
               />
             </div>
           </div>
@@ -404,73 +470,209 @@ export const CustomerCreateEdit: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
               <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
                 <Zap className="w-4 h-4 text-[#B45309]" />
-                <span>4. FTTH Broadband Service Plan</span>
+                <span>4. FTTH Broadband Service Plan (Plans &amp; Subscriptions Catalog)</span>
               </h3>
+              <button
+                type="button"
+                onClick={() => navigate('/operator/plans')}
+                className="text-xs font-semibold text-[#1677FF] hover:underline"
+              >
+                + Manage Plans &amp; Subscriptions
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {[
-                { name: 'FastFiber 50 Mbps Unlimited', speed: 50, fee: 499 },
-                { name: 'SuperFast 100 Mbps Unlimited', speed: 100, fee: 699 },
-                { name: 'GigaPro 300 Mbps Unlimited', speed: 300, fee: 999 },
-              ].map((p) => (
-                <div
-                  key={p.name}
-                  onClick={() =>
-                    setFormData({
-                      ...formData,
-                      planName: p.name,
-                      downloadSpeedMbps: p.speed,
-                      monthlyFee: p.fee,
-                    })
-                  }
-                  className={`p-3.5 rounded-xl border cursor-pointer transition ${
-                    formData.downloadSpeedMbps === p.speed
-                      ? 'bg-[#EFF6FF] border-sky-500 text-[#0F172A]'
-                      : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155] hover:border-[#CBD5E1]'
-                  }`}
-                >
-                  <p className="font-semibold text-xs">{p.name}</p>
-                  <p className="text-sm font-bold text-[#1677FF] mt-1">₹{p.fee}/mo</p>
-                  <p className="text-[10px] text-[#64748B]">Speed: {p.speed} Mbps Symmetric</p>
+            {plansLoading ? (
+              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#64748B]">
+                Loading active plans from Plans &amp; Subscriptions...
+              </div>
+            ) : catalogPlans.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {catalogPlans.map((p) => {
+                  const isSelected = formData.planId === p._id;
+                  return (
+                    <div
+                      key={p._id}
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          planId: p._id,
+                          planName: p.name,
+                          downloadSpeedMbps: Number(p.downloadSpeedMbps || 100),
+                          uploadSpeedMbps: Number(p.uploadSpeedMbps || p.downloadSpeedMbps || 100),
+                          monthlyFee: Number(p.price ?? 0),
+                          dataLimitGb: Number(p.dataLimitGb ?? 0),
+                          billingCycleDays: Number(p.billingCycleDays || 30),
+                        })
+                      }
+                      className={`p-3.5 rounded-xl border cursor-pointer transition ${
+                        isSelected
+                          ? 'bg-[#EFF6FF] border-sky-500 ring-1 ring-sky-500 text-[#0F172A]'
+                          : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155] hover:border-[#CBD5E1]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-semibold text-xs">{p.name}</p>
+                        {p.code && (
+                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#E2E8F0] text-[#64748B]">
+                            {p.code}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm font-bold text-[#1677FF] mt-1">
+                        ₹{p.price}
+                        <span className="text-[10px] font-normal text-[#64748B]"> / {p.billingCycleDays || 30}d</span>
+                      </p>
+                      <p className="text-[10px] text-[#64748B] mt-0.5">
+                        {p.downloadSpeedMbps} Mbps Down / {p.uploadSpeedMbps || p.downloadSpeedMbps} Mbps Up •{' '}
+                        {p.dataLimitGb && p.dataLimitGb > 0 ? `${p.dataLimitGb} GB` : 'Unlimited'}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs font-semibold text-amber-900">
+                    No active plans found in Plans &amp; Subscriptions. Add your plans first or enter custom plan details below:
+                  </p>
+                  <Button type="button" size="sm" variant="outline" onClick={() => navigate('/operator/plans')}>
+                    Go to Plans &amp; Subscriptions
+                  </Button>
                 </div>
-              ))}
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Input
+                    label="Plan Name"
+                    required
+                    value={formData.planName}
+                    placeholder="e.g. Ultra 100 Mbps"
+                    onChange={(e) => setFormData({ ...formData, planName: e.target.value })}
+                  />
+                  <Input
+                    label="Speed (Mbps)"
+                    type="number"
+                    required
+                    value={formData.downloadSpeedMbps}
+                    onChange={(e) => setFormData({ ...formData, downloadSpeedMbps: Number(e.target.value), uploadSpeedMbps: Number(e.target.value) })}
+                  />
+                  <Input
+                    label="Monthly Fee (₹)"
+                    type="number"
+                    required
+                    value={formData.monthlyFee}
+                    onChange={(e) => setFormData({ ...formData, monthlyFee: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* SECTION 5: ONT HARDWARE & WAN PROVISIONING */}
           <div className="border-t border-[#E2E8F0] pt-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
               <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
                 <Radio className="w-4 h-4 text-[#6D28D9]" />
-                <span>5. ONT Hardware Assignment & WAN PPPoE</span>
+                <span>5. ONT Hardware Assignment (Device Inventory) &amp; WAN PPPoE / VLAN</span>
               </h3>
+              <label className="flex items-center space-x-1.5 text-xs text-[#475569] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showOnlyUnassigned}
+                  onChange={(e) => setShowOnlyUnassigned(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Only Unassigned ONTs ({devices.filter((d) => !d.customerId && !d.assigned).length})</span>
+              </label>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[#334155]">Select ONT / Router by MAC or Serial</label>
-                <select
-                  className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500 font-mono"
-                  value={formData.assignedDeviceId}
-                  onChange={(e) => handleDeviceSelect(e.target.value)}
-                >
-                  <option value="">-- Assign ONT Later --</option>
-                  {devices.map((d) => (
-                    <option key={d._id} value={d._id}>
-                      {d.macAddress ? `[MAC: ${d.macAddress}] ` : ''}{d.serialNumber} ({d.manufacturer || ''} {d.modelName || ''} - {d.status})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {(() => {
+              const filteredInventory = devices.filter((d) => {
+                if (showOnlyUnassigned && (d.customerId || d.assigned) && d._id !== formData.assignedDeviceId) {
+                  return false;
+                }
+                if (deviceSearch.trim()) {
+                  const q = deviceSearch.trim().toLowerCase();
+                  return (
+                    String(d.serialNumber || '').toLowerCase().includes(q) ||
+                    String(d.macAddress || '').toLowerCase().includes(q) ||
+                    String(d.modelName || '').toLowerCase().includes(q) ||
+                    String(d.manufacturer || '').toLowerCase().includes(q)
+                  );
+                }
+                return true;
+              });
 
-              <Input
-                label="PPPoE Username"
-                placeholder={`${formData.phone || '9845012345'}@isp`}
-                value={formData.pppoeUsername}
-                onChange={(e) => setFormData({ ...formData, pppoeUsername: e.target.value })}
-              />
-            </div>
+              return (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <Input
+                      label="Search Device Inventory (Serial / MAC / Model)"
+                      placeholder="Filter ONTs..."
+                      value={deviceSearch}
+                      onChange={(e) => setDeviceSearch(e.target.value)}
+                    />
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#334155]">
+                        Select ONT / Router from Device Inventory ({filteredInventory.length} matching)
+                      </label>
+                      <select
+                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500 font-mono"
+                        value={formData.assignedDeviceId}
+                        onChange={(e) => handleDeviceSelect(e.target.value)}
+                      >
+                        <option value="">-- Assign ONT Later --</option>
+                        {filteredInventory.map((d) => {
+                          const assignedBadge = d.customerId
+                            ? ` [Assigned: ${d.customerId?.fullName || d.customerId?.accountNumber || 'Customer'}]`
+                            : ' [Available]';
+                          return (
+                            <option key={d._id} value={d._id}>
+                              {d.macAddress ? `[MAC: ${d.macAddress}] ` : ''}{d.serialNumber} ({d.manufacturer || ''} {d.modelName || ''} • {d.status}){assignedBadge}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                    <Input
+                      label="PPPoE Username"
+                      placeholder={`${formData.phone || '9845012345'}@isp`}
+                      value={formData.pppoeUsername}
+                      onChange={(e) => setFormData({ ...formData, pppoeUsername: e.target.value })}
+                    />
+                    <Input
+                      label="PPPoE Password (Optional)"
+                      type="password"
+                      placeholder="••••••••"
+                      value={formData.pppoePassword}
+                      onChange={(e) => setFormData({ ...formData, pppoePassword: e.target.value })}
+                    />
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#334155]">VLAN Tagging Mode</label>
+                      <select
+                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500"
+                        value={formData.vlanMode}
+                        onChange={(e) => setFormData({ ...formData, vlanMode: e.target.value as 'TAG' | 'UNTAG' })}
+                      >
+                        <option value="TAG">Tagged (802.1Q)</option>
+                        <option value="UNTAG">Untagged / Transparent</option>
+                      </select>
+                    </div>
+                    <Input
+                      label="VLAN ID (1 - 4094)"
+                      type="number"
+                      min={1}
+                      max={4094}
+                      disabled={formData.vlanMode === 'UNTAG'}
+                      value={formData.vlanId}
+                      onChange={(e) => setFormData({ ...formData, vlanId: Number(e.target.value) })}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* ONT AUTO-SYNCED DATA PREVIEW CARD */}
             {selectedDevDetails && (
@@ -478,12 +680,14 @@ export const CustomerCreateEdit: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span className="text-xs font-bold text-emerald-900 uppercase">ONT Data Auto-Synced from Router</span>
+                    <span className="text-xs font-bold text-emerald-900 uppercase">ONT Data Auto-Synced from Device Inventory</span>
                   </div>
-                  <Badge variant="success" className="text-[10px]">MAC Bound</Badge>
+                  <Badge variant={selectedDevDetails.status === 'online' ? 'success' : 'warning'} className="text-[10px]">
+                    {selectedDevDetails.status === 'online' ? 'TR-069 Online' : 'Offline'}
+                  </Badge>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs font-mono">
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
                     <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">MAC Address</span>
                     <span className="font-bold text-slate-800">{selectedDevDetails.macAddress || 'N/A'}</span>
@@ -494,12 +698,24 @@ export const CustomerCreateEdit: React.FC = () => {
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
                     <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">Wi-Fi 2.4G SSID</span>
-                    <span className="font-bold text-slate-800">{selectedDevDetails.wifi24?.ssid || 'Default SSID'}</span>
+                    <span className="font-bold text-slate-800 truncate block">{selectedDevDetails.wifi24?.ssid || 'Default SSID'}</span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
                     <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">Optical RX Power</span>
                     <span className={`font-bold ${selectedDevDetails.currentRxPowerDbm != null && selectedDevDetails.currentRxPowerDbm < -27 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                      {selectedDevDetails.currentRxPowerDbm != null ? `${selectedDevDetails.currentRxPowerDbm.toFixed(2)} dBm` : 'Normal PON'}
+                      {selectedDevDetails.currentRxPowerDbm != null ? `${Number(selectedDevDetails.currentRxPowerDbm).toFixed(2)} dBm` : 'N/A'}
+                    </span>
+                  </div>
+                  <div className="p-2 bg-white rounded-lg border border-emerald-100">
+                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">Synced PPPoE</span>
+                    <span className="font-bold text-slate-800 truncate block">
+                      {selectedDevDetails.pppoeUsername || selectedDevDetails._resolvedInternetWan?.pppoeUsername || 'Pending'}
+                    </span>
+                  </div>
+                  <div className="p-2 bg-white rounded-lg border border-emerald-100">
+                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">Synced VLAN</span>
+                    <span className="font-bold text-slate-800">
+                      {selectedDevDetails._resolvedVlan ? `VLAN ${selectedDevDetails._resolvedVlan}` : 'Untagged'}
                     </span>
                   </div>
                 </div>

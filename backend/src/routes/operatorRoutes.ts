@@ -2,6 +2,7 @@ import http from 'http';
 import net from 'net';
 import os from 'os';
 import { exec } from 'child_process';
+import bcrypt from 'bcryptjs';
 import { Router, Response } from 'express';
 import { Types } from 'mongoose';
 import { AuthenticatedRequest, requireTenant } from '../middleware/tenantIsolation.js';
@@ -629,7 +630,7 @@ operatorRouter.get('/customers', async (req: AuthenticatedRequest, res: Response
 operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { fullName, phone, email, address, servicePlan, wanConfig, assignedDeviceId, fiberDropInfo } = req.body;
+    const { fullName, phone, email, address, servicePlan, wanConfig, assignedDeviceId, fiberDropInfo, portalPassword, kyc } = req.body;
 
     if (!fullName || !phone) {
       return res.status(400).json({ success: false, error: 'Full name and phone are required.' });
@@ -637,6 +638,80 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
 
     const accountNumber = `CUST-${Math.floor(100000 + Math.random() * 900000)}`;
     const serviceId = `SRV-${Math.floor(100000 + Math.random() * 900000)}`;
+
+    // Resolve catalog plan from Plans & Subscriptions (CustomerPlan) when planId/name provided
+    let matchedCatalogPlan: any = null;
+    if (servicePlan?.planId && Types.ObjectId.isValid(String(servicePlan.planId))) {
+      matchedCatalogPlan = await CustomerPlan.findOne({ _id: new Types.ObjectId(String(servicePlan.planId)), tenantId });
+    }
+    if (!matchedCatalogPlan && servicePlan?.planId) {
+      matchedCatalogPlan = await CustomerPlan.findOne({ tenantId, code: String(servicePlan.planId).toUpperCase() });
+    }
+    if (!matchedCatalogPlan && servicePlan?.name) {
+      matchedCatalogPlan = await CustomerPlan.findOne({
+        tenantId,
+        name: { $regex: new RegExp(`^${String(servicePlan.name).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      });
+    }
+
+    const cycleDays = Number(matchedCatalogPlan?.billingCycleDays || servicePlan?.billingCycleDays || 30);
+    const resolvedServicePlan = matchedCatalogPlan
+      ? {
+          planId: String(matchedCatalogPlan._id),
+          name: matchedCatalogPlan.name,
+          price: matchedCatalogPlan.price,
+          downloadSpeedMbps: matchedCatalogPlan.downloadSpeedMbps,
+          uploadSpeedMbps: matchedCatalogPlan.uploadSpeedMbps || matchedCatalogPlan.downloadSpeedMbps,
+          monthlyFee: matchedCatalogPlan.price,
+          dataLimitGb: matchedCatalogPlan.dataLimitGb ?? 0,
+          currentCycleUsageGb: 0,
+          billingStatus: servicePlan?.billingStatus || 'paid',
+          startDate: new Date(),
+          endDate: new Date(Date.now() + cycleDays * 86400000),
+          renewalDate: new Date(Date.now() + cycleDays * 86400000),
+        }
+      : (servicePlan || {
+          planId: 'plan_100mbps',
+          name: 'Fiber Express 100 Mbps Unlimited',
+          downloadSpeedMbps: 100,
+          uploadSpeedMbps: 100,
+          monthlyFee: 699,
+          dataLimitGb: 0,
+          currentCycleUsageGb: 0,
+          billingStatus: 'paid',
+          renewalDate: new Date(Date.now() + 30 * 86400000),
+        });
+
+    let boundDevice: any = null;
+    if (assignedDeviceId && Types.ObjectId.isValid(String(assignedDeviceId))) {
+      boundDevice = await Device.findOne({ _id: assignedDeviceId, tenantId });
+    }
+
+    const devInternetWan = boundDevice
+      ? ((boundDevice.wanProfiles || []).find((p: any) =>
+          (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || /INTERNET/i.test(p.name || '')) &&
+          !p.isProtected &&
+          p.serviceType !== 'TR069'
+        ) || (boundDevice.wanProfiles || []).find((p: any) => !p.isProtected && p.serviceType !== 'TR069'))
+      : null;
+
+    const deviceVlan = devInternetWan?.vlanId || boundDevice?.wanVlan;
+    const requestedVlan = wanConfig?.vlanId !== undefined && wanConfig?.vlanId !== '' && !isNaN(Number(wanConfig.vlanId))
+      ? Number(wanConfig.vlanId)
+      : undefined;
+    const finalVlanId = requestedVlan && requestedVlan > 0 ? requestedVlan : (deviceVlan && Number(deviceVlan) > 0 ? Number(deviceVlan) : 100);
+    const isUntagged = wanConfig?.vlanMode === 'UNTAG' || wanConfig?.vlanMode === 'TRANSPARENT' || wanConfig?.vlanEnabled === false;
+
+    const resolvedWanConfig = {
+      connectionType: wanConfig?.connectionType || devInternetWan?.connectionType || 'PPPoE',
+      pppoeUsername: wanConfig?.pppoeUsername || devInternetWan?.pppoeUsername || boundDevice?.pppoeUsername || `${accountNumber.toLowerCase()}@apexfiber`,
+      ...(wanConfig?.pppoePassword ? { pppoePasswordEncrypted: Buffer.from(String(wanConfig.pppoePassword)).toString('base64') } : {}),
+      vlanId: isUntagged ? 0 : finalVlanId,
+      vlanMode: isUntagged ? 'UNTAG' : 'TAG',
+      vlanEnabled: !isUntagged && finalVlanId > 0,
+      dnsPrimary: wanConfig?.dnsPrimary || devInternetWan?.primaryDns || '8.8.8.8',
+      dnsSecondary: wanConfig?.dnsSecondary || devInternetWan?.secondaryDns || '1.1.1.1',
+    };
 
     const customer = await Customer.create({
       tenantId,
@@ -653,25 +728,10 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
         pincode: '560034',
         coordinates: { lat: 12.9352, lng: 77.6245 },
       },
-      servicePlan: servicePlan || {
-        planId: 'plan_100mbps',
-        name: 'Fiber Express 100 Mbps Unlimited',
-        downloadSpeedMbps: 100,
-        uploadSpeedMbps: 100,
-        monthlyFee: 699,
-        dataLimitGb: 0,
-        currentCycleUsageGb: 0,
-        billingStatus: 'paid',
-        renewalDate: new Date(Date.now() + 30 * 86400000),
-      },
-      wanConfig: wanConfig || {
-        connectionType: 'PPPoE',
-        pppoeUsername: `${accountNumber.toLowerCase()}@apexfiber`,
-        vlanId: 100,
-        dnsPrimary: '8.8.8.8',
-        dnsSecondary: '1.1.1.1',
-      },
-      assignedDeviceId: assignedDeviceId ? new Types.ObjectId(assignedDeviceId) : undefined,
+      ...(kyc ? { kyc } : {}),
+      servicePlan: resolvedServicePlan,
+      wanConfig: resolvedWanConfig,
+      assignedDeviceId: boundDevice ? boundDevice._id : (assignedDeviceId ? new Types.ObjectId(assignedDeviceId) : undefined),
       fiberDropInfo: fiberDropInfo
         ? {
             ...fiberDropInfo,
@@ -682,12 +742,43 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
       status: 'active',
     });
 
-    if (assignedDeviceId) {
+    if (matchedCatalogPlan) {
+      await CustomerPlan.updateOne({ _id: matchedCatalogPlan._id }, { $inc: { activeSubscribersCount: 1 } });
+    }
+
+    if (boundDevice || assignedDeviceId) {
       await Device.findByIdAndUpdate(assignedDeviceId, {
-        customerId: customer._id,
-        assigned: true,
+        $set: {
+          customerId: customer._id,
+          assigned: true,
+          ...(!isUntagged && finalVlanId > 0 && !(boundDevice as any)?.wanVlan ? { wanVlan: finalVlanId } : {}),
+        },
       });
     }
+
+    // Create or update Customer Portal User credentials cleanly (with optional initial password)
+    const portalEmail = (email || `${phone.replace(/[^0-9]/g, '')}@customer.isp.local`).toLowerCase();
+    let custUser = await User.findOne({
+      tenantId,
+      $or: [{ customerId: customer._id }, { accountNumber }, { phone }],
+    });
+    if (!custUser) {
+      custUser = new User({
+        tenantId,
+        email: portalEmail,
+        phone,
+        fullName,
+        role: 'customer',
+        accountNumber,
+        customerId: customer._id,
+        permissions: ['read:own_profile', 'update:own_wifi', 'read:own_invoices'],
+        status: 'active',
+      });
+    }
+    if (portalPassword && String(portalPassword).trim().length >= 4) {
+      custUser.passwordHash = await bcrypt.hash(String(portalPassword).trim(), 10);
+    }
+    await custUser.save();
 
     await recordAuditLog({
       tenantId,
@@ -715,7 +806,7 @@ operatorRouter.put('/customers/:id', async (req: AuthenticatedRequest, res: Resp
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const { id } = req.params;
-    const { fullName, phone, altPhone, email, address, servicePlan, wanConfig, kycDocType, kycDocNumber, status } = req.body;
+    const { fullName, phone, altPhone, email, address, servicePlan, wanConfig, kycDocType, kycDocNumber, status, portalPassword } = req.body;
 
     const customer = await Customer.findOne({ _id: id, tenantId });
     if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
@@ -743,9 +834,13 @@ operatorRouter.put('/customers/:id', async (req: AuthenticatedRequest, res: Resp
       };
     }
     if (wanConfig) {
+      const nextVlanMode = wanConfig.vlanMode || (wanConfig.vlanEnabled === false ? 'UNTAG' : (wanConfig.vlanId > 0 ? 'TAG' : customer.wanConfig?.vlanMode));
+      const nextVlanEnabled = wanConfig.vlanEnabled !== undefined ? Boolean(wanConfig.vlanEnabled) : nextVlanMode !== 'UNTAG';
       customer.wanConfig = {
         ...customer.wanConfig,
         ...wanConfig,
+        ...(nextVlanMode ? { vlanMode: nextVlanMode } : {}),
+        vlanEnabled: nextVlanEnabled,
       };
     }
     if (kycDocNumber) {
@@ -757,6 +852,28 @@ operatorRouter.put('/customers/:id', async (req: AuthenticatedRequest, res: Resp
     if (status) customer.status = status;
 
     await customer.save();
+
+    if (portalPassword && String(portalPassword).trim().length >= 4) {
+      let custUser = await User.findOne({
+        tenantId,
+        $or: [{ customerId: customer._id }, { accountNumber: customer.accountNumber }, { phone: customer.phone }],
+      });
+      if (!custUser) {
+        custUser = new User({
+          tenantId,
+          email: customer.email || `${customer.phone.replace(/[^0-9]/g, '')}@customer.isp.local`,
+          phone: customer.phone,
+          fullName: customer.fullName,
+          role: 'customer',
+          accountNumber: customer.accountNumber,
+          customerId: customer._id,
+          permissions: ['read:own_profile', 'update:own_wifi', 'read:own_invoices'],
+          status: 'active',
+        });
+      }
+      custUser.passwordHash = await bcrypt.hash(String(portalPassword).trim(), 10);
+      await custUser.save();
+    }
 
     await recordAuditLog({
       tenantId,
@@ -930,6 +1047,20 @@ operatorRouter.post('/customers/:id/bind-device', async (req: AuthenticatedReque
     // Bind device to customer
     device.customerId = customer._id;
     device.assigned = true;
+    const internetWan: any = ((device.wanProfiles || []) as any[]).find((p: any) =>
+      (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || /INTERNET/i.test(p.name || '')) &&
+      !p.isProtected &&
+      p.serviceType !== 'TR069'
+    ) || ((device.wanProfiles || []) as any[]).find((p: any) => !p.isProtected && p.serviceType !== 'TR069');
+    const deviceVlan = internetWan?.vlanId || (device as any).wanVlan;
+    if (deviceVlan && Number(deviceVlan) > 0) {
+      if (!customer.wanConfig) customer.wanConfig = {} as any;
+      customer.wanConfig.vlanId = Number(deviceVlan);
+      customer.wanConfig.vlanMode = internetWan?.vlanMode === 'UNTAG' ? 'UNTAG' : 'TAG';
+      customer.wanConfig.vlanEnabled = internetWan?.vlanEnabled !== false;
+    } else if (customer.wanConfig?.vlanId && Number(customer.wanConfig.vlanId) > 0 && !(device as any).wanVlan) {
+      (device as any).wanVlan = Number(customer.wanConfig.vlanId);
+    }
     await device.save();
 
     customer.assignedDeviceId = device._id as any;
@@ -2473,7 +2604,10 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     const customer = await Customer.findOne({
-      $or: [{ deviceId: device._id }, { assignedOntSerial: device.serialNumber }]
+      $or: [
+        { assignedDeviceId: device._id },
+        ...(device.customerId ? [{ _id: device.customerId }] : []),
+      ],
     }).lean();
 
     const pppoeUser = (device as any).pppoeUsername || (customer as any)?.wanConfig?.pppoeUsername || (customer as any)?.pppoeUsername || '';
@@ -2655,19 +2789,23 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         '';
 
       const rawSlotVlan = raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`] ||
+                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.VLANIDMark`] ||
                           raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`] ||
+                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.VLANIDMark`] ||
                           raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`] ||
                           raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`] ||
                           (prefix ? raw[`${prefix}.X_CT-COM_VlanID`] : undefined) ||
+                          (prefix ? raw[`${prefix}.X_CT_COM_VlanID`] : undefined) ||
                           (prefix ? raw[`${prefix}.X_HW_VLAN`] : undefined) ||
+                          (prefix ? raw[`${prefix}.X_ZTE-COM_VLANID`] : undefined) ||
                           (prefix ? raw[`${prefix}.VLANID`] : undefined);
       let resolvedVlanId = rawSlotVlan ? parseInt(String(rawSlotVlan), 10) : p.vlanId;
       if (!resolvedVlanId || isNaN(Number(resolvedVlanId))) {
         const vidMatch = String(canonicalName).match(/VID_(\d+)/i);
         if (vidMatch) {
           resolvedVlanId = Number(vidMatch[1]);
-        } else if (isPppoe && (device as any).wanVlan) {
-          resolvedVlanId = (device as any).wanVlan;
+        } else if (isPppoe && ((device as any).wanVlan || (!isManagement && (customer as any)?.wanConfig?.vlanId))) {
+          resolvedVlanId = (device as any).wanVlan || (customer as any)?.wanConfig?.vlanId;
         }
       }
 
@@ -2679,9 +2817,17 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
       const isLiveBridged = liveConnType === 'IP_Bridged' || /bridge/i.test(canonicalName) || p.mode === 'Bridge';
       const resolvedMode = isLiveBridged ? 'Bridge' : 'Route';
 
-      const rawEponMode = raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`] ||
-                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`];
-      const isTagMode = rawEponMode !== undefined ? String(rawEponMode) === '1' : (p.vlanMode === 'TAG' || (resolvedVlanId && resolvedVlanId > 0));
+      const rawEponMode = raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`] ??
+                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`] ??
+                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`] ??
+                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`] ??
+                          (prefix ? raw[`${prefix}.X_CT-COM_VLANEnabled`] : undefined);
+      const isExplicitUntag = rawEponMode !== undefined && /^(?:2|false|untag|transparent)$/i.test(String(rawEponMode));
+      const isTagMode = isExplicitUntag
+        ? false
+        : (rawEponMode !== undefined && String(rawEponMode) === '1') ||
+          Boolean(resolvedVlanId && resolvedVlanId > 0) ||
+          p.vlanMode === 'TAG';
 
       const rawKeys = Object.keys(device?.rawParameters || {});
       const confirmedPppKey = rawKeys.find(k => /WANConnectionDevice\.\d+\.WANPPPConnection\.\d+\./i.test(k));
@@ -2702,7 +2848,14 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         : dynamicCustomerPath);
 
       const stableId = p._id ? String(p._id) : new Types.ObjectId().toString();
-      if (!p._id || p.name !== canonicalName || p.cpeObjectPath !== cpePath) {
+      if (
+        !p._id ||
+        p.name !== canonicalName ||
+        p.cpeObjectPath !== cpePath ||
+        (resolvedVlanId && p.vlanId !== resolvedVlanId) ||
+        p.vlanMode !== (isTagMode ? 'TAG' : 'UNTAG') ||
+        p.vlanEnabled !== (isTagMode && Boolean(resolvedVlanId))
+      ) {
         hasModifications = true;
       }
 
@@ -6049,10 +6202,12 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
       phone,
       email,
       address,
+      planId,
       planName,
       downloadSpeedMbps,
       uploadSpeedMbps,
       monthlyFee,
+      dataLimitGb,
       startDate,
       endDate,
       pppoeUsername,
@@ -6093,8 +6248,21 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
     const accountNumber = `CUST-${Math.floor(100000 + Math.random() * 900000)}`;
     const serviceId = `SRV-${Math.floor(100000 + Math.random() * 900000)}`;
 
-    const renewalDate = endDate ? new Date(endDate) : new Date(Date.now() + 30 * 86400000);
+    let catalogPlan: any = null;
+    if (planId && Types.ObjectId.isValid(String(planId))) {
+      catalogPlan = await CustomerPlan.findOne({ _id: new Types.ObjectId(String(planId)), tenantId });
+    }
+    if (!catalogPlan && planName) {
+      catalogPlan = await CustomerPlan.findOne({
+        tenantId,
+        name: { $regex: new RegExp(`^${String(planName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      });
+    }
+
+    const cycleDays = Number(catalogPlan?.billingCycleDays || 30);
+    const renewalDate = endDate ? new Date(endDate) : new Date(Date.now() + cycleDays * 86400000);
     const activationDate = startDate ? new Date(startDate) : new Date();
+    const parsedVlan = vlanId !== undefined && vlanId !== '' && !isNaN(Number(vlanId)) ? Number(vlanId) : ((device as any).wanVlan || 100);
 
     const customer = await Customer.create({
       tenantId,
@@ -6111,12 +6279,13 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
         pincode: '500081',
       },
       servicePlan: {
-        planId: `plan_${downloadSpeedMbps || 100}mbps`,
-        name: planName || 'Fiber Express 100 Mbps Unlimited',
-        downloadSpeedMbps: downloadSpeedMbps || 100,
-        uploadSpeedMbps: uploadSpeedMbps || 100,
-        monthlyFee: monthlyFee || 699,
-        dataLimitGb: 0,
+        planId: catalogPlan ? String(catalogPlan._id) : `plan_${downloadSpeedMbps || 100}mbps`,
+        name: catalogPlan?.name || planName || 'Fiber Express 100 Mbps Unlimited',
+        price: catalogPlan?.price ?? monthlyFee ?? 699,
+        downloadSpeedMbps: catalogPlan?.downloadSpeedMbps || downloadSpeedMbps || 100,
+        uploadSpeedMbps: catalogPlan?.uploadSpeedMbps || uploadSpeedMbps || catalogPlan?.downloadSpeedMbps || 100,
+        monthlyFee: catalogPlan?.price ?? monthlyFee ?? 699,
+        dataLimitGb: catalogPlan?.dataLimitGb ?? dataLimitGb ?? 0,
         currentCycleUsageGb: 0,
         billingStatus: 'paid',
         renewalDate,
@@ -6125,7 +6294,9 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
         connectionType: 'PPPoE',
         pppoeUsername: pppoeUsername || `${accountNumber.toLowerCase()}@${process.env.ISP_REALM || 'isp'}`,
         pppoePasswordEncrypted: pppoePassword ? Buffer.from(pppoePassword).toString('base64') : Buffer.from('internet123').toString('base64'),
-        vlanId: vlanId || 100,
+        vlanId: parsedVlan,
+        vlanMode: parsedVlan > 0 ? 'TAG' : 'UNTAG',
+        vlanEnabled: parsedVlan > 0,
         dnsPrimary: '8.8.8.8',
         dnsSecondary: '1.1.1.1',
       },
@@ -6133,6 +6304,13 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
       status: 'active',
       createdAt: activationDate,
     });
+
+    if (catalogPlan) {
+      await CustomerPlan.updateOne({ _id: catalogPlan._id }, { $inc: { activeSubscribersCount: 1 } });
+    }
+    if (parsedVlan > 0 && !(device as any).wanVlan) {
+      (device as any).wanVlan = parsedVlan;
+    }
 
     // Bind device to customer
     device.customerId = customer._id;

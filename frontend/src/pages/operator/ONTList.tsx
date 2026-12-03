@@ -342,6 +342,7 @@ export const ONTList: React.FC = () => {
   };
 
   // Assign Subscriber Form State
+  const [catalogPlans, setCatalogPlans] = useState<any[]>([]);
   const [subscriberForm, setSubscriberForm] = useState({
     fullName: '',
     phone: '',
@@ -351,6 +352,7 @@ export const ONTList: React.FC = () => {
     area: '',
     city: 'Hyderabad',
     pincode: '500081',
+    planId: '',
     planName: 'Fiber Express 100 Mbps Unlimited',
     downloadSpeedMbps: 100,
     uploadSpeedMbps: 100,
@@ -379,6 +381,11 @@ export const ONTList: React.FC = () => {
     api.getCwmpStatus().then((res) => {
       if (res?.success) setCwmpStats(res);
     }).catch(() => {});
+    api.getPlanCatalog({ status: 'active' }).then((res: any) => {
+      if (res?.success && Array.isArray(res.plans)) {
+        setCatalogPlans(res.plans);
+      }
+    }).catch(() => {});
   }, [statusFilter]);
 
   const handleOpenAssignModal = (d: any) => {
@@ -386,6 +393,14 @@ export const ONTList: React.FC = () => {
     setFormError(null);
     setFormSuccess(null);
     const defaultUser = `user_${d.serialNumber.slice(-6).toLowerCase()}`;
+    const internetWan = (d.wanProfiles || []).find((p: any) =>
+      !p.isProtected && p.serviceType !== 'TR069' && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE')
+    ) || (d.wanProfiles || []).find((p: any) => !p.isProtected && p.serviceType !== 'TR069');
+    const resolvedVlan = d.wanVlan || internetWan?.vlanId || 100;
+    const resolvedUser = d.pppoeUsername || internetWan?.pppoeUsername || `${defaultUser}@isp.net`;
+    const firstPlan = catalogPlans[0];
+    const cycleDays = Number(firstPlan?.billingCycleDays || 30);
+
     setSubscriberForm({
       fullName: '',
       phone: '',
@@ -395,15 +410,16 @@ export const ONTList: React.FC = () => {
       area: 'Cluster 1',
       city: 'Hyderabad',
       pincode: '500081',
-      planName: 'Fiber Express 100 Mbps Unlimited',
-      downloadSpeedMbps: 100,
-      uploadSpeedMbps: 100,
-      monthlyFee: 699,
+      planId: firstPlan?._id || '',
+      planName: firstPlan?.name || 'Fiber Express 100 Mbps Unlimited',
+      downloadSpeedMbps: firstPlan?.downloadSpeedMbps || 100,
+      uploadSpeedMbps: firstPlan?.uploadSpeedMbps || 100,
+      monthlyFee: firstPlan?.price ?? 699,
       startDate: new Date().toISOString().split('T')[0],
-      endDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
-      pppoeUsername: `${defaultUser}@isp.net`,
+      endDate: new Date(Date.now() + cycleDays * 86400000).toISOString().split('T')[0],
+      pppoeUsername: resolvedUser,
       pppoePassword: '',
-      vlanId: 100,
+      vlanId: resolvedVlan,
     });
   };
 
@@ -429,6 +445,7 @@ export const ONTList: React.FC = () => {
           city: subscriberForm.city,
           pincode: subscriberForm.pincode,
         },
+        planId: subscriberForm.planId || undefined,
         planName: subscriberForm.planName,
         downloadSpeedMbps: Number(subscriberForm.downloadSpeedMbps),
         uploadSpeedMbps: Number(subscriberForm.uploadSpeedMbps),
@@ -1482,12 +1499,43 @@ export const ONTList: React.FC = () => {
               value={subscriberForm.email}
               onChange={(e) => setSubscriberForm({ ...subscriberForm, email: e.target.value })}
             />
-            <Input
-              label="Plan Name"
-              value={subscriberForm.planName}
-              onChange={(e) => setSubscriberForm({ ...subscriberForm, planName: e.target.value })}
-              required
-            />
+            {catalogPlans.length > 0 ? (
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-[#334155]">Broadband Plan (Plans &amp; Subscriptions)</label>
+                <select
+                  className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  value={subscriberForm.planId}
+                  onChange={(e) => {
+                    const picked = catalogPlans.find((p) => p._id === e.target.value);
+                    if (picked) {
+                      const cycleDays = Number(picked.billingCycleDays || 30);
+                      setSubscriberForm({
+                        ...subscriberForm,
+                        planId: picked._id,
+                        planName: picked.name,
+                        downloadSpeedMbps: picked.downloadSpeedMbps || 100,
+                        uploadSpeedMbps: picked.uploadSpeedMbps || picked.downloadSpeedMbps || 100,
+                        monthlyFee: picked.price ?? 699,
+                        endDate: new Date(Date.now() + cycleDays * 86400000).toISOString().split('T')[0],
+                      });
+                    }
+                  }}
+                >
+                  {catalogPlans.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name} — ₹{p.price} ({p.downloadSpeedMbps} Mbps / {p.billingCycleDays || 30}d)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <Input
+                label="Plan Name"
+                value={subscriberForm.planName}
+                onChange={(e) => setSubscriberForm({ ...subscriberForm, planName: e.target.value })}
+                required
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-3">

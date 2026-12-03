@@ -33,6 +33,8 @@ export interface ICustomerWanConfig {
   passwordConfigured?: boolean;
   pppoePasswordMasked?: string;
   vlanId: number;
+  vlanMode?: 'TAG' | 'UNTAG' | 'TRANSPARENT';
+  vlanEnabled?: boolean;
   staticIp?: string;
   gateway?: string;
   dnsPrimary?: string;
@@ -208,6 +210,8 @@ const CustomerSchema = new Schema<ICustomer>(
       pppoeUsername: { type: String, default: 'user@isp' },
       pppoePasswordEncrypted: { type: String },
       vlanId: { type: Number, default: 100 },
+      vlanMode: { type: String, enum: ['TAG', 'UNTAG', 'TRANSPARENT'], default: 'TAG' },
+      vlanEnabled: { type: Boolean, default: true },
       dnsPrimary: { type: String, default: '8.8.8.8' },
       dnsSecondary: { type: String, default: '1.1.1.1' },
     },
