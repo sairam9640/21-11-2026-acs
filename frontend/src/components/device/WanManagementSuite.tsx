@@ -47,7 +47,7 @@ export interface WanProfileData {
   transMode?: 'PON' | 'Ethernet';
   mode?: 'Route' | 'Bridge';
   enableWan?: boolean;
-  bearerService?: 'INTERNET' | 'TR069' | 'VOIP' | 'VOICE' | 'OTHER';
+  bearerService?: 'INTERNET' | 'TR069' | 'VOIP' | 'VOICE' | 'IPTV' | 'OTHER' | string;
   linkMode?: 'PPP' | 'IP';
   ipProtocol?: 'IPv4' | 'IPv6' | 'IPv4/IPv6';
   ipAssignment?: 'DHCP' | 'Static';
@@ -520,11 +520,22 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
   };
 
   const isBridgeMode = activeForm?.mode === 'Bridge';
-  const isTr069Service = activeForm?.bearerService === 'TR069' || activeForm?.serviceType === 'TR069';
-  const isVoipService = activeForm?.bearerService === 'VOIP' || activeForm?.bearerService === 'VOICE' || activeForm?.serviceType === 'VOIP' || activeForm?.serviceType === 'VOICE';
+  const rawActiveSvc = `${activeForm?.bearerService || ''} ${activeForm?.serviceType || ''}`.toUpperCase();
+  const isCompoundTr069Internet = /TR069/.test(rawActiveSvc) && /INTERNET/.test(rawActiveSvc);
+  const isTr069Service = !isCompoundTr069Internet && (
+    activeForm?.bearerService === 'TR069' ||
+    activeForm?.serviceType === 'TR069' ||
+    Boolean((activeForm as any)?.isProtected)
+  );
+  const isVoipService = !/INTERNET/.test(rawActiveSvc) && (
+    activeForm?.bearerService === 'VOIP' ||
+    activeForm?.bearerService === 'VOICE' ||
+    activeForm?.serviceType === 'VOIP' ||
+    activeForm?.serviceType === 'VOICE'
+  );
   const isInternetService = !isTr069Service && !isVoipService;
-  const isPppMode = activeForm?.linkMode === 'PPP';
-  const isIpMode = activeForm?.linkMode === 'IP';
+  const isPppMode = activeForm?.linkMode === 'PPP' || (!activeForm?.linkMode && activeForm?.connectionType === 'PPPoE');
+  const isIpMode = !isPppMode;
   const isStaticIp = isIpMode && activeForm?.ipAssignment === 'Static';
 
   return (
@@ -634,11 +645,13 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                     </div>
                   </div>
 
-                  {prof.pppoeUsername && (
+                  {(prof.pppoeUsername || prof.ipAddress || prof.vlanId) && (
                     <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-mono">
-                      <span>User: {prof.pppoeUsername}</span>
+                      <span className="truncate max-w-[160px]" title={prof.pppoeUsername || prof.cpeObjectPath || ''}>
+                        {prof.pppoeUsername ? `User: ${prof.pppoeUsername}` : `Mode: ${prof.mode || 'Route'}`}
+                      </span>
                       <span className={prof.ipAddress ? "text-emerald-700 font-bold" : "text-slate-400 font-normal"}>
-                        {prof.ipAddress || '0.0.0.0'}
+                        {prof.ipAddress || (prof.status || 'No IP')}
                       </span>
                     </div>
                   )}
@@ -840,17 +853,18 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   <label className="text-xs font-bold text-slate-700 pt-1.5">Bearer Service:</label>
                   <div className="sm:col-span-2 space-y-1">
                     <select
-                      value={activeForm.bearerService === 'VOIP' ? 'VOICE' : (activeForm.bearerService || 'INTERNET')}
+                      value={String(activeForm.bearerService || activeForm.serviceType || 'INTERNET').toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')}
                       onChange={(e: any) => {
                         const s = e.target.value;
                         const isV = s === 'VOICE' || s === 'VOIP';
                         const isT = s === 'TR069';
+                        const keepPpp = activeForm.linkMode === 'PPP' || activeForm.connectionType === 'PPPoE' || s.includes('INTERNET');
                         setActiveForm({
                           ...activeForm,
-                          bearerService: s === 'VOIP' ? 'VOICE' : s,
-                          serviceType: s === 'VOIP' ? 'VOICE' : s,
-                          linkMode: isV || isT ? 'IP' : 'PPP',
-                          connectionType: isV || isT ? 'IPoE_DHCP' : 'PPPoE',
+                          bearerService: s as any,
+                          serviceType: s,
+                          linkMode: isV || isT ? 'IP' : (keepPpp ? 'PPP' : 'IP'),
+                          connectionType: isV || isT ? 'IPoE_DHCP' : (keepPpp ? 'PPPoE' : (activeForm.connectionType || 'IPoE_DHCP')),
                           lanPortBindings: isV || isT ? [] : (is2PortModel ? ['FE', 'GE'] : ['LAN1', 'LAN2']),
                           ssidBindings: isV || isT ? [] : ['SSID1'],
                         });
@@ -858,8 +872,11 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                       className="w-full sm:w-64 px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#7928CA]"
                     >
                       <option value="INTERNET">INTERNET</option>
-                      <option value="TR069">TR069</option>
-                      <option value="VOICE">VOICE</option>
+                      <option value="TR069">TR069 (Management Only)</option>
+                      <option value="TR069,INTERNET">TR069 + INTERNET</option>
+                      <option value="INTERNET,VOICE">INTERNET + VOICE</option>
+                      <option value="VOICE">VOICE / VOIP</option>
+                      <option value="IPTV">IPTV</option>
                       <option value="OTHER">OTHER</option>
                     </select>
                     <p className="text-[10px] text-slate-500 italic">

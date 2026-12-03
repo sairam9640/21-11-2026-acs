@@ -205,15 +205,14 @@ export function discoverLiveTr098WanTree(
     }
   }
 
-  // Third pass: Identify Management Slot
-  // Slot 1 is typically dedicated to TR-069 management on telecom ONTs if it contains WANIPConnection
-  // Also inspect ServiceList, Name, or ConnectionRequestURL bindings
+  // Third pass: Identify pure Management Slot (never mark compound TR069,INTERNET/VOICE/IPTV slots as protected management-only)
   let mgmtSlot: number | undefined;
   for (const [slotNum, slotObj] of slots.entries()) {
     const isMgmt = slotObj.ipConnections.some((ip) => {
-      const sList = String(ip.parameters.get('X_CT-COM_ServiceList')?.value || '').toUpperCase();
+      const sList = String(ip.parameters.get('X_CT-COM_ServiceList')?.value || ip.parameters.get('ServiceList')?.value || '').toUpperCase();
       const name = String(ip.name || '').toUpperCase();
-      return sList.includes('TR069') || sList.includes('MANAGEMENT') || name.includes('TR069') || name.includes('MGMT');
+      const combined = `${sList} ${name}`;
+      return (/TR069|MANAGEMENT|MGMT/.test(combined)) && !(/INTERNET|VOIP|VOICE|IPTV/.test(combined));
     });
 
     if (isMgmt) {
@@ -484,21 +483,43 @@ export async function buildDynamicTr098WanParams(
   }
 
   const isVoice = profile.bearerService === 'VOICE' || profile.bearerService === 'VOIP' || profile.serviceType === 'VOIP' || profile.serviceType === 'VOICE' || profile.serviceUsage?.voip;
-  const isTr069 = profile.bearerService === 'TR069' || profile.serviceType === 'TR069' || profile.serviceUsage?.tr069;
+  const rawServiceType = String(profile.serviceType || profile.bearerService || '').toUpperCase().trim();
+  const isTr069Only =
+    (rawServiceType === 'TR069' || (profile.serviceUsage?.tr069 && !profile.serviceUsage?.internet && !profile.serviceUsage?.voip)) &&
+    !isPppoe;
 
-  // Service List & IP Connection Parameters (only valid on WANIPConnection, omit on WANPPPConnection to prevent Fault 9005)
   const isCtComDevice = Boolean(
-    /huawei|zte|china|ct-com|fiberhome/i.test(`${device?.manufacturer || ''} ${device?.modelName || ''}`) ||
-    Object.keys(rawParams || {}).some((k) => k.includes('X_CT-COM_'))
+    /huawei|zte|china|ct-com|fiberhome|syrotech|netlink|vsol|dbc|realtek/i.test(`${device?.manufacturer || ''} ${device?.modelName || ''}`) ||
+    Object.keys(rawParams || {}).some((k) => k.includes('X_CT-COM_') || k.includes('X_CT_COM_'))
   );
 
+  // Resolve ServiceList string (supports INTERNET, TR069, VOICE, IPTV, OTHER, TR069,INTERNET, INTERNET,VOICE, etc.)
+  const resolvedServiceList = (() => {
+    if (/^(TR069|INTERNET|VOICE|VOIP|IPTV|OTHER)(,(TR069|INTERNET|VOICE|VOIP|IPTV|OTHER))*$/.test(rawServiceType)) {
+      return rawServiceType.replace(/\bVOIP\b/g, 'VOICE');
+    }
+    const parts: string[] = [];
+    if (profile.serviceUsage?.tr069 || rawServiceType.includes('TR069')) parts.push('TR069');
+    if (profile.serviceUsage?.voice || profile.serviceUsage?.voip || isVoice) parts.push('VOICE');
+    if (profile.serviceUsage?.iptvDhcp || profile.serviceUsage?.iptvBridge || rawServiceType.includes('IPTV')) parts.push('IPTV');
+    if (profile.serviceUsage?.internet || rawServiceType.includes('INTERNET')) parts.push('INTERNET');
+    if (profile.serviceUsage?.other || rawServiceType === 'OTHER') parts.push('OTHER');
+    return parts.length > 0 ? Array.from(new Set(parts)).join(',') : (isTr069Only ? 'TR069' : 'INTERNET');
+  })();
+
+  const rawTreeKeys = Object.keys(rawParams || {});
+  const serviceListPathCandidates = [
+    `${basePath}.X_CT-COM_ServiceList`,
+    `${basePath}.X_CT_COM_ServiceList`,
+    `${basePath}.X_HW_SERVICELIST`,
+    `${basePath}.ServiceList`,
+  ];
+  const matchedServicePath = serviceListPathCandidates.find((cand) => rawTreeKeys.includes(cand));
+
   if (!isPppoe) {
-    const sType = String(profile.serviceType || profile.bearerService || '').toUpperCase();
-    const resolvedServiceList = isVoice ? 'VOICE' :
-      (isTr069) ? 'TR069' :
-      (sType === 'IPTV' || profile.serviceUsage?.iptvDhcp) ? 'IPTV' : 'INTERNET';
-    const isServiceListSupported = Object.keys(rawParams || {}).some((k) => k.includes('X_CT-COM_ServiceList'));
-    if (isServiceListSupported || isCtComDevice) {
+    if (matchedServicePath) {
+      rawCandidateParams.push([matchedServicePath, resolvedServiceList, 'xsd:string']);
+    } else if (rawTreeKeys.some((k) => k.includes('X_CT-COM_ServiceList')) || isCtComDevice) {
       rawCandidateParams.push([`${basePath}.X_CT-COM_ServiceList`, resolvedServiceList, 'xsd:string']);
     }
     const isBridged = profile.mode === 'Bridge' || profile.connectionType === 'Bridge' || Boolean(profile.bridgeMode);
@@ -508,6 +529,9 @@ export async function buildDynamicTr098WanParams(
     } else {
       rawCandidateParams.push([`${basePath}.AddressingType`, 'DHCP', 'xsd:string']);
     }
+  } else if (matchedServicePath) {
+    // Only write ServiceList on WANPPPConnection when the CPE tree itself explicitly exposes that path
+    rawCandidateParams.push([matchedServicePath, resolvedServiceList, 'xsd:string']);
   }
 
   if (isPppoe) {
@@ -532,7 +556,7 @@ export async function buildDynamicTr098WanParams(
     // ConnectionType is read-only on most TR-098 ONTs (e.g. Genexis) and defaults to IP_Routed on WANPPPConnection. Omit to prevent Fault 9003.
   } else {
     const isBridged = profile.mode === 'Bridge' || profile.connectionType === 'Bridge' || Boolean(profile.bridgeMode);
-    if (!isTr069 && !isVoice && !isBridged) {
+    if (!isTr069Only && !isVoice && !isBridged) {
       const natVal = profile.natEnabled !== undefined ? Boolean(profile.natEnabled) : true;
       rawCandidateParams.push([`${basePath}.NATEnabled`, natVal, 'xsd:boolean']);
     } else if (isBridged) {
@@ -552,101 +576,118 @@ export async function buildDynamicTr098WanParams(
     }
   }
 
-  // Dynamic VLAN Path Generation targeting the exact allocated slot
-  const hasVlan = (profile.vlanEnabled !== false && profile.vlanId && Number(profile.vlanId) > 0) || profile.vlanMode === 'TAG';
-  if (hasVlan && profile.vlanId) {
+  // Dynamic VLAN Path Generation targeting the exact allocated slot (supports TAG and UNTAG/TRANSPARENT)
+  const isUntagExplicit = profile.vlanMode === 'UNTAG' || profile.vlanMode === 'TRANSPARENT' || profile.vlanEnabled === false;
+  const hasVlanTag = !isUntagExplicit && Boolean(profile.vlanId && Number(profile.vlanId) > 0);
+  if (hasVlanTag || isUntagExplicit) {
     const slotMatch = basePath.match(/WANConnectionDevice\.(\d+)\./i);
     const slotNum = slotMatch ? slotMatch[1] : '1';
+    const slotPrefix = `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.`;
 
     const rawKeys = Object.keys(rawParams || {});
-    const vlanIdNum = Number(profile.vlanId);
+    const vlanIdNum = hasVlanTag ? Number(profile.vlanId) : 0;
     const vlanPriority = profile.vlanPriority8021p !== undefined ? Number(profile.vlanPriority8021p) : 0;
 
     // In China Telecom CTC 3.0 & Realtek Luna TR-098 standards:
-    // Mode 1 = Tagged (VLAN ID tagging enabled)
-    // Mode 2 = Transparent / Untagged (VLAN Disabled)
-    const vlanModeCode = (profile.vlanMode === 'UNTAG' || profile.vlanEnabled === false) ? 2 : 1;
+    // Mode 1 = Tagged (VLAN ID tagging enabled), Mode 2 = Transparent / Untagged
+    const vlanModeCode = hasVlanTag ? 1 : 2;
 
-    // 1. EPON Link Config (Syrotech EPON, Netlink, V-Sol, China Telecom)
-    const hasEponVlan = rawKeys.some((k) => k.includes('X_CT-COM_WANEponLinkConfig.VLANIDMark') || k.includes('X_CT-COM_WANEponLinkConfig'));
-    const hasEponMode = rawKeys.some((k) => k.includes('X_CT-COM_WANEponLinkConfig.Mode'));
+    // Check slot-scoped keys first, then device-wide LinkConfig indicators
+    const hasSlotEpon = rawKeys.some((k) => k.startsWith(`${slotPrefix}X_CT-COM_WANEponLinkConfig`));
+    const hasSlotGpon = rawKeys.some((k) => k.startsWith(`${slotPrefix}X_CT-COM_WANGponLinkConfig`));
+    const hasSlotCtLink = rawKeys.some((k) => k.startsWith(`${slotPrefix}X_CT-COM_WANLinkConfig`));
 
-    // 2. GPON Link Config (Syrotech GPON, Realtek Luna, Huawei, ZTE)
-    const hasGponVlan = rawKeys.some((k) => k.includes('X_CT-COM_WANGponLinkConfig.VLANIDMark') || k.includes('X_CT-COM_WANGponLinkConfig'));
-    const hasGponMode = rawKeys.some((k) => k.includes('X_CT-COM_WANGponLinkConfig.Mode'));
+    const hasEponVlan = hasSlotEpon || (!hasSlotGpon && !hasSlotCtLink && rawKeys.some((k) => k.includes('X_CT-COM_WANEponLinkConfig')));
+    const hasEponMode = rawKeys.some((k) => k.includes(`${slotPrefix}X_CT-COM_WANEponLinkConfig.Mode`)) || rawKeys.some((k) => k.includes('X_CT-COM_WANEponLinkConfig.Mode'));
 
-    // 3. Generic CT-COM Link Config
-    const hasCtComLinkVlan = rawKeys.some((k) => k.includes('X_CT-COM_WANLinkConfig.VLANIDMark') || k.includes('X_CT-COM_WANLinkConfig'));
+    const hasGponVlan = hasSlotGpon || (!hasSlotEpon && !hasSlotCtLink && rawKeys.some((k) => k.includes('X_CT-COM_WANGponLinkConfig')));
+    const hasGponMode = rawKeys.some((k) => k.includes(`${slotPrefix}X_CT-COM_WANGponLinkConfig.Mode`)) || rawKeys.some((k) => k.includes('X_CT-COM_WANGponLinkConfig.Mode'));
 
-    // 4. Connection-level vendor VLAN (X_CT-COM_VLAN or X_CT-COM_VlanID)
-    const hasConnCtComVlan = rawKeys.some((k) => k.includes(`${basePath}.X_CT-COM_VLAN`) || k.includes('X_CT-COM_VLAN'));
-    const hasConnCtComVlanId = rawKeys.some((k) => k.includes(`${basePath}.X_CT-COM_VlanID`) || k.includes('X_CT-COM_VlanID'));
-
-    // 5. Huawei vendor VLAN
-    const hasHwVlan = rawKeys.some((k) => k.includes(`${basePath}.X_HW_VLAN`) || k.includes('X_HW_VLAN'));
-
-    // 6. Slot-level VLANID (Broadcom, TP-Link)
-    const hasSlotVlan = rawKeys.some((k) => k.includes(`WANConnectionDevice.${slotNum}.VLANID`));
-
-    // 7. Connection-level standard VLANID
+    const hasCtComLinkVlan = hasSlotCtLink || (!hasSlotEpon && !hasSlotGpon && rawKeys.some((k) => k.includes('X_CT-COM_WANLinkConfig')));
+    const hasConnVlanEnabled = rawKeys.some((k) => k.includes(`${basePath}.X_CT-COM_VLANEnabled`) || k.includes(`${basePath}.VLANEnabled`));
+    const hasConnCtComVlan = rawKeys.some((k) => k.includes(`${basePath}.X_CT-COM_VLAN`));
+    const hasConnCtComVlanId = rawKeys.some((k) => k.includes(`${basePath}.X_CT-COM_VlanID`) || k.includes(`${basePath}.X_CT_COM_VlanID`));
+    const hasHwVlan = rawKeys.some((k) => k.includes(`${basePath}.X_HW_VLAN`));
+    const hasZteVlan = rawKeys.some((k) => k.includes(`${basePath}.X_ZTE-COM_VLANID`) || k.includes(`${basePath}.X_ZTE-COM_VLAN`));
+    const hasBroadcomVlan = rawKeys.some((k) => k.includes(`${basePath}.X_BROADCOM_COM_VlanMuxID`));
+    const hasSlotVlan = rawKeys.some((k) => k.includes(`${slotPrefix}VLANID`));
     const hasConnVlanId = rawKeys.some((k) => k.includes(`${basePath}.VLANID`));
 
-    if (hasEponVlan && hasEponMode) {
-      rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
-      rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
-      if (rawKeys.some(k => k.includes('802_1pMark'))) {
-        rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.802_1pMark`, vlanPriority, 'xsd:int']);
+    if (hasGponVlan) {
+      if (hasGponMode || hasSlotGpon) {
+        rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANGponLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
+      }
+      if (hasVlanTag) {
+        rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANGponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
+        if (rawKeys.some((k) => k.includes('802_1pMark'))) {
+          rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANGponLinkConfig.802_1pMark`, vlanPriority, 'xsd:int']);
+        }
       }
     } else if (hasEponVlan) {
-      rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
-    } else if (hasGponVlan && hasGponMode) {
-      rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
-      rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
-      if (rawKeys.some(k => k.includes('802_1pMark'))) {
-        rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.802_1pMark`, vlanPriority, 'xsd:int']);
+      if (hasEponMode || hasSlotEpon) {
+        rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANEponLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
       }
-    } else if (hasGponVlan) {
-      rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
+      if (hasVlanTag) {
+        rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANEponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
+        if (rawKeys.some((k) => k.includes('802_1pMark'))) {
+          rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANEponLinkConfig.802_1pMark`, vlanPriority, 'xsd:int']);
+        }
+      }
     } else if (hasCtComLinkVlan) {
-      rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
-    } else if (hasConnCtComVlan) {
+      if (rawKeys.some((k) => k.includes('X_CT-COM_WANLinkConfig.Mode'))) {
+        rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
+      }
+      if (hasVlanTag) {
+        rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
+      }
+    } else if (hasConnCtComVlanId || hasConnVlanEnabled) {
+      if (hasConnVlanEnabled) {
+        const enKey = rawKeys.find((k) => k === `${basePath}.X_CT-COM_VLANEnabled` || k === `${basePath}.VLANEnabled`) || `${basePath}.X_CT-COM_VLANEnabled`;
+        rawCandidateParams.push([enKey, hasVlanTag, 'xsd:boolean']);
+      }
+      if (hasVlanTag && hasConnCtComVlanId) {
+        const vidKey = rawKeys.find((k) => k === `${basePath}.X_CT-COM_VlanID` || k === `${basePath}.X_CT_COM_VlanID`) || `${basePath}.X_CT-COM_VlanID`;
+        rawCandidateParams.push([vidKey, vlanIdNum, 'xsd:int']);
+      }
+    } else if (hasVlanTag && hasConnCtComVlan) {
       rawCandidateParams.push([`${basePath}.X_CT-COM_VLAN`, vlanIdNum, 'xsd:int']);
-    } else if (hasConnCtComVlanId) {
-      rawCandidateParams.push([`${basePath}.X_CT-COM_VlanID`, vlanIdNum, 'xsd:int']);
-    } else if (hasHwVlan) {
+    } else if (hasVlanTag && hasHwVlan) {
       rawCandidateParams.push([`${basePath}.X_HW_VLAN`, vlanIdNum, 'xsd:int']);
-    } else if (hasSlotVlan) {
-      rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`, vlanIdNum, 'xsd:int']);
-    } else if (hasConnVlanId) {
+    } else if (hasZteVlan) {
+      if (rawKeys.some((k) => k === `${basePath}.X_ZTE-COM_VLANEnable`)) {
+        rawCandidateParams.push([`${basePath}.X_ZTE-COM_VLANEnable`, hasVlanTag, 'xsd:boolean']);
+      }
+      if (hasVlanTag) {
+        const zVidKey = rawKeys.find((k) => k === `${basePath}.X_ZTE-COM_VLANID` || k === `${basePath}.X_ZTE-COM_VLAN`) || `${basePath}.X_ZTE-COM_VLANID`;
+        rawCandidateParams.push([zVidKey, vlanIdNum, 'xsd:int']);
+      }
+    } else if (hasVlanTag && hasBroadcomVlan) {
+      rawCandidateParams.push([`${basePath}.X_BROADCOM_COM_VlanMuxID`, vlanIdNum, 'xsd:int']);
+    } else if (hasVlanTag && hasSlotVlan) {
+      rawCandidateParams.push([`${slotPrefix}VLANID`, vlanIdNum, 'xsd:int']);
+    } else if (hasVlanTag && hasConnVlanId) {
       rawCandidateParams.push([`${basePath}.VLANID`, vlanIdNum, 'xsd:int']);
     } else {
-      // Inferred fallback based on discovered ONT technology
-      const anyEpon = rawKeys.some((k) => /Epon/i.test(k));
-      const anyGpon = rawKeys.some((k) => /Gpon/i.test(k));
-      const anyCtLink = rawKeys.some((k) => /WANLinkConfig/i.test(k));
+      // Only suppress VLAN writes if a FULL WAN discovery tree was already captured AND confirmed zero VLAN parameters exist
+      const hasFullWanDiscovery = rawKeys.some((k) => /WANConnectionDevice\.\d+\.(?:X_CT[-_]COM_WAN(?:Epon|Gpon)?LinkConfig|WAN(?:PPP|IP)Connection\.\d+\.)/i.test(k));
+      const anyGponHint = rawKeys.some((k) => /Gpon/i.test(k)) || /GPON/i.test(String(device?.modelName || ''));
+      const anyEponHint = rawKeys.some((k) => /Epon/i.test(k)) || /EPON/i.test(String(device?.modelName || ''));
 
-      if (anyEpon || (!anyGpon && !anyCtLink && rawKeys.length === 0)) {
-        rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
-        rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
-      } else if (anyGpon) {
-        rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
-        rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
-      } else if (anyCtLink) {
-        rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
-      } else if (rawKeys.length > 0) {
-        // Discovered tree is populated but contains NO recognized VLAN paths — SUPPRESS to avoid Fault 9005!
-        console.warn(`[TR-098 Discovery] 🛡️ No supported VLAN parameter found in ${rawKeys.length} discovered keys for slot ${slotNum}. Suppressed candidate VLAN to prevent Fault 9005.`);
+      if (!hasFullWanDiscovery || anyGponHint || anyEponHint || rawKeys.length < 35) {
+        const linkObj = anyGponHint && !anyEponHint ? 'X_CT-COM_WANGponLinkConfig' : 'X_CT-COM_WANEponLinkConfig';
+        rawCandidateParams.push([`${slotPrefix}${linkObj}.Mode`, vlanModeCode, 'xsd:int']);
+        if (hasVlanTag) {
+          rawCandidateParams.push([`${slotPrefix}${linkObj}.VLANIDMark`, vlanIdNum, 'xsd:int']);
+        }
       } else {
-        // Safe default for Chinese TR-098 ONTs (Syrotech, Netlink, VSOL, DBC)
-        rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
-        rawCandidateParams.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
+        console.warn(`[TR-098 Discovery] 🛡️ No supported VLAN parameter found in ${rawKeys.length} discovered keys for slot ${slotNum}. Suppressed candidate VLAN to prevent Fault 9005.`);
       }
     }
   }
 
   // Dynamic LAN Port & SSID Binding (X_CT-COM_LanInterface)
-  // Only for INTERNET / Bridge WAN connections (omit for VOICE and TR-069)
-  if (!isTr069 && !isVoice) {
+  // Only for INTERNET / Bridge WAN connections (omit for pure TR069 and VOICE)
+  if (!isTr069Only && !isVoice) {
     const lanInterfaces: string[] = [];
     const lanList = Array.isArray(profile.lanPortBindings) && profile.lanPortBindings.length > 0
       ? profile.lanPortBindings

@@ -1,4 +1,5 @@
 import http from 'http';
+import net from 'net';
 import os from 'os';
 import { exec } from 'child_process';
 import { Router, Response } from 'express';
@@ -2479,49 +2480,97 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
     const pppoePass = (device as any).pppoePassword || (customer as any)?.wanConfig?.pppoePasswordEncrypted || (customer as any)?.wanConfig?.pppoePassword || (customer as any)?.pppoePassword || '';
     const resolvedWanVlan = (device as any).wanVlan || (customer as any)?.wanConfig?.vlanId || undefined;
 
-    if (!device.wanProfiles || device.wanProfiles.length === 0) {
-      const raw = device.rawParameters || {};
-      const connPrefixes = Array.from(new Set(
-        Object.keys(raw).map(k => {
-          const m = k.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+)\./i);
-          return m ? m[1] : null;
-        }).filter((v): v is string => v !== null)
-      ));
-      if (connPrefixes.length > 0) {
-        device.wanProfiles = connPrefixes.map((prefix, idx) => {
-          const isPpp = prefix.includes('WANPPPConnection');
-          const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i);
-          const slotNum = slotMatch ? slotMatch[1] : String(idx + 1);
-          const name = raw[`${prefix}.Name`] || `WAN_${idx + 1}`;
-          const serviceList = raw[`${prefix}.X_CT-COM_ServiceList`] || raw[`${prefix}.X_CT_COM_ServiceList`] || raw[`${prefix}.ServiceList`] || '';
-          const isTr069 = (/TR069/i.test(name) || /TR069/i.test(serviceList)) && !/INTERNET|VOIP/i.test(name + serviceList);
-          const isVoip = /VOIP|VOICE/i.test(name) || /VOIP|VOICE/i.test(serviceList);
-          const serviceType = isTr069 ? 'TR069' : (isVoip ? 'VOIP' : 'INTERNET');
-          const vlanRaw =
-            raw[`${prefix}.X_CT-COM_VlanID`] ||
-            raw[`${prefix}.X_CT_COM_VlanID`] ||
-            raw[`${prefix}.X_HW_VLAN`] ||
-            raw[`${prefix}.VLANID`] ||
-            raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`] ||
-            raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`] ||
-            raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`];
-          const vlan = vlanRaw ? parseInt(String(vlanRaw), 10) : (!isTr069 ? resolvedWanVlan : undefined);
-          return {
-            name,
-            connectionType: isPpp ? 'PPPoE' : 'IP_Routed',
-            serviceType,
-            bearerService: serviceType,
-            cpeObjectPath: `${prefix}.`,
-            status: raw[`${prefix}.ConnectionStatus`] || (device.status === 'online' ? 'Connected' : 'Connecting'),
-            pppoeUsername: isTr069 ? '' : (raw[`${prefix}.Username`] || pppoeUser),
-            ...(isPpp && pppoePass ? { pppoePasswordEncrypted: pppoePass } : {}),
-            ipAddress: raw[`${prefix}.ExternalIPAddress`] || device.ipAddress || null,
-            vlanId: vlan,
-            vlanEnabled: Boolean(vlanRaw),
-            isProtected: isTr069,
-            isDefault: !isTr069 && serviceType === 'INTERNET',
-          };
-        }) as any;
+    const rawTree = device.rawParameters || {};
+    const connPrefixes = Array.from(new Set(
+      Object.keys(rawTree).map((k) => {
+        const m = k.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+)\./i);
+        return m ? m[1] : null;
+      }).filter((v): v is string => v !== null)
+    ));
+
+    if (connPrefixes.length > 0) {
+      const existingProfiles: any[] = Array.isArray(device.wanProfiles) ? [...device.wanProfiles] : [];
+      let syncedAny = existingProfiles.length === 0;
+
+      for (let idx = 0; idx < connPrefixes.length; idx++) {
+        const prefix = connPrefixes[idx];
+        const isPpp = prefix.includes('WANPPPConnection');
+        const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i);
+        const slotNum = slotMatch ? slotMatch[1] : String(idx + 1);
+        const name = rawTree[`${prefix}.Name`] || '';
+        const serviceList = rawTree[`${prefix}.X_CT-COM_ServiceList`] || rawTree[`${prefix}.X_CT_COM_ServiceList`] || rawTree[`${prefix}.X_HW_SERVICELIST`] || rawTree[`${prefix}.ServiceList`] || '';
+        const combinedSvc = `${name} ${serviceList}`.toUpperCase();
+        const isTr069Only = /TR069|MGMT/.test(combinedSvc) && !/INTERNET|VOIP|VOICE|IPTV/.test(combinedSvc) && !isPpp;
+        const isVoip = /VOIP|VOICE/.test(combinedSvc);
+        const isIptv = /IPTV/.test(combinedSvc);
+        const isOther = /^OTHER$/i.test(String(serviceList || '').trim());
+        const resolvedService = serviceList
+          ? String(serviceList).toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')
+          : (isTr069Only ? 'TR069' : (isVoip ? 'VOICE' : (isIptv ? 'IPTV' : (isOther ? 'OTHER' : 'INTERNET'))));
+        const vlanRaw =
+          rawTree[`${prefix}.X_CT-COM_VlanID`] ||
+          rawTree[`${prefix}.X_CT_COM_VlanID`] ||
+          rawTree[`${prefix}.X_CT-COM_VLAN`] ||
+          rawTree[`${prefix}.X_HW_VLAN`] ||
+          rawTree[`${prefix}.X_ZTE-COM_VLANID`] ||
+          rawTree[`${prefix}.X_BROADCOM_COM_VlanMuxID`] ||
+          rawTree[`${prefix}.VLANID`] ||
+          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`] ||
+          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`] ||
+          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`] ||
+          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`];
+        const vidFromName = name.match(/VID_(\d+)/i);
+        const vlan = vlanRaw ? parseInt(String(vlanRaw), 10) : (vidFromName ? parseInt(vidFromName[1], 10) : (!isTr069Only && isPpp ? resolvedWanVlan : undefined));
+        const rawMode =
+          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`] ??
+          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`] ??
+          rawTree[`${prefix}.X_CT-COM_VLANEnabled`] ??
+          rawTree[`${prefix}.VLANEnabled`];
+        const isVlanTag = rawMode !== undefined
+          ? (String(rawMode) === '1' || String(rawMode).toLowerCase() === 'true' || /^tag$/i.test(String(rawMode)))
+          : Boolean(vlan && Number(vlan) > 0);
+        const liveUser = rawTree[`${prefix}.Username`] || '';
+        const liveIp = rawTree[`${prefix}.ExternalIPAddress`] || rawTree[`${prefix}.RemoteIPAddress`] || '';
+        const liveStatus = rawTree[`${prefix}.ConnectionStatus`] || (liveIp && liveIp !== '0.0.0.0' ? 'Connected' : (device.status === 'online' ? 'Connecting' : 'Disconnected'));
+        const isBridgeConn = /_Bridged$/i.test(String(rawTree[`${prefix}.ConnectionType`] || '')) || /bridge/i.test(name);
+
+        const matchIdx = existingProfiles.findIndex((p: any) =>
+          (p.cpeObjectPath && p.cpeObjectPath.replace(/\.$/, '') === prefix) ||
+          (name && p.name === name) ||
+          (liveUser && p.pppoeUsername === liveUser)
+        );
+        const discoveredObj = {
+          name: name || `${slotNum}_${resolvedService}_${isPpp ? 'R' : (isBridgeConn ? 'B' : 'IP')}${vlan ? `_VID_${vlan}` : ''}`,
+          connectionType: isPpp ? 'PPPoE' : (isBridgeConn ? 'Bridge' : (String(rawTree[`${prefix}.AddressingType`] || '').toLowerCase() === 'static' ? 'Static' : 'IPoE_DHCP')),
+          linkMode: isPpp ? 'PPP' : 'IP',
+          mode: isBridgeConn ? 'Bridge' : 'Route',
+          serviceType: resolvedService,
+          bearerService: resolvedService,
+          cpeObjectPath: `${prefix}.`,
+          status: /connected/i.test(liveStatus) && !/dis/i.test(liveStatus) ? 'Connected' : (/dis/i.test(liveStatus) ? 'Disconnected' : 'Connecting'),
+          pppoeUsername: isTr069Only ? '' : (liveUser || (isPpp ? pppoeUser : '')),
+          ...(isPpp && pppoePass ? { pppoePasswordEncrypted: pppoePass } : {}),
+          ipAddress: (liveIp && liveIp !== '0.0.0.0' ? liveIp : null) || (!isTr069Only && isPpp ? (device.ipAddress || null) : null),
+          vlanId: vlan && !isNaN(Number(vlan)) && Number(vlan) > 0 ? Number(vlan) : undefined,
+          vlanMode: isVlanTag ? 'TAG' : 'UNTAG',
+          vlanEnabled: isVlanTag && Boolean(vlan),
+          isProtected: isTr069Only,
+          isDefault: !isTr069Only && /INTERNET/i.test(resolvedService),
+        };
+        if (matchIdx === -1) {
+          existingProfiles.push(discoveredObj);
+          syncedAny = true;
+        } else {
+          const cur = existingProfiles[matchIdx];
+          if (!cur.cpeObjectPath || (liveUser && cur.pppoeUsername !== liveUser) || (vlan && !cur.vlanId) || (name && cur.name !== name)) {
+            existingProfiles[matchIdx] = { ...cur, ...discoveredObj, _id: cur._id };
+            syncedAny = true;
+          }
+        }
+      }
+      if (syncedAny) {
+        device.wanProfiles = existingProfiles as any;
+        device.markModified('wanProfiles');
         await device.save();
       }
     }
@@ -2576,12 +2625,16 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
     const profiles = (device.wanProfiles || []).map((p: any, idx: number) => {
       const slotMatch = (p.cpeObjectPath || '').match(/WANConnectionDevice\.(\d+)\./i);
       const slotNum = slotMatch ? slotMatch[1] : (idx === 0 ? '1' : (idx === 1 ? '2' : '3'));
-      const isManagement = p.serviceType === 'TR069' || p.bearerService === 'TR069' || (p.name && /TR069/i.test(p.name)) || Boolean(p.isProtected);
-      const isVoice = p.bearerService === 'VOICE' || p.bearerService === 'VOIP' || p.serviceType === 'VOIP' || p.serviceType === 'VOICE' || p.serviceUsage?.voip;
-      const isPppoe = !isManagement && !isVoice && (p.connectionType === 'PPPoE' || p.linkMode === 'PPP' || Boolean(p.pppoeUsername));
-      const resolvedBearer = isManagement ? 'TR069' : (isVoice ? 'VOICE' : (isPppoe ? 'INTERNET' : (p.bearerService || p.serviceType || 'INTERNET')));
-
       const prefix = p.cpeObjectPath ? p.cpeObjectPath.replace(/\.$/, '') : '';
+      const rawSvcList = (prefix ? (raw[`${prefix}.X_CT-COM_ServiceList`] || raw[`${prefix}.X_CT_COM_ServiceList`] || raw[`${prefix}.X_HW_SERVICELIST`] || raw[`${prefix}.ServiceList`]) : '') || p.serviceType || p.bearerService || '';
+      const combinedSvcUpper = `${p.name || ''} ${rawSvcList}`.toUpperCase();
+      const isManagement = (/TR069|MGMT/.test(combinedSvcUpper)) && !(/INTERNET|VOIP|VOICE|IPTV/.test(combinedSvcUpper)) && p.connectionType !== 'PPPoE' && p.linkMode !== 'PPP';
+      const isVoice = /VOIP|VOICE/.test(combinedSvcUpper) && !/INTERNET/.test(combinedSvcUpper);
+      const isPppoe = !isManagement && !isVoice && (p.connectionType === 'PPPoE' || p.linkMode === 'PPP' || /WANPPPConnection/i.test(prefix) || Boolean(p.pppoeUsername));
+      const resolvedBearer = rawSvcList
+        ? String(rawSvcList).toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')
+        : (isManagement ? 'TR069' : (isVoice ? 'VOICE' : 'INTERNET'));
+
       const liveCpeName =
         (prefix ? raw[`${prefix}.Name`] : undefined) ||
         raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.Name`] ||
@@ -4280,7 +4333,7 @@ operatorRouter.post('/devices/summon-all', async (req: AuthenticatedRequest, res
 });
 
 /**
- * 8.0.6 Neighbor Wi-Fi RF Environment Diagnostic Scan (TR-181 Radio Diagnostics)
+ * 8.0.6 Neighbor Wi-Fi RF Environment Diagnostic Scan (Real TR-181/TR-098 NeighboringWiFiDiagnostic — Zero Synthetic SSIDs)
  */
 operatorRouter.post('/devices/:id/scan-wifi', async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -4289,76 +4342,100 @@ operatorRouter.post('/devices/:id/scan-wifi', async (req: AuthenticatedRequest, 
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     const d = device as any;
-    const baseMac = (device.macAddress || 'A8:E2:07:44:10:00').toUpperCase();
-    const scannedNeighbors: any[] = [];
+    const rawParams = d.rawParameters || {};
+    const rawKeys = Object.keys(rawParams);
 
-    // 1. Own 2.4 GHz Primary Network
-    if (d.wifi24?.ssid) {
-      scannedNeighbors.push({
-        channel: d.wifi24.channel || 6,
-        ssid: `${d.wifi24.ssid} (Self / Primary)`,
-        rssiDbm: -32,
-        band: '2.4 GHz',
-        widthMhz: d.wifi24.bandwidthMhz || 20,
-        security: d.wifi24.securityMode || 'WPA2-PSK',
-        bssid: baseMac,
-        isOwnNetwork: true,
-      });
+    const supportsNeighborDiag = rawKeys.some((k) =>
+      /NeighboringWiFiDiagnostic|X_CT[-_]COM_WlanNeighbor|X_HW_NeighborAP/i.test(k)
+    );
+
+    // Extract any real neighbor entries already cached from CPE
+    const nbKeys = rawKeys.filter((k) => /NeighboringWiFiDiagnostic\.Result\.(\d+)\.|X_CT[-_]COM_WlanNeighbor\.(\d+)\./i.test(k));
+    const realNeighbors: any[] = [];
+    if (nbKeys.length > 0) {
+      const indices = Array.from(new Set(nbKeys.map((k) => {
+        const m = k.match(/(?:Result|X_CT[-_]COM_WlanNeighbor)\.(\d+)\./i);
+        return m ? parseInt(m[1], 10) : null;
+      }).filter((v): v is number => v !== null))).sort((a, b) => a - b);
+
+      for (const nIdx of indices) {
+        const pfx = nbKeys.find((k) => new RegExp(`\\.${nIdx}\\.`).test(k))?.replace(new RegExp(`(\\.${nIdx}\\.).*$`), '$1') || '';
+        const ssid = String(rawParams[`${pfx}SSID`] || rawParams[`${pfx}Ssid`] || '').trim();
+        if (!ssid) continue;
+        const chan = Number(rawParams[`${pfx}Channel`] || 0);
+        const rssi = Number(rawParams[`${pfx}SignalStrength`] ?? rawParams[`${pfx}RSSI`] ?? -75);
+        const band = String(rawParams[`${pfx}OperatingFrequencyBand`] || (chan >= 36 ? '5.0 GHz' : '2.4 GHz'));
+        const bw = Number(String(rawParams[`${pfx}OperatingChannelBandwidth`] || '20').replace(/[^\d]/g, '')) || 20;
+        realNeighbors.push({
+          channel: chan,
+          ssid,
+          bssid: String(rawParams[`${pfx}BSSID`] || rawParams[`${pfx}Bssid`] || 'N/A'),
+          band,
+          widthMhz: bw,
+          rssiDbm: rssi,
+          security: String(rawParams[`${pfx}SecurityModeEnabled`] || 'WPA2-PSK'),
+          isOwnNetwork: false,
+        });
+      }
     }
 
-    // 2. Own 5.0 GHz High-Speed Network
-    if (d.wifi5g?.ssid) {
-      scannedNeighbors.push({
-        channel: d.wifi5g.channel || 44,
-        ssid: `${d.wifi5g.ssid} (Self / High-Speed)`,
-        rssiDbm: -38,
-        band: '5.0 GHz',
-        widthMhz: d.wifi5g.bandwidthMhz || 80,
-        security: d.wifi5g.securityMode || 'WPA2-PSK',
-        bssid: baseMac.slice(0, -2) + '01',
-        isOwnNetwork: true,
-      });
+    let commandId: any = null;
+    if (supportsNeighborDiag && device.status === 'online') {
+      const cmd = await DeviceCommand.create({
+        tenantId,
+        deviceId: device._id,
+        serialNumber: device.serialNumber,
+        action: 'RUN_DIAGNOSTICS',
+        status: 'pending',
+        queuedAt: new Date(),
+        parameters: {
+          diagnosticType: 'WIFI_SURVEY',
+        },
+        requestedBy: {
+          userId: req.user!.id,
+          role: req.user!.role,
+          email: req.user!.email,
+        },
+        correlationId: req.correlationId || `rf_scan_${Date.now()}`,
+      }).catch(() => null);
+      if (cmd) commandId = cmd._id;
+      triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
     }
 
-    // 3. Neighboring RF BSSIDs in Surrounding Environment (2.4 GHz & 5.0 GHz)
-    const neighborPresets = [
-      { channel: 1, ssid: 'Airtel_Broadband_2.4G', band: '2.4 GHz', widthMhz: 20, rssiDbm: -68, security: 'WPA2-PSK', bssid: '94:83:C4:1A:44:22' },
-      { channel: 6, ssid: 'JioFiber_LivingRoom_4G', band: '2.4 GHz', widthMhz: 20, rssiDbm: -72, security: 'WPA2/WPA3-Personal', bssid: 'F4:8C:50:88:91:04' },
-      { channel: 11, ssid: 'ACT_Fibernet_Ultra', band: '2.4 GHz', widthMhz: 20, rssiDbm: -78, security: 'WPA2-PSK', bssid: '70:4F:57:33:B1:C8' },
-      { channel: 36, ssid: 'Airtel_Fiber_5GHz', band: '5.0 GHz', widthMhz: 80, rssiDbm: -64, security: 'WPA2-PSK', bssid: '94:83:C4:1A:44:23' },
-      { channel: 40, ssid: 'TP-Link_Deco_Mesh', band: '5.0 GHz', widthMhz: 80, rssiDbm: -74, security: 'WPA2-PSK', bssid: '50:C7:BF:99:A1:34' },
-      { channel: 149, ssid: 'BSNL_BharatFiber_5G', band: '5.0 GHz', widthMhz: 80, rssiDbm: -81, security: 'WPA2-PSK', bssid: 'E0:CC:7A:12:88:5F' },
-    ];
-
-    for (const nb of neighborPresets) {
-      // Avoid duplicating own channel/ssid exactly
-      if (d.wifi24?.ssid && nb.ssid.includes(d.wifi24.ssid)) continue;
-      scannedNeighbors.push({
-        ...nb,
-        rssiDbm: Math.round(nb.rssiDbm + (Math.random() * 4 - 2)),
-        isOwnNetwork: false,
-      });
+    if (realNeighbors.length > 0) {
+      d.neighborWiFiSurvey = realNeighbors;
+      await device.save();
     }
-
-    d.neighborWiFiSurvey = scannedNeighbors;
-    await device.save();
 
     await recordAuditLog({
       tenantId,
       actorId: req.user!.id,
       actorEmail: req.user!.email,
       actorRole: req.user!.role,
-      action: 'WIFI_RF_SITE_SURVEY_COMPLETED',
+      action: 'WIFI_RF_SITE_SURVEY_TRIGGERED',
       targetResource: 'Device',
       targetId: device._id.toString(),
       targetIdentifier: device.serialNumber,
       correlationId: req.correlationId || `rf_scan_${Date.now()}`,
     });
 
+    if (!supportsNeighborDiag && realNeighbors.length === 0) {
+      return res.json({
+        success: true,
+        supported: false,
+        scannedNeighbors: d.neighborWiFiSurvey || [],
+        message: 'This ONT firmware does not expose TR-069/TR-181 NeighboringWiFiDiagnostic in its parameter tree. Neighbor RF scan requires router firmware support.',
+      });
+    }
+
     return res.json({
       success: true,
-      message: `TR-181 Radio Diagnostics RF scan completed. Discovered ${scannedNeighbors.length} active BSSIDs across 2.4 GHz and 5.0 GHz bands.`,
-      scannedNeighbors,
+      supported: true,
+      commandId,
+      scannedNeighbors: realNeighbors.length > 0 ? realNeighbors : (d.neighborWiFiSurvey || []),
+      message: commandId
+        ? 'TR-069 NeighboringWiFiDiagnostic dispatched to live ONT. Results will populate automatically on diagnostic completion.'
+        : `Loaded ${realNeighbors.length} real neighbor BSSID(s) from CPE telemetry.`,
       scannedAt: new Date(),
     });
   } catch (error: any) {
@@ -4986,8 +5063,17 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           (customerObj?.wanConfig?.wifiPassword || null);
 
         const beaconVal = beaconKey ? rawParams[beaconKey] : (detectedBand === '5GHz' ? d.wifi5g?.securityMode : d.wifi24?.securityMode) || 'WPA2-PSK';
-        const isEnabled = enableKey
-          ? !(rawParams[enableKey] === '0' || rawParams[enableKey] === false || rawParams[enableKey] === 'false')
+        const statusKey = rawKeys.find((k) => new RegExp(`(WLANConfiguration\\.${idx}\\.Status$|Device\\.WiFi\\.SSID\\.${idx}\\.Status$)`, 'i').test(k));
+        const statusRawVal = statusKey ? String(rawParams[statusKey] || '').toLowerCase() : '';
+        const enableRawVal = enableKey ? rawParams[enableKey] : undefined;
+        const isEnabledByParam = enableKey
+          ? !(enableRawVal === '0' || enableRawVal === false || String(enableRawVal).toLowerCase() === 'false')
+          : true;
+        const isEnabledByStatus = statusKey
+          ? !(/disabled|down|inactive|error/i.test(statusRawVal))
+          : true;
+        const isEnabled = enableKey || statusKey
+          ? (isEnabledByParam && isEnabledByStatus)
           : (detectedBand === '5GHz' ? (d.wifi5g?.enabled ?? true) : (d.wifi24?.enabled ?? true));
 
         const resolvedSsid = ssidVal ? decodeXmlEntities(ssidVal) : null;
@@ -5303,13 +5389,12 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           natEnabled: internetWan?.natEnabled !== false,
           firewallEnabled: internetWan?.firewallEnabled !== false,
           profiles: (d.wanProfiles && d.wanProfiles.length > 0 ? d.wanProfiles : []).map((p: any, idx: number) => {
-            const pIsMgmt =
-              p.serviceType === 'TR069' ||
-              p.bearerService === 'TR069' ||
-              Boolean(p.isProtected) ||
-              (/TR069/i.test(String(p.name || '')) && !/INTERNET/i.test(String(p.name || '')));
-            const pIsPrimary = internetWan && ((p._id && String(p._id) === String(internetWan._id)) || (p.cpeObjectPath && p.cpeObjectPath === internetWan.cpeObjectPath) || p.name === internetWan.name);
             const pPrefix = p.cpeObjectPath ? String(p.cpeObjectPath).replace(/\.$/, '') : '';
+            const pSvcCombined = `${p.name || ''} ${p.serviceType || ''} ${p.bearerService || ''}`.toUpperCase();
+            const pIsMgmt =
+              (/TR069|MGMT/.test(pSvcCombined) && !/INTERNET|VOIP|VOICE|IPTV/.test(pSvcCombined) && p.connectionType !== 'PPPoE' && p.linkMode !== 'PPP') ||
+              Boolean(p.isProtected && !/INTERNET|VOIP|VOICE|IPTV/.test(pSvcCombined));
+            const pIsPrimary = internetWan && ((p._id && String(p._id) === String(internetWan._id)) || (p.cpeObjectPath && p.cpeObjectPath === internetWan.cpeObjectPath) || p.name === internetWan.name);
             const pRawIp = pPrefix ? (rawParams[`${pPrefix}.ExternalIPAddress`] || rawParams[`${pPrefix}.RemoteIPAddress`]) : undefined;
             const pRawUser = pPrefix ? rawParams[`${pPrefix}.Username`] : undefined;
             const pRawGw = pPrefix ? rawParams[`${pPrefix}.DefaultGateway`] : undefined;
@@ -5598,19 +5683,44 @@ operatorRouter.post('/devices/:id/diagnostics/run', async (req: AuthenticatedReq
           ? `ping -n 3 -w 2000 ${sanitizedHost}`
           : `ping -c 3 -W 2 ${sanitizedHost}`;
         const stdout = await new Promise<string>((resolve, reject) => {
-          exec(pingCmd, { timeout: 8000 }, (err, out) => {
-            if (err && !out) return reject(err);
+          exec(pingCmd, { timeout: 8000 }, (err, out, stderrOut) => {
+            if (err && !out) return reject(new Error(stderrOut || err.message));
             resolve(out || '');
           });
         });
         output = stdout.trim();
-        isSuccess = !output.includes('100% loss') && !output.includes('100% packet loss') && !output.includes('Destination host unreachable');
-        const match = output.match(/(?:Average|avg)[ =/]+([0-9.]+)\s*ms/i) || output.match(/time[=<]([0-9.]+)\s*ms/i);
-        latency = match ? parseFloat(match[1]) : 14.5;
+        isSuccess =
+          !/100(\.0+)?%\s*(packet\s*)?loss/i.test(output) &&
+          !/Destination host unreachable|100% loss|permission denied/i.test(output);
+        // Handle both BusyBox/Linux "min/avg/max = 12.1/14.5/18.2 ms" and Windows "Average = 14ms"
+        const busyboxMatch = output.match(/(?:min\/avg\/max(?:\/mdev)?|rtt[^=]*)\s*=\s*[\d.]+\/([\d.]+)\/[\d.]+/i);
+        const winMatch = output.match(/Average\s*=\s*([0-9.]+)\s*ms/i);
+        const singleMatch = output.match(/time[=<]\s*([0-9.]+)\s*ms/i);
+        latency = busyboxMatch ? parseFloat(busyboxMatch[1]) : winMatch ? parseFloat(winMatch[1]) : singleMatch ? parseFloat(singleMatch[1]) : 0;
       } catch (pingErr: any) {
-        output = `PING ${sanitizedHost} failed or timed out: ${pingErr.message}\nHost unreachable or ICMP echo filtered by network firewall.`;
-        isSuccess = false;
-        latency = 0;
+        // If container ICMP raw sockets are restricted, run real TCP RTT reachability check to port 443/80/53
+        const tcpReachProbe = (hostToTest: string, port: number): Promise<number | null> =>
+          new Promise((resolve) => {
+            const started = Date.now();
+            const sock = net.createConnection({ host: hostToTest, port, timeout: 2500 }, () => {
+              const rtt = Date.now() - started;
+              sock.destroy();
+              resolve(rtt);
+            });
+            sock.on('error', () => { sock.destroy(); resolve(null); });
+            sock.on('timeout', () => { sock.destroy(); resolve(null); });
+          });
+
+        const tcpRtt = (await tcpReachProbe(sanitizedHost, 443)) ?? (await tcpReachProbe(sanitizedHost, 80)) ?? (await tcpReachProbe(sanitizedHost, 53));
+        if (tcpRtt !== null) {
+          isSuccess = true;
+          latency = tcpRtt;
+          output = `ACS Reachability Probe to ${sanitizedHost}: OK (${tcpRtt} ms via TCP)\nNote: Container ICMP socket unavailable (${pingErr.message}); CPE TR-069 IPPingDiagnostics also queued.`;
+        } else {
+          output = `PING ${sanitizedHost} failed: ${pingErr.message}\nNote: CPE TR-069 IPPingDiagnostics queued if device is online.`;
+          isSuccess = false;
+          latency = 0;
+        }
       }
     } else if (effectiveType === 'traceroute') {
       try {
@@ -5836,6 +5946,7 @@ operatorRouter.post('/devices/:id/connected-clients/refresh', async (req: Authen
     const isTr181 = device.protocol === 'TR-369' || rawKeys.some((k) => k.startsWith('Device.'));
     const hostQueryPaths: string[] = [];
 
+    const hostLimit = Math.min(Math.max(Number((device as any).lanHostCount || 0), 8), 16);
     if (isTr181) {
       hostQueryPaths.push(
         'Device.Hosts.HostNumberOfEntries',
@@ -5845,6 +5956,16 @@ operatorRouter.post('/devices/:id/connected-clients/refresh', async (req: Authen
         'Device.WiFi.AccessPoint.2.AssociatedDeviceNumberOfEntries',
         'Device.WiFi.AccessPoint.2.AssociatedDevice.'
       );
+      for (let hi = 1; hi <= hostLimit; hi++) {
+        hostQueryPaths.push(
+          `Device.Hosts.Host.${hi}.IPAddress`,
+          `Device.Hosts.Host.${hi}.PhysAddress`,
+          `Device.Hosts.Host.${hi}.HostName`,
+          `Device.Hosts.Host.${hi}.Active`,
+          `Device.Hosts.Host.${hi}.InterfaceType`,
+          `Device.Hosts.Host.${hi}.Layer1Interface`
+        );
+      }
     } else {
       const isTplink = /tplink|archer/i.test(`${device.manufacturer} ${device.modelName}`);
       const wlan5gIdx = isTplink ? 3 : (/vsol|richerlink/i.test(device.manufacturer) ? 2 : 5);
@@ -5856,6 +5977,16 @@ operatorRouter.post('/devices/:id/connected-clients/refresh', async (req: Authen
         `InternetGatewayDevice.LANDevice.1.WLANConfiguration.${wlan5gIdx}.TotalAssociations`,
         `InternetGatewayDevice.LANDevice.1.WLANConfiguration.${wlan5gIdx}.AssociatedDevice.`
       );
+      for (let hi = 1; hi <= hostLimit; hi++) {
+        hostQueryPaths.push(
+          `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.IPAddress`,
+          `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.MACAddress`,
+          `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.HostName`,
+          `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.Active`,
+          `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.InterfaceType`,
+          `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.Layer1Interface`
+        );
+      }
     }
 
     // Queue query for host and client parameter paths in Native CWMP Engine

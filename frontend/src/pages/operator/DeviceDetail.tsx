@@ -594,6 +594,7 @@ export const DeviceDetail: React.FC = () => {
   const [clientSearchTerm, setClientSearchTerm] = useState('');
   const [clientFilterBand, setClientFilterBand] = useState('ALL');
   const [clientCopiedIp, setClientCopiedIp] = useState<string | null>(null);
+  const [showAllRadioSlots, setShowAllRadioSlots] = useState(false);
 
   const handleToggleClientBlock = async (mac: string, currentlyBlocked: boolean) => {
     if (!id || !mac) return;
@@ -926,12 +927,14 @@ export const DeviceDetail: React.FC = () => {
         type: diagType,
         targetHost: diagHost,
       });
-      if (res.success) {
+      if (res.success && res.diagnostic) {
         setDiagResult(res.diagnostic);
-        fetchWorkspace(id);
+        fetchWorkspace(id, true);
+      } else {
+        setDiagResult({ success: false, rawOutput: res.error || 'Diagnostic failed to execute.' });
       }
     } catch (err: any) {
-      setDiagResult({ error: err.message });
+      setDiagResult({ success: false, rawOutput: err.message || 'Failed to communicate with diagnostic service.' });
     } finally {
       setDiagRunning(false);
     }
@@ -1521,9 +1524,13 @@ export const DeviceDetail: React.FC = () => {
     try {
       const res = await api.scanNeighborWiFi(id);
       if (res.success) {
-        setSurveyMessage('RF Neighbor Wi-Fi survey completed and updated.');
-        await fetchWorkspace();
-        setTimeout(() => setSurveyMessage(null), 3000);
+        setSurveyMessage(res.message || 'RF Neighbor Wi-Fi survey completed and updated.');
+        await fetchWorkspace(id, true);
+        if (res.supported !== false) {
+          setTimeout(() => setSurveyMessage(null), 5000);
+        }
+      } else {
+        setSurveyMessage(res.error || 'Unable to run RF Neighbor Wi-Fi survey.');
       }
     } catch (err: any) {
       setSurveyMessage(`Scan error: ${err.message}`);
@@ -2628,12 +2635,27 @@ export const DeviceDetail: React.FC = () => {
                 </div>
 
                 {/* Discovered WLAN Radio Interfaces Table Card */}
-                {workspace.wifi?.discoveredInterfaces && workspace.wifi.discoveredInterfaces.length > 0 && (
+                {workspace.wifi?.discoveredInterfaces && workspace.wifi.discoveredInterfaces.length > 0 && (() => {
+                  const allRadios: any[] = workspace.wifi.discoveredInterfaces;
+                  const activeRadios = allRadios.filter((r: any) => r.status === 'Active');
+                  const displayedRadios = showAllRadioSlots || activeRadios.length === 0 ? allRadios : activeRadios;
+                  return (
                   <div className="bg-white border border-[#CBD5E1] rounded-2xl p-5 space-y-4 shadow-xs">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-[#E2E8F0]">
-                      <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
-                        DISCOVERED WLAN RADIO INTERFACES ({workspace.wifi.discoveredInterfaces.length})
-                      </h3>
+                      <div className="flex items-center space-x-2">
+                        <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
+                          DISCOVERED WLAN RADIO INTERFACES ({displayedRadios.length}{activeRadios.length !== allRadios.length ? ` of ${allRadios.length}` : ''})
+                        </h3>
+                        {activeRadios.length !== allRadios.length && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllRadioSlots(!showAllRadioSlots)}
+                            className="px-2 py-0.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-[10px] font-semibold text-[#334155] transition"
+                          >
+                            {showAllRadioSlots ? 'Show Active Only' : `Show Disabled (${allRadios.length - activeRadios.length})`}
+                          </button>
+                        )}
+                      </div>
                       <div className="flex items-center space-x-2.5">
                         <span className="px-2.5 py-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold text-[#64748B]">
                           TR-098 / TR-181 Model
@@ -2663,7 +2685,7 @@ export const DeviceDetail: React.FC = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#F1F5F9] text-xs">
-                          {workspace.wifi.discoveredInterfaces.map((iface: any, idx: number) => {
+                          {displayedRadios.map((iface: any, idx: number) => {
                             const bandColor = iface.band === '2.4GHz'
                               ? 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
                               : iface.band === '5GHz'
@@ -2726,7 +2748,8 @@ export const DeviceDetail: React.FC = () => {
                       </table>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* Bottom Information Bar */}
                 <div className="p-3.5 bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl text-xs text-[#1D4ED8] flex items-center space-x-2.5">
@@ -2949,9 +2972,10 @@ export const DeviceDetail: React.FC = () => {
                   (c.mac && c.mac.toLowerCase().includes(clientSearchTerm.toLowerCase()));
 
                 if (!matchesSearch) return false;
-                if (clientFilterBand === '2.4G') return String(c.connectionType || c.interface || '').includes('2.4') || (!String(c.connectionType || c.interface || '').includes('5') && !String(c.connectionType || c.interface || '').toLowerCase().includes('eth'));
-                if (clientFilterBand === '5G') return String(c.connectionType || c.interface || '').includes('5G') || String(c.connectionType || c.interface || '').includes('5.0') || String(c.connectionType || c.interface || '').includes('5 GHz');
-                if (clientFilterBand === 'ETH') return String(c.connectionType || c.interface || '').toLowerCase().includes('eth') || String(c.connectionType || c.interface || '').toLowerCase().includes('lan');
+                const bandLabel = String(c.band || c.interfaceType || c.connectionType || c.interface || '').toLowerCase();
+                if (clientFilterBand === '2.4G') return bandLabel.includes('2.4') || (!bandLabel.includes('5') && !bandLabel.includes('eth') && !bandLabel.includes('lan'));
+                if (clientFilterBand === '5G') return bandLabel.includes('5g') || bandLabel.includes('5.0') || bandLabel.includes('5 ghz');
+                if (clientFilterBand === 'ETH') return bandLabel.includes('eth') || bandLabel.includes('lan');
                 return true;
               });
 
@@ -3105,6 +3129,24 @@ export const DeviceDetail: React.FC = () => {
                         </div>
                       </div>
                     </div>
+
+                    {(workspace.lanHostCount || 0) > allClients.length && (
+                      <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-900">
+                        <div>
+                          <span className="font-bold">Host Table Sync Pending:</span> Router reports{' '}
+                          <span className="font-mono font-bold">{workspace.lanHostCount}</span> host entries (`HostNumberOfEntries`), while{' '}
+                          <span className="font-mono font-bold">{allClients.length}</span> lease details are cached.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleRefreshClients}
+                          disabled={isRefreshingClients}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] shrink-0 transition disabled:opacity-50"
+                        >
+                          {isRefreshingClients ? 'Syncing Host Table...' : 'Pull LAN Host Details'}
+                        </button>
+                      </div>
+                    )}
 
                     {filteredClients.length > 0 ? (
                       <div className="overflow-x-auto">
@@ -3389,10 +3431,43 @@ export const DeviceDetail: React.FC = () => {
 
                 {diagResult && (
                   <div className="p-4 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] space-y-2">
-                    <span className="text-[11px] font-bold text-[#1677FF] uppercase tracking-wider block">Diagnostic Terminal Output:</span>
-                    <pre className="text-xs font-mono text-[#047857] bg-white p-3 rounded-lg overflow-x-auto whitespace-pre-wrap">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-[#1677FF] uppercase tracking-wider">Diagnostic Terminal Output</span>
+                      <Badge variant={diagResult.success === false ? 'danger' : 'success'}>
+                        {diagResult.success === false ? 'FAILED' : `OK${diagResult.latencyAvgMs ? ` • ${diagResult.latencyAvgMs} ms` : ''}`}
+                      </Badge>
+                    </div>
+                    <pre className={`text-xs font-mono bg-white p-3 rounded-lg overflow-x-auto whitespace-pre-wrap border border-[#E2E8F0] ${diagResult.success === false ? 'text-[#B91C1C]' : 'text-[#047857]'}`}>
                       {diagResult.rawOutput || JSON.stringify(diagResult, null, 2)}
                     </pre>
+                  </div>
+                )}
+
+                {Array.isArray(workspace.diagnostics) && workspace.diagnostics.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
+                    <span className="text-[11px] font-bold text-[#475569] uppercase tracking-wider block">Recent Diagnostic History (ACS + CPE TR-069)</span>
+                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                      {workspace.diagnostics.slice(0, 6).map((item: any, dIdx: number) => (
+                        <div key={dIdx} className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] text-xs space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-bold text-[#0F172A]">
+                              {String(item.type || 'ping').toUpperCase()} &rarr; {item.targetHost}
+                            </span>
+                            <div className="flex items-center space-x-2">
+                              <span className="font-mono text-[#64748B]">
+                                {item.latencyAvgMs != null ? `${item.latencyAvgMs} ms` : '—'}
+                              </span>
+                              <Badge variant={item.success ? 'success' : 'danger'}>
+                                {item.success ? 'OK' : 'FAIL'}
+                              </Badge>
+                            </div>
+                          </div>
+                          {item.rawOutput && (
+                            <p className="font-mono text-[11px] text-[#334155] whitespace-pre-wrap break-words">{item.rawOutput}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

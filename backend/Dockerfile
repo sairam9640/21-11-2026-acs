@@ -12,6 +12,10 @@ FROM node:22-alpine AS runner
 
 WORKDIR /app
 
+# Install real network diagnostic utilities (iputils ping, traceroute, bind-tools dig/nslookup)
+RUN apk add --no-cache iputils traceroute bind-tools && \
+    chmod u+s /bin/ping /usr/bin/traceroute 2>/dev/null || true
+
 COPY package*.json ./
 RUN npm ci --omit=dev
 

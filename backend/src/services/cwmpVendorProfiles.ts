@@ -804,11 +804,16 @@ export class CwmpVendorProfiles {
         'i'
       ).test(k)
     );
-    if (bandKey && rawParams[bandKey]) {
-      const val = String(rawParams[bandKey]).toLowerCase();
+    if (bandKey && rawParams[bandKey] !== undefined && rawParams[bandKey] !== '') {
+      const val = String(rawParams[bandKey]).toLowerCase().trim();
       if (val.includes('6g') || val.includes('6ghz')) return '6GHz';
-      if (val.includes('5g') || val.includes('5ghz') || val.includes('5.0') || val.trim() === '5') return '5GHz';
-      if (val.includes('2.4') || val.includes('2g') || val.includes('2.4ghz')) return '2.4GHz';
+      if (val.includes('5g') || val.includes('5ghz') || val.includes('5.0') || val === '5') return '5GHz';
+      if (val.includes('2.4') || val.includes('2g') || val.includes('2.4ghz') || val === '2') return '2.4GHz';
+      // CTC / Realtek X_CT-COM_RFBand numeric enum: 0 = 2.4GHz, 1 = 5GHz
+      if (/rfband|band$/i.test(bandKey)) {
+        if (val === '0') return '2.4GHz';
+        if (val === '1') return '5GHz';
+      }
     }
 
     const supportedBandKey = rawKeys.find((k) =>
@@ -837,7 +842,7 @@ export class CwmpVendorProfiles {
       }
     }
 
-    // 3. Explicit Operating Standards (handles '11a,11n,11ac', 'a,n,ac', 'a/n/ac', 'ac', 'b,g,n', 'b,g,n,ax', etc.)
+    // 3. Explicit Operating Standards (b/g prove 2.4GHz even if driver string advertises b,g,n,ac/ax)
     const stdKey = rawKeys.find((k) =>
       new RegExp(
         `(WLANConfiguration\\.${instance}\\.(Standard|OperatingStandards)|Device\\.WiFi\\.Radio\\.${radioIdx}\\.OperatingStandards)$`,
@@ -851,10 +856,10 @@ export class CwmpVendorProfiles {
       const hasAToken = /(?:^|[,/\s])(?:11)?a(?:$|[,/\s])/i.test(val);
       const hasAxToken = /11ax|(?:^|[,/\s])ax(?:$|[,/\s])/i.test(val);
 
-      if (hasAcToken) return '5GHz';
+      if (hasBand24Token && !hasAToken) return '2.4GHz';
+      if (hasAcToken && !hasBand24Token) return '5GHz';
       if (hasAToken && !hasBand24Token) return '5GHz';
-      if (hasBand24Token) return '2.4GHz';
-      if (hasAxToken) return '5GHz';
+      if (hasAxToken && !hasBand24Token) return '5GHz';
     }
 
     // 4. Operating Channel Bandwidth (80MHz / 160MHz only exist on 5GHz/6GHz)
@@ -876,7 +881,7 @@ export class CwmpVendorProfiles {
     if (possKey && rawParams[possKey]) {
       const p = String(rawParams[possKey]);
       const has5gChannels = /\b(36|40|44|48|52|56|60|64|100|104|108|112|116|120|124|128|132|136|140|144|149|153|157|161|165)\b|36-64|149-165/.test(p);
-      const has24gChannels = /\b1,2,3|1-11|1-13|1-14|\b(?:1|6|11)\b/.test(p);
+      const has24gChannels = /\b1\b.*\b6\b.*\b11\b|1-11|1-13|1-14|\b1,2,3|\b(?:1|6|11)\b/.test(p);
       if (has5gChannels && !has24gChannels) return '5GHz';
       if (has24gChannels && !has5gChannels) return '2.4GHz';
     }

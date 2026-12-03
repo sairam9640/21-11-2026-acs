@@ -430,7 +430,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
   private static selectConfirmedTelemetryPaths(
     names: string[],
     unsupportedSet: Set<string> = new Set(),
-    maxBatchSize = 150,
+    maxBatchSize = 240,
     aliasBasedAddressing = false
   ): {
     paths: string[];
@@ -446,14 +446,17 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       }
     };
 
+    // Reserve capacity so LAN Host tables & AssociatedDevices are never starved out by large virtual-SSID/WAN lists
+    const preHostBudget = Math.max(80, maxBatchSize - 45);
+
     // 1. Priority 1: Core Device Identity, Management & Health Telemetry
     const coreMgmtParams = names.filter((n) =>
       /(?:ManagementServer\.(?:PeriodicInformInterval|PeriodicInformEnable|ConnectionRequestURL|URL|AliasBasedAddressing|InstanceMode|AutoCreateInstances|CWMPRetryMinimumWaitInterval|CWMPRetryIntervalMultiplier)|DeviceInfo\.(?:Manufacturer|OUI|ManufacturerOUI|ModelName|ProductClass|HardwareVersion|SoftwareVersion|SerialNumber|Description|UpTime|CPUUsage|MemoryUsage)|DeviceInfo\.MemoryStatus\.(?:Total|Free)|DeviceInfo\.ProcessStatus\.CPUUsage|LANDevice\.1\.LANEthernetInterfaceConfig\.\d+\.(?:MACAddress|Status|Stats\.BytesReceived|Stats\.BytesSent))$/i.test(n) &&
       !n.endsWith('.')
     );
-    for (const mp of coreMgmtParams) pushConfirmed(mp, maxBatchSize);
+    for (const mp of coreMgmtParams) pushConfirmed(mp, preHostBudget);
 
-    // 2. Priority 2: Confirmed Optical RX / TX / Companion Transceiver Sensors (before verbose Hosts!)
+    // 2. Priority 2: Confirmed Optical RX / TX / Companion Transceiver Sensors
     const opticalRxCandidates = names.filter((n) => this.isOpticalRxPath(n) && !unsupportedSet.has(n));
     const opticalTxCandidates = names.filter((n) => this.isOpticalTxPath(n) && !unsupportedSet.has(n));
     const opticalCompanionCandidates = names.filter((n) =>
@@ -462,25 +465,35 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       !n.endsWith('.') &&
       !unsupportedSet.has(n)
     );
-    for (const optRx of opticalRxCandidates) pushConfirmed(optRx, maxBatchSize);
-    for (const optTx of opticalTxCandidates) pushConfirmed(optTx, maxBatchSize);
-    for (const comp of opticalCompanionCandidates) pushConfirmed(comp, maxBatchSize);
+    for (const optRx of opticalRxCandidates) pushConfirmed(optRx, preHostBudget);
+    for (const optTx of opticalTxCandidates) pushConfirmed(optTx, preHostBudget);
+    for (const comp of opticalCompanionCandidates) pushConfirmed(comp, preHostBudget);
 
-    // 3. Priority 3: ALL Wi-Fi Interfaces (SSID, Band evidence, Standard, OperatingStandards, PossibleChannels, Bandwidth, Channel, Passphrase)
-    const allWifiParams = names.filter((n) =>
-      /(?:LANDevice\.\d+\.WLANConfiguration\.\d+\.(?:SSID|Enable|Status|Channel|Standard|OperatingStandards|OperatingChannelBandwidth|X_CT[-_]COM_ChannelWidth|X_HW_ChannelWidth|ChannelWidth|PossibleChannels|BeaconType|TotalAssociations|X_TP_Band|X_RFBand|RFBand|Band|X_CT[-_]COM_RFBand|X_HW_RFBand|X_ZTE[-_]COM_RFBand|X_ALU_COM_RFBand|X_SYROTECH_Band|X_REALTEK_Band|X_ZTE[-_]COM_Band|X_BROADCOM_COM_Band|X_GENEXIS_Band|X_HW_WorkMode|OperatingFrequencyBand|SupportedFrequencyBands|PreSharedKey\.\d+\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|WPA\.PreSharedKey|WPAKey|WPAPsk|SharedKey)|Device\.WiFi\.(?:SSID|Radio|AccessPoint)\.\d+\.(?:SSID|Channel|Enable|Status|LowerLayers|SSIDReference|OperatingFrequencyBand|SupportedFrequencyBands|OperatingStandards|OperatingChannelBandwidth|PossibleChannels|AssociatedDeviceNumberOfEntries|Security\.ModeEnabled|Security\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)))$/i.test(n) &&
-      !n.endsWith('.')
-    );
-    for (const wp of allWifiParams) pushConfirmed(wp, maxBatchSize);
+    // 3. Priority 3: ALL Wi-Fi Interfaces (prioritize primary instances 1, 2, 3, 5 first so dual-band radios are always included)
+    const allWifiParams = names
+      .filter((n) =>
+        /(?:LANDevice\.\d+\.WLANConfiguration\.\d+\.(?:SSID|Enable|Status|Channel|Standard|OperatingStandards|OperatingChannelBandwidth|X_CT[-_]COM_ChannelWidth|X_HW_ChannelWidth|ChannelWidth|PossibleChannels|BeaconType|TotalAssociations|X_TP_Band|X_RFBand|RFBand|Band|X_CT[-_]COM_RFBand|X_HW_RFBand|X_ZTE[-_]COM_RFBand|X_ALU_COM_RFBand|X_SYROTECH_Band|X_REALTEK_Band|X_ZTE[-_]COM_Band|X_BROADCOM_COM_Band|X_GENEXIS_Band|X_HW_WorkMode|OperatingFrequencyBand|SupportedFrequencyBands|PreSharedKey\.\d+\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|WPA\.PreSharedKey|WPAKey|WPAPsk|SharedKey)|Device\.WiFi\.(?:SSID|Radio|AccessPoint)\.\d+\.(?:SSID|Channel|Enable|Status|LowerLayers|SSIDReference|OperatingFrequencyBand|SupportedFrequencyBands|OperatingStandards|OperatingChannelBandwidth|PossibleChannels|AssociatedDeviceNumberOfEntries|Security\.ModeEnabled|Security\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)))$/i.test(n) &&
+        !n.endsWith('.')
+      )
+      .sort((a, b) => {
+        const mA = a.match(/(?:WLANConfiguration|SSID|Radio|AccessPoint)\.(\d+)\./i);
+        const mB = b.match(/(?:WLANConfiguration|SSID|Radio|AccessPoint)\.(\d+)\./i);
+        const idxA = mA ? parseInt(mA[1], 10) : 99;
+        const idxB = mB ? parseInt(mB[1], 10) : 99;
+        const prio = (idx: number) => (idx === 1 || idx === 5 || idx === 2 || idx === 3 ? 0 : 1);
+        const d = prio(idxA) - prio(idxB);
+        return d !== 0 ? d : idxA - idxB;
+      });
+    for (const wp of allWifiParams) pushConfirmed(wp, preHostBudget);
 
-    // 4. Priority 4: ALL WAN / Route / Bridge / PPPoE / IP / VLAN Connections across EVERY slot (TR-098 - and _ + TR-181)
+    // 4. Priority 4: ALL WAN / Route / Bridge / PPPoE / IP / VLAN Connections across EVERY slot
     const allWanParams = names.filter((n) =>
-      /(?:WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+\.(?:Name|Username|Password|ExternalIPAddress|RemoteIPAddress|ConnectionStatus|Enable|ConnectionType|AddressingType|NATEnabled|ServiceList|X_CT[-_]COM_ServiceList|X_HW_SERVICELIST|X_CT[-_]COM_LanInterface|X_CT[-_]COM_VlanID|X_CT[-_]COM_IPMode|X_HW_VLAN|X_ZTE[-_]COM_VLAN|X_TPLINK_VlanID|VLANID|VLANEnabled|DNSServers|DNSEnabled|DNSOverrideAllowed|X_HW_DNSList|DefaultGateway|SubnetMask|MaxMTUSize|CurrentMTUSize|Uptime|LastConnectionError|PPPoEACName|MACAddress)|WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:X_CT[-_]COM_WAN(?:Epon|Gpon)?LinkConfig)\.(?:VLANIDMark|Mode|802_1pMark)|WANDevice\.\d+\.WANConnectionDevice\.\d+\.VLANID|Device\.(?:PPP|IP)\.Interface\.\d+\.(?:Name|Username|Password|Enable|Status|LowerLayers|.*IPAddress|ConnectionStatus|MaxMTUSize)|Device\.IP\.Interface\.\d+\.IPv4Address\.\d+\.(?:IPAddress|SubnetMask|AddressingType)|Device\.Routing\.Router\.\d+\.IPv4Forwarding\.\d+\.GatewayIPAddress|Device\.DNS\.Client\.Server\.\d+\.DNSServer|Device\.NAT\.InterfaceSetting\.\d+\.Enable|Device\.Ethernet\.VLANTermination\.\d+\.(?:VLANID|LowerLayers))$/i.test(n) &&
+      /(?:WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+\.(?:Name|Username|Password|ExternalIPAddress|RemoteIPAddress|ConnectionStatus|Enable|ConnectionType|AddressingType|NATEnabled|ServiceList|X_CT[-_]COM_ServiceList|X_HW_SERVICELIST|X_CT[-_]COM_LanInterface|X_CT[-_]COM_VlanID|X_CT[-_]COM_VLAN|X_CT[-_]COM_VLANEnabled|X_CT[-_]COM_IPMode|X_HW_VLAN|X_ZTE[-_]COM_VLAN|X_ZTE[-_]COM_VLANID|X_ZTE[-_]COM_VLANEnable|X_BROADCOM_COM_VlanMuxID|X_TPLINK_VlanID|VLANID|VLANEnabled|DNSServers|DNSEnabled|DNSOverrideAllowed|X_HW_DNSList|DefaultGateway|SubnetMask|MaxMTUSize|CurrentMTUSize|Uptime|LastConnectionError|PPPoEACName|MACAddress)|WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:X_CT[-_]COM_WAN(?:Epon|Gpon)?LinkConfig)\.(?:VLANIDMark|Mode|802_1pMark)|WANDevice\.\d+\.WANConnectionDevice\.\d+\.VLANID|Device\.(?:PPP|IP)\.Interface\.\d+\.(?:Name|Username|Password|Enable|Status|LowerLayers|.*IPAddress|ConnectionStatus|MaxMTUSize)|Device\.IP\.Interface\.\d+\.IPv4Address\.\d+\.(?:IPAddress|SubnetMask|AddressingType)|Device\.Routing\.Router\.\d+\.IPv4Forwarding\.\d+\.GatewayIPAddress|Device\.DNS\.Client\.Server\.\d+\.DNSServer|Device\.NAT\.InterfaceSetting\.\d+\.Enable|Device\.Ethernet\.VLANTermination\.\d+\.(?:Enable|VLANID|VLANPriority|LowerLayers))$/i.test(n) &&
       !n.endsWith('.')
     );
-    for (const wanp of allWanParams) pushConfirmed(wanp, maxBatchSize);
+    for (const wanp of allWanParams) pushConfirmed(wanp, preHostBudget);
 
-    // 5. Priority 5: LAN Host count + confirmed Host & AssociatedDevice entries (including RSSI & Link Rate)
+    // 5. Priority 5: LAN Host count + confirmed Host & AssociatedDevice entries (always gets remaining/reserved budget)
     const lanHosts = names.find((n) => /LANDevice\.\d+\.(Hosts\.HostNumberOfEntries|HostNumberOfEntries)$|Device\.Hosts\.HostNumberOfEntries$/i.test(n));
     if (lanHosts) pushConfirmed(lanHosts, maxBatchSize);
 
@@ -1014,10 +1027,15 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       const status = pMap.get(`${prefix}.ConnectionStatus`) || (extIp && extIp !== '0.0.0.0' ? 'Connected' : 'Connecting');
       const serviceRaw = pMap.get(`${prefix}.X_CT-COM_ServiceList`) || pMap.get(`${prefix}.X_CT_COM_ServiceList`) || pMap.get(`${prefix}.X_HW_SERVICELIST`) || pMap.get(`${prefix}.ServiceList`) || '';
 
-      const isTr069 = /TR069/i.test(rawName) || (serviceRaw && /TR069/i.test(serviceRaw) && !/INTERNET|VOIP/i.test(serviceRaw));
-      const isVoip = /VOIP|VOICE/i.test(rawName) || /VOIP|VOICE/i.test(serviceRaw);
-      const isInternet = /INTERNET/i.test(rawName) || /INTERNET/i.test(serviceRaw) || (!isTr069 && !isVoip);
-      const resolvedService = isTr069 ? 'TR069' : (isVoip ? 'VOIP' : 'INTERNET');
+      const combinedSvc = `${rawName} ${serviceRaw}`.toUpperCase();
+      const isTr069 = /TR069|MGMT/.test(combinedSvc) && !/INTERNET|VOIP|VOICE|IPTV/.test(combinedSvc);
+      const isVoip = /VOIP|VOICE/.test(combinedSvc);
+      const isIptv = /IPTV/.test(combinedSvc);
+      const isOther = /^OTHER$/i.test(String(serviceRaw || '').trim());
+      const isInternet = /INTERNET/.test(combinedSvc) || (!isTr069 && !isVoip && !isIptv && !isOther);
+      const resolvedService = serviceRaw
+        ? String(serviceRaw).toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')
+        : (isTr069 ? 'TR069' : (isVoip ? 'VOICE' : (isIptv ? 'IPTV' : (isOther ? 'OTHER' : 'INTERNET'))));
 
       const fallbackName = `${slotNum}_${resolvedService}_R${vlan ? `_VID_${vlan}` : ''}`;
       const pppPass = this.pickNonMaskedSecret(pMap, [`${prefix}.Password`, `${prefix}.X_CT-COM_Password`]);
@@ -1082,10 +1100,15 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       const status = pMap.get(`${prefix}.ConnectionStatus`) || (extIp && extIp !== '0.0.0.0' ? 'Connected' : 'Connecting');
       const serviceRaw = pMap.get(`${prefix}.X_CT-COM_ServiceList`) || pMap.get(`${prefix}.X_CT_COM_ServiceList`) || pMap.get(`${prefix}.X_HW_SERVICELIST`) || pMap.get(`${prefix}.ServiceList`) || '';
 
-      const isTr069 = /TR069/i.test(rawName) || (serviceRaw && /TR069/i.test(serviceRaw) && !/INTERNET|VOIP/i.test(serviceRaw));
-      const isVoip = /VOIP|VOICE/i.test(rawName) || /VOIP|VOICE/i.test(serviceRaw);
-      const isInternet = /INTERNET/i.test(rawName) || /INTERNET/i.test(serviceRaw);
-      const resolvedService = isTr069 ? 'TR069' : (isVoip ? 'VOIP' : (isInternet ? 'INTERNET' : 'OTHER'));
+      const combinedSvc = `${rawName} ${serviceRaw}`.toUpperCase();
+      const isTr069 = /TR069|MGMT/.test(combinedSvc) && !/INTERNET|VOIP|VOICE|IPTV/.test(combinedSvc);
+      const isVoip = /VOIP|VOICE/.test(combinedSvc);
+      const isIptv = /IPTV/.test(combinedSvc);
+      const isOther = /^OTHER$/i.test(String(serviceRaw || '').trim());
+      const isInternet = /INTERNET/.test(combinedSvc);
+      const resolvedService = serviceRaw
+        ? String(serviceRaw).toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')
+        : (isTr069 ? 'TR069' : (isVoip ? 'VOICE' : (isIptv ? 'IPTV' : (isInternet ? 'INTERNET' : 'OTHER'))));
 
       const fallbackName = `${slotNum}_${resolvedService}_${isBridged ? 'B' : 'IP'}${vlan ? `_VID_${vlan}` : ''}`;
 
@@ -1887,6 +1910,42 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
             { deviceId: device._id, action: 'RUN_DIAGNOSTICS', status: { $in: ['sending', 'sent', 'applied_pending_verification'] } },
             { $set: { status: 'success', completedAt: new Date(), result: 'Diagnostics completed (8 DIAGNOSTICS COMPLETE)' } }
           );
+          // Automatically queue targeted GPV to pull actual CPE diagnostic & NeighboringWiFi results into MongoDB
+          const devRawKeys = Object.keys((device as any).rawParameters || {});
+          const isTr181Diag = device.protocol === 'TR-369' || devRawKeys.some((k) => k.startsWith('Device.'));
+          const diagResultPaths = isTr181Diag
+            ? [
+                'Device.IP.Diagnostics.IPPing.DiagnosticsState',
+                'Device.IP.Diagnostics.IPPing.SuccessCount',
+                'Device.IP.Diagnostics.IPPing.FailureCount',
+                'Device.IP.Diagnostics.IPPing.AverageResponseTime',
+                'Device.IP.Diagnostics.IPPing.MinimumResponseTime',
+                'Device.IP.Diagnostics.IPPing.MaximumResponseTime',
+                'Device.WiFi.NeighboringWiFiDiagnostic.DiagnosticsState',
+                'Device.WiFi.NeighboringWiFiDiagnostic.ResultNumberOfEntries',
+                'Device.WiFi.NeighboringWiFiDiagnostic.Result.',
+              ]
+            : [
+                'InternetGatewayDevice.IPPingDiagnostics.DiagnosticsState',
+                'InternetGatewayDevice.IPPingDiagnostics.Host',
+                'InternetGatewayDevice.IPPingDiagnostics.SuccessCount',
+                'InternetGatewayDevice.IPPingDiagnostics.FailureCount',
+                'InternetGatewayDevice.IPPingDiagnostics.AverageResponseTime',
+                'InternetGatewayDevice.IPPingDiagnostics.MinimumResponseTime',
+                'InternetGatewayDevice.IPPingDiagnostics.MaximumResponseTime',
+              ];
+          await DeviceCommand.create({
+            tenantId: device.tenantId,
+            deviceId: device._id,
+            serialNumber: device.serialNumber,
+            action: 'GET_PARAMETERS',
+            rpcMethod: 'GetParameterValues',
+            status: 'pending',
+            parameters: { parameterNames: diagResultPaths },
+            payload: { parameterNames: diagResultPaths },
+            queuedAt: new Date(),
+            correlationId: `diag_fetch_${Date.now()}`,
+          }).catch(() => {});
         }
 
         // Zero-Touch Auto-Provisioning is strictly disabled to protect existing live connections.
@@ -2416,6 +2475,8 @@ ${stringElements}
             return (pendingCmd as any).parameters.customXml;
           }
 
+          const sessionNs = Tr069Spec.resolveCwmpNamespace(session.cwmpNamespace, session.cwmpNamespace);
+
           // Handle TR-069 On-Demand Diagnostics (Ping / TraceRoute)
           if (cmdAction === 'RUN_DIAGNOSTICS') {
             pendingCmd.status = 'sending';
@@ -2430,8 +2491,16 @@ ${stringElements}
             const isTr181 = session.modelName?.toUpperCase().includes('TR181') ||
               (dev.rawParameters && Object.keys(dev.rawParameters).some(k => k.startsWith('Device.')));
 
+            const devRawList = Object.keys(dev.rawParameters || {});
             let paramList: Array<[string, any, string]> = [];
-            if (diagType === 'TRACEROUTE') {
+            if (diagType === 'WIFI_SURVEY' || diagType === 'NEIGHBOR_WIFI') {
+              const neighborRoot = devRawList.some((k) => k.includes('Device.WiFi.NeighboringWiFiDiagnostic'))
+                ? 'Device.WiFi.NeighboringWiFiDiagnostic.'
+                : devRawList.some((k) => k.includes('LANDevice.1.WiFi.NeighboringWiFiDiagnostic'))
+                ? 'InternetGatewayDevice.LANDevice.1.WiFi.NeighboringWiFiDiagnostic.'
+                : (isTr181 ? 'Device.WiFi.NeighboringWiFiDiagnostic.' : 'InternetGatewayDevice.LANDevice.1.WiFi.NeighboringWiFiDiagnostic.');
+              paramList = [[`${neighborRoot}DiagnosticsState`, 'Requested', 'xsd:string']];
+            } else if (diagType === 'TRACEROUTE') {
               const root = isTr181 ? 'Device.IP.Diagnostics.TraceRoute.' : 'InternetGatewayDevice.TraceRouteDiagnostics.';
               paramList = [
                 [`${root}DiagnosticsState`, 'Requested', 'xsd:string'],
@@ -2457,7 +2526,7 @@ ${stringElements}
               .join('\n');
 
             const spvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${sessionNs}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <soapenv:Header>
     <cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID>
   </soapenv:Header>
@@ -2476,7 +2545,6 @@ ${paramElements}
           }
 
           // TR-069 v1.0–v1.3 RPC Dispatchers (GetRPCMethods, ScheduleInform, GetQueuedTransfers, GetAllQueuedTransfers, ScheduleDownload, CancelTransfer, ChangeDUState, Upload, Attributes, Vouchers, Options)
-          const sessionNs = Tr069Spec.resolveCwmpNamespace(session.cwmpNamespace, session.cwmpNamespace);
           const allowAliasAddressing = Boolean(session.aliasBasedAddressing || (dev as any)?.aliasBasedAddressing);
 
           if (cmdAction === 'GetRPCMethods') {
@@ -2812,33 +2880,35 @@ ${stringElements}
               return null;
             }
 
-            // Validate against SupportedParameterCache (reject known unsupported vendor parameters, never core params)
+            // Validate against SupportedParameterCache (never block LinkConfig/VLAN writes unless full WAN tree proved absent)
             let validParams: Array<{ name: string; value: any; type: string }> = [];
             const rawKeys = Object.keys(dev.rawParameters || {});
+            const hasDiscoveredWanTree = rawKeys.some((k) => /WANConnectionDevice\.\d+\.(?:X_CT[-_]COM_WAN(?:Epon|Gpon)?LinkConfig|WAN(?:PPP|IP)Connection\.\d+\.)/i.test(k));
 
             for (const [vName, vVal, vType] of validation.validParams) {
               let targetName = vName;
 
-              // Suppress unsupported vendor VLAN parameters if not present in CPE rawParameters
-              if (targetName.includes('X_CT-COM_WANEponLinkConfig.Mode') && !rawKeys.some(k => k.includes('X_CT-COM_WANEponLinkConfig.Mode'))) {
-                console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
-                continue;
-              }
-              if (targetName.includes('X_CT-COM_WANEponLinkConfig') && !rawKeys.some(k => k.includes('X_CT-COM_WANEponLinkConfig'))) {
-                console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
-                continue;
-              }
-              if (targetName.includes('X_CT-COM_WANGponLinkConfig.Mode') && !rawKeys.some(k => k.includes('X_CT-COM_WANGponLinkConfig.Mode'))) {
-                console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
-                continue;
-              }
-              if (targetName.includes('X_CT-COM_WANGponLinkConfig') && !rawKeys.some(k => k.includes('X_CT-COM_WANGponLinkConfig'))) {
-                console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
-                continue;
-              }
-              if (rawKeys.length > 0 && targetName.endsWith('.VLANID') && !rawKeys.some(k => k.includes(targetName))) {
-                console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' (not in device parameter tree) before SetParameterValues dispatch.`);
-                continue;
+              if (hasDiscoveredWanTree) {
+                if (targetName.includes('X_CT-COM_WANEponLinkConfig.Mode') && !rawKeys.some(k => k.includes('X_CT-COM_WANEponLinkConfig.Mode'))) {
+                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
+                  continue;
+                }
+                if (targetName.includes('X_CT-COM_WANEponLinkConfig') && !rawKeys.some(k => k.includes('X_CT-COM_WANEponLinkConfig'))) {
+                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
+                  continue;
+                }
+                if (targetName.includes('X_CT-COM_WANGponLinkConfig.Mode') && !rawKeys.some(k => k.includes('X_CT-COM_WANGponLinkConfig.Mode'))) {
+                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
+                  continue;
+                }
+                if (targetName.includes('X_CT-COM_WANGponLinkConfig') && !rawKeys.some(k => k.includes('X_CT-COM_WANGponLinkConfig'))) {
+                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
+                  continue;
+                }
+                if (targetName.endsWith('.VLANID') && !rawKeys.some(k => k.includes(targetName))) {
+                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' (not in device parameter tree) before SetParameterValues dispatch.`);
+                  continue;
+                }
               }
 
               // Suppress ConnectionType if targeted on WANPPPConnection (as it causes Fault 9003 on Genexis/Broadcom/CTC ONTs)
@@ -2847,9 +2917,9 @@ ${stringElements}
                 continue;
               }
 
-              // Suppress X_CT-COM_ServiceList if targeted on WANPPPConnection (as it causes Fault 9005 on Genexis/Broadcom/CTC ONTs)
-              if (/WANPPPConnection\.\d+\..*ServiceList$/i.test(targetName)) {
-                console.warn(`[CWMP ACS] 🛡️ Suppressed invalid parameter '${targetName}' on WANPPPConnection before SetParameterValues dispatch.`);
+              // Only suppress ServiceList on WANPPPConnection when not confirmed in CPE's rawParameters tree
+              if (/WANPPPConnection\.\d+\..*ServiceList$/i.test(targetName) && !rawKeys.some(k => k.toLowerCase() === targetName.toLowerCase())) {
+                console.warn(`[CWMP ACS] 🛡️ Suppressed unconfirmed parameter '${targetName}' on WANPPPConnection before SetParameterValues dispatch.`);
                 continue;
               }
 
@@ -3105,19 +3175,23 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
       };
 
       const isTr181Dev = session.vendor === 'TR181_STANDARD' || rawKeys.some((k) => k.startsWith('Device.'));
+      const knownHostCount = Math.max(Number((dev as any)?.lanHostCount || 0), 0);
+      const hasCachedHostRows = rawKeys.some((k) => /Hosts\.Host\.\d+\./i.test(k));
+      const probeHostUpper = knownHostCount > 0 ? Math.min(knownHostCount, 12) : 6;
       if (isTr181Dev) {
         addUnique('Device.DeviceInfo.UpTime');
         addUnique('Device.DeviceInfo.SoftwareVersion');
         addUnique('Device.ManagementServer.ConnectionRequestURL');
         addUnique('Device.ManagementServer.PeriodicInformInterval');
         addUnique('Device.Hosts.HostNumberOfEntries');
-        if (rawKeys.length === 0) {
-          for (let i = 1; i <= 6; i++) {
+        if (rawKeys.length === 0 || (knownHostCount > 0 && !hasCachedHostRows)) {
+          for (let i = 1; i <= probeHostUpper; i++) {
             addUnique(`Device.Hosts.Host.${i}.IPAddress`);
             addUnique(`Device.Hosts.Host.${i}.PhysAddress`);
             addUnique(`Device.Hosts.Host.${i}.HostName`);
             addUnique(`Device.Hosts.Host.${i}.Active`);
             addUnique(`Device.Hosts.Host.${i}.InterfaceType`);
+            addUnique(`Device.Hosts.Host.${i}.Layer1Interface`);
           }
         }
       } else {
@@ -3126,19 +3200,22 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
         addUnique('InternetGatewayDevice.ManagementServer.ConnectionRequestURL');
         addUnique('InternetGatewayDevice.ManagementServer.PeriodicInformInterval');
         addUnique('InternetGatewayDevice.LANDevice.1.Hosts.HostNumberOfEntries');
-        if (rawKeys.length === 0) {
-          for (let i = 1; i <= 6; i++) {
+        if (rawKeys.length === 0 || (knownHostCount > 0 && !hasCachedHostRows)) {
+          for (let i = 1; i <= probeHostUpper; i++) {
             addUnique(`InternetGatewayDevice.LANDevice.1.Hosts.Host.${i}.IPAddress`);
             addUnique(`InternetGatewayDevice.LANDevice.1.Hosts.Host.${i}.MACAddress`);
             addUnique(`InternetGatewayDevice.LANDevice.1.Hosts.Host.${i}.HostName`);
             addUnique(`InternetGatewayDevice.LANDevice.1.Hosts.Host.${i}.Active`);
             addUnique(`InternetGatewayDevice.LANDevice.1.Hosts.Host.${i}.InterfaceType`);
+            addUnique(`InternetGatewayDevice.LANDevice.1.Hosts.Host.${i}.Layer1Interface`);
           }
-          for (let w = 1; w <= 2; w++) {
-            for (let a = 1; a <= 4; a++) {
-              addUnique(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${w}.AssociatedDevice.${a}.AssociatedDeviceMACAddress`);
-              addUnique(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${w}.AssociatedDevice.${a}.AssociatedDeviceIPAddress`);
-              addUnique(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${w}.AssociatedDevice.${a}.AssociatedDeviceAuthenticationState`);
+          if (rawKeys.length === 0) {
+            for (let w = 1; w <= 2; w++) {
+              for (let a = 1; a <= 4; a++) {
+                addUnique(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${w}.AssociatedDevice.${a}.AssociatedDeviceMACAddress`);
+                addUnique(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${w}.AssociatedDevice.${a}.AssociatedDeviceIPAddress`);
+                addUnique(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${w}.AssociatedDevice.${a}.AssociatedDeviceAuthenticationState`);
+              }
             }
           }
         }
@@ -3174,7 +3251,7 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
       // Include all confirmed DeviceInfo, Optical, Wi-Fi, WAN Route/VLAN, and Host paths from dev.rawParameters
       const allowAliasInPoll = Boolean(session.aliasBasedAddressing || (dev as any)?.aliasBasedAddressing);
       if (dev?.rawParameters && rawKeys.length > 0) {
-        const selectedPeriodic = this.selectConfirmedTelemetryPaths(rawKeys, new Set(), 150, allowAliasInPoll);
+        const selectedPeriodic = this.selectConfirmedTelemetryPaths(rawKeys, new Set(), 240, allowAliasInPoll);
         for (const rk of selectedPeriodic.paths) {
           addUnique(rk);
         }
@@ -3587,7 +3664,7 @@ ${stringElements}
       opticalRxCandidates,
       opticalTxCandidates,
       opticalCompanionCandidates,
-    } = this.selectConfirmedTelemetryPaths(names, unsupportedSet, 150, Boolean(session?.aliasBasedAddressing));
+    } = this.selectConfirmedTelemetryPaths(names, unsupportedSet, 240, Boolean(session?.aliasBasedAddressing));
 
     console.log(
       `[CWMP ACS] Discovered Optical Telemetry on ${session?.serialNumber}: [RX: ${opticalRxCandidates.length}] [TX: ${opticalTxCandidates.length}] [Companions: ${opticalCompanionCandidates.length}]`,
@@ -5293,8 +5370,12 @@ ${stringElements}
       const vlanRaw = getSlotOrConn([
         `${prefix}.X_CT-COM_VlanID`,
         `${prefix}.X_CT_COM_VlanID`,
+        `${prefix}.X_CT-COM_VLAN`,
         `${prefix}.X_HW_VLAN`,
+        `${prefix}.X_ZTE-COM_VLANID`,
         `${prefix}.X_ZTE-COM_VLAN`,
+        `${prefix}.X_BROADCOM_COM_VlanMuxID`,
+        `${prefix}.X_TPLINK_VlanID`,
         `${prefix}.VLANID`,
         `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`,
         `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.VLANIDMark`,
@@ -5331,20 +5412,29 @@ ${stringElements}
         `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`,
         `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`,
         `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`,
+        `${prefix}.X_CT-COM_VLANEnabled`,
+        `${prefix}.VLANEnabled`,
       ]);
-      const isVlanTagMode = rawEponMode !== undefined ? String(rawEponMode) === '1' : (existingProfile?.vlanMode === 'TAG' || Boolean(connVlan));
+      const isVlanTagMode = rawEponMode !== undefined
+        ? (String(rawEponMode) === '1' || String(rawEponMode).toLowerCase() === 'true' || /^tag$/i.test(String(rawEponMode)))
+        : (existingProfile?.vlanMode === 'TAG' || Boolean(connVlan));
 
-      // Resolve service type
+      // Resolve service type cleanly (never misclassify compound TR069,INTERNET or OTHER/IPTV)
       const serviceList = getSlotOrConn([
         `${prefix}.X_CT-COM_ServiceList`,
         `${prefix}.X_CT_COM_ServiceList`,
         `${prefix}.X_HW_SERVICELIST`,
         `${prefix}.ServiceList`,
       ]) || '';
-      const isTr069 = (/TR069/i.test(connName) || /TR069/i.test(serviceList)) && !/INTERNET|VOIP|VOICE/i.test(connName + serviceList);
-      const isVoip = /VOIP|VOICE/i.test(connName) || /VOIP|VOICE/i.test(serviceList);
-      const isInternet = /INTERNET/i.test(connName) || /INTERNET/i.test(serviceList) || isPpp || (!isTr069 && !isVoip);
-      const resolvedService = isTr069 ? 'TR069' : (isVoip ? 'VOIP' : 'INTERNET');
+      const combinedWanSvc = `${connName} ${serviceList}`.toUpperCase();
+      const isTr069 = /TR069|MGMT/.test(combinedWanSvc) && !/INTERNET|VOIP|VOICE|IPTV/.test(combinedWanSvc);
+      const isVoip = /VOIP|VOICE/.test(combinedWanSvc);
+      const isIptv = /IPTV/.test(combinedWanSvc);
+      const isOther = /^OTHER$/i.test(String(serviceList || '').trim());
+      const isInternet = /INTERNET/.test(combinedWanSvc) || isPpp || (!isTr069 && !isVoip && !isIptv && !isOther);
+      const resolvedService = serviceList
+        ? String(serviceList).toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')
+        : (isTr069 ? 'TR069' : (isVoip ? 'VOICE' : (isIptv ? 'IPTV' : (isOther ? 'OTHER' : 'INTERNET'))));
 
       const fallbackName = `${slotNum}_${resolvedService}_${isPpp ? 'R' : (isBridged ? 'B' : 'IP')}${connVlan ? `_VID_${connVlan}` : ''}`;
       const connPass = isPpp
@@ -5352,6 +5442,11 @@ ${stringElements}
         : undefined;
 
       const dnsParts = connDns ? connDns.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
+      const normalizedStatus = /connected/i.test(connStatus) && !/dis/i.test(connStatus)
+        ? 'Connected'
+        : /dis/i.test(connStatus)
+        ? 'Disconnected'
+        : 'Connecting';
       discoveredWanProfiles.push({
         name: connName || fallbackName,
         enableWan: connEnable,
@@ -5360,10 +5455,10 @@ ${stringElements}
         serviceUsage: {
           internet: isInternet,
           voip: isVoip,
-          tr069: /TR069/i.test(connName + serviceList),
-          iptvDhcp: /IPTV/i.test(connName + serviceList),
-          iptvBridge: isBridged || /BRIDGE/i.test(connName + serviceList),
-          other: false,
+          tr069: /TR069/.test(combinedWanSvc),
+          iptvDhcp: isIptv && !isBridged,
+          iptvBridge: isBridged || (isIptv && isBridged),
+          other: isOther || resolvedService.includes('OTHER'),
         },
         bearerService: resolvedService,
         transMode: 'PON',
@@ -5385,7 +5480,7 @@ ${stringElements}
         ...(dnsParts[0] ? { primaryDns: dnsParts[0] } : {}),
         ...(dnsParts[1] ? { secondaryDns: dnsParts[1] } : {}),
         subnetMask: (connSubnet && connSubnet !== '0.0.0.0') ? connSubnet : undefined,
-        status: connStatus === 'Connected' ? 'Connected' : 'Connecting',
+        status: normalizedStatus,
         isDefault: isInternet,
       });
     }
@@ -5548,11 +5643,106 @@ ${stringElements}
       device.wifiClients24 = parsedClients.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length;
       device.wifiClients5 = parsedClients.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length;
       device.lanClients = parsedClients.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length;
-      device.totalClientsConnected = parsedClients.length;
+      device.totalClientsConnected = Math.max(realHostEntries || 0, parsedClients.length);
       device.lanHostCount = Math.max(realHostEntries || 0, parsedClients.length);
     } else if (realHostEntries > 0) {
       device.lanHostCount = realHostEntries;
       device.totalClientsConnected = realHostEntries;
+    }
+
+    // If CPE reports HostNumberOfEntries > 0 but no Hosts.Host.<N>.* leaves were captured yet, auto-queue targeted Host table GPV
+    const hasAnyHostRowsInRaw = Object.keys(mergedRawForBand).some((k) => /Hosts\.Host\.\d+\./i.test(k));
+    if (realHostEntries > 0 && !hasAnyHostRowsInRaw) {
+      const isTr181Host = device.protocol === 'TR-369' || Object.keys(mergedRawForBand).some((k) => k.startsWith('Device.'));
+      const hostFetchList: string[] = [];
+      const maxProbe = Math.min(realHostEntries, 12);
+      for (let hi = 1; hi <= maxProbe; hi++) {
+        if (isTr181Host) {
+          hostFetchList.push(
+            `Device.Hosts.Host.${hi}.IPAddress`,
+            `Device.Hosts.Host.${hi}.PhysAddress`,
+            `Device.Hosts.Host.${hi}.HostName`,
+            `Device.Hosts.Host.${hi}.Active`,
+            `Device.Hosts.Host.${hi}.InterfaceType`,
+            `Device.Hosts.Host.${hi}.Layer1Interface`
+          );
+        } else {
+          hostFetchList.push(
+            `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.IPAddress`,
+            `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.MACAddress`,
+            `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.HostName`,
+            `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.Active`,
+            `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.InterfaceType`,
+            `InternetGatewayDevice.LANDevice.1.Hosts.Host.${hi}.Layer1Interface`
+          );
+        }
+      }
+      if (hostFetchList.length > 0) {
+        const alreadyQueued = await DeviceCommand.findOne({
+          deviceId: device._id,
+          action: 'GET_PARAMETERS',
+          status: { $in: ['pending', 'queued', 'sending'] },
+          correlationId: /^host_table_sync_/,
+        }).lean().catch(() => null);
+        if (!alreadyQueued) {
+          await DeviceCommand.create({
+            tenantId: device.tenantId,
+            deviceId: device._id,
+            serialNumber: device.serialNumber,
+            action: 'GET_PARAMETERS',
+            rpcMethod: 'GetParameterValues',
+            status: 'pending',
+            parameters: { parameterNames: hostFetchList },
+            payload: { parameterNames: hostFetchList },
+            queuedAt: new Date(),
+            correlationId: `host_table_sync_${Date.now()}`,
+          }).catch(() => {});
+        }
+      }
+    }
+
+    // Extract CPE IPPingDiagnostics / NeighboringWiFiDiagnostic results when returned in GPV
+    const pingState = pMap.get('InternetGatewayDevice.IPPingDiagnostics.DiagnosticsState') || pMap.get('Device.IP.Diagnostics.IPPing.DiagnosticsState');
+    if (pingState && /complete/i.test(String(pingState))) {
+      const okCnt = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.SuccessCount') ?? pMap.get('Device.IP.Diagnostics.IPPing.SuccessCount') ?? 0);
+      const failCnt = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.FailureCount') ?? pMap.get('Device.IP.Diagnostics.IPPing.FailureCount') ?? 0);
+      const avgMs = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.AverageResponseTime') ?? pMap.get('Device.IP.Diagnostics.IPPing.AverageResponseTime') ?? 0);
+      const minMs = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.MinimumResponseTime') ?? pMap.get('Device.IP.Diagnostics.IPPing.MinimumResponseTime') ?? 0);
+      const maxMs = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.MaximumResponseTime') ?? pMap.get('Device.IP.Diagnostics.IPPing.MaximumResponseTime') ?? 0);
+      const pHost = pMap.get('InternetGatewayDevice.IPPingDiagnostics.Host') || pMap.get('Device.IP.Diagnostics.IPPing.Host') || '8.8.8.8';
+      const cpePingEntry = {
+        type: 'ping',
+        targetHost: String(pHost),
+        success: okCnt > 0,
+        latencyAvgMs: avgMs,
+        rawOutput: `[CPE TR-069 IPPingDiagnostics] Host=${pHost} | Sent=${okCnt + failCnt} Received=${okCnt} Lost=${failCnt} | RTT min/avg/max=${minMs}/${avgMs}/${maxMs} ms`,
+        executedAt: new Date(),
+      };
+      if (!Array.isArray(device.diagnosticHistory)) device.diagnosticHistory = [];
+      device.diagnosticHistory.unshift(cpePingEntry as any);
+      if (device.diagnosticHistory.length > 20) device.diagnosticHistory.pop();
+    }
+
+    const neighborResultKeys = Object.keys(mergedRawForBand).filter((k) => /NeighboringWiFiDiagnostic\.Result\.(\d+)\./i.test(k));
+    if (neighborResultKeys.length > 0) {
+      const nbIndices = Array.from(new Set(neighborResultKeys.map((k) => {
+        const m = k.match(/NeighboringWiFiDiagnostic\.Result\.(\d+)\./i);
+        return m ? parseInt(m[1], 10) : null;
+      }).filter((v): v is number => v !== null))).sort((a, b) => a - b);
+      const realNeighbors = nbIndices.map((nIdx) => {
+        const pfx = neighborResultKeys.find((k) => k.includes(`Result.${nIdx}.`))?.replace(/Result\.\d+\..*$/, `Result.${nIdx}.`) || '';
+        const ssid = String(mergedRawForBand[`${pfx}SSID`] || '').trim();
+        const bssid = String(mergedRawForBand[`${pfx}BSSID`] || '').trim();
+        const chan = Number(mergedRawForBand[`${pfx}Channel`] || 0);
+        const rssi = Number(mergedRawForBand[`${pfx}SignalStrength`] || -75);
+        const band = String(mergedRawForBand[`${pfx}OperatingFrequencyBand`] || (chan >= 36 ? '5.0 GHz' : '2.4 GHz'));
+        const bw = Number(String(mergedRawForBand[`${pfx}OperatingChannelBandwidth`] || '20').replace(/[^\d]/g, '')) || 20;
+        const sec = String(mergedRawForBand[`${pfx}SecurityModeEnabled`] || 'WPA2-Personal');
+        return ssid ? { channel: chan, ssid, bssid, band, widthMhz: bw, rssiDbm: rssi, security: sec, isOwnNetwork: false } : null;
+      }).filter(Boolean);
+      if (realNeighbors.length > 0) {
+        (device as any).neighborWiFiSurvey = realNeighbors;
+      }
     }
 
     device.lastParameterSyncStatus = 'PARTIAL_SUCCESS';
