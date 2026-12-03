@@ -25,6 +25,7 @@ import { CustomerCreateEdit } from './pages/operator/CustomerCreateEdit.js';
 import { Customer360 } from './pages/operator/Customer360.js';
 import { ONTList } from './pages/operator/ONTList.js';
 import { DeviceDetail } from './pages/operator/DeviceDetail.js';
+import { WanConfigurationPage } from './pages/operator/WanConfigurationPage.js';
 import { FiberGIS } from './pages/operator/FiberGIS.js';
 import { AlertsAndIncidents } from './pages/operator/AlertsAndIncidents.js';
 import { AICommandCenter } from './pages/operator/AICommandCenter.js';
@@ -303,6 +304,22 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
                 <DeviceDetail />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/wan"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <WanConfigurationPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/tr069/wan"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <WanConfigurationPage />
               </ProtectedRoute>
             }
           />

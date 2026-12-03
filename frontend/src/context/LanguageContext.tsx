@@ -88,6 +88,7 @@ export const translations: Translations = {
   navHelp: { en: 'Help & Support', te: 'సహాయం & మద్దతు' },
   navCustomers: { en: 'Customers', te: 'కస్టమర్లు' },
   navDevices: { en: 'Device Inventory', te: 'రౌటర్ జాబితా (ONT)' },
+  navWan: { en: 'WAN Configuration', te: 'WAN కాన్ఫిగరేషన్' },
   navOlt: { en: 'OLT & Topology', te: 'OLT & టోపాలజీ' },
   navGis: { en: 'Fiber GIS', te: 'ఫైబర్ మ్యాప్ (GIS)' },
   navPlans: { en: 'Plans & Subscriptions', te: 'ప్లాన్లు & గడువు' },

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Globe,
   Radio,
@@ -8,35 +8,29 @@ import {
   CheckCircle2,
   AlertCircle,
   Clock,
-  Settings,
   Plus,
   Trash2,
   Copy,
   RotateCcw,
   Save,
-  Send,
   Eye,
   EyeOff,
   Network,
-  Cpu,
-  ArrowRight,
   Server,
   Zap,
-  Info,
-  Check,
   X,
   AlertTriangle,
   FileCode,
-  Sliders,
   History,
   Lock,
-  ChevronRight,
   Activity,
-  Terminal,
-  HelpCircle,
+  ShieldCheck,
+  Bookmark,
+  Undo2,
+  Sliders,
 } from 'lucide-react';
 import { Badge } from '../ui/Badge.js';
-import { Button, Input } from '../ui/Button.js';
+import { Button } from '../ui/Button.js';
 import { Modal } from '../ui/Modal.js';
 import { api } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.js';
@@ -99,6 +93,8 @@ export interface WanProfileData {
   gateway?: string;
   status?: 'Connected' | 'Disconnected' | 'Connecting' | 'Provisioning';
   isDefault?: boolean;
+  lastKnownGoodBackup?: any;
+  lastError?: string;
 }
 
 interface WanManagementSuiteProps {
@@ -107,6 +103,8 @@ interface WanManagementSuiteProps {
   onRefreshTelemetry?: () => void;
   onCommandQueued?: (commandId: string, title?: string) => void;
 }
+
+type PresetTemplateId = 'pppoe_internet' | 'ipoe_dhcp' | 'static_biz' | 'bridge_iptv' | 'voice_sip';
 
 export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
   deviceId,
@@ -146,7 +144,6 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
   const is2PortModel = /4410|PLATINUM[-_ ]?4410|GX[-_ ]?4410|EARTH|1010|1001/i.test(modelUpper);
   const supportsVoip = /2122|4420|VOIP|VOICE|FXS|HGU|G-140W|G-240W|F670/i.test(modelUpper);
 
-  // Available LAN ports & SSIDs based on hardware model
   const availableLanPorts = is2PortModel
     ? [
         { id: 'FE', label: 'FE (Fast Ethernet)' },
@@ -166,33 +163,9 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     { id: 'SSID4', label: 'SSID 4 (Secondary)' },
   ];
 
-  const fetchProfiles = async () => {
-    setIsLoading(true);
-    setErrorMsg(null);
-    try {
-      const res = await api.getWanProfiles(deviceId);
-      if (res.success && res.profiles) {
-        setProfiles(res.profiles);
-        if (res.profiles.length > 0) {
-          // Default to active customer Internet profile so real Internet VLAN and PPPoE are selected immediately
-          const internetProf = res.profiles.find((p: any) => p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET|PPP/i.test(p.name || '')) || res.profiles.find((p: any) => !p.isProtected && p.serviceType !== 'TR069');
-          const current = (selectedProfileId && res.profiles.find((p: any) => p._id === selectedProfileId)) || internetProf || res.profiles[0];
-          setSelectedProfileId(current._id || '0');
-          setActiveForm(JSON.parse(JSON.stringify(current)));
-        } else {
-          initDefaultProfile();
-        }
-      }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to load WAN profiles');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   const initDefaultProfile = () => {
     const defaultProf: WanProfileData = {
-      name: 'New WAN Connection',
+      name: '2_INTERNET_R_VID_100',
       transMode: 'PON',
       mode: 'Route',
       enableWan: true,
@@ -231,21 +204,56 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     setActiveForm(defaultProf);
   };
 
+  const fetchProfiles = async () => {
+    if (!deviceId) return;
+    setIsLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.getWanProfiles(deviceId);
+      if (res.success && res.profiles) {
+        setProfiles(res.profiles);
+        if (res.profiles.length > 0) {
+          const internetProf =
+            res.profiles.find(
+              (p: any) =>
+                p.bearerService === 'INTERNET' ||
+                p.serviceType === 'INTERNET' ||
+                p.connectionType === 'PPPoE' ||
+                /INTERNET|PPP/i.test(p.name || '')
+            ) || res.profiles.find((p: any) => !p.isProtected && p.serviceType !== 'TR069');
+          const current =
+            (selectedProfileId && res.profiles.find((p: any) => (p._id || p.name) === selectedProfileId)) ||
+            internetProf ||
+            res.profiles[0];
+          setSelectedProfileId(current._id || '0');
+          setActiveForm(JSON.parse(JSON.stringify(current)));
+        } else {
+          initDefaultProfile();
+        }
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to load WAN profiles');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   useEffect(() => {
+    setSelectedProfileId('');
     fetchProfiles();
   }, [deviceId]);
 
-  const handleSelectProfile = (prof: WanProfileData) => {
-    setSelectedProfileId(prof._id || '');
+  const handleSelectProfile = (prof: WanProfileData, idxFallback = 0) => {
+    setSelectedProfileId(prof._id || String(idxFallback));
     setActiveForm(JSON.parse(JSON.stringify(prof)));
     setSuccessMsg(null);
     setErrorMsg(null);
   };
 
   const handleAddNewWanConnection = () => {
-    const nextIdx = profiles.length + 1;
+    const nextSlot = profiles.length + 1;
     const newProf: WanProfileData = {
-      name: `New WAN Connection`,
+      name: `${nextSlot}_INTERNET_R_VID_100`,
       transMode: 'PON',
       mode: 'Route',
       enableWan: true,
@@ -257,7 +265,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       serviceType: 'INTERNET',
       vlanMode: 'TAG',
       vlanEnabled: true,
-      vlanId: 488,
+      vlanId: 100,
       vlanPriority8021p: 0,
       multicastVlanId: -1,
       enableDhcpServer: true,
@@ -281,6 +289,112 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     };
     setSelectedProfileId('NEW_TEMP');
     setActiveForm(newProf);
+    setSuccessMsg(null);
+    setErrorMsg(null);
+  };
+
+  const applyServicePreset = (presetId: PresetTemplateId) => {
+    if (!activeForm) return;
+    const defaultLan = is2PortModel ? ['FE', 'GE'] : ['LAN1', 'LAN2'];
+    if (presetId === 'pppoe_internet') {
+      setActiveForm({
+        ...activeForm,
+        mode: 'Route',
+        enableWan: true,
+        bearerService: 'INTERNET',
+        serviceType: 'INTERNET',
+        linkMode: 'PPP',
+        connectionType: 'PPPoE',
+        ipAssignment: 'DHCP',
+        vlanMode: 'TAG',
+        vlanEnabled: true,
+        vlanId: activeForm.vlanId || 100,
+        mtu: 1492,
+        natEnabled: true,
+        enableDhcpServer: true,
+        lanPortBindings: activeForm.lanPortBindings?.length ? activeForm.lanPortBindings : defaultLan,
+        ssidBindings: activeForm.ssidBindings?.length ? activeForm.ssidBindings : ['SSID1'],
+      });
+    } else if (presetId === 'ipoe_dhcp') {
+      setActiveForm({
+        ...activeForm,
+        mode: 'Route',
+        enableWan: true,
+        bearerService: 'INTERNET',
+        serviceType: 'INTERNET',
+        linkMode: 'IP',
+        ipAssignment: 'DHCP',
+        connectionType: 'IPoE_DHCP',
+        vlanMode: 'TAG',
+        vlanEnabled: true,
+        vlanId: activeForm.vlanId || 100,
+        mtu: 1500,
+        natEnabled: true,
+        enableDhcpServer: true,
+        lanPortBindings: activeForm.lanPortBindings?.length ? activeForm.lanPortBindings : defaultLan,
+        ssidBindings: activeForm.ssidBindings?.length ? activeForm.ssidBindings : ['SSID1'],
+      });
+    } else if (presetId === 'static_biz') {
+      setActiveForm({
+        ...activeForm,
+        mode: 'Route',
+        enableWan: true,
+        bearerService: 'INTERNET',
+        serviceType: 'INTERNET',
+        linkMode: 'IP',
+        ipAssignment: 'Static',
+        connectionType: 'Static',
+        vlanMode: 'TAG',
+        vlanEnabled: true,
+        vlanId: activeForm.vlanId || 100,
+        mtu: 1500,
+        natEnabled: true,
+        enableDhcpServer: true,
+        dnsStatus: 'Enable',
+        primaryDns: activeForm.primaryDns || '8.8.8.8',
+        secondaryDns: activeForm.secondaryDns || '1.1.1.1',
+        lanPortBindings: activeForm.lanPortBindings?.length ? activeForm.lanPortBindings : defaultLan,
+        ssidBindings: activeForm.ssidBindings?.length ? activeForm.ssidBindings : ['SSID1'],
+      });
+    } else if (presetId === 'bridge_iptv') {
+      setActiveForm({
+        ...activeForm,
+        mode: 'Bridge',
+        enableWan: true,
+        bearerService: 'IPTV',
+        serviceType: 'IPTV',
+        linkMode: 'IP',
+        ipAssignment: 'DHCP',
+        connectionType: 'Bridge',
+        vlanMode: 'TAG',
+        vlanEnabled: true,
+        vlanId: activeForm.vlanId || 200,
+        mtu: 1500,
+        natEnabled: false,
+        enableDhcpServer: false,
+        lanPortBindings: is2PortModel ? ['GE'] : ['LAN4'],
+        ssidBindings: [],
+      });
+    } else if (presetId === 'voice_sip') {
+      setActiveForm({
+        ...activeForm,
+        mode: 'Route',
+        enableWan: true,
+        bearerService: 'VOICE',
+        serviceType: 'VOICE',
+        linkMode: 'IP',
+        ipAssignment: 'DHCP',
+        connectionType: 'IPoE_DHCP',
+        vlanMode: 'TAG',
+        vlanEnabled: true,
+        vlanId: activeForm.vlanId || 300,
+        mtu: 1500,
+        natEnabled: false,
+        enableDhcpServer: false,
+        lanPortBindings: [],
+        ssidBindings: [],
+      });
+    }
   };
 
   const handleCloneProfile = async (prof: WanProfileData) => {
@@ -307,10 +421,20 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       const res = await api.syncLiveWanProfiles(deviceId);
       if (res.success && res.profiles) {
         setProfiles(res.profiles);
-        const internetProf = res.profiles.find((p: any) => p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.name?.includes('INTERNET') || p.name?.includes('488'));
-        const current = (selectedProfileId && res.profiles.find((p: any) => p._id === selectedProfileId)) || internetProf || res.profiles[0];
-        setSelectedProfileId(current._id || '0');
-        setActiveForm(JSON.parse(JSON.stringify(current)));
+        const internetProf = res.profiles.find(
+          (p: any) =>
+            p.bearerService === 'INTERNET' ||
+            p.serviceType === 'INTERNET' ||
+            p.name?.includes('INTERNET')
+        );
+        const current =
+          (selectedProfileId && res.profiles.find((p: any) => p._id === selectedProfileId)) ||
+          internetProf ||
+          res.profiles[0];
+        if (current) {
+          setSelectedProfileId(current._id || '0');
+          setActiveForm(JSON.parse(JSON.stringify(current)));
+        }
         setSuccessMsg(res.message || 'Live CPE parameters synchronized directly from physical ONT.');
       } else {
         await fetchProfiles();
@@ -324,6 +448,52 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     }
   };
 
+  const handleBackupProfile = async () => {
+    if (!activeForm?._id) return;
+    setIsBackingUp(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await api.backupWanProfile(deviceId, activeForm._id);
+      if (res.success) {
+        setSuccessMsg(res.message || `Saved last-known-good snapshot for [${activeForm.name}].`);
+        await fetchProfiles();
+      } else {
+        setErrorMsg(res.error || 'Failed to save WAN profile snapshot');
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to save WAN profile snapshot');
+    } finally {
+      setIsBackingUp(false);
+    }
+  };
+
+  const handleRollbackProfile = async () => {
+    if (!activeForm?._id) return;
+    setIsRollingBack(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await api.rollbackWanProfile(deviceId, activeForm._id);
+      if (res.success) {
+        setSuccessMsg(res.message || `Rolled back [${activeForm.name}] and queued restore to ONT.`);
+        if (res.wanProfiles) {
+          setProfiles(res.wanProfiles);
+        }
+        if (res.profile) {
+          setActiveForm(JSON.parse(JSON.stringify(res.profile)));
+        }
+        onRefreshTelemetry?.();
+      } else {
+        setErrorMsg(res.error || 'Rollback failed');
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Rollback failed');
+    } finally {
+      setIsRollingBack(false);
+    }
+  };
+
   const handleDeleteProfile = async () => {
     if (!deleteConfirmProfile) return;
     const targetKey = deleteConfirmProfile._id || deleteConfirmProfile.cpeObjectPath || deleteConfirmProfile.name;
@@ -332,7 +502,11 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       setDeleteConfirmProfile(null);
       return;
     }
-    if (deleteConfirmProfile.bearerService === 'TR069' || deleteConfirmProfile.name?.includes('TR069') || (deleteConfirmProfile as any).isProtected) {
+    if (
+      deleteConfirmProfile.bearerService === 'TR069' ||
+      (deleteConfirmProfile.name?.includes('TR069') && !deleteConfirmProfile.name?.includes('INTERNET')) ||
+      (deleteConfirmProfile as any).isProtected
+    ) {
       setErrorMsg('Cannot delete protected TR-069 Management WAN connection. Management WAN is required for remote ACS operations.');
       setDeleteConfirmProfile(null);
       return;
@@ -344,10 +518,9 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       setSuccessMsg(null);
       const res = await api.deleteWanProfile(deviceId, targetKey);
       if (res.success) {
-        setSuccessMsg(`Profile "${profileToDelete.name}" deleted successfully and disable command queued for ONT.`);
+        setSuccessMsg(`Profile "${profileToDelete.name}" deleted and disable command queued for ONT.`);
         setDeleteConfirmProfile(null);
 
-        // Optimistically remove from local state immediately
         const deletedId = profileToDelete._id || profileToDelete.cpeObjectPath || profileToDelete.name;
         setProfiles((prev) => {
           const filtered = prev.filter(
@@ -358,7 +531,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
               (!profileToDelete.cpeObjectPath || p.cpeObjectPath !== profileToDelete.cpeObjectPath)
           );
           if (filtered.length > 0) {
-            const nextSelect = filtered.find(p => p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET') || filtered[0];
+            const nextSelect = filtered.find((p) => p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET') || filtered[0];
             setSelectedProfileId(nextSelect._id || '0');
             setActiveForm(JSON.parse(JSON.stringify(nextSelect)));
           } else {
@@ -371,7 +544,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
           onCommandQueued(res.commandId, `Deleting WAN Profile [${profileToDelete.name}] on physical ONT...`);
         } else {
           await fetchProfiles();
-          if (onRefreshTelemetry) onRefreshTelemetry();
+          onRefreshTelemetry?.();
         }
       } else {
         setErrorMsg((res as any).error || 'Failed to delete WAN profile');
@@ -396,11 +569,10 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     }
   };
 
-  const handleOpenDiffModal = (e: React.FormEvent) => {
+  const handleOpenDiffModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeForm) return;
 
-    // Synchronize legacy connectionType based on Mode & Link Mode & IP Assignment
     const finalConnectionType: 'PPPoE' | 'IPoE_DHCP' | 'Static' | 'Bridge' =
       activeForm.mode === 'Bridge'
         ? 'Bridge'
@@ -428,13 +600,14 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     const original = profiles.find((p) => p._id === selectedProfileId) || {};
     const diffs: any[] = [];
 
-    const isVoip = stagedForm.bearerService === 'VOIP';
+    const isVoip = stagedForm.bearerService === 'VOIP' || stagedForm.bearerService === 'VOICE';
     const isTr069 = stagedForm.bearerService === 'TR069';
     const isPpp = stagedForm.linkMode === 'PPP';
     const isStatic = stagedForm.linkMode === 'IP' && stagedForm.ipAssignment === 'Static';
 
     const allKeys = [
       { key: 'name', label: 'Connection Name', show: true },
+      { key: 'enableWan', label: 'Interface Enabled', show: true },
       { key: 'mode', label: 'Mode (Route/Bridge)', show: true },
       { key: 'bearerService', label: 'Bearer Service', show: true },
       { key: 'linkMode', label: 'Link Mode', show: true },
@@ -443,7 +616,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       { key: 'vlanMode', label: 'VLAN Mode', show: true },
       { key: 'vlanId', label: 'VLAN ID', show: stagedForm.vlanMode !== 'UNTAG' && stagedForm.vlanMode !== 'TRANSPARENT' },
       { key: 'vlanPriority8021p', label: '802.1p Priority', show: stagedForm.vlanMode !== 'UNTAG' && stagedForm.vlanMode !== 'TRANSPARENT' },
-      { key: 'multicastVlanId', label: 'Multicast VLAN ID', show: Boolean(stagedForm.multicastVlanId) },
+      { key: 'multicastVlanId', label: 'Multicast VLAN ID', show: Boolean(stagedForm.multicastVlanId && stagedForm.multicastVlanId > 0) },
       { key: 'mtu', label: 'MTU', show: true },
       { key: 'natEnabled', label: 'Enable NAT', show: !isVoip && !isTr069 && stagedForm.mode !== 'Bridge' },
       { key: 'enableDhcpServer', label: 'Enable DHCP Server', show: !isVoip && !isTr069 && stagedForm.mode !== 'Bridge' },
@@ -460,9 +633,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       { key: 'secondaryDns', label: 'Secondary DNS', show: stagedForm.dnsStatus === 'Enable' },
     ];
 
-    const keysToCompare = allKeys.filter(k => k.show);
-
-    for (const item of keysToCompare) {
+    for (const item of allKeys.filter((k) => k.show)) {
       const oldVal = (original as any)[item.key];
       const newVal = (stagedForm as any)[item.key];
       const oldStr = Array.isArray(oldVal) ? oldVal.join(', ') : String(oldVal ?? '');
@@ -475,6 +646,25 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
           oldValue: item.key.includes('Password') && oldStr ? '••••••••' : oldStr || 'None',
           newValue: item.key.includes('Password') && newStr ? '••••••••' : newStr || 'None',
         });
+      }
+    }
+
+    // Optional server-side TR-069 diff path annotations when editing an existing slot
+    if (diffs.length > 0 && selectedProfileId && selectedProfileId !== 'NEW_TEMP') {
+      try {
+        const srv = await api.diffWanProfile(deviceId, { profileId: selectedProfileId, proposedProfile: stagedForm });
+        if (srv?.success && Array.isArray(srv.diffs)) {
+          const pathByField = new Map<string, string>(
+            srv.diffs.map((d: any) => [String(d.field), String(d.tr069Path || '')])
+          );
+          diffs.forEach((d) => {
+            if (pathByField.has(d.key)) {
+              d.tr069Path = pathByField.get(d.key);
+            }
+          });
+        }
+      } catch {
+        // Non-blocking annotation
       }
     }
 
@@ -499,15 +689,14 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
       if (res.success) {
         setSuccessMsg(
-          res.message ||
-            `WAN Configuration [${activeForm.name}] staged & queued for TR-069 dispatch to ONT.`
+          res.message || `WAN Configuration [${activeForm.name}] staged & queued for TR-069 dispatch to ONT.`
         );
         setIsDiffModalOpen(false);
         if (res.commandId && onCommandQueued) {
           onCommandQueued(res.commandId, `Staging WAN Configuration [${activeForm.name}] to physical ONT...`);
         } else {
           await fetchProfiles();
-          if (onRefreshTelemetry) onRefreshTelemetry();
+          onRefreshTelemetry?.();
         }
       } else {
         setErrorMsg(res.error || 'Failed to dispatch WAN configuration');
@@ -522,173 +711,305 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
   const isBridgeMode = activeForm?.mode === 'Bridge';
   const rawActiveSvc = `${activeForm?.bearerService || ''} ${activeForm?.serviceType || ''}`.toUpperCase();
   const isCompoundTr069Internet = /TR069/.test(rawActiveSvc) && /INTERNET/.test(rawActiveSvc);
-  const isTr069Service = !isCompoundTr069Internet && (
-    activeForm?.bearerService === 'TR069' ||
-    activeForm?.serviceType === 'TR069' ||
-    Boolean((activeForm as any)?.isProtected)
-  );
-  const isVoipService = !/INTERNET/.test(rawActiveSvc) && (
-    activeForm?.bearerService === 'VOIP' ||
-    activeForm?.bearerService === 'VOICE' ||
-    activeForm?.serviceType === 'VOIP' ||
-    activeForm?.serviceType === 'VOICE'
-  );
-  const isInternetService = !isTr069Service && !isVoipService;
+  const isTr069Service =
+    !isCompoundTr069Internet &&
+    (activeForm?.bearerService === 'TR069' ||
+      activeForm?.serviceType === 'TR069' ||
+      Boolean((activeForm as any)?.isProtected));
+  const isVoipService =
+    !/INTERNET/.test(rawActiveSvc) &&
+    (activeForm?.bearerService === 'VOIP' ||
+      activeForm?.bearerService === 'VOICE' ||
+      activeForm?.serviceType === 'VOIP' ||
+      activeForm?.serviceType === 'VOICE');
   const isPppMode = activeForm?.linkMode === 'PPP' || (!activeForm?.linkMode && activeForm?.connectionType === 'PPPoE');
   const isIpMode = !isPppMode;
   const isStaticIp = isIpMode && activeForm?.ipAssignment === 'Static';
 
+  // Build dynamic TR-069 object path preview from the active CPE slot
+  const tr069Mappings = useMemo(() => {
+    if (!activeForm) return [];
+    const base = (
+      activeForm.cpeObjectPath ||
+      `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.X.${isPppMode ? 'WANPPPConnection' : 'WANIPConnection'}.1.`
+    ).replace(/\.$/, '');
+    const mappings = [
+      { label: 'Enable', path: `${base}.Enable`, value: String(activeForm.enableWan !== false) },
+      { label: 'Name', path: `${base}.Name`, value: activeForm.name || '-' },
+      { label: 'ConnectionType', path: `${base}.ConnectionType`, value: isBridgeMode ? 'IP_Bridged' : 'IP_Routed' },
+      { label: 'ServiceList', path: `${base}.X_CT-COM_ServiceList`, value: activeForm.bearerService || activeForm.serviceType || 'INTERNET' },
+      {
+        label: 'VLANIDMark',
+        path: `${base}.X_CT-COM_VlanID`,
+        value: activeForm.vlanMode === 'TAG' ? String(activeForm.vlanId || 100) : 'Untagged',
+      },
+      { label: 'MaxMTUSize', path: `${base}.MaxMTUSize`, value: String(activeForm.mtu || (isPppMode ? 1492 : 1500)) },
+      { label: 'NATEnabled', path: `${base}.NATEnabled`, value: String(!isBridgeMode && activeForm.natEnabled !== false) },
+    ];
+    if (isPppMode) {
+      mappings.push({ label: 'Username', path: `${base}.Username`, value: activeForm.pppoeUsername || '(unset)' });
+    } else if (activeForm.ipAssignment === 'Static') {
+      mappings.push({ label: 'ExternalIPAddress', path: `${base}.ExternalIPAddress`, value: activeForm.ipAddress || '(unset)' });
+      mappings.push({ label: 'DefaultGateway', path: `${base}.DefaultGateway`, value: activeForm.gateway || '(unset)' });
+    }
+    return mappings;
+  }, [activeForm, isBridgeMode, isPppMode]);
+
+  const connectedCount = profiles.filter((p) => p.status === 'Connected').length;
+  const primaryWan =
+    profiles.find((p) => !p.isProtected && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET')) || profiles[0];
+
+  if (isLoading && profiles.length === 0) {
+    return (
+      <div className="bg-white border border-[#E2E8F0] rounded-2xl p-10 flex flex-col items-center justify-center space-y-3 shadow-xs">
+        <div className="w-8 h-8 border-2 border-[#2563EB] border-t-transparent rounded-full animate-spin" />
+        <p className="text-xs font-medium text-[#64748B]">Loading TR-069 WAN profiles &amp; interface bindings...</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Enterprise WAN Telemetry Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs flex items-center justify-between">
+          <div>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">Logical Interfaces</span>
+            <div className="flex items-baseline space-x-2 mt-1">
+              <span className="text-xl font-bold text-[#0F172A] tabular-nums">{profiles.length}</span>
+              <span className="text-xs font-semibold text-emerald-700">{connectedCount} Connected</span>
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-blue-50 text-[#2563EB] border border-blue-100">
+            <Layers className="w-4 h-4" />
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs flex items-center justify-between">
+          <div className="min-w-0">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">Primary WAN IP</span>
+            <p className="text-sm font-mono font-bold text-[#0F172A] truncate mt-1 tabular-nums">
+              {activeForm?.ipAddress || primaryWan?.ipAddress || 'Pending DHCP/PPP'}
+            </p>
+            <span className="text-[11px] text-[#64748B]">
+              {activeForm?.status || primaryWan?.status || 'Connecting'}
+            </span>
+          </div>
+          <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 shrink-0">
+            <Activity className="w-4 h-4" />
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs flex items-center justify-between">
+          <div>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">802.1Q VLAN &amp; MTU</span>
+            <div className="flex items-center space-x-1.5 mt-1 font-mono">
+              <span className="text-sm font-bold text-[#0F172A] tabular-nums">
+                {activeForm?.vlanMode === 'UNTAG' || activeForm?.vlanEnabled === false
+                  ? 'UNTAG'
+                  : `VID ${activeForm?.vlanId || '-'}`}
+              </span>
+              <span className="text-xs text-[#64748B]">•</span>
+              <span className="text-xs font-semibold text-[#2563EB] tabular-nums">
+                MTU {activeForm?.mtu || (isPppMode ? 1492 : 1500)}
+              </span>
+            </div>
+            <span className="text-[11px] text-[#64748B]">
+              {isBridgeMode ? 'Layer-2 Bridge' : isPppMode ? 'PPPoE Routed' : isStaticIp ? 'Static IPv4' : 'IPoE / DHCP'}
+            </span>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-50 text-[#334155] border border-[#E2E8F0]">
+            <Network className="w-4 h-4" />
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs flex items-center justify-between">
+          <div className="min-w-0">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">Snapshot &amp; Protection</span>
+            <p className="text-xs font-semibold text-[#0F172A] truncate mt-1">
+              {activeForm?.lastKnownGoodBackup?.backupTimestamp
+                ? `Backup: ${new Date(activeForm.lastKnownGoodBackup.backupTimestamp).toLocaleDateString()}`
+                : 'No Local Snapshot'}
+            </p>
+            <span className="text-[11px] text-[#64748B]">
+              {isTr069Service ? 'ACS Protected Interface' : 'Editable Customer WAN'}
+            </span>
+          </div>
+          <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600 border border-amber-100 shrink-0">
+            <ShieldCheck className="w-4 h-4" />
+          </div>
+        </div>
+      </div>
+
       {/* Alert Notices */}
       {successMsg && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between shadow-xs">
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between shadow-xs">
           <div className="flex items-center space-x-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>{successMsg}</span>
           </div>
-          <button onClick={() => setSuccessMsg(null)} className="text-emerald-500 hover:text-emerald-800">
+          <button type="button" onClick={() => setSuccessMsg(null)} className="text-emerald-600 hover:text-emerald-900">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {errorMsg && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between shadow-xs">
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold flex items-center justify-between shadow-xs">
           <div className="flex items-center space-x-2">
             <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
             <span>{errorMsg}</span>
           </div>
-          <button onClick={() => setErrorMsg(null)} className="text-rose-500 hover:text-rose-800">
+          <button type="button" onClick={() => setErrorMsg(null)} className="text-rose-600 hover:text-rose-900">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Main 2-Column Suite Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LEFT COLUMN: WAN CONNECTION INVENTORY & SELECTOR (4 Cols) */}
-        <div className="lg:col-span-4 bg-white border border-[#CBD5E1] rounded-2xl p-4 shadow-sm space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+      {/* Main 2-Column Enterprise NOC WAN Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* LEFT COLUMN: WAN CONNECTION INVENTORY & SELECTOR */}
+        <div className="lg:col-span-4 bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
             <div>
-              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">WAN Connections ({profiles.length})</h4>
-              <p className="text-[11px] text-slate-500">Configured on ONT</p>
+              <h4 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
+                WAN Connections ({profiles.length})
+              </h4>
+              <p className="text-[11px] text-[#64748B]">TR-069 Logical Slots on ONT</p>
             </div>
             <Button
               type="button"
               variant="primary"
               size="sm"
               onClick={handleAddNewWanConnection}
-              className="text-xs flex items-center space-x-1 bg-[#1677FF] hover:bg-[#0958d9]"
+              className="text-xs flex items-center space-x-1"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>New</span>
+              <span>New WAN</span>
             </Button>
           </div>
 
-          {/* Profiles List */}
-          <div className="space-y-2 max-h-[580px] overflow-y-auto pr-1">
+          <div className="space-y-2.5 max-h-[640px] overflow-y-auto pr-1">
             {profiles.map((prof, idx) => {
-              const isSelected = selectedProfileId === (prof._id || String(idx));
-              const isConnected = prof.status === 'Connected' || prof.isDefault;
+              const profKey = prof._id || String(idx);
+              const isSelected = selectedProfileId === profKey;
+              const isConnected = prof.status === 'Connected';
+              const isProtectedMgmt =
+                (prof.bearerService === 'TR069' && !String(prof.serviceType || '').includes('INTERNET')) ||
+                Boolean(prof.isProtected);
               return (
                 <div
-                  key={prof._id || idx}
-                  onClick={() => handleSelectProfile(prof)}
+                  key={profKey}
+                  onClick={() => handleSelectProfile(prof, idx)}
                   className={`p-3.5 rounded-xl border transition cursor-pointer relative ${
                     isSelected
-                      ? 'bg-blue-50/70 border-[#1677FF] shadow-xs'
-                      : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/80'
+                      ? 'bg-blue-50/70 border-[#2563EB] shadow-xs'
+                      : 'bg-white border-[#E2E8F0] hover:border-slate-300 hover:bg-[#F8FAFC]'
                   }`}
                 >
-                  <div className="flex items-start justify-between">
-                    <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
                       <div className="flex items-center space-x-1.5">
-                        <span className="font-mono font-bold text-xs text-slate-900">{prof.name}</span>
+                        <span className="font-mono font-bold text-xs text-[#0F172A] truncate">{prof.name}</span>
                         {prof.isDefault && (
-                          <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold px-1.5 py-0.2 rounded">
+                          <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0">
                             Default
                           </span>
                         )}
                       </div>
 
-                      <div className="flex items-center space-x-1.5 mt-1.5">
-                        <span className="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-0.5 rounded">
-                          {prof.linkMode === 'IP' ? (prof.ipAssignment === 'Static' ? 'Static IP' : 'DHCP') : 'PPPoE'}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        <span className="bg-blue-50 text-[#2563EB] border border-blue-200 text-[10px] font-bold px-2 py-0.5 rounded">
+                          {prof.mode === 'Bridge'
+                            ? 'Bridge'
+                            : prof.linkMode === 'IP'
+                            ? prof.ipAssignment === 'Static'
+                              ? 'Static IP'
+                              : 'DHCP'
+                            : 'PPPoE'}
                         </span>
-                        <span className="bg-slate-100 text-slate-700 text-[10px] font-mono font-bold px-2 py-0.5 rounded">
-                          VID: {prof.vlanMode === 'TAG' || prof.vlanEnabled !== false ? prof.vlanId : 'Untagged'}
+                        <span className="bg-slate-100 text-[#334155] border border-slate-200 text-[10px] font-mono font-bold px-2 py-0.5 rounded tabular-nums">
+                          {prof.vlanMode === 'TAG' || (prof.vlanEnabled !== false && prof.vlanId > 0)
+                            ? `VID ${prof.vlanId}`
+                            : 'Untagged'}
                         </span>
-                        <span className="bg-purple-50 text-purple-700 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                        <span className="bg-slate-900 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded">
                           {prof.bearerService || prof.serviceType || 'INTERNET'}
                         </span>
-                        {prof.status === 'Provisioning' || (prof as any).status === 'Connecting' ? (
-                          <span className="bg-amber-100 text-amber-800 text-[9px] font-bold px-1.5 py-0.5 rounded animate-pulse">
-                            Staging to ONT...
+                        {prof.status === 'Provisioning' || prof.status === 'Connecting' ? (
+                          <span className="bg-amber-100 text-amber-800 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            {prof.status}
                           </span>
-                        ) : prof.status === 'Disconnected' && (prof as any).lastError ? (
-                          <span className="bg-rose-100 text-rose-800 text-[9px] font-bold px-1.5 py-0.5 rounded" title={(prof as any).lastError}>
+                        ) : prof.status === 'Disconnected' && prof.lastError ? (
+                          <span className="bg-rose-100 text-rose-800 text-[9px] font-bold px-1.5 py-0.5 rounded" title={prof.lastError}>
                             ONT Rejected
                           </span>
                         ) : null}
                       </div>
                     </div>
 
-                    <div className="flex items-center space-x-1">
-                      <span className={`w-2 h-2 rounded-full ${
-                        prof.status === 'Provisioning' || (prof as any).status === 'Connecting'
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 mt-1 ${
+                        prof.status === 'Provisioning' || prof.status === 'Connecting'
                           ? 'bg-amber-500 animate-ping'
                           : isConnected
-                          ? 'bg-emerald-500 animate-pulse'
+                          ? 'bg-emerald-500'
                           : 'bg-rose-400'
-                      }`} />
-                    </div>
+                      }`}
+                    />
                   </div>
 
-                  {(prof.pppoeUsername || prof.ipAddress || prof.vlanId) && (
-                    <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-mono">
-                      <span className="truncate max-w-[160px]" title={prof.pppoeUsername || prof.cpeObjectPath || ''}>
+                  {(prof.pppoeUsername || prof.ipAddress || prof.cpeObjectPath) && (
+                    <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-[#64748B] font-mono">
+                      <span className="truncate max-w-[165px]" title={prof.pppoeUsername || prof.cpeObjectPath || ''}>
                         {prof.pppoeUsername ? `User: ${prof.pppoeUsername}` : `Mode: ${prof.mode || 'Route'}`}
                       </span>
-                      <span className={prof.ipAddress ? "text-emerald-700 font-bold" : "text-slate-400 font-normal"}>
-                        {prof.ipAddress || (prof.status || 'No IP')}
+                      <span className={prof.ipAddress ? 'text-emerald-700 font-bold tabular-nums' : 'text-slate-400'}>
+                        {prof.ipAddress || prof.status || 'No IP'}
                       </span>
                     </div>
                   )}
 
-                  {/* Profile Action Bar */}
-                  <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-end space-x-1.5">
-                    {(prof.bearerService === 'TR069' || prof.name?.includes('TR069') || (prof as any).isProtected) ? (
-                      <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded flex items-center">
-                        <Lock className="w-3 h-3 mr-1 text-amber-700" />
-                        <span>Protected Management</span>
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCloneProfile(prof);
-                          }}
-                          title="Clone this profile"
-                          className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDeleteConfirmProfile(prof);
-                          }}
-                          title="Delete this customer profile"
-                          className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    )}
+                  <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between">
+                    <span className="text-[10px] font-mono text-slate-400 truncate max-w-[160px]">
+                      {prof.cpeObjectPath ? prof.cpeObjectPath.replace('InternetGatewayDevice.WANDevice.1.', 'IGD.WAN1.') : 'New Instance'}
+                    </span>
+
+                    <div className="flex items-center space-x-1">
+                      {isProtectedMgmt ? (
+                        <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded flex items-center">
+                          <Lock className="w-3 h-3 mr-1 text-amber-700" />
+                          <span>Protected</span>
+                        </span>
+                      ) : (
+                        <>
+                          {prof._id && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCloneProfile(prof);
+                              }}
+                              title="Clone this WAN profile"
+                              className="p-1 text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteConfirmProfile(prof);
+                            }}
+                            title="Delete this customer WAN profile"
+                            className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -696,21 +1017,58 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
           </div>
         </div>
 
-        {/* RIGHT COLUMN: ROUTER UI WAN CONFIGURATION FORM (8 Cols) */}
-        <div className="lg:col-span-8 bg-white border border-[#CBD5E1] rounded-2xl shadow-sm overflow-hidden">
-          {/* Header */}
-          <div className="bg-[#7928CA]/5 border-b border-[#7928CA]/15 px-6 py-4 flex items-center justify-between">
+        {/* RIGHT COLUMN: ENTERPRISE WAN CONFIGURATION WORKSPACE */}
+        <div className="lg:col-span-8 bg-white border border-[#E2E8F0] rounded-2xl shadow-xs overflow-hidden">
+          {/* Header Toolbar */}
+          <div className="bg-[#F8FAFC] border-b border-[#E2E8F0] px-6 py-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center space-x-3">
-              <div className="p-2 rounded-xl bg-purple-100 text-[#7928CA]">
+              <div className="p-2 rounded-xl bg-blue-50 text-[#2563EB] border border-blue-200">
                 <Globe className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="text-sm font-bold text-slate-900">WAN Configuration</h4>
-                <p className="text-xs text-slate-500">Configure PON WAN interface parameters for {device.modelName || 'Genexis Platinum-4410'}</p>
+                <h4 className="text-sm font-bold text-[#0F172A]">WAN Interface Configuration</h4>
+                <p className="text-xs text-[#64748B]">
+                  Configure PON / Ethernet WAN profiles for{' '}
+                  <span className="font-semibold text-[#0F172A]">{device?.modelName || 'ONT CPE'}</span>
+                </p>
               </div>
             </div>
 
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {activeForm?._id && (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleBackupProfile}
+                    isLoading={isBackingUp}
+                    disabled={isBackingUp || isRollingBack}
+                    className="text-xs"
+                    title="Save snapshot of current known-good WAN profile"
+                  >
+                    <Bookmark className="w-3.5 h-3.5 mr-1 text-emerald-600" />
+                    <span>Save Snapshot</span>
+                  </Button>
+
+                  {activeForm?.lastKnownGoodBackup && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleRollbackProfile}
+                      isLoading={isRollingBack}
+                      disabled={isRollingBack || isBackingUp}
+                      className="text-xs"
+                      title="Restore last saved snapshot and queue to ONT"
+                    >
+                      <Undo2 className="w-3.5 h-3.5 mr-1 text-amber-600" />
+                      <span>Rollback</span>
+                    </Button>
+                  )}
+                </>
+              )}
+
               <Button
                 type="button"
                 variant="secondary"
@@ -721,139 +1079,157 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                 className="text-xs font-semibold"
                 title="Pull latest live WAN parameters directly from physical ONT"
               >
-                <RotateCcw className={`w-3.5 h-3.5 mr-1 text-purple-600 ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>{isSyncing ? 'Syncing Live ONT...' : 'Refresh Live CPE'}</span>
+                <RotateCcw className={`w-3.5 h-3.5 mr-1 text-[#2563EB] ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? 'Syncing Live...' : 'Sync Live CPE'}</span>
               </Button>
 
               <Button
                 type="button"
-                variant="secondary"
+                variant={showTr069Mapping ? 'primary' : 'secondary'}
                 size="sm"
-                onClick={() => setShowTr069Mapping(!showTr069Mapping)}
+                onClick={() => setShowTr069Mapping((v) => !v)}
                 className="text-xs"
               >
-                <FileCode className="w-3.5 h-3.5 mr-1 text-blue-600" />
-                <span>{showTr069Mapping ? 'Hide TR-069 Paths' : 'Show TR-069 Paths'}</span>
+                <FileCode className="w-3.5 h-3.5 mr-1" />
+                <span>{showTr069Mapping ? 'Hide TR-069 Map' : 'TR-069 Paths'}</span>
               </Button>
             </div>
           </div>
 
           {activeForm ? (
-            <form onSubmit={handleOpenDiffModal} className="p-6 space-y-6">
-              {/* TR-069 Protection Alert Banner */}
-              {(activeForm.bearerService === 'TR069' || activeForm.name?.includes('TR069') || (activeForm as any).isProtected) && (
-                <div className="p-3.5 bg-amber-50/80 border border-amber-300/80 rounded-xl flex items-center justify-between">
+            <form onSubmit={handleOpenDiffModal} className="p-6 space-y-5">
+              {/* Protected TR-069 Banner */}
+              {isTr069Service && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-3">
                   <div className="flex items-center space-x-2.5">
-                    <Lock className="w-4 h-4 text-amber-700" />
+                    <Lock className="w-4 h-4 text-amber-700 shrink-0" />
                     <div>
-                      <span className="text-xs font-bold text-amber-900">TR-069 Management WAN (Locked & Protected)</span>
-                      <p className="text-[11px] text-amber-700">
-                        This WAN interface maintains remote ACS connectivity (DHCP, VLAN 100). Customer Internet operations cannot overwrite it.
+                      <span className="text-xs font-bold text-amber-900">TR-069 Management WAN (Protected)</span>
+                      <p className="text-[11px] text-amber-800">
+                        Maintains remote ACS CWMP reachability. Customer Internet operations will not overwrite or delete it.
                       </p>
                     </div>
                   </div>
-                  <Badge variant="warning" className="text-[10px] font-bold">Read-Only</Badge>
+                  <Badge variant="warning" className="text-[10px] font-bold shrink-0">
+                    Protected
+                  </Badge>
                 </div>
               )}
-              {/* Top Configuration Table matching Router Interface */}
-              <div className="bg-slate-50/70 p-5 rounded-2xl border border-slate-200 space-y-4">
-                {/* Row 1: TransMode */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2">
-                  <label className="text-xs font-bold text-slate-700">TransMode:</label>
-                  <div className="sm:col-span-2 flex items-center space-x-3">
-                    <select
-                      value={activeForm.transMode || 'PON'}
-                      onChange={(e: any) => setActiveForm({ ...activeForm, transMode: e.target.value })}
-                      className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#7928CA]"
-                    >
-                      <option value="PON">PON</option>
-                      <option value="Ethernet">Ethernet</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setActiveForm({ ...activeForm, transMode: activeForm.transMode === 'PON' ? 'Ethernet' : 'PON' })}
-                      className="px-3 py-1 text-xs font-bold border border-slate-300 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
-                    >
-                      Switch
-                    </button>
+
+              {/* Quick Dynamic Service Templates */}
+              {!isTr069Service && (
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center space-x-1.5 text-[11px] font-bold text-[#334155] uppercase tracking-wider">
+                    <Sliders className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>Quick Templates:</span>
                   </div>
-                </div>
-
-                {/* Row 2: Connection Name */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2">
-                  <label className="text-xs font-bold text-slate-700">Connection Name:</label>
-                  <div className="sm:col-span-2 flex items-center space-x-3">
-                    <select
-                      value={selectedProfileId}
-                      onChange={(e) => {
-                        const prof = profiles.find((p) => p._id === e.target.value);
-                        if (prof) handleSelectProfile(prof);
-                      }}
-                      className="flex-1 px-3 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#7928CA]"
-                    >
-                      {profiles.map((p, i) => (
-                        <option key={p._id || i} value={p._id || String(i)}>
-                          {p.name}
-                        </option>
-                      ))}
-                      {selectedProfileId === 'NEW_TEMP' && <option value="NEW_TEMP">New WAN Connection</option>}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={handleAddNewWanConnection}
-                      className="px-3 py-1 text-xs font-bold border border-slate-300 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
-                    >
-                      New
-                    </button>
-
-                    {!isTr069Service && !activeForm.isProtected && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { id: 'pppoe_internet', label: 'PPPoE Fiber', active: isPppMode && !isBridgeMode },
+                      { id: 'ipoe_dhcp', label: 'IPoE / DHCP', active: !isPppMode && !isStaticIp && !isBridgeMode && !isVoipService },
+                      { id: 'static_biz', label: 'Static Business IP', active: isStaticIp },
+                      { id: 'bridge_iptv', label: 'Bridge / IPTV', active: isBridgeMode },
+                      ...(supportsVoip ? [{ id: 'voice_sip', label: 'VoIP SIP', active: isVoipService }] : []),
+                    ].map((tpl) => (
                       <button
+                        key={tpl.id}
                         type="button"
-                        onClick={() => {
-                          const currentProf = profiles.find((p) => (p._id || String(p.name)) === selectedProfileId) || activeForm;
-                          setDeleteConfirmProfile(currentProf);
-                        }}
-                        className="px-3 py-1 text-xs font-bold border border-rose-300 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 flex items-center space-x-1"
-                        title="Delete this WAN Connection from ONT"
+                        onClick={() => applyServicePreset(tpl.id as PresetTemplateId)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                          tpl.active
+                            ? 'bg-[#2563EB] text-white border-[#2563EB] shadow-xs'
+                            : 'bg-white text-[#334155] border-[#CBD5E1] hover:border-[#2563EB] hover:text-[#2563EB]'
+                        }`}
                       >
-                        <Trash2 className="w-3.5 h-3.5 mr-0.5" />
-                        <span>Delete</span>
+                        {tpl.label}
                       </button>
-                    )}
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Optional Live TR-069 Object Path Mapping Drawer */}
+              {showTr069Mapping && (
+                <div className="bg-slate-950 text-slate-100 rounded-xl border border-slate-800 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400 flex items-center space-x-1.5">
+                      <FileCode className="w-3.5 h-3.5" />
+                      <span>Live TR-069 CWMP Parameter Mapping</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {activeForm.cpeObjectPath || 'Auto-assigned on ONT commit'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto text-[11px] font-mono">
+                    {tr069Mappings.map((m) => (
+                      <div key={m.path} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-2.5 py-1.5 rounded bg-slate-900/90 border border-slate-800">
+                        <span className="text-slate-300 truncate">{m.path}</span>
+                        <span className="text-emerald-400 font-bold shrink-0">{m.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Structured Configuration Grid */}
+              <div className="bg-[#F8FAFC] p-5 rounded-2xl border border-[#E2E8F0] space-y-4">
+                {/* TransMode & Connection Profile Name */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Uplink TransMode</label>
+                    <div className="flex items-center space-x-2">
+                      <select
+                        value={activeForm.transMode || 'PON'}
+                        onChange={(e: any) => setActiveForm({ ...activeForm, transMode: e.target.value })}
+                        className="flex-1 px-3 py-2 text-xs font-semibold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB]"
+                      >
+                        <option value="PON">GPON / EPON Optical</option>
+                        <option value="Ethernet">Ethernet GE Uplink</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Connection Name</label>
+                    <div className="flex items-center space-x-2">
+                      <input
+                        type="text"
+                        value={activeForm.name || ''}
+                        onChange={(e) => setActiveForm({ ...activeForm, name: e.target.value })}
+                        placeholder="e.g. 2_INTERNET_R_VID_100"
+                        className="flex-1 px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB]"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {/* Row 3: Mode (Route / Bridge) + Enable */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2">
-                  <label className="text-xs font-bold text-slate-700">Mode:</label>
-                  <div className="sm:col-span-2 flex items-center space-x-6">
+                {/* Mode, Bearer Service & Enable */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+                  <div>
+                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Forwarding Mode</label>
                     <select
                       value={activeForm.mode || 'Route'}
-                      onChange={(e: any) => setActiveForm({ ...activeForm, mode: e.target.value })}
-                      className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#7928CA]"
+                      onChange={(e: any) =>
+                        setActiveForm({
+                          ...activeForm,
+                          mode: e.target.value,
+                          natEnabled: e.target.value === 'Bridge' ? false : activeForm.natEnabled,
+                        })
+                      }
+                      className="w-full px-3 py-2 text-xs font-semibold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] focus:ring-2 focus:ring-[#2563EB]"
                     >
-                      <option value="Route">Route</option>
-                      <option value="Bridge">Bridge</option>
+                      <option value="Route">Route (Layer-3 NAT)</option>
+                      <option value="Bridge">Bridge (Layer-2 Transparent)</option>
                     </select>
-
-                    <label className="flex items-center space-x-2 cursor-pointer">
-                      <span className="text-xs font-bold text-slate-700">Enable:</span>
-                      <input
-                        type="checkbox"
-                        checked={activeForm.enableWan !== false}
-                        onChange={(e) => setActiveForm({ ...activeForm, enableWan: e.target.checked })}
-                        className="w-4 h-4 text-[#7928CA] rounded"
-                      />
-                    </label>
                   </div>
-                </div>
 
-                {/* Row 4: Bearer Service */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 items-start gap-2">
-                  <label className="text-xs font-bold text-slate-700 pt-1.5">Bearer Service:</label>
-                  <div className="sm:col-span-2 space-y-1">
+                  <div>
+                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Bearer Service</label>
                     <select
-                      value={String(activeForm.bearerService || activeForm.serviceType || 'INTERNET').toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')}
+                      value={String(activeForm.bearerService || activeForm.serviceType || 'INTERNET')
+                        .toUpperCase()
+                        .replace(/\bVOIP\b/g, 'VOICE')
+                        .replace(/\s+/g, '')}
                       onChange={(e: any) => {
                         const s = e.target.value;
                         const isV = s === 'VOICE' || s === 'VOIP';
@@ -863,13 +1239,13 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           ...activeForm,
                           bearerService: s as any,
                           serviceType: s,
-                          linkMode: isV || isT ? 'IP' : (keepPpp ? 'PPP' : 'IP'),
-                          connectionType: isV || isT ? 'IPoE_DHCP' : (keepPpp ? 'PPPoE' : (activeForm.connectionType || 'IPoE_DHCP')),
-                          lanPortBindings: isV || isT ? [] : (is2PortModel ? ['FE', 'GE'] : ['LAN1', 'LAN2']),
+                          linkMode: isV || isT ? 'IP' : keepPpp ? 'PPP' : 'IP',
+                          connectionType: isV || isT ? 'IPoE_DHCP' : keepPpp ? 'PPPoE' : activeForm.connectionType || 'IPoE_DHCP',
+                          lanPortBindings: isV || isT ? [] : is2PortModel ? ['FE', 'GE'] : ['LAN1', 'LAN2'],
                           ssidBindings: isV || isT ? [] : ['SSID1'],
                         });
                       }}
-                      className="w-full sm:w-64 px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#7928CA]"
+                      className="w-full px-3 py-2 text-xs font-bold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] focus:ring-2 focus:ring-[#2563EB]"
                     >
                       <option value="INTERNET">INTERNET</option>
                       <option value="TR069">TR069 (Management Only)</option>
@@ -879,65 +1255,55 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                       <option value="IPTV">IPTV</option>
                       <option value="OTHER">OTHER</option>
                     </select>
-                    <p className="text-[10px] text-slate-500 italic">
-                      Note: If change voice wan connection service, please register voip service again.
-                    </p>
                   </div>
+
+                  <label className="flex items-center justify-between px-3.5 py-2 rounded-lg border border-[#CBD5E1] bg-white cursor-pointer">
+                    <span className="text-xs font-bold text-[#0F172A]">Admin Enable WAN</span>
+                    <input
+                      type="checkbox"
+                      checked={activeForm.enableWan !== false}
+                      onChange={(e) => setActiveForm({ ...activeForm, enableWan: e.target.checked })}
+                      className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                    />
+                  </label>
                 </div>
 
-                {/* Row 5: Binding Options (FE, GE, SSID1, SSID2, SSID3, SSID4) - Only for INTERNET / Bridge */}
+                {/* Binding Options (LAN Ports & WLAN SSIDs) */}
                 {!isTr069Service && !isVoipService && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 items-start gap-2 pt-2 border-t border-slate-200">
-                    <label className="text-xs font-bold text-slate-700 pt-1">Binding Option:</label>
-                    <div className="sm:col-span-2 space-y-2">
-                      <div className="flex flex-wrap items-center gap-4">
-                        {availableLanPorts.map((port) => (
-                          <label key={port.id} className="flex items-center space-x-1.5 cursor-pointer text-xs font-semibold text-slate-800">
-                            <input
-                              type="checkbox"
-                              checked={(activeForm.lanPortBindings || []).includes(port.id)}
-                              onChange={() => handleToggleBinding('lan', port.id)}
-                              className="w-4 h-4 text-[#7928CA] rounded"
-                            />
-                            <span>{port.id}</span>
-                          </label>
-                        ))}
-
-                        {availableSsids.map((ssid) => (
-                          <label key={ssid.id} className="flex items-center space-x-1.5 cursor-pointer text-xs font-semibold text-slate-800">
-                            <input
-                              type="checkbox"
-                              checked={(activeForm.ssidBindings || []).includes(ssid.id)}
-                              onChange={() => handleToggleBinding('ssid', ssid.id)}
-                              className="w-4 h-4 text-[#7928CA] rounded"
-                            />
-                            <span>{ssid.id}</span>
-                          </label>
-                        ))}
-                      </div>
+                  <div className="pt-3 border-t border-[#E2E8F0] space-y-2">
+                    <label className="text-xs font-bold text-[#334155] block">Port &amp; Wi-Fi SSID Binding</label>
+                    <div className="flex flex-wrap items-center gap-3 bg-white p-3 rounded-xl border border-[#E2E8F0]">
+                      {availableLanPorts.map((port) => (
+                        <label key={port.id} className="flex items-center space-x-1.5 cursor-pointer text-xs font-semibold text-[#0F172A]">
+                          <input
+                            type="checkbox"
+                            checked={(activeForm.lanPortBindings || []).includes(port.id)}
+                            onChange={() => handleToggleBinding('lan', port.id)}
+                            className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                          />
+                          <span>{port.id}</span>
+                        </label>
+                      ))}
+                      <span className="text-slate-300">|</span>
+                      {availableSsids.map((ssid) => (
+                        <label key={ssid.id} className="flex items-center space-x-1.5 cursor-pointer text-xs font-semibold text-[#0F172A]">
+                          <input
+                            type="checkbox"
+                            checked={(activeForm.ssidBindings || []).includes(ssid.id)}
+                            onChange={() => handleToggleBinding('ssid', ssid.id)}
+                            className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                          />
+                          <span>{ssid.id}</span>
+                        </label>
+                      ))}
                     </div>
                   </div>
                 )}
 
-                {/* Row 6: Enable DHCP Server (Route Mode Only) */}
-                {!isBridgeMode && !isTr069Service && !isVoipService && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2">
-                    <label className="text-xs font-bold text-slate-700">Enable DHCP Server:</label>
-                    <div className="sm:col-span-2">
-                      <input
-                        type="checkbox"
-                        checked={activeForm.enableDhcpServer !== false}
-                        onChange={(e) => setActiveForm({ ...activeForm, enableDhcpServer: e.target.checked })}
-                        className="w-4 h-4 text-[#7928CA] rounded"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Row 7: Link Mode (PPP vs IP) */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2">
-                  <label className="text-xs font-bold text-slate-700">Link Mode:</label>
-                  <div className="sm:col-span-2">
+                {/* Link Mode & IP Protocol */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-[#E2E8F0] items-center">
+                  <div>
+                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Link Encapsulation</label>
                     <select
                       value={activeForm.linkMode || (isVoipService || isTr069Service ? 'IP' : 'PPP')}
                       disabled={isVoipService || isTr069Service}
@@ -945,65 +1311,109 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                         setActiveForm({
                           ...activeForm,
                           linkMode: e.target.value,
-                          connectionType: e.target.value === 'PPP' ? 'PPPoE' : (activeForm.ipAssignment === 'Static' ? 'Static' : 'IPoE_DHCP'),
+                          connectionType:
+                            e.target.value === 'PPP'
+                              ? 'PPPoE'
+                              : activeForm.ipAssignment === 'Static'
+                              ? 'Static'
+                              : 'IPoE_DHCP',
                           mtu: e.target.value === 'PPP' ? 1492 : 1500,
                         })
                       }
-                      className="px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#7928CA] disabled:bg-slate-100"
+                      className="w-full px-3 py-2 text-xs font-bold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] disabled:bg-slate-100"
                     >
-                      {!isVoipService && !isTr069Service && <option value="PPP">PPP</option>}
-                      <option value="IP">IP (Auto DHCP / Static)</option>
+                      {!isVoipService && !isTr069Service && <option value="PPP">PPP (PPPoE)</option>}
+                      <option value="IP">IP (DHCP / Static IPoE)</option>
                     </select>
                   </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#334155] block mb-1.5">IP Protocol Stack</label>
+                    <div className="flex items-center space-x-3 bg-white px-3 py-2 rounded-lg border border-[#CBD5E1]">
+                      {['IPv4', 'IPv6', 'IPv4/IPv6'].map((ver) => (
+                        <label key={ver} className="flex items-center space-x-1 text-xs font-semibold cursor-pointer text-[#0F172A]">
+                          <input
+                            type="radio"
+                            name="ipProtocol"
+                            value={ver}
+                            checked={(activeForm.ipProtocol || 'IPv4') === ver}
+                            onChange={(e) => setActiveForm({ ...activeForm, ipProtocol: e.target.value as any })}
+                            className="text-[#2563EB]"
+                          />
+                          <span>{ver}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  {!isBridgeMode && !isTr069Service && !isVoipService && (
+                    <div>
+                      <label className="text-xs font-bold text-[#334155] block mb-1.5">LAN DHCP Relay / Server</label>
+                      <label className="flex items-center justify-between px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white cursor-pointer">
+                        <span className="text-xs font-semibold text-[#0F172A]">Enable DHCP Server</span>
+                        <input
+                          type="checkbox"
+                          checked={activeForm.enableDhcpServer !== false}
+                          onChange={(e) => setActiveForm({ ...activeForm, enableDhcpServer: e.target.checked })}
+                          className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
 
-                {/* SECTION: PPPoE CREDENTIALS (When Link Mode == PPP and Service is INTERNET) */}
+                {/* PPPoE CREDENTIALS */}
                 {isPppMode && !isVoipService && !isTr069Service && (
-                  <div className="p-4 bg-purple-50/60 rounded-xl border border-purple-200 space-y-3">
+                  <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB] flex items-center space-x-1.5">
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>PPPoE Subscriber Authentication</span>
+                      </span>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-bold text-slate-700 block">User Name:</label>
+                        <label className="text-[11px] font-bold text-[#334155] block mb-1">PPPoE Username</label>
                         <input
                           type="text"
                           value={activeForm.pppoeUsername || ''}
                           onChange={(e) => setActiveForm({ ...activeForm, pppoeUsername: e.target.value })}
-                          placeholder="e.g. bsnl_user_100"
-                          className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-purple-300 rounded-lg bg-white"
+                          placeholder="e.g. subscriber@isp"
+                          className="w-full px-3 py-2 text-xs font-mono font-bold border border-blue-300 rounded-lg bg-white text-[#0F172A]"
                         />
                       </div>
 
                       <div>
-                        <div className="flex items-center justify-between">
-                          <label className="text-[11px] font-bold text-slate-700">Password:</label>
-                          <label className="flex items-center space-x-1 text-[10px] text-slate-500 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={showPassword}
-                              onChange={(e) => setShowPassword(e.target.checked)}
-                              className="w-3 h-3 text-[#7928CA] rounded"
-                            />
-                            <span>Show Password</span>
-                          </label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[11px] font-bold text-[#334155]">PPPoE Password</label>
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((v) => !v)}
+                            className="inline-flex items-center space-x-1 text-[10px] font-semibold text-[#2563EB] hover:underline"
+                          >
+                            {showPassword ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                            <span>{showPassword ? 'Hide' : 'Show'}</span>
+                          </button>
                         </div>
                         <input
                           type={showPassword ? 'text' : 'password'}
                           value={activeForm.pppoePassword || activeForm.pppoePasswordEncrypted || ''}
                           onChange={(e) => setActiveForm({ ...activeForm, pppoePassword: e.target.value })}
                           placeholder="••••••••••••"
-                          className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-purple-300 rounded-lg bg-white"
+                          className="w-full px-3 py-2 text-xs font-mono font-bold border border-blue-300 rounded-lg bg-white text-[#0F172A]"
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-bold text-slate-700 block">Service Name:</label>
+                        <label className="text-[11px] font-bold text-[#334155] block mb-1">PPPoE Service Name (Optional)</label>
                         <input
                           type="text"
                           value={activeForm.serviceName || ''}
                           onChange={(e) => setActiveForm({ ...activeForm, serviceName: e.target.value })}
-                          placeholder="Optional"
-                          className="w-full px-3 py-1.5 text-xs border border-purple-300 rounded-lg bg-white"
+                          placeholder="Optional AC / Service Name"
+                          className="w-full px-3 py-2 text-xs border border-blue-300 rounded-lg bg-white text-[#0F172A]"
                         />
                       </div>
 
@@ -1013,93 +1423,73 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                             type="checkbox"
                             checked={activeForm.enablePppoeBridgeMode || false}
                             onChange={(e) => setActiveForm({ ...activeForm, enablePppoeBridgeMode: e.target.checked })}
-                            className="w-4 h-4 text-[#7928CA] rounded"
+                            className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
                           />
-                          <span className="text-xs font-bold text-slate-700">Enable PPPoE Router Bridge Mode</span>
+                          <span className="text-xs font-bold text-[#334155]">Enable PPPoE Router Bridge Mode</span>
                         </label>
                       </div>
                     </div>
                   </div>
                 )}
 
-                {/* Row 8: IP Protocol Version */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2">
-                  <label className="text-xs font-bold text-slate-700">IP Protocol Version:</label>
-                  <div className="sm:col-span-2 flex items-center space-x-6">
-                    {['IPv4', 'IPv6', 'IPv4/IPv6'].map((ver) => (
-                      <label key={ver} className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer text-slate-800">
-                        <input
-                          type="radio"
-                          name="ipProtocol"
-                          value={ver}
-                          checked={(activeForm.ipProtocol || 'IPv4') === ver}
-                          onChange={(e) => setActiveForm({ ...activeForm, ipProtocol: e.target.value as any })}
-                          className="text-[#7928CA]"
-                        />
-                        <span>{ver}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-
-                {/* When Link Mode == 'IP': Radio for DHCP vs Static */}
+                {/* IP Mode DHCP vs Static */}
                 {isIpMode && (
-                  <div className="p-4 bg-blue-50/70 rounded-xl border border-blue-200 space-y-3">
-                    <div className="flex items-center space-x-6">
-                      <label className="flex items-center space-x-2 text-xs font-bold cursor-pointer text-slate-800">
+                  <div className="p-4 bg-white rounded-xl border border-[#CBD5E1] space-y-3">
+                    <div className="flex flex-wrap items-center gap-6">
+                      <label className="flex items-center space-x-2 text-xs font-bold cursor-pointer text-[#0F172A]">
                         <input
                           type="radio"
                           name="ipAssignment"
                           value="DHCP"
                           checked={activeForm.ipAssignment !== 'Static'}
                           onChange={() => setActiveForm({ ...activeForm, ipAssignment: 'DHCP' })}
-                          className="text-[#7928CA]"
+                          className="text-[#2563EB]"
                         />
-                        <span>DHCP (Get an IP automatically from ISP.)</span>
+                        <span>DHCP / IPoE (Automatic ISP IP)</span>
                       </label>
 
-                      <label className="flex items-center space-x-2 text-xs font-bold cursor-pointer text-slate-800">
+                      <label className="flex items-center space-x-2 text-xs font-bold cursor-pointer text-[#0F172A]">
                         <input
                           type="radio"
                           name="ipAssignment"
                           value="Static"
                           checked={activeForm.ipAssignment === 'Static'}
                           onChange={() => setActiveForm({ ...activeForm, ipAssignment: 'Static' })}
-                          className="text-[#7928CA]"
+                          className="text-[#2563EB]"
                         />
-                        <span>Static (Get a static IP from ISP.)</span>
+                        <span>Static IPv4 Assignment</span>
                       </label>
                     </div>
 
                     {isStaticIp && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                         <div>
-                          <label className="text-[11px] font-bold text-slate-600 block">IP Address:</label>
+                          <label className="text-[11px] font-bold text-[#64748B] block mb-1">IP Address</label>
                           <input
                             type="text"
                             value={activeForm.ipAddress || ''}
                             onChange={(e) => setActiveForm({ ...activeForm, ipAddress: e.target.value })}
-                            placeholder="192.168.1.100"
-                            className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-white"
+                            placeholder="103.x.x.10"
+                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white"
                           />
                         </div>
                         <div>
-                          <label className="text-[11px] font-bold text-slate-600 block">Subnet Mask:</label>
+                          <label className="text-[11px] font-bold text-[#64748B] block mb-1">Subnet Mask</label>
                           <input
                             type="text"
                             value={activeForm.subnetMask || '255.255.255.0'}
                             onChange={(e) => setActiveForm({ ...activeForm, subnetMask: e.target.value })}
-                            className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-white"
+                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white"
                           />
                         </div>
                         <div>
-                          <label className="text-[11px] font-bold text-slate-600 block">Default Gateway:</label>
+                          <label className="text-[11px] font-bold text-[#64748B] block mb-1">Default Gateway</label>
                           <input
                             type="text"
                             value={activeForm.gateway || ''}
                             onChange={(e) => setActiveForm({ ...activeForm, gateway: e.target.value })}
-                            placeholder="192.168.1.1"
-                            className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-white"
+                            placeholder="103.x.x.1"
+                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white"
                           />
                         </div>
                       </div>
@@ -1107,11 +1497,11 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   </div>
                 )}
 
-                {/* Row 9: VLAN Settings */}
-                <div className="space-y-3 pt-2 border-t border-slate-200">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2">
-                    <label className="text-xs font-bold text-slate-700">VLAN Mode:</label>
-                    <div className="sm:col-span-2">
+                {/* VLAN, MTU & NAT */}
+                <div className="space-y-3 pt-3 border-t border-[#E2E8F0]">
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                    <div>
+                      <label className="text-[11px] font-bold text-[#334155] block mb-1">VLAN Mode</label>
                       <select
                         value={activeForm.vlanMode || 'TAG'}
                         onChange={(e: any) =>
@@ -1121,60 +1511,48 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                             vlanEnabled: e.target.value === 'TAG',
                           })
                         }
-                        className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#7928CA]"
+                        className="w-full px-3 py-2 text-xs font-semibold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A]"
                       >
-                        <option value="TAG">TAG</option>
+                        <option value="TAG">802.1Q TAG</option>
                         <option value="UNTAG">UNTAG</option>
                         <option value="TRANSPARENT">TRANSPARENT</option>
                       </select>
                     </div>
-                  </div>
 
-                  {activeForm.vlanMode !== 'UNTAG' && activeForm.vlanMode !== 'TRANSPARENT' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-600 block">VLAN ID[1-4094]:</label>
-                        <input
-                          type="number"
-                          min="1"
-                          max="4094"
-                          value={activeForm.vlanId && activeForm.vlanId !== 0 ? activeForm.vlanId : ''}
-                          onChange={(e) => setActiveForm({ ...activeForm, vlanId: e.target.value ? Number(e.target.value) : ('' as any) })}
-                          placeholder="e.g. 100"
-                          className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-white"
-                          required
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-600 block">802.1p[0-7]:</label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="7"
-                          value={activeForm.vlanPriority8021p || 0}
-                          onChange={(e) => setActiveForm({ ...activeForm, vlanPriority8021p: Number(e.target.value) })}
-                          className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-600 block">Multicast VLAN ID[1-4094]:</label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="4094"
-                          value={activeForm.multicastVlanId || ''}
-                          onChange={(e) => setActiveForm({ ...activeForm, multicastVlanId: Number(e.target.value) })}
-                          placeholder="Optional"
-                          className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-white"
-                        />
-                      </div>
-                    </div>
-                  )}
+                    {activeForm.vlanMode !== 'UNTAG' && activeForm.vlanMode !== 'TRANSPARENT' && (
+                      <>
+                        <div>
+                          <label className="text-[11px] font-bold text-[#334155] block mb-1">VLAN ID [1-4094]</label>
+                          <input
+                            type="number"
+                            min="1"
+                            max="4094"
+                            value={activeForm.vlanId && activeForm.vlanId !== 0 ? activeForm.vlanId : ''}
+                            onChange={(e) =>
+                              setActiveForm({ ...activeForm, vlanId: e.target.value ? Number(e.target.value) : ('' as any) })
+                            }
+                            placeholder="100"
+                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white tabular-nums"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-bold text-[#334155] block mb-1">802.1p [0-7]</label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="7"
+                            value={activeForm.vlanPriority8021p || 0}
+                            onChange={(e) => setActiveForm({ ...activeForm, vlanPriority8021p: Number(e.target.value) })}
+                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white tabular-nums"
+                          />
+                        </div>
+                      </>
+                    )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div>
-                      <label className="text-[11px] font-bold text-slate-600 block">
-                        MTU{isPppMode ? '[128-1492]' : '[576-1500]'}:
+                      <label className="text-[11px] font-bold text-[#334155] block mb-1">
+                        MTU {isPppMode ? '[128-1492]' : '[576-1500]'}
                       </label>
                       <input
                         type="number"
@@ -1182,171 +1560,202 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                         max={isPppMode ? 1492 : 1500}
                         value={activeForm.mtu || (isPppMode ? 1492 : 1500)}
                         onChange={(e) => setActiveForm({ ...activeForm, mtu: Number(e.target.value) })}
-                        className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-white"
+                        className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="text-[11px] font-bold text-[#64748B] block mb-1">Multicast VLAN ID (Optional)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="4094"
+                        value={activeForm.multicastVlanId && activeForm.multicastVlanId > 0 ? activeForm.multicastVlanId : ''}
+                        onChange={(e) => setActiveForm({ ...activeForm, multicastVlanId: Number(e.target.value) })}
+                        placeholder="Optional IPTV Multicast VID"
+                        className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white"
                       />
                     </div>
 
                     {!isBridgeMode && !isTr069Service && !isVoipService && (
-                      <div className="flex items-end pb-1.5">
-                        <label className="flex items-center space-x-2 cursor-pointer">
+                      <div className="flex items-end">
+                        <label className="w-full flex items-center justify-between px-3.5 py-2 rounded-lg border border-[#CBD5E1] bg-white cursor-pointer">
+                          <span className="text-xs font-bold text-[#0F172A]">Enable NAT / NAPT</span>
                           <input
                             type="checkbox"
                             checked={activeForm.natEnabled !== false}
                             onChange={(e) => setActiveForm({ ...activeForm, natEnabled: e.target.checked })}
-                            className="w-4 h-4 text-[#7928CA] rounded"
+                            className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
                           />
-                          <span className="text-xs font-bold text-slate-700">Enable NAT</span>
                         </label>
                       </div>
                     )}
                   </div>
                 </div>
 
-                {/* Row 10: DNS Status & DNS Servers */}
-                <div className="space-y-3 pt-2 border-t border-slate-200">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2">
-                    <label className="text-xs font-bold text-slate-700">DNS Status:</label>
-                    <div className="sm:col-span-2 flex items-center space-x-6">
-                      <label className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer text-slate-800">
+                {/* DNS Overrides */}
+                <div className="space-y-3 pt-3 border-t border-[#E2E8F0]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#334155]">Custom DNS Resolvers</label>
+                    <div className="flex items-center space-x-5">
+                      <label className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer text-[#0F172A]">
                         <input
                           type="radio"
                           name="dnsStatus"
                           value="Enable"
                           checked={activeForm.dnsStatus === 'Enable'}
                           onChange={() => setActiveForm({ ...activeForm, dnsStatus: 'Enable' })}
-                          className="text-[#7928CA]"
+                          className="text-[#2563EB]"
                         />
-                        <span>Enable</span>
+                        <span>Manual DNS</span>
                       </label>
-                      <label className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer text-slate-800">
+                      <label className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer text-[#0F172A]">
                         <input
                           type="radio"
                           name="dnsStatus"
                           value="Disable"
                           checked={activeForm.dnsStatus !== 'Enable'}
                           onChange={() => setActiveForm({ ...activeForm, dnsStatus: 'Disable' })}
-                          className="text-[#7928CA]"
+                          className="text-[#2563EB]"
                         />
-                        <span>Disable</span>
+                        <span>Auto (ISP Assigned)</span>
                       </label>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[11px] font-bold text-slate-600 block">Primary DNS Server:</label>
+                      <label className="text-[11px] font-bold text-[#64748B] block mb-1">Primary DNS Server</label>
                       <input
                         type="text"
                         value={activeForm.primaryDns || ''}
                         onChange={(e) => setActiveForm({ ...activeForm, primaryDns: e.target.value })}
                         disabled={activeForm.dnsStatus !== 'Enable'}
                         placeholder="8.8.8.8"
-                        className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                        className="w-full px-3 py-2 text-xs font-mono border border-[#CBD5E1] rounded-lg bg-white disabled:bg-slate-100"
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-slate-600 block">Secondary DNS Server:</label>
+                      <label className="text-[11px] font-bold text-[#64748B] block mb-1">Secondary DNS Server</label>
                       <input
                         type="text"
                         value={activeForm.secondaryDns || ''}
                         onChange={(e) => setActiveForm({ ...activeForm, secondaryDns: e.target.value })}
                         disabled={activeForm.dnsStatus !== 'Enable'}
                         placeholder="1.1.1.1"
-                        className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                        className="w-full px-3 py-2 text-xs font-mono border border-[#CBD5E1] rounded-lg bg-white disabled:bg-slate-100"
                       />
                     </div>
                   </div>
                 </div>
 
-
-
-                {/* SECTION: TR-069 DEDICATED ACS SERVICE (When Bearer Service == TR069) */}
+                {/* TR-069 DEDICATED ACS SERVICE */}
                 {isTr069Service && (
-                  <div className="p-4 bg-emerald-50/60 rounded-xl border border-emerald-200 space-y-3">
-                    <div className="flex items-center space-x-2 text-emerald-800 pb-1 border-b border-emerald-200">
-                      <Server className="w-4 h-4 text-emerald-600" />
+                  <div className="p-4 bg-emerald-50/70 rounded-xl border border-emerald-200 space-y-3">
+                    <div className="flex items-center space-x-2 text-emerald-900 pb-1 border-b border-emerald-200">
+                      <Server className="w-4 h-4 text-emerald-700" />
                       <h5 className="text-xs font-bold uppercase tracking-wider">TR-069 ACS Management Parameters</h5>
                     </div>
-
-                    <div className="grid grid-cols-1 gap-3">
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-700 block">ACS URL:</label>
-                        <input
-                          type="text"
-                          value={activeForm.acsUrl || (typeof window !== 'undefined' ? `http://${window.location.hostname}:7547/tr069/${tenantSlug}` : `http://localhost:7547/tr069/${tenantSlug}`)}
-                          onChange={(e) => setActiveForm({ ...activeForm, acsUrl: e.target.value })}
-                          className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-emerald-300 rounded-lg bg-white"
-                        />
-                      </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#334155] block mb-1">ACS URL</label>
+                      <input
+                        type="text"
+                        value={
+                          activeForm.acsUrl ||
+                          (typeof window !== 'undefined'
+                            ? `http://${window.location.hostname}:7547/tr069/${tenantSlug}`
+                            : `http://localhost:7547/tr069/${tenantSlug}`)
+                        }
+                        onChange={(e) => setActiveForm({ ...activeForm, acsUrl: e.target.value })}
+                        className="w-full px-3 py-2 text-xs font-mono font-bold border border-emerald-300 rounded-lg bg-white"
+                      />
                     </div>
-
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-bold text-slate-700 block">ACS Username:</label>
+                        <label className="text-[11px] font-bold text-[#334155] block mb-1">ACS Username</label>
                         <input
                           type="text"
                           value={activeForm.acsUsername || tenantSlug}
                           onChange={(e) => setActiveForm({ ...activeForm, acsUsername: e.target.value })}
-                          className="w-full px-3 py-1.5 text-xs font-mono border border-emerald-300 rounded-lg bg-white"
+                          className="w-full px-3 py-2 text-xs font-mono border border-emerald-300 rounded-lg bg-white"
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold text-slate-700 block">ACS Password:</label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[11px] font-bold text-[#334155]">ACS Password</label>
+                          <button
+                            type="button"
+                            onClick={() => setShowAcsPassword((v) => !v)}
+                            className="text-[10px] font-semibold text-emerald-700 hover:underline"
+                          >
+                            {showAcsPassword ? 'Hide' : 'Show'}
+                          </button>
+                        </div>
                         <input
                           type={showAcsPassword ? 'text' : 'password'}
                           value={activeForm.acsPassword || tenantSlug}
                           onChange={(e) => setActiveForm({ ...activeForm, acsPassword: e.target.value })}
-                          className="w-full px-3 py-1.5 text-xs font-mono border border-emerald-300 rounded-lg bg-white"
+                          className="w-full px-3 py-2 text-xs font-mono border border-emerald-300 rounded-lg bg-white"
                         />
                       </div>
                     </div>
                   </div>
                 )}
 
-                {/* SECTION: VOIP SIP CONFIGURATION (When Bearer Service == VOIP) */}
+                {/* VOIP SIP CONFIGURATION */}
                 {isVoipService && supportsVoip && (
-                  <div className="p-4 bg-amber-50/60 rounded-xl border border-amber-200 space-y-3">
-                    <div className="flex items-center space-x-2 text-amber-800 pb-1 border-b border-amber-200">
-                      <Radio className="w-4 h-4 text-amber-600" />
+                  <div className="p-4 bg-amber-50/70 rounded-xl border border-amber-200 space-y-3">
+                    <div className="flex items-center space-x-2 text-amber-900 pb-1 border-b border-amber-200">
+                      <Radio className="w-4 h-4 text-amber-700" />
                       <h5 className="text-xs font-bold uppercase tracking-wider">VoIP SIP Trunk Configuration (FXS Voice)</h5>
                     </div>
-
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-bold text-slate-700 block">SIP Proxy / Server:</label>
+                        <label className="text-[11px] font-bold text-[#334155] block mb-1">SIP Proxy / Server</label>
                         <input
                           type="text"
                           value={activeForm.voipSipServer || 'sip.isp.net'}
                           onChange={(e) => setActiveForm({ ...activeForm, voipSipServer: e.target.value })}
-                          className="w-full px-3 py-1.5 text-xs font-mono border border-amber-300 rounded-lg bg-white"
+                          className="w-full px-3 py-2 text-xs font-mono border border-amber-300 rounded-lg bg-white"
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold text-slate-700 block">SIP Port:</label>
+                        <label className="text-[11px] font-bold text-[#334155] block mb-1">SIP Port</label>
                         <input
                           type="number"
                           value={activeForm.voipSipPort || 5060}
                           onChange={(e) => setActiveForm({ ...activeForm, voipSipPort: Number(e.target.value) })}
-                          className="w-full px-3 py-1.5 text-xs font-mono border border-amber-300 rounded-lg bg-white"
+                          className="w-full px-3 py-2 text-xs font-mono border border-amber-300 rounded-lg bg-white"
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold text-slate-700 block">Auth Account / Number:</label>
+                        <label className="text-[11px] font-bold text-[#334155] block mb-1">Auth Account / Number</label>
                         <input
                           type="text"
                           value={activeForm.voipAccount || ''}
                           onChange={(e) => setActiveForm({ ...activeForm, voipAccount: e.target.value })}
                           placeholder="e.g. +914023456789"
-                          className="w-full px-3 py-1.5 text-xs font-mono border border-amber-300 rounded-lg bg-white"
+                          className="w-full px-3 py-2 text-xs font-mono border border-amber-300 rounded-lg bg-white"
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold text-slate-700 block">Auth Password:</label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[11px] font-bold text-[#334155]">Auth Password</label>
+                          <button
+                            type="button"
+                            onClick={() => setShowVoipPassword((v) => !v)}
+                            className="text-[10px] font-semibold text-amber-800 hover:underline"
+                          >
+                            {showVoipPassword ? 'Hide' : 'Show'}
+                          </button>
+                        </div>
                         <input
                           type={showVoipPassword ? 'text' : 'password'}
                           value={activeForm.voipPassword || ''}
                           onChange={(e) => setActiveForm({ ...activeForm, voipPassword: e.target.value })}
-                          className="w-full px-3 py-1.5 text-xs font-mono border border-amber-300 rounded-lg bg-white"
+                          className="w-full px-3 py-2 text-xs font-mono border border-amber-300 rounded-lg bg-white"
                         />
                       </div>
                     </div>
@@ -1354,66 +1763,54 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                 )}
               </div>
 
-              {/* Form Action Buttons (OK / Cancel / Delete) */}
-              <div className="flex items-center justify-between pt-4 border-t border-slate-200">
+              {/* Clean Footer Actions (Single Delete, Reset, Primary Stage & Commit) */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#E2E8F0]">
                 <div>
-                  {activeForm && !(activeForm.bearerService === 'TR069' || activeForm.name?.includes('TR069') || (activeForm as any).isProtected) ? (
-                    <button
-                      type="button"
-                      onClick={() => setDeleteConfirmProfile(activeForm)}
-                      className="px-4 py-2 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center space-x-1"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 mr-1" />
-                      <span>Delete Customer WAN</span>
-                    </button>
-                  ) : (
-                    <div className="flex items-center space-x-1.5 text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl text-xs font-bold">
-                      <Lock className="w-3.5 h-3.5 text-amber-700" />
-                      <span>TR-069 Management Protected (Cannot Delete)</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center space-x-3">
-                  {!isTr069Service && !activeForm.isProtected && (
+                  {!isTr069Service && !activeForm.isProtected ? (
                     <Button
                       type="button"
                       variant="outline"
                       onClick={() => {
-                        const currentProf = profiles.find((p) => (p._id || String(p.name)) === selectedProfileId) || activeForm;
+                        const currentProf =
+                          profiles.find((p) => (p._id || String(p.name)) === selectedProfileId) || activeForm;
                         setDeleteConfirmProfile(currentProf);
                       }}
-                      className="border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold"
+                      className="border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-xs"
                     >
-                      <Trash2 className="w-4 h-4 mr-1.5" />
-                      Delete WAN
+                      <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+                      <span>Delete WAN Connection</span>
                     </Button>
+                  ) : (
+                    <div className="flex items-center space-x-1.5 text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl text-xs font-bold">
+                      <Lock className="w-3.5 h-3.5 text-amber-700" />
+                      <span>TR-069 Management Protected</span>
+                    </div>
                   )}
+                </div>
+
+                <div className="flex items-center space-x-2.5">
                   <Button
                     type="button"
                     variant="secondary"
                     onClick={() => {
                       if (profiles.length > 0) {
-                        handleSelectProfile(profiles[0]);
+                        handleSelectProfile(profiles[0], 0);
                       }
                     }}
                   >
-                    Cancel
+                    Reset Changes
                   </Button>
 
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    className="bg-[#1677FF] hover:bg-[#0958d9] text-white font-bold px-6"
-                  >
-                    OK / Apply
+                  <Button type="submit" variant="primary" className="font-bold px-5">
+                    <Save className="w-4 h-4 mr-1.5" />
+                    <span>Review Diff &amp; Stage to ONT</span>
                   </Button>
                 </div>
               </div>
             </form>
           ) : (
-            <div className="p-12 text-center text-slate-400 text-xs">
-              Select a WAN connection or click "New" to configure.
+            <div className="p-12 text-center text-[#64748B] text-xs">
+              Select a WAN connection or click &quot;New WAN&quot; to configure.
             </div>
           )}
         </div>
@@ -1426,49 +1823,48 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         title="Verify WAN Changes Before Staging to ONT"
       >
         <div className="space-y-4">
-          <p className="text-xs text-slate-600">
-            The following parameters will be updated in the WAN profile for <strong>{activeForm?.name}</strong> and queued for native TR-069 dispatch to ONT:
+          <p className="text-xs text-[#334155]">
+            The following parameters will be updated for <strong>{activeForm?.name}</strong> and queued for native TR-069 dispatch to the ONT:
           </p>
 
           {diffList.length > 0 ? (
-            <div className="border border-slate-200 rounded-xl overflow-hidden text-xs">
+            <div className="border border-[#E2E8F0] rounded-xl overflow-hidden text-xs">
               <table className="w-full text-left">
-                <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+                <thead className="bg-[#F8FAFC] text-[#334155] font-bold border-b border-[#E2E8F0]">
                   <tr>
                     <th className="p-2.5">Parameter</th>
-                    <th className="p-2.5 text-slate-500">Current / Previous</th>
-                    <th className="p-2.5 text-blue-600">New Staged Value</th>
+                    <th className="p-2.5 text-[#64748B]">Current</th>
+                    <th className="p-2.5 text-[#2563EB]">New Staged Value</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
                   {diffList.map((d, i) => (
-                    <tr key={i} className="hover:bg-slate-50">
-                      <td className="p-2.5 font-sans font-bold text-slate-800">{d.label}</td>
+                    <tr key={i} className="hover:bg-[#F8FAFC]">
+                      <td className="p-2.5 font-sans">
+                        <div className="font-bold text-[#0F172A]">{d.label}</div>
+                        {d.tr069Path && (
+                          <div className="text-[10px] font-mono text-[#64748B] truncate max-w-[230px]">{d.tr069Path}</div>
+                        )}
+                      </td>
                       <td className="p-2.5 text-slate-400 line-through">{d.oldValue}</td>
-                      <td className="p-2.5 text-blue-700 font-bold bg-blue-50/50">{d.newValue}</td>
+                      <td className="p-2.5 text-[#2563EB] font-bold bg-blue-50/40">{d.newValue}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           ) : (
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 text-center">
-              No parameter changes detected compared to existing state.
+            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#64748B] text-center">
+              No parameter changes detected compared to existing state. You can still push this configuration to re-sync the ONT.
             </div>
           )}
 
-          <div className="flex justify-end space-x-3 pt-3 border-t border-slate-100">
+          <div className="flex justify-end space-x-3 pt-3 border-t border-[#E2E8F0]">
             <Button type="button" variant="secondary" onClick={() => setIsDiffModalOpen(false)}>
               Cancel
             </Button>
-            <Button
-              type="button"
-              variant="primary"
-              onClick={handleCommitToOnt}
-              isLoading={isCommitting}
-              className="bg-[#1677FF] hover:bg-[#0958d9]"
-            >
-              Confirm & Stage to ONT
+            <Button type="button" variant="primary" onClick={handleCommitToOnt} isLoading={isCommitting}>
+              Confirm &amp; Stage to ONT
             </Button>
           </div>
         </div>
@@ -1483,20 +1879,36 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         <div className="space-y-4">
           <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1.5">
             <p className="font-bold text-sm text-rose-900">Are you sure you want to delete this Customer WAN?</p>
-            <div className="font-mono text-[11px] bg-white/70 p-2.5 rounded-lg border border-rose-200/80 space-y-1">
-              <div>Profile Name: <strong>{deleteConfirmProfile?.name}</strong></div>
-              <div>CPE Object: <strong>{deleteConfirmProfile?.cpeObjectPath || 'Allocated Slot on ONT'}</strong></div>
-              <div>Service: <strong>{deleteConfirmProfile?.bearerService || deleteConfirmProfile?.serviceType || 'INTERNET'} (VLAN: {deleteConfirmProfile?.vlanId})</strong></div>
+            <div className="font-mono text-[11px] bg-white/80 p-2.5 rounded-lg border border-rose-200 space-y-1">
+              <div>
+                Profile Name: <strong>{deleteConfirmProfile?.name}</strong>
+              </div>
+              <div>
+                CPE Object: <strong>{deleteConfirmProfile?.cpeObjectPath || 'Allocated Slot on ONT'}</strong>
+              </div>
+              <div>
+                Service:{' '}
+                <strong>
+                  {deleteConfirmProfile?.bearerService || deleteConfirmProfile?.serviceType || 'INTERNET'} (VLAN:{' '}
+                  {deleteConfirmProfile?.vlanId || 'Untagged'})
+                </strong>
+              </div>
             </div>
             <p className="text-[11px] text-rose-700 pt-1">
-              This will remove this connection instance from the physical ONT via TR-069 DeleteObject. Management WAN1 (TR-069, VLAN 100) is permanently protected.
+              This removes the connection instance from the physical ONT via TR-069 DeleteObject. Management WAN (TR-069) stays permanently protected.
             </p>
           </div>
-          <div className="flex justify-end space-x-3 pt-3 border-t border-slate-100">
+          <div className="flex justify-end space-x-3 pt-3 border-t border-[#E2E8F0]">
             <Button type="button" variant="secondary" onClick={() => setDeleteConfirmProfile(null)} disabled={isSaving}>
               Cancel
             </Button>
-            <Button type="button" variant="primary" onClick={handleDeleteProfile} isLoading={isSaving} className="bg-rose-600 hover:bg-rose-700 font-bold">
+            <Button
+              type="button"
+              variant="danger"
+              onClick={handleDeleteProfile}
+              isLoading={isSaving}
+              className="font-bold"
+            >
               {isSaving ? 'Deleting from CPE...' : 'Confirm Delete from CPE'}
             </Button>
           </div>

@@ -209,40 +209,49 @@ function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.closePath();
 }
 
-function drawDeviceGlyph(ctx: CanvasRenderingContext2D, kind: DeviceKind, cx: number, cy: number, color: string) {
+function drawDeviceGlyph(
+  ctx: CanvasRenderingContext2D,
+  kind: DeviceKind,
+  cx: number,
+  cy: number,
+  color: string,
+  glyphScale = 1
+) {
   ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(glyphScale, glyphScale);
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.65;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
   if (kind === 'phone') {
-    ctx.strokeRect(cx - 3.5, cy - 5.5, 7, 11);
+    ctx.strokeRect(-3.5, -5.5, 7, 11);
     ctx.beginPath();
-    ctx.arc(cx, cy + 3.6, 0.7, 0, Math.PI * 2);
+    ctx.arc(0, 3.6, 0.75, 0, Math.PI * 2);
     ctx.fill();
   } else if (kind === 'laptop') {
-    ctx.strokeRect(cx - 5, cy - 4, 10, 6.5);
+    ctx.strokeRect(-5, -4, 10, 6.5);
     ctx.beginPath();
-    ctx.moveTo(cx - 7, cy + 4);
-    ctx.lineTo(cx + 7, cy + 4);
+    ctx.moveTo(-7, 4);
+    ctx.lineTo(7, 4);
     ctx.stroke();
   } else if (kind === 'tv') {
-    ctx.strokeRect(cx - 6, cy - 4.5, 12, 7.5);
+    ctx.strokeRect(-6, -4.5, 12, 7.5);
     ctx.beginPath();
-    ctx.moveTo(cx - 3, cy + 5);
-    ctx.lineTo(cx + 3, cy + 5);
+    ctx.moveTo(-3, 5);
+    ctx.lineTo(3, 5);
     ctx.stroke();
   } else {
     ctx.beginPath();
-    ctx.arc(cx, cy + 2, 1.5, 0, Math.PI * 2);
+    ctx.arc(0, 2, 1.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(cx, cy + 2, 4.5, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.arc(0, 2, 4.5, Math.PI * 1.15, Math.PI * 1.85);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(cx, cy + 2, 7.2, Math.PI * 1.2, Math.PI * 1.8);
+    ctx.arc(0, 2, 7.2, Math.PI * 1.2, Math.PI * 1.8);
     ctx.stroke();
   }
   ctx.restore();
@@ -262,13 +271,20 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
-  // Smooth static camera state (only moves when user drags or switches preset)
+  // Smooth static camera state (only moves when user drags, zooms, pans, or switches preset)
   const cameraRef = useRef<{
     yaw: number;
     pitch: number;
     targetYaw: number;
     targetPitch: number;
+    currentZoom: number;
+    targetZoom: number;
+    panX: number;
+    panY: number;
+    targetPanX: number;
+    targetPanY: number;
     dragging: boolean;
+    dragMode: 'rotate' | 'pan';
     lastX: number;
     lastY: number;
   }>({
@@ -276,10 +292,37 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
     pitch: VIEW_PRESETS.iso3d.pitch,
     targetYaw: VIEW_PRESETS.iso3d.yaw,
     targetPitch: VIEW_PRESETS.iso3d.pitch,
+    currentZoom: 1.05,
+    targetZoom: 1.05,
+    panX: 0,
+    panY: 0,
+    targetPanX: 0,
+    targetPanY: 0,
     dragging: false,
+    dragMode: 'rotate',
     lastX: 0,
     lastY: 0,
   });
+
+  useEffect(() => {
+    cameraRef.current.targetZoom = zoom;
+  }, [zoom]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.18 : -0.18;
+      setZoom((prev) => {
+        const next = Math.max(0.6, Math.min(3.5, Number((prev + step).toFixed(2))));
+        cameraRef.current.targetZoom = next;
+        return next;
+      });
+    };
+    canvas.addEventListener('wheel', handleWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', handleWheel);
+  }, []);
 
   const screenNodesRef = useRef<Array<{ key: string; sx: number; sy: number; r: number }>>([]);
 
@@ -388,7 +431,9 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       height: number,
       yaw: number,
       pitch: number,
-      zScale: number
+      zScale: number,
+      panX: number,
+      panY: number
     ) => {
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
@@ -403,8 +448,8 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       const cameraDist = 3.5;
       const denom = Math.max(0.7, cameraDist + z2);
       const focal = Math.min(width, height) * 0.88 * zScale;
-      const sx = width / 2 + (x1 * focal) / denom;
-      const sy = height / 2 - (y2 * focal) / denom;
+      const sx = width / 2 + panX + (x1 * focal) / denom;
+      const sy = height / 2 + panY - (y2 * focal) / denom;
       return { sx, sy, depth: z2, scale: focal / denom };
     };
 
@@ -418,7 +463,9 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       height: number,
       yaw: number,
       pitch: number,
-      zScale: number
+      zScale: number,
+      panX: number,
+      panY: number
     ) => {
       // Concentric dBm zones from outer to inner so green core sits cleanly inside
       const zones = [
@@ -430,10 +477,11 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
 
       zones.forEach((zone, zIdx) => {
         ctx.beginPath();
-        const steps = 72;
+        // High angular tessellation so zoomed-in arcs stay smooth without polygon faceting
+        const steps = zScale > 1.8 ? 144 : 96;
         for (let i = 0; i <= steps; i++) {
           const theta = (i / steps) * Math.PI * 2;
-          const pt = project(Math.cos(theta) * zone.r, planeY, Math.sin(theta) * zone.r, width, height, yaw, pitch, zScale);
+          const pt = project(Math.cos(theta) * zone.r, planeY, Math.sin(theta) * zone.r, width, height, yaw, pitch, zScale, panX, panY);
           if (i === 0) ctx.moveTo(pt.sx, pt.sy);
           else ctx.lineTo(pt.sx, pt.sy);
         }
@@ -443,8 +491,8 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           ctx.fill();
         }
         ctx.strokeStyle = zone.stroke;
-        ctx.globalAlpha = showSignalFills ? 0.9 : zIdx === 0 ? 0.32 : 0.12;
-        ctx.lineWidth = zIdx === 0 || showSignalFills ? 1.3 : 0.8;
+        ctx.globalAlpha = showSignalFills ? 0.9 : zIdx === 0 ? 0.36 : 0.14;
+        ctx.lineWidth = zIdx === 0 || showSignalFills ? 1.35 : 0.85;
         if (!showSignalFills && zIdx > 0) ctx.setLineDash([4, 4]);
         else ctx.setLineDash([]);
         ctx.stroke();
@@ -457,8 +505,8 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       if (showSignalFills) {
         for (let s = 0; s < 8; s++) {
           const theta = (s / 8) * Math.PI * 2;
-          const p0 = project(0, planeY, 0, width, height, yaw, pitch, zScale);
-          const p1 = project(Math.cos(theta) * 1.15, planeY, Math.sin(theta) * 1.15, width, height, yaw, pitch, zScale);
+          const p0 = project(0, planeY, 0, width, height, yaw, pitch, zScale, panX, panY);
+          const p1 = project(Math.cos(theta) * 1.15, planeY, Math.sin(theta) * 1.15, width, height, yaw, pitch, zScale, panX, panY);
           ctx.beginPath();
           ctx.moveTo(p0.sx, p0.sy);
           ctx.lineTo(p1.sx, p1.sy);
@@ -469,18 +517,18 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
 
         // Static dBm ring markers along right front spoke
         zones.forEach((z) => {
-          const markerPt = project(z.r * 0.72, planeY, z.r * 0.69, width, height, yaw, pitch, zScale);
-          ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
-          ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
-          ctx.fillText(z.tag.split(' ')[0] + ' dBm', markerPt.sx + 4, markerPt.sy + 3);
+          const markerPt = project(z.r * 0.72, planeY, z.r * 0.69, width, height, yaw, pitch, zScale, panX, panY);
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.82)';
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillText(z.tag.split(' ')[0] + ' dBm', Math.round(markerPt.sx + 4), Math.round(markerPt.sy + 3));
         });
       }
 
       // Layer badge
-      const tagPt = project(-1.22, planeY, 0, width, height, yaw, pitch, zScale);
+      const tagPt = project(-1.22, planeY, 0, width, height, yaw, pitch, zScale, panX, panY);
       ctx.fillStyle = ringAccent;
       ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(bandTag, tagPt.sx - 66, tagPt.sy + 3);
+      ctx.fillText(bandTag, Math.round(tagPt.sx - 66), Math.round(tagPt.sy + 3));
     };
 
     const renderFrame = () => {
@@ -489,10 +537,11 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const dpr = window.devicePixelRatio || 1;
+      // Always render at >=2x HiDPI backing scale (capped at 3x) so vectors & text never blur at deep zoom
+      const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
       const rect = canvas.getBoundingClientRect();
-      const targetW = Math.max(320, Math.floor(rect.width * dpr));
-      const targetH = Math.max(260, Math.floor(rect.height * dpr));
+      const targetW = Math.max(640, Math.round(rect.width * dpr));
+      const targetH = Math.max(520, Math.round(rect.height * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -502,17 +551,30 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       const height = rect.height;
       ctx.save();
       ctx.scale(dpr, dpr);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
-      // Gentle damping toward target preset (no endless dizzy spinning!)
+      // Smooth damping toward target camera / zoom / pan (never auto-spins)
       if (!cameraRef.current.dragging) {
-        cameraRef.current.yaw += (cameraRef.current.targetYaw - cameraRef.current.yaw) * 0.14;
-        cameraRef.current.pitch += (cameraRef.current.targetPitch - cameraRef.current.pitch) * 0.14;
+        cameraRef.current.yaw += (cameraRef.current.targetYaw - cameraRef.current.yaw) * 0.16;
+        cameraRef.current.pitch += (cameraRef.current.targetPitch - cameraRef.current.pitch) * 0.16;
       }
+      cameraRef.current.currentZoom += (cameraRef.current.targetZoom - cameraRef.current.currentZoom) * 0.22;
+      cameraRef.current.panX += (cameraRef.current.targetPanX - cameraRef.current.panX) * 0.22;
+      cameraRef.current.panY += (cameraRef.current.targetPanY - cameraRef.current.panY) * 0.22;
 
-      const { yaw, pitch } = cameraRef.current;
+      const { yaw, pitch, currentZoom: zScale, panX, panY } = cameraRef.current;
+      const detailScale = Math.min(1.42, Math.max(0.88, 0.8 + zScale * 0.22));
 
       // Crisp midnight slate architectural backdrop
-      const bgGrad = ctx.createRadialGradient(width / 2, height / 2, 16, width / 2, height / 2, Math.max(width, height) * 0.75);
+      const bgGrad = ctx.createRadialGradient(
+        width / 2 + panX * 0.3,
+        height / 2 + panY * 0.3,
+        16,
+        width / 2 + panX * 0.3,
+        height / 2 + panY * 0.3,
+        Math.max(width, height) * 0.8
+      );
       bgGrad.addColorStop(0, '#0F1C36');
       bgGrad.addColorStop(0.65, '#091122');
       bgGrad.addColorStop(1, '#040814');
@@ -520,8 +582,8 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       ctx.fillRect(0, 0, width, height);
 
       // Draw central vertical axis pillar connecting frequency layers
-      const topAxis = project(0, 0.54, 0, width, height, yaw, pitch, zoom);
-      const botAxis = project(0, -0.44, 0, width, height, yaw, pitch, zoom);
+      const topAxis = project(0, 0.54, 0, width, height, yaw, pitch, zScale, panX, panY);
+      const botAxis = project(0, -0.44, 0, width, height, yaw, pitch, zScale, panX, panY);
       ctx.beginPath();
       ctx.moveTo(topAxis.sx, topAxis.sy);
       ctx.lineTo(botAxis.sx, botAxis.sy);
@@ -532,18 +594,18 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       ctx.setLineDash([]);
 
       // Draw Ethernet base, 2.4 GHz primary green-zoned radar floor, and 5.0 GHz upper stratum
-      drawRadarZonesPlane(ctx, -0.36, 'rgba(56, 189, 248, 0.65)', 'LAN WIRED', false, width, height, yaw, pitch, zoom);
-      drawRadarZonesPlane(ctx, 0.0, 'rgba(34, 197, 94, 0.90)', '2.4 GHz', true, width, height, yaw, pitch, zoom);
-      drawRadarZonesPlane(ctx, 0.44, 'rgba(167, 139, 250, 0.85)', '5.0 GHz', false, width, height, yaw, pitch, zoom);
+      drawRadarZonesPlane(ctx, -0.36, 'rgba(56, 189, 248, 0.65)', 'LAN WIRED', false, width, height, yaw, pitch, zScale, panX, panY);
+      drawRadarZonesPlane(ctx, 0.0, 'rgba(34, 197, 94, 0.90)', '2.4 GHz', true, width, height, yaw, pitch, zScale, panX, panY);
+      drawRadarZonesPlane(ctx, 0.44, 'rgba(167, 139, 250, 0.85)', '5.0 GHz', false, width, height, yaw, pitch, zScale, panX, panY);
 
-      const routerPt = project(0, 0, 0, width, height, yaw, pitch, zoom);
+      const routerPt = project(0, 0, 0, width, height, yaw, pitch, zScale, panX, panY);
 
       // Painter's sort back-to-front
       const projected = positionedNodes
         .map((node) => ({
           node,
-          proj: project(node.x, node.y, node.z, width, height, yaw, pitch, zoom),
-          floorPt: project(node.x, 0, node.z, width, height, yaw, pitch, zoom),
+          proj: project(node.x, node.y, node.z, width, height, yaw, pitch, zScale, panX, panY),
+          floorPt: project(node.x, 0, node.z, width, height, yaw, pitch, zScale, panX, panY),
         }))
         .sort((a, b) => b.proj.depth - a.proj.depth);
 
@@ -551,9 +613,9 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       let routerDrawn = false;
 
       const drawRouter = () => {
-        // Static clean halo + crisp AP pedestal
+        const routerR = 13 * detailScale;
         ctx.beginPath();
-        ctx.arc(routerPt.sx, routerPt.sy, 22, 0, Math.PI * 2);
+        ctx.arc(routerPt.sx, routerPt.sy, 22 * detailScale, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(14, 165, 233, 0.16)';
         ctx.fill();
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
@@ -561,7 +623,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
         ctx.stroke();
 
         ctx.beginPath();
-        ctx.arc(routerPt.sx, routerPt.sy, 13, 0, Math.PI * 2);
+        ctx.arc(routerPt.sx, routerPt.sy, routerR, 0, Math.PI * 2);
         ctx.fillStyle = '#0284C7';
         ctx.fill();
         ctx.strokeStyle = '#E0F2FE';
@@ -569,21 +631,22 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
         ctx.stroke();
 
         // Wi-Fi AP glyph inside center
-        drawDeviceGlyph(ctx, 'iot', routerPt.sx, routerPt.sy, '#FFFFFF');
+        drawDeviceGlyph(ctx, 'iot', routerPt.sx, routerPt.sy, '#FFFFFF', detailScale);
 
-        // Clean pill label below router
-        const textW = ctx.measureText(routerLabel).width + 16;
-        drawRoundedRect(ctx, routerPt.sx - textW / 2, routerPt.sy + 18, textW, 18, 9);
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+        // Set font BEFORE measuring so pill width stays exact at every zoom level
+        ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
+        const textW = ctx.measureText(routerLabel).width + 18;
+        const pillY = Math.round(routerPt.sy + routerR + 6);
+        drawRoundedRect(ctx, Math.round(routerPt.sx - textW / 2), pillY, Math.round(textW), 19, 9);
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
         ctx.lineWidth = 1;
         ctx.stroke();
 
         ctx.fillStyle = '#E0F2FE';
-        ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(routerLabel, routerPt.sx, routerPt.sy + 30);
+        ctx.fillText(routerLabel, Math.round(routerPt.sx), pillY + 13);
         ctx.textAlign = 'left';
       };
 
@@ -597,7 +660,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
         }
 
         const isSelected = node.key === selectedKey || node.key === hoveredKey;
-        const bandCenter = project(0, node.y, 0, width, height, yaw, pitch, zoom);
+        const bandCenter = project(0, node.y, 0, width, height, yaw, pitch, zScale, panX, panY);
 
         // Vertical drop pin to main radar plane so 3D height is crystal clear!
         if (Math.abs(node.y) > 0.05) {
@@ -605,7 +668,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           ctx.moveTo(proj.sx, proj.sy);
           ctx.lineTo(floorPt.sx, floorPt.sy);
           ctx.strokeStyle = node.color;
-          ctx.globalAlpha = 0.28;
+          ctx.globalAlpha = 0.3;
           ctx.lineWidth = 1;
           ctx.setLineDash([2, 2]);
           ctx.stroke();
@@ -623,12 +686,12 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
         ctx.moveTo(bandCenter.sx, bandCenter.sy);
         ctx.lineTo(proj.sx, proj.sy);
         ctx.strokeStyle = node.color;
-        ctx.globalAlpha = isSelected ? 0.9 : 0.45;
-        ctx.lineWidth = isSelected ? 2 : 1.2;
+        ctx.globalAlpha = isSelected ? 0.92 : 0.48;
+        ctx.lineWidth = isSelected ? 2 : 1.25;
         ctx.stroke();
         ctx.globalAlpha = 1;
 
-        const rNode = isSelected ? 16 : 13;
+        const rNode = (isSelected ? 16 : 13) * detailScale;
 
         // Outer green/status ring halo
         ctx.beginPath();
@@ -638,7 +701,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
         ctx.fill();
         ctx.globalAlpha = 1;
 
-        // Device badge circle with device icon silhouette inside
+        // Device badge circle with crisp scaled vector silhouette inside
         ctx.beginPath();
         ctx.arc(proj.sx, proj.sy, rNode, 0, Math.PI * 2);
         ctx.fillStyle = '#0F172A';
@@ -647,22 +710,21 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
         ctx.lineWidth = isSelected ? 2.5 : 2;
         ctx.stroke();
 
-        drawDeviceGlyph(ctx, node.kind, proj.sx, proj.sy, node.isBlocked ? '#FCA5A5' : node.color);
+        drawDeviceGlyph(ctx, node.kind, proj.sx, proj.sy, node.isBlocked ? '#FCA5A5' : node.color, detailScale);
 
-        // Collision-checked dark pill label with device name + dBm
-        const shortName = node.label.length > 14 ? `${node.label.slice(0, 12)}…` : node.label;
+        // Collision-checked dark pill label with device name + dBm (integer-snapped for crisp typography)
+        const shortName = zScale > 1.8 ? node.label : (node.label.length > 14 ? `${node.label.slice(0, 12)}…` : node.label);
         const rssiText = node.rssi !== null ? `${node.rssi} dBm` : node.band === 'ETH' ? 'LAN' : 'N/A';
         const pillText = `${shortName} • ${rssiText}`;
-        ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
-        const pillW = ctx.measureText(pillText).width + 14;
-        const pillH = 19;
+        ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
+        const pillW = Math.round(ctx.measureText(pillText).width + 14);
+        const pillH = 20;
 
-        let lx = proj.sx + rNode + 6;
-        let ly = proj.sy - pillH / 2;
+        let lx = Math.round(proj.sx + rNode + 6);
+        let ly = Math.round(proj.sy - pillH / 2);
         if (lx + pillW > width - 12) {
-          lx = proj.sx - rNode - pillW - 6;
+          lx = Math.round(proj.sx - rNode - pillW - 6);
         }
-        // Nudge vertically if colliding with an earlier label pill
         for (const box of placedLabels) {
           if (lx < box.x + box.w && lx + pillW > box.x && ly < box.y + box.h && ly + pillH > box.y) {
             ly = box.y + box.h + 4;
@@ -671,14 +733,14 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
         placedLabels.push({ x: lx, y: ly, w: pillW, h: pillH });
 
         drawRoundedRect(ctx, lx, ly, pillW, pillH, 6);
-        ctx.fillStyle = isSelected ? 'rgba(15, 23, 42, 0.96)' : 'rgba(2, 6, 23, 0.82)';
+        ctx.fillStyle = isSelected ? 'rgba(15, 23, 42, 0.96)' : 'rgba(2, 6, 23, 0.86)';
         ctx.fill();
         ctx.strokeStyle = isSelected ? '#FFFFFF' : node.color;
-        ctx.lineWidth = isSelected ? 1.4 : 0.85;
+        ctx.lineWidth = isSelected ? 1.4 : 0.9;
         ctx.stroke();
 
         ctx.fillStyle = '#F8FAFC';
-        ctx.fillText(pillText, lx + 7, ly + 13);
+        ctx.fillText(pillText, lx + 7, ly + 13.5);
 
         hitList.push({ key: node.key, sx: proj.sx, sy: proj.sy, r: rNode + 8 });
       });
@@ -694,7 +756,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
 
     rafId = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(rafId);
-  }, [positionedNodes, routerLabel, zoom, selectedKey, hoveredKey]);
+  }, [positionedNodes, routerLabel, selectedKey, hoveredKey]);
 
   const findHitNode = (clientX: number, clientY: number): string | null => {
     const canvas = canvasRef.current;
@@ -801,30 +863,37 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
             <span>History</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(1.75, Number((z + 0.15).toFixed(2))))}
-            className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800"
-            title="Zoom In"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
-            className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800"
-            title="Zoom Out"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
+          <div className="inline-flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 space-x-0.5">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(2))))}
+              className="p-1.5 rounded-md text-slate-300 hover:bg-slate-800 hover:text-white transition"
+              title="Zoom Out"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="px-1.5 text-[11px] font-mono font-semibold text-sky-300 min-w-[42px] text-center">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(3.5, Number((z + 0.25).toFixed(2))))}
+              className="p-1.5 rounded-md text-slate-300 hover:bg-slate-800 hover:text-white transition"
+              title="Zoom In (up to 350% HiDPI)"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => {
               applyPreset('iso3d');
               setZoom(1.05);
+              cameraRef.current.targetPanX = 0;
+              cameraRef.current.targetPanY = 0;
             }}
             className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800"
-            title="Reset Camera View"
+            title="Reset Camera, Zoom & Pan"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -836,9 +905,11 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
         <div className="lg:col-span-8 relative">
           <canvas
             ref={canvasRef}
+            onContextMenu={(e) => e.preventDefault()}
             className={`w-full block cursor-grab active:cursor-grabbing select-none ${compact ? 'h-[320px]' : 'h-[420px]'}`}
             onMouseDown={(e) => {
               cameraRef.current.dragging = true;
+              cameraRef.current.dragMode = e.shiftKey || e.button === 1 || e.button === 2 ? 'pan' : 'rotate';
               cameraRef.current.lastX = e.clientX;
               cameraRef.current.lastY = e.clientY;
               const hit = findHitNode(e.clientX, e.clientY);
@@ -850,10 +921,15 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
                 const dy = e.clientY - cameraRef.current.lastY;
                 cameraRef.current.lastX = e.clientX;
                 cameraRef.current.lastY = e.clientY;
-                cameraRef.current.yaw += dx * 0.007;
-                cameraRef.current.targetYaw = cameraRef.current.yaw;
-                cameraRef.current.pitch = Math.max(0.05, Math.min(1.45, cameraRef.current.pitch + dy * 0.007));
-                cameraRef.current.targetPitch = cameraRef.current.pitch;
+                if (cameraRef.current.dragMode === 'pan') {
+                  cameraRef.current.targetPanX = Math.max(-280, Math.min(280, cameraRef.current.targetPanX + dx));
+                  cameraRef.current.targetPanY = Math.max(-220, Math.min(220, cameraRef.current.targetPanY + dy));
+                } else {
+                  cameraRef.current.yaw += dx * 0.007;
+                  cameraRef.current.targetYaw = cameraRef.current.yaw;
+                  cameraRef.current.pitch = Math.max(0.05, Math.min(1.45, cameraRef.current.pitch + dy * 0.007));
+                  cameraRef.current.targetPitch = cameraRef.current.pitch;
+                }
               } else {
                 setHoveredKey(findHitNode(e.clientX, e.clientY));
               }
@@ -866,6 +942,10 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
               setHoveredKey(null);
             }}
           />
+
+          <div className="pointer-events-none absolute left-3 bottom-3 px-2.5 py-1 rounded-lg bg-slate-950/75 border border-slate-800 text-[10px] font-mono text-slate-400">
+            Drag to rotate • Scroll to zoom ({Math.round(zoom * 100)}%) • Shift+Drag to pan
+          </div>
 
           {positionedNodes.length === 0 && (
             <div className="pointer-events-none absolute inset-x-0 bottom-12 flex justify-center">

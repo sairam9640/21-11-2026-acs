@@ -130,6 +130,7 @@ export const Shell: React.FC<ShellProps> = ({
         children: [
           { label: 'Overview', path: '/operator/tr069/overview' },
           { label: t('navDevices'), path: '/operator/devices', matchPrefixes: ['/operator/devices', '/operator/fleet'] },
+          { label: t('navWan'), path: '/operator/wan', matchPrefixes: ['/operator/wan', '/operator/tr069/wan'] },
           { label: 'Remote Actions', path: '/operator/tr069/actions' },
           { label: 'Parameter Explorer', path: '/operator/tr069/parameters' },
           { label: 'Task History', path: '/operator/tr069/tasks' },
