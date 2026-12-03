@@ -52,7 +52,7 @@ jobs:
               docker compose build backend frontend
 
               echo "Restarting updated application containers..."
-              docker compose up -d --no-deps --force-recreate backend frontend
+              docker compose up -d --no-deps --force-recreate prometheus backend frontend
 
               echo "Checking container status..."
               docker compose ps
