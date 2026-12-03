@@ -16,6 +16,22 @@ dotenv.config();
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ai_isp_os_db';
 
 export async function seedDatabase() {
+  const existingTenants = await Tenant.countDocuments().catch(() => 0);
+  const existingUsers = await User.countDocuments().catch(() => 0);
+  const isConfirmedDestructive = process.env.CONFIRM_DESTRUCTIVE_SEED === 'YES_WIPE_DATABASE';
+
+  if (process.env.NODE_ENV === 'production' && !isConfirmedDestructive) {
+    throw new Error(
+      'REFUSING DESTRUCTIVE SEED in production! Set CONFIRM_DESTRUCTIVE_SEED=YES_WIPE_DATABASE explicitly to wipe and re-seed collections.'
+    );
+  }
+
+  if ((existingTenants > 0 || existingUsers > 0) && !isConfirmedDestructive) {
+    throw new Error(
+      `REFUSING DESTRUCTIVE SEED: Database already contains ${existingTenants} tenants and ${existingUsers} users. Set CONFIRM_DESTRUCTIVE_SEED=YES_WIPE_DATABASE to override.`
+    );
+  }
+
   console.log('--- Initializing Clean Production-Ready Foundation ---');
   await mongoose.connect(MONGODB_URI);
 

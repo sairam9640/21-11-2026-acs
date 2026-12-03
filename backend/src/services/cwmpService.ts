@@ -1215,14 +1215,17 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
 
     // If an explicit dedicated slug was provided, resolve the tenant
     if (incomingSlug) {
-      let tenant = await Tenant.findOne({ slug: incomingSlug });
+      const normalizedSlug = incomingSlug.trim().toLowerCase();
+      let tenant = await Tenant.findOne({ slug: normalizedSlug });
       if (tenant) return tenant;
 
+      const escapedSlug = incomingSlug.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const exactRegex = new RegExp(`^${escapedSlug}$`, 'i');
       tenant = await Tenant.findOne({
         $or: [
-          { slug: new RegExp(`^${incomingSlug}`, 'i') },
-          { subdomain: new RegExp(`^${incomingSlug}`, 'i') },
-          { name: new RegExp(`^${incomingSlug}`, 'i') },
+          { slug: exactRegex },
+          { subdomain: exactRegex },
+          { name: exactRegex },
         ],
       });
       if (tenant) return tenant;
@@ -1267,20 +1270,8 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       }
     }
 
-    // 4. Default / Single Active Tenant Fallback for direct IP /cwmp connections
-    if (process.env.DEFAULT_TENANT_SLUG && !process.env.VITEST) {
-      const defaultTenant = await Tenant.findOne({
-        slug: process.env.DEFAULT_TENANT_SLUG.trim().toLowerCase(),
-        status: 'active',
-      });
-      if (defaultTenant) return defaultTenant;
-    }
-
-    const activeTenants = await Tenant.find({ status: 'active' }).limit(2);
-    if (activeTenants.length === 1) {
-      return activeTenants[0];
-    }
-
+    // 4. Fail closed: unmapped CPEs without tenant slug, custom domain, or known device mapping
+    // are quarantined into PendingDeviceMapping (reason: 'UNMAPPED_TENANT') instead of guessing a tenant.
     return null;
   }
 
@@ -1927,6 +1918,11 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
                 'Device.IP.Diagnostics.IPPing.AverageResponseTime',
                 'Device.IP.Diagnostics.IPPing.MinimumResponseTime',
                 'Device.IP.Diagnostics.IPPing.MaximumResponseTime',
+                'Device.IP.Diagnostics.DownloadDiagnostics.DiagnosticsState',
+                'Device.IP.Diagnostics.DownloadDiagnostics.TestBytesReceived',
+                'Device.IP.Diagnostics.DownloadDiagnostics.TotalBytesReceived',
+                'Device.IP.Diagnostics.DownloadDiagnostics.BOMTime',
+                'Device.IP.Diagnostics.DownloadDiagnostics.EOMTime',
                 'Device.WiFi.NeighboringWiFiDiagnostic.DiagnosticsState',
                 'Device.WiFi.NeighboringWiFiDiagnostic.ResultNumberOfEntries',
                 'Device.WiFi.NeighboringWiFiDiagnostic.Result.',
@@ -1939,6 +1935,11 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
                 'InternetGatewayDevice.IPPingDiagnostics.AverageResponseTime',
                 'InternetGatewayDevice.IPPingDiagnostics.MinimumResponseTime',
                 'InternetGatewayDevice.IPPingDiagnostics.MaximumResponseTime',
+                'InternetGatewayDevice.DownloadDiagnostics.DiagnosticsState',
+                'InternetGatewayDevice.DownloadDiagnostics.TestBytesReceived',
+                'InternetGatewayDevice.DownloadDiagnostics.TotalBytesReceived',
+                'InternetGatewayDevice.DownloadDiagnostics.BOMTime',
+                'InternetGatewayDevice.DownloadDiagnostics.EOMTime',
               ];
           await DeviceCommand.create({
             tenantId: device.tenantId,
@@ -2506,6 +2507,14 @@ ${stringElements}
                 ? 'InternetGatewayDevice.LANDevice.1.WiFi.NeighboringWiFiDiagnostic.'
                 : (isTr181 ? 'Device.WiFi.NeighboringWiFiDiagnostic.' : 'InternetGatewayDevice.LANDevice.1.WiFi.NeighboringWiFiDiagnostic.');
               paramList = [[`${neighborRoot}DiagnosticsState`, 'Requested', 'xsd:string']];
+            } else if (diagType === 'SPEEDTEST') {
+              const dlRoot = isTr181 ? 'Device.IP.Diagnostics.DownloadDiagnostics.' : 'InternetGatewayDevice.DownloadDiagnostics.';
+              const testUrlBase = (process.env.ACS_FIRMWARE_BASE_URL || process.env.APP_URL || 'http://127.0.0.1:4000').replace(/\/$/, '');
+              const testUrl = (pendingCmd as any).parameters?.downloadUrl || `${testUrlBase}/api/speedtest/download?bytes=10485760`;
+              paramList = [
+                [`${dlRoot}DiagnosticsState`, 'Requested', 'xsd:string'],
+                [`${dlRoot}DownloadURL`, testUrl, 'xsd:string'],
+              ];
             } else if (diagType === 'TRACEROUTE') {
               const root = isTr181 ? 'Device.IP.Diagnostics.TraceRoute.' : 'InternetGatewayDevice.TraceRouteDiagnostics.';
               paramList = [
@@ -5731,6 +5740,34 @@ ${stringElements}
       };
       if (!Array.isArray(device.diagnosticHistory)) device.diagnosticHistory = [];
       device.diagnosticHistory.unshift(cpePingEntry as any);
+      if (device.diagnosticHistory.length > 20) device.diagnosticHistory.pop();
+    }
+
+    const dlState = pMap.get('InternetGatewayDevice.DownloadDiagnostics.DiagnosticsState') || pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.DiagnosticsState');
+    if (dlState && /complete/i.test(String(dlState))) {
+      const bytes = Number(
+        pMap.get('InternetGatewayDevice.DownloadDiagnostics.TestBytesReceived') ??
+        pMap.get('InternetGatewayDevice.DownloadDiagnostics.TotalBytesReceived') ??
+        pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.TestBytesReceived') ??
+        pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.TotalBytesReceived') ??
+        0
+      );
+      const bomStr = String(pMap.get('InternetGatewayDevice.DownloadDiagnostics.BOMTime') || pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.BOMTime') || '');
+      const eomStr = String(pMap.get('InternetGatewayDevice.DownloadDiagnostics.EOMTime') || pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.EOMTime') || '');
+      const durationSec = Math.max(0.001, (Date.parse(eomStr) - Date.parse(bomStr)) / 1000 || 0);
+      const mbps = bytes > 0 && Number.isFinite(durationSec) && durationSec > 0
+        ? Number(((bytes * 8) / (durationSec * 1_000_000)).toFixed(2))
+        : 0;
+      const cpeSpeedEntry = {
+        type: 'speedtest',
+        targetHost: 'TR-143 DownloadDiagnostics',
+        success: mbps > 0,
+        latencyAvgMs: 0,
+        rawOutput: `[CPE TR-143 DownloadDiagnostics] Download=${mbps} Mbps | Bytes=${bytes} | Duration=${durationSec.toFixed(2)}s`,
+        executedAt: new Date(),
+      };
+      if (!Array.isArray(device.diagnosticHistory)) device.diagnosticHistory = [];
+      device.diagnosticHistory.unshift(cpeSpeedEntry as any);
       if (device.diagnosticHistory.length > 20) device.diagnosticHistory.pop();
     }
 

@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { Device } from '../models/Device.js';
 import { Tenant } from '../models/Tenant.js';
 import { RedisService } from '../services/redisService.js';
+import { deriveTenantCwmpPassword } from '../utils/cwmpCredentials.js';
 
 interface ParsedDigestAuth {
   username: string;
@@ -144,7 +145,7 @@ export async function cwmpDigestAuthMiddleware(
     return res.status(401).send();
   }
 
-  // 3. Resolve expected secrets across device overrides, tenant slug (default ACS password = slug), and legacy fallbacks
+  // 3. Resolve tenant scope and configured TR-069 credentials (never derive password from username or slug)
   let routeSlug = (req.params?.tenantSlug || (req.query?.tenant as string) || (req.query?.slug as string) || '').trim().toLowerCase();
   if (!routeSlug) {
     const rawPath = (req.originalUrl || req.path || req.url || '').split('?')[0].replace(/^\/+|\/+$/g, '');
@@ -156,59 +157,61 @@ export async function cwmpDigestAuthMiddleware(
       routeSlug = segments[0].toLowerCase();
     }
   }
-  if (!routeSlug && process.env.DEFAULT_TENANT_SLUG) {
-    routeSlug = process.env.DEFAULT_TENANT_SLUG.trim().toLowerCase();
-  }
 
   const hostHeader = ((req.headers['x-forwarded-host'] as string) || (req.headers['host'] as string) || '').split(':')[0].toLowerCase();
   const hostPrefix = hostHeader.split('.')[0];
   const headerSlug = (req.headers['x-tenant-slug'] as string)?.trim().toLowerCase();
-  const defaultSlug = (process.env.DEFAULT_TENANT_SLUG || '').trim().toLowerCase();
-  const rawCandidateSlugs = [routeSlug, headerSlug, digest.username.toLowerCase(), hostPrefix, defaultSlug];
-  const candidateSlugs = new Set<string>(
-    rawCandidateSlugs.filter((s): s is string => Boolean(s) && !['www', 'acs', 'admin', 'localhost'].includes(s))
+  const rawCandidateSlugs = [routeSlug, headerSlug, hostPrefix];
+  const candidateSlugs = Array.from(
+    new Set<string>(
+      rawCandidateSlugs.filter((s): s is string => Boolean(s) && !['www', 'acs', 'admin', 'localhost'].includes(s))
+    )
   );
 
-  let expectedPassword = (process.env.CWMP_DEFAULT_PASSWORD || '').trim();
-  const tenantSecrets: string[] = [];
+  const expectedPassword = (process.env.CWMP_DEFAULT_PASSWORD || '').trim();
+  const configuredSecrets: string[] = [];
 
   try {
-    const dev = await Device.findOne({
+    let scopedTenant: any = null;
+    if (candidateSlugs.length > 0) {
+      scopedTenant = await Tenant.findOne({
+        $or: candidateSlugs.flatMap((s) => [{ slug: s }, { subdomain: hostHeader }]),
+      })
+        .select('slug cwmpPassword')
+        .lean();
+    }
+
+    const deviceQuery: any = {
       $or: [
         { cwmpUsername: digest.username },
         { serialNumber: digest.username },
         { macAddress: digest.username.toLowerCase() },
       ],
-    }).select('+cwmpPassword tenantId');
+    };
+    if (scopedTenant?._id) {
+      deviceQuery.tenantId = scopedTenant._id;
+    }
+
+    const dev = await Device.findOne(deviceQuery).select('+cwmpPassword tenantId');
 
     if (dev?.cwmpPassword) {
-      expectedPassword = dev.cwmpPassword;
-      tenantSecrets.push(dev.cwmpPassword);
+      configuredSecrets.push(dev.cwmpPassword);
     }
 
-    const tenantQueryOr: any[] = [];
-    if (dev?.tenantId) tenantQueryOr.push({ _id: dev.tenantId });
-    for (const s of candidateSlugs) {
-      tenantQueryOr.push({ slug: s });
+    if (!scopedTenant && dev?.tenantId) {
+      scopedTenant = await Tenant.findById(dev.tenantId).select('slug cwmpPassword').lean();
     }
-    const tenant = tenantQueryOr.length > 0 ? await Tenant.findOne({ $or: tenantQueryOr }).select('slug cwmpPassword').lean() : null;
 
-    if (tenant) {
-      if ((tenant as any).cwmpPassword) {
-        tenantSecrets.push((tenant as any).cwmpPassword);
-      }
-      if (tenant.slug) {
-        // ACS password matches tenant slug by operator standard
-        tenantSecrets.push(tenant.slug);
-      }
-    } else if (routeSlug) {
-      tenantSecrets.push(routeSlug);
+    if (scopedTenant?.cwmpPassword) {
+      configuredSecrets.push(String(scopedTenant.cwmpPassword));
+    } else if (scopedTenant?.slug && !expectedPassword) {
+      configuredSecrets.push(deriveTenantCwmpPassword(String(scopedTenant.slug).toLowerCase()));
     }
   } catch (err: any) {
     console.warn('[CWMP Auth] Database credential lookup error:', err.message);
   }
 
-  // 4. Compute Expected Response Hash across candidate URIs and secrets
+  // 4. Compute Expected Response Hash across candidate URIs and strictly configured secrets
   const uriCandidates = Array.from(
     new Set([digest.uri, req.originalUrl, req.url, (req.originalUrl || '').split('?')[0]].filter(Boolean))
   );
@@ -229,9 +232,7 @@ export async function cwmpDigestAuthMiddleware(
   const testFallbacks = process.env.NODE_ENV === 'test' ? ['admin123'] : [];
   const candidatePasswords = Array.from(
     new Set([
-      ...tenantSecrets,
-      routeSlug,
-      digest.username,
+      ...configuredSecrets,
       expectedPassword,
       ...testFallbacks,
     ].filter(Boolean))

@@ -1,4 +1,10 @@
-const API_BASE = '/api/v1';
+const rawConfiguredApiUrl =
+  (import.meta as any).env?.VITE_API_BASE_URL ||
+  (import.meta as any).env?.VITE_API_URL ||
+  '';
+const API_BASE = rawConfiguredApiUrl
+  ? `${rawConfiguredApiUrl.replace(/\/$/, '').replace(/\/api\/v1$/, '')}/api/v1`
+  : '/api/v1';
 
 export interface ApiResponse<T = any> {
   success: boolean;
@@ -178,10 +184,25 @@ class ApiService {
     });
   }
 
-  async technicianLogin(phone?: string) {
+  async technicianRequestOtp(phone: string, slug?: string) {
+    return this.request('/auth/technician/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({
+        phone,
+        tenantSlug: slug || this.tenantSlug,
+      }),
+    });
+  }
+
+  async technicianLogin(phone?: string, password?: string, otp?: string, slug?: string) {
     return this.request('/auth/technician/login', {
       method: 'POST',
-      body: JSON.stringify({ phone, tenantSlug: this.tenantSlug }),
+      body: JSON.stringify({
+        phone,
+        password: password || undefined,
+        otp: otp || undefined,
+        tenantSlug: slug || this.tenantSlug,
+      }),
     });
   }
 

@@ -8,6 +8,15 @@ import { CustomerPlanService } from './customerPlanService.js';
 import { PlanNotificationService } from './planNotificationService.js';
 import { recordAuditLog } from '../middleware/audit.js';
 
+export class WebhookSignatureError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 401) {
+    super(message);
+    this.name = 'WebhookSignatureError';
+    this.statusCode = statusCode;
+  }
+}
+
 // 1. AES-256-GCM Encryption / Decryption Utilities
 export class GatewayCrypto {
   private static getMasterKey(): string {
@@ -125,7 +134,7 @@ export class PaymentGatewayService {
           publicMetadata,
           webhookEndpointUrl,
           webhookSecretEncrypted: params.webhookSecret
-            ? GatewayCrypto.encrypt({ secret: params.webhookSecret }).ciphertext
+            ? JSON.stringify(GatewayCrypto.encrypt({ secret: params.webhookSecret }))
             : undefined,
         },
       },
@@ -258,6 +267,146 @@ export class PaymentGatewayService {
     };
   }
 
+  private static safeTimingEqual(provided: string, expected: string): boolean {
+    if (!provided || !expected) return false;
+    const providedBuf = Buffer.from(provided.trim(), 'utf8');
+    const expectedBuf = Buffer.from(expected.trim(), 'utf8');
+    if (providedBuf.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(providedBuf, expectedBuf);
+  }
+
+  private static resolveWebhookSecret(
+    gateway: PaymentGatewayType,
+    config: IPaymentGatewayConfig,
+    credentials: Record<string, any>
+  ): string {
+    if (config.webhookSecretEncrypted) {
+      try {
+        const parsed = JSON.parse(config.webhookSecretEncrypted);
+        if (parsed?.iv && parsed?.authTag && parsed?.ciphertext) {
+          const decrypted = GatewayCrypto.decrypt(parsed);
+          if (decrypted?.secret) return String(decrypted.secret).trim();
+        }
+      } catch {
+        // Fallback below if legacy plain ciphertext string cannot be decrypted directly
+      }
+    }
+
+    const envKeyMap: Record<PaymentGatewayType, string> = {
+      RAZORPAY: 'RAZORPAY_WEBHOOK_SECRET',
+      STRIPE: 'STRIPE_WEBHOOK_SECRET',
+      CASHFREE: 'CASHFREE_WEBHOOK_SECRET',
+      PHONEPE: 'PHONEPE_SALT_KEY',
+      PAYTM: 'PAYTM_MERCHANT_KEY',
+    };
+
+    const candidate =
+      credentials.webhookSecret ||
+      (gateway === 'RAZORPAY' ? credentials.keySecret : undefined) ||
+      (gateway === 'CASHFREE' ? credentials.secretKey || credentials.clientSecret : undefined) ||
+      (gateway === 'PHONEPE' ? credentials.saltKey : undefined) ||
+      (gateway === 'PAYTM' ? credentials.merchantKey : undefined) ||
+      process.env[envKeyMap[gateway]] ||
+      '';
+
+    return String(candidate).trim();
+  }
+
+  static verifyWebhookSignature(params: {
+    gateway: PaymentGatewayType;
+    rawPayloadStr: string;
+    parsedPayload: any;
+    headers: Record<string, any>;
+    secret: string;
+  }): boolean {
+    if (!params.secret) {
+      throw new WebhookSignatureError(`Webhook signing secret is not configured for ${params.gateway}`, 401);
+    }
+
+    const normalizedHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(params.headers || {})) {
+      if (v !== undefined) {
+        normalizedHeaders[k.toLowerCase()] = Array.isArray(v) ? String(v[0]) : String(v);
+      }
+    }
+
+    if (params.gateway === 'RAZORPAY') {
+      const signature = normalizedHeaders['x-razorpay-signature'] || normalizedHeaders['x-signature'] || '';
+      if (!signature) throw new WebhookSignatureError('Missing Razorpay webhook signature header', 401);
+      const expected = crypto.createHmac('sha256', params.secret).update(params.rawPayloadStr).digest('hex');
+      if (!this.safeTimingEqual(signature, expected)) {
+        throw new WebhookSignatureError('Invalid Razorpay webhook signature', 401);
+      }
+      return true;
+    }
+
+    if (params.gateway === 'STRIPE') {
+      const header = normalizedHeaders['stripe-signature'] || '';
+      if (!header) throw new WebhookSignatureError('Missing Stripe-Signature header', 401);
+      const parts = header.split(',').map((p) => p.trim());
+      const timestamp = parts.find((p) => p.startsWith('t='))?.slice(2);
+      const v1Signatures = parts.filter((p) => p.startsWith('v1=')).map((p) => p.slice(3));
+      if (!timestamp || v1Signatures.length === 0) {
+        throw new WebhookSignatureError('Malformed Stripe-Signature header', 401);
+      }
+      const tsNum = Number(timestamp);
+      if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {
+        throw new WebhookSignatureError('Expired Stripe webhook timestamp', 401);
+      }
+      const expected = crypto.createHmac('sha256', params.secret).update(`${timestamp}.${params.rawPayloadStr}`).digest('hex');
+      if (!v1Signatures.some((sig) => this.safeTimingEqual(sig, expected))) {
+        throw new WebhookSignatureError('Invalid Stripe webhook signature', 401);
+      }
+      return true;
+    }
+
+    if (params.gateway === 'CASHFREE') {
+      const signature = normalizedHeaders['x-webhook-signature'] || '';
+      const timestamp = normalizedHeaders['x-webhook-timestamp'] || '';
+      if (!signature || !timestamp) {
+        throw new WebhookSignatureError('Missing Cashfree webhook signature or timestamp header', 401);
+      }
+      const expected = crypto.createHmac('sha256', params.secret).update(`${timestamp}${params.rawPayloadStr}`).digest('base64');
+      if (!this.safeTimingEqual(signature, expected)) {
+        throw new WebhookSignatureError('Invalid Cashfree webhook signature', 401);
+      }
+      return true;
+    }
+
+    if (params.gateway === 'PHONEPE') {
+      const xVerify = normalizedHeaders['x-verify'] || '';
+      const xSig = normalizedHeaders['x-signature'] || '';
+      if (xVerify && typeof params.parsedPayload?.response === 'string') {
+        const providedHash = xVerify.split('###')[0];
+        const expected = crypto.createHash('sha256').update(`${params.parsedPayload.response}${params.secret}`).digest('hex');
+        if (!this.safeTimingEqual(providedHash, expected)) {
+          throw new WebhookSignatureError('Invalid PhonePe X-VERIFY signature', 401);
+        }
+        return true;
+      }
+      if (xSig) {
+        const expected = crypto.createHmac('sha256', params.secret).update(params.rawPayloadStr).digest('hex');
+        if (!this.safeTimingEqual(xSig, expected)) {
+          throw new WebhookSignatureError('Invalid PhonePe HMAC signature', 401);
+        }
+        return true;
+      }
+      throw new WebhookSignatureError('Missing PhonePe webhook signature header', 401);
+    }
+
+    if (params.gateway === 'PAYTM') {
+      const signature = normalizedHeaders['x-paytm-signature'] || normalizedHeaders['x-signature'] || '';
+      if (!signature) throw new WebhookSignatureError('Missing Paytm webhook signature header', 401);
+      const expected = crypto.createHmac('sha256', params.secret).update(params.rawPayloadStr).digest('hex');
+      if (!this.safeTimingEqual(signature, expected)) {
+        throw new WebhookSignatureError('Invalid Paytm webhook signature', 401);
+      }
+      return true;
+    }
+
+    throw new WebhookSignatureError(`Unsupported payment gateway "${params.gateway}"`, 400);
+  }
+
   /**
    * Process and Verify Inbound Payment Webhooks
    */
@@ -265,6 +414,7 @@ export class PaymentGatewayService {
     gateway: PaymentGatewayType;
     tenantSlug: string;
     rawBody: any;
+    rawBodyString?: string;
     headers: Record<string, any>;
   }): Promise<{ success: boolean; message: string; transactionId?: string }> {
     const tenant = await Tenant.findOne({ slug: params.tenantSlug });
@@ -274,14 +424,36 @@ export class PaymentGatewayService {
     if (!config) throw new Error(`Gateway ${params.gateway} is disabled for ${tenant.name}`);
 
     const credentials = GatewayCrypto.decrypt(config.encryptedCredentials);
+    const rawPayloadStr =
+      params.rawBodyString !== undefined
+        ? params.rawBodyString
+        : typeof params.rawBody === 'string'
+        ? params.rawBody
+        : Buffer.isBuffer(params.rawBody)
+        ? params.rawBody.toString('utf8')
+        : JSON.stringify(params.rawBody ?? {});
+
+    const payload =
+      typeof params.rawBody === 'string'
+        ? JSON.parse(params.rawBody)
+        : Buffer.isBuffer(params.rawBody)
+        ? JSON.parse(params.rawBody.toString('utf8'))
+        : params.rawBody;
+
+    const webhookSecret = this.resolveWebhookSecret(params.gateway, config, credentials);
+    this.verifyWebhookSignature({
+      gateway: params.gateway,
+      rawPayloadStr,
+      parsedPayload: payload,
+      headers: params.headers,
+      secret: webhookSecret,
+    });
 
     // Extract Order/Transaction Reference and Status from Gateway Payload
     let orderId = '';
     let gatewayTxnId = '';
     let isSuccess = false;
     let paymentAmount = 0;
-
-    const payload = typeof params.rawBody === 'string' ? JSON.parse(params.rawBody) : params.rawBody;
 
     if (params.gateway === 'RAZORPAY') {
       orderId = payload.payload?.payment?.entity?.order_id || payload.order_id || '';
@@ -329,6 +501,13 @@ export class PaymentGatewayService {
     }
 
     if (isSuccess) {
+      if (paymentAmount > 0 && Math.abs(paymentAmount - transaction.amount) > 1) {
+        return {
+          success: false,
+          message: `Webhook payment amount mismatch: expected ${transaction.amount}, received ${paymentAmount}`,
+          transactionId: transaction.transactionId,
+        };
+      }
       transaction.status = 'SUCCESS';
       transaction.gatewayTransactionId = gatewayTxnId || `gw_txn_${Date.now()}`;
       transaction.rawGatewayResponse = payload;

@@ -1,3 +1,5 @@
+import crypto from 'crypto';
+
 export interface TenantCwmpCredentials {
   tenantSlug: string;
   acsUsername: string;
@@ -27,15 +29,26 @@ export function normalizeTenantSlug(tenantSlug?: string): string {
   return clean;
 }
 
+export function deriveTenantCwmpPassword(cleanSlug: string): string {
+  if (!cleanSlug) return '';
+  const key = (process.env.JWT_SECRET || 'ai-isp-os-dev-only-secret-key-2026').trim();
+  return `cwmp_${crypto.createHmac('sha256', key).update(`tr069-acs:${cleanSlug}`).digest('hex').slice(0, 16)}`;
+}
+
 /**
  * Resolves consistent ACS & CPE Connection Request credentials for a tenant.
- * Uses the tenant slug as both ACS Username & ACS Password per operator convention,
- * and derives alphanumeric tenant-scoped Connection Request credentials pushed by ACS.
+ * Uses explicit tenant CWMP password, configured CWMP_DEFAULT_PASSWORD, or a cryptographic
+ * per-tenant HMAC secret (never raw tenant slug or username).
  */
 export function resolveTenantCwmpCredentials(tenantSlug?: string, tenantCwmpPassword?: string): TenantCwmpCredentials {
   const cleanSlug = normalizeTenantSlug(tenantSlug);
   const acsUsername = cleanSlug || 'acs';
-  const acsPassword = (tenantCwmpPassword && tenantCwmpPassword.trim()) || cleanSlug || process.env.CWMP_DEFAULT_PASSWORD || 'cpe_cwmp_pass_2026';
+  const envDefaultPass = (process.env.CWMP_DEFAULT_PASSWORD || '').trim();
+  const acsPassword =
+    (tenantCwmpPassword && tenantCwmpPassword.trim()) ||
+    envDefaultPass ||
+    (cleanSlug ? deriveTenantCwmpPassword(cleanSlug) : '') ||
+    'cpe_cwmp_pass_2026';
   const connectionRequestUsername = process.env.CWMP_CONN_REQ_USER || (cleanSlug ? `cpe_${cleanSlug}` : 'cpe');
   const connectionRequestPassword = process.env.CWMP_CONN_REQ_PASS || (cleanSlug ? `${cleanSlug}_cpe` : 'cpe_password');
   const envInterval = parseInt(process.env.CWMP_RECOMMENDED_INFORM_INTERVAL || '300', 10);

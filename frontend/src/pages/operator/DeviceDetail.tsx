@@ -65,12 +65,14 @@ import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { api } from '../../services/api.js';
 import { WanManagementSuite } from '../../components/device/WanManagementSuite.js';
+import { WlanSignalMap3D } from '../../components/device/WlanSignalMap3D.js';
 
 type TabType =
   | 'analysis'
   | 'wifi'
   | 'wan'
   | 'connected'
+  | 'signal_map'
   | 'survey'
   | 'diagnostics'
   | 'actions'
@@ -679,8 +681,12 @@ export const DeviceDetail: React.FC = () => {
     if (!id) return;
     setIsRefreshing(true);
     try {
-      await api.post(`/operator/devices/${id}/refresh-telemetry`);
-      await fetchWorkspace(id);
+      const res = await api.post(`/operator/devices/${id}/refresh-telemetry`, { force: true });
+      if (res.success && res.commandId) {
+        start30sCommandTracking(res.commandId, 'Refreshing WAN, Wi-Fi & optical telemetry (30s live window)...');
+      } else {
+        await fetchWorkspace(id);
+      }
     } catch (_) {}
     setIsRefreshing(false);
   };
@@ -1500,13 +1506,16 @@ export const DeviceDetail: React.FC = () => {
     const start = performance.now();
     try {
       const summonRes = await api.summonDevice(id);
-      const refreshRes = await api.post(`/operator/devices/${id}/refresh-telemetry`);
+      const refreshRes = await api.post(`/operator/devices/${id}/refresh-telemetry`, { force: true });
       const elapsedMs = Math.round(performance.now() - start);
       const elapsedSec = (elapsedMs / 1000).toFixed(2);
+      if (refreshRes?.commandId) {
+        start30sCommandTracking(refreshRes.commandId, 'Syncing WAN, Wi-Fi & device parameters within 30s window...');
+      }
       if (summonRes.success || refreshRes.success) {
-        setFetchParamsMsg(`✅ Succeeded: Router parameters fetched and synchronized in ${elapsedSec}s (${elapsedMs} ms) via TR-069!`);
+        setFetchParamsMsg(`✅ 30s Live Refresh Started (${elapsedSec}s). Polling ONT response via TR-069...`);
         await fetchWorkspace();
-        setTimeout(() => setFetchParamsMsg(null), 5000);
+        setTimeout(() => setFetchParamsMsg(null), 6000);
       } else {
         setFetchParamsMsg(`❌ Failed: ${summonRes.error || refreshRes.error || 'Failed to fetch parameters'}`);
       }
@@ -1559,6 +1568,7 @@ export const DeviceDetail: React.FC = () => {
     { key: 'wifi', label: 'Wi-Fi', icon: Wifi },
     { key: 'wan', label: 'WAN & PPPoE', icon: Globe },
     { key: 'connected', label: 'Connected Devices', icon: Monitor },
+    { key: 'signal_map', label: 'WLAN Signal Map 3D', icon: Radio },
     { key: 'survey', label: 'Site Survey', icon: Compass },
     { key: 'diagnostics', label: 'Diagnostic', icon: Zap },
     { key: 'actions', label: 'Actions', icon: Sliders },
@@ -1802,11 +1812,12 @@ export const DeviceDetail: React.FC = () => {
                       className="text-xs font-semibold text-slate-700 bg-transparent focus:outline-none"
                       aria-label="Select Periodic Inform Interval"
                     >
+                      <option value={30}>30s (Live Debug)</option>
+                      <option value={60}>60s (Rapid)</option>
                       <option value={300}>300s (5m Recommended)</option>
                       <option value={900}>900s (15m)</option>
                       <option value={1800}>1800s (30m)</option>
                       <option value={3600}>3600s (60m Low-Load)</option>
-                      <option value={60}>60s (Rapid)</option>
                     </select>
                     <Button
                       size="sm"
@@ -3087,6 +3098,12 @@ export const DeviceDetail: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* Interactive 3D WLAN Signal Map */}
+                  <WlanSignalMap3D
+                    clients={allClients}
+                    routerLabel={workspace.header?.serialNumber || 'ONT Gateway'}
+                  />
+
                   {/* Section 1: Active Connected Devices (Currently Connected) */}
                   <div className="bg-white border border-emerald-200 rounded-2xl p-5 space-y-4 shadow-xs">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-emerald-100">
@@ -3408,6 +3425,37 @@ export const DeviceDetail: React.FC = () => {
                 </div>
               );
             })()}
+
+            {/* TAB CONTENT 3B: DEDICATED 3D WLAN SIGNAL MAP */}
+            {activeTab === 'signal_map' && (
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl font-bold text-[#0F172A]">3D WLAN RF Signal Map</h2>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      Interactive 3D visualization of connected Wi-Fi &amp; LAN clients by RSSI (dBm) proximity and frequency band (5 GHz / 2.4 GHz)
+                    </p>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={handleFetchParameters}
+                      isLoading={isFetchingParams}
+                      disabled={!isOnline || isFetchingParams}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isFetchingParams ? 'animate-spin' : ''}`} />
+                      <span>30s Live Refresh (Wi-Fi &amp; Clients)</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <WlanSignalMap3D
+                  clients={workspace.connectedDevices || []}
+                  routerLabel={workspace.header?.serialNumber || 'ONT Gateway'}
+                />
+              </div>
+            )}
 
             {/* TAB CONTENT 4: SITE SURVEY */}
             {activeTab === 'survey' && (

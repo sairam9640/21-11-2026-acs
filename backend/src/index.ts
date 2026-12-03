@@ -36,9 +36,9 @@ const app = express();
 const server = http.createServer(app);
 
 // Enable trust proxy for Nginx reverse proxy so req.hostname and IPs are accurate
-app.set('trust proxy', true);
+app.set('trust proxy', 1);
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 4000;
 const CWMP_PORT = process.env.CWMP_PORT ? parseInt(process.env.CWMP_PORT, 10) : 7547;
 const CWMP_ALT_PORT = process.env.CWMP_ALT_PORT ? parseInt(process.env.CWMP_ALT_PORT, 10) : 9090;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ai_isp_os_db';
@@ -47,60 +47,110 @@ const JWT_SECRET = process.env.JWT_SECRET || (
     ? (() => { throw new Error('FATAL: JWT_SECRET environment variable must be set in production!'); })()
     : 'ai-isp-os-dev-only-secret-key-2026'
 );
-const METRICS_BEARER_TOKEN = process.env.METRICS_BEARER_TOKEN || 'metrics_telemetry_secure_token_2026';
+const METRICS_BEARER_TOKEN = (
+  process.env.METRICS_BEARER_TOKEN ||
+  (process.env.NODE_ENV === 'production' ? '' : 'metrics_telemetry_secure_token_2026')
+).trim();
 
-// 1. Production CORS Configuration
-const customOrigins = (process.env.CORS_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean);
-const ALLOWED_ORIGINS = [
-  ...customOrigins,
-  ...(process.env.NODE_ENV !== 'production'
-    ? ['http://localhost:3000', 'http://localhost:5173', 'http://127.0.0.1:3000', 'http://127.0.0.1:5173']
-    : []),
-].filter(Boolean) as string[];
-
-const corsOptions: cors.CorsOptions = {
-  origin: (origin, callback) => {
-    // Permit all valid origins (browser requests with Origin header, mobile apps, CPEs, VPS IP)
-    if (
-      !origin ||
-      process.env.CORS_ORIGIN === '*' ||
-      ALLOWED_ORIGINS.includes('*') ||
-      ALLOWED_ORIGINS.includes(origin) ||
-      process.env.NODE_ENV !== 'production' ||
-      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
-      (process.env.ACS_HOST && origin.includes(process.env.ACS_HOST)) ||
-      (process.env.BASE_DOMAIN && origin.includes(process.env.BASE_DOMAIN))
-    ) {
-      callback(null, true);
-    } else {
-      // Gracefully reflect origin instead of throwing unhandled 500 exception
-      callback(null, true);
-    }
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: [
-    'Content-Type',
-    'Authorization',
-    'x-tenant-slug',
-    'x-correlation-id',
-    'x-hub-signature-256',
-    'x-signature',
-    'x-event-id',
-  ],
+// 1. Production CORS Configuration (Strict Origin / Host Verification — Never Reflect Untrusted Origins)
+const parseAllowedOriginEntry = (rawEntry: string): { exactOrigin?: string; hostname: string } | null => {
+  const trimmed = rawEntry.trim();
+  if (!trimmed || trimmed === '*') return null;
+  try {
+    const parsed = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
+    return {
+      exactOrigin: trimmed.includes('://') ? parsed.origin.toLowerCase() : undefined,
+      hostname: parsed.hostname.toLowerCase(),
+    };
+  } catch {
+    return null;
+  }
 };
 
-app.use(cors(corsOptions));
+const configuredOriginEntries = [
+  ...(process.env.CORS_ORIGIN || '').split(','),
+  process.env.APP_URL || '',
+  process.env.ACS_HOST || '',
+]
+  .map(parseAllowedOriginEntry)
+  .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+
+const configuredBaseDomain = (process.env.BASE_DOMAIN || '').trim().replace(/^https?:\/\//, '').split('/')[0].split(':')[0].toLowerCase();
+
+const corsOptionsDelegate: cors.CorsOptionsDelegate<Request> = (req, callback) => {
+  const origin = req.headers.origin;
+  const baseConfig: cors.CorsOptions = {
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'x-tenant-slug',
+      'x-correlation-id',
+      'x-hub-signature-256',
+      'x-signature',
+      'x-event-id',
+    ],
+  };
+
+  if (!origin) {
+    return callback(null, { ...baseConfig, origin: true });
+  }
+
+  let originUrl: URL;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    return callback(null, { ...baseConfig, origin: false });
+  }
+
+  if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') {
+    return callback(null, { ...baseConfig, origin: false });
+  }
+
+  const normalizedOrigin = originUrl.origin.toLowerCase();
+  const originHost = originUrl.hostname.toLowerCase();
+
+  const isLocalDevOrigin =
+    process.env.NODE_ENV !== 'production' &&
+    (originHost === 'localhost' || originHost === '127.0.0.1');
+
+  const isConfiguredOrigin = configuredOriginEntries.some((entry) =>
+    entry.exactOrigin ? entry.exactOrigin === normalizedOrigin : entry.hostname === originHost
+  );
+
+  const isAllowedBaseDomain =
+    Boolean(configuredBaseDomain) &&
+    (originHost === configuredBaseDomain || originHost.endsWith(`.${configuredBaseDomain}`));
+
+  const reqHostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim();
+  const reqHostname = reqHostHeader.replace(/:\d+$/, '').toLowerCase();
+  const isSameDeploymentHost = Boolean(reqHostname) && originHost === reqHostname;
+
+  const isAllowed = isLocalDevOrigin || isConfiguredOrigin || isAllowedBaseDomain || isSameDeploymentHost;
+  return callback(null, { ...baseConfig, origin: isAllowed });
+};
+
+app.use(cors(corsOptionsDelegate));
 // Support XML / SOAP TR-069 CPE Informs across all standard content types
 app.use(express.text({ type: ['text/xml', 'application/xml', 'application/soap+xml', 'text/*', '*/xml'], limit: '25mb' }));
-app.use(express.json({ limit: '25mb' }));
+app.use(
+  express.json({
+    limit: '25mb',
+    verify: (req: any, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 app.use(resolveTenantContext as any);
 
 // Dedicated TR-069 CWMP Application Engine (Isolated for CPE traffic on CWMP_PORT)
 const cwmpApp = express();
-cwmpApp.set('trust proxy', true);
-cwmpApp.use(cors(corsOptions));
+cwmpApp.set('trust proxy', 1);
+cwmpApp.use(cors(corsOptionsDelegate));
 // Support all vendor SOAP/XML content types, including missing content-type or raw payloads
 cwmpApp.use((req, _res, next) => {
   if (!req.headers['content-type']) {
@@ -127,7 +177,21 @@ cwmpServer.requestTimeout = 120_000;
 // 2. Socket.IO Realtime Engine with Authenticated Handshake
 const io = new SocketIOServer(server, {
   cors: {
-    origin: ALLOWED_ORIGINS,
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const parsed = parseAllowedOriginEntry(origin);
+      if (!parsed) return callback(null, false);
+      const isLocal =
+        process.env.NODE_ENV !== 'production' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+      const isConfigured = configuredOriginEntries.some((entry) =>
+        entry.exactOrigin ? entry.exactOrigin === parsed.exactOrigin : entry.hostname === parsed.hostname
+      );
+      const isBaseDomain =
+        Boolean(configuredBaseDomain) &&
+        (parsed.hostname === configuredBaseDomain || parsed.hostname.endsWith(`.${configuredBaseDomain}`));
+      return callback(null, isLocal || isConfigured || isBaseDomain);
+    },
     methods: ['GET', 'POST'],
     credentials: true,
   },
@@ -221,8 +285,8 @@ const authenticateMetrics = (req: Request, res: Response, next: NextFunction) =>
     });
   }
 
-  // Check static scraper token or valid JWT
-  if (token === METRICS_BEARER_TOKEN) {
+  // Check static scraper token (only when configured) or valid JWT
+  if (METRICS_BEARER_TOKEN && token === METRICS_BEARER_TOKEN) {
     return next();
   }
 
@@ -262,7 +326,8 @@ app.get('/api/health', authenticateMetrics, (req: Request, res: Response) => {
 // 5. Inbound Webhooks with Mandatory HMAC-SHA256 Signature Verification
 app.post('/api/v1/webhooks/whatsapp', async (req: Request, res: Response) => {
   const signature = (req.headers['x-hub-signature-256'] as string) || '';
-  const rawBody = JSON.stringify(req.body);
+  const rawBodyBuf = (req as any).rawBody as Buffer | undefined;
+  const rawBody = rawBodyBuf ? rawBodyBuf.toString('utf8') : JSON.stringify(req.body);
 
   if (!signature || !WebhookService.validateSignature('WHATSAPP', rawBody, signature)) {
     return ErrorEnvelopeService.formatError(
@@ -287,7 +352,8 @@ app.post('/api/v1/webhooks/whatsapp', async (req: Request, res: Response) => {
 
 app.post('/api/v1/webhooks/billing', async (req: Request, res: Response) => {
   const signature = (req.headers['x-signature'] as string) || '';
-  const rawBody = JSON.stringify(req.body);
+  const rawBodyBuf = (req as any).rawBody as Buffer | undefined;
+  const rawBody = rawBodyBuf ? rawBodyBuf.toString('utf8') : JSON.stringify(req.body);
 
   if (!signature || !WebhookService.validateSignature('STRIPE', rawBody, signature)) {
     return ErrorEnvelopeService.formatError(
@@ -314,16 +380,18 @@ app.post('/api/v1/webhooks/billing', async (req: Request, res: Response) => {
 app.post('/api/v1/webhooks/payments/:gateway/:tenantSlug', async (req: Request, res: Response) => {
   try {
     const { gateway, tenantSlug } = req.params;
+    const rawBodyBuf = (req as any).rawBody as Buffer | undefined;
     const result = await (await import('./services/paymentGatewayService.js')).PaymentGatewayService.handleWebhook({
       gateway: gateway.toUpperCase() as any,
       tenantSlug,
       rawBody: req.body,
+      rawBodyString: rawBodyBuf ? rawBodyBuf.toString('utf8') : undefined,
       headers: req.headers,
     });
-
     return res.status(result.success ? 200 : 400).json(result);
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+  } catch (err: any) {
+    const status = err?.statusCode === 401 || err?.name === 'WebhookSignatureError' ? 401 : 400;
+    return res.status(status).json({ success: false, error: err.message });
   }
 });
 
@@ -344,23 +412,58 @@ io.on('connection', (socket) => {
   const user = socket.data.user;
 
   // Allow joining tenant room only if the authenticated token matches the tenant
-  socket.on('join:tenant', (requestedSlug: string) => {
+  socket.on('join:tenant', async (requestedSlug: string) => {
     if (!user) {
       return socket.emit('error', { message: 'Authentication required to join tenant events' });
     }
-    // Super Admin can join any tenant room; Operator can only join their authorized tenant
-    if (user.role === 'super_admin' || user.tenantId) {
-      socket.join(`tenant:${requestedSlug}`);
-      socket.emit('joined:tenant', { tenantSlug: requestedSlug });
-    } else {
-      socket.emit('error', { message: 'Forbidden: Unauthorized tenant event subscription' });
+    const cleanSlug = String(requestedSlug || '').trim().toLowerCase();
+    if (!cleanSlug) {
+      return socket.emit('error', { message: 'Tenant slug is required' });
     }
+    if (user.role === 'super_admin') {
+      socket.join(`tenant:${cleanSlug}`);
+      return socket.emit('joined:tenant', { tenantSlug: cleanSlug });
+    }
+    if (!user.tenantId) {
+      return socket.emit('error', { message: 'Forbidden: Unauthorized tenant event subscription' });
+    }
+    try {
+      const { Tenant } = await import('./models/Tenant.js');
+      const userTenant = await Tenant.findById(user.tenantId).select('slug');
+      if (userTenant && userTenant.slug.toLowerCase() === cleanSlug) {
+        socket.join(`tenant:${cleanSlug}`);
+        return socket.emit('joined:tenant', { tenantSlug: cleanSlug });
+      }
+    } catch {
+      // fall through to forbidden error
+    }
+    return socket.emit('error', { message: 'Forbidden: Cross-tenant WebSocket room subscription denied' });
   });
 
-  socket.on('subscribe:device', (deviceId: string) => {
-    if (user) {
-      socket.join(`device:${deviceId}`);
+  socket.on('subscribe:device', async (deviceId: string) => {
+    if (!user) {
+      return socket.emit('error', { message: 'Authentication required to subscribe to device telemetry' });
     }
+    const cleanDeviceId = String(deviceId || '').trim();
+    if (!cleanDeviceId) return;
+    if (user.role === 'super_admin') {
+      socket.join(`device:${cleanDeviceId}`);
+      return;
+    }
+    if (!user.tenantId) {
+      return socket.emit('error', { message: 'Forbidden: Tenant scope missing for device subscription' });
+    }
+    try {
+      const { Device } = await import('./models/Device.js');
+      const ownsDevice = await Device.exists({ _id: cleanDeviceId, tenantId: user.tenantId });
+      if (ownsDevice) {
+        socket.join(`device:${cleanDeviceId}`);
+        return;
+      }
+    } catch {
+      // Invalid ObjectId or lookup failure -> deny
+    }
+    return socket.emit('error', { message: 'Forbidden: Cannot subscribe to device outside your tenant' });
   });
 
   socket.on('disconnect', () => {

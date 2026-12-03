@@ -16,6 +16,49 @@ firmwareRouter.get('/firmware/download/:firmwareId', async (req: Request, res: R
     if (!firmware) {
       return res.status(404).send('Firmware image not found');
     }
+
+    const signedToken = req.query.token ? String(req.query.token) : '';
+    const signedExp = req.query.exp ? String(req.query.exp) : '';
+    const hasValidSignedUrl = FirmwareService.verifySignedDownloadParams(
+      firmware._id,
+      firmware.tenantId,
+      signedToken,
+      signedExp
+    );
+
+    if (!hasValidSignedUrl) {
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+      if (!bearerToken) {
+        return res.status(401).json({
+          success: false,
+          error: 'Authentication or valid signed CPE firmware token required.',
+        });
+      }
+
+      try {
+        const jwtSecret =
+          process.env.JWT_SECRET ||
+          (process.env.NODE_ENV === 'production' ? '' : 'ai-isp-os-dev-only-secret-key-2026');
+        const jwtMod = await import('jsonwebtoken');
+        const decoded: any = jwtMod.default.verify(bearerToken, jwtSecret);
+        if (
+          decoded.role !== 'super_admin' &&
+          (!decoded.tenantId || decoded.tenantId !== firmware.tenantId.toString())
+        ) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: Firmware image belongs to a different tenant.',
+          });
+        }
+      } catch {
+        return res.status(401).json({
+          success: false,
+          error: 'Invalid or expired firmware access token.',
+        });
+      }
+    }
+
     FirmwareService.streamFirmwareBinary(req.headers.range, firmware, res);
   } catch (err: any) {
     console.error('[Firmware Download Error]:', err.message);
@@ -107,7 +150,7 @@ firmwareRouter.post(
         fileSha256,
         description,
         isPublished: true,
-        uploadedBy: user._id,
+        uploadedBy: user.id,
       });
 
       return res.status(201).json({

@@ -4,6 +4,7 @@ import { MobileShell } from '../../components/layout/MobileShell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button } from '../../components/ui/Button.js';
+import { WlanSignalMap3D } from '../../components/device/WlanSignalMap3D.js';
 import { api } from '../../services/api.js';
 
 export const CustomerDevices: React.FC = () => {
@@ -33,7 +34,10 @@ export const CustomerDevices: React.FC = () => {
   return (
     <MobileShell portalType="customer" title="Connected Home Devices">
       <StateWrapper isLoading={isLoading} isEmpty={devices.length === 0} emptyTitle="No Devices Connected">
-        <div className="space-y-3">
+        <div className="space-y-4">
+          <WlanSignalMap3D clients={devices} compact routerLabel="Home Wi-Fi Router" />
+
+          <div className="space-y-3">
           {devices.map((d, idx) => (
             <div
               key={d.mac || d.ip || idx}
@@ -98,6 +102,7 @@ export const CustomerDevices: React.FC = () => {
               </div>
             </div>
           ))}
+          </div>
         </div>
       </StateWrapper>
     </MobileShell>

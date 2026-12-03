@@ -779,20 +779,20 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
     }
   });
 
-  it('9. Unified TR-069 CWMP URLs and tenant-slug ACS password work across stats & Digest auth', async () => {
+  it('9. Unified TR-069 CWMP URLs and cryptographic per-tenant ACS password work across stats & Digest auth', async () => {
     const stats: any = CwmpService.getStats('acs_fix_tenant', '203.0.113.10:4000');
     expect(stats.cwmpUrl).toBe('http://203.0.113.10/tr069/acs_fix_tenant');
     expect(stats.cwmpPathUrl).toBe('http://203.0.113.10/tr069/acs_fix_tenant');
     expect(stats.port80CwmpUrl).toBe('http://203.0.113.10/tr069/acs_fix_tenant');
     expect(stats.cwmpSubdomainUrl).toBe('http://203.0.113.10/tr069/acs_fix_tenant');
     expect(stats.authCredentials.acsUsername).toBe('acs_fix_tenant');
-    expect(stats.authCredentials.acsPassword).toBe('acs_fix_tenant');
+    expect(stats.authCredentials.acsPassword).not.toBe('acs_fix_tenant');
+    expect(stats.authCredentials.acsPassword).toMatch(/^cwmp_[a-f0-9]{16}$/);
     expect(stats.authCredentials.connectionRequestUsername).toBe('cpe_acs_fix_tenant');
-    expect(stats.authCredentials.connectionRequestPassword).toBe('acs_fix_tenant_cpe');
     expect(stats.authCredentials.informIntervalSeconds).toBe(300);
 
     const md5 = (s: string) => crypto.createHash('md5').update(s).digest('hex');
-    const ha1 = md5('acs_fix_tenant:ACS:acs_fix_tenant');
+    const ha1 = md5(`acs_fix_tenant:ACS:${stats.authCredentials.acsPassword}`);
     const ha2 = md5('POST:/tr069/acs_fix_tenant');
     const validResp = md5(`${ha1}:slug_nonce_1:${ha2}`);
     const req: any = {

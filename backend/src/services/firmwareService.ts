@@ -17,6 +17,47 @@ export interface FirmwareUpgradeValidationResult {
 }
 
 export class FirmwareService {
+  private static getDownloadSigningSecret(): string {
+    const explicitSecret = (process.env.FIRMWARE_DOWNLOAD_SECRET || process.env.JWT_SECRET || '').trim();
+    if (explicitSecret) return explicitSecret;
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('FATAL: FIRMWARE_DOWNLOAD_SECRET or JWT_SECRET must be set in production.');
+    }
+    return 'ai-isp-os-dev-only-secret-key-2026';
+  }
+
+  /**
+   * Generates a time-bound HMAC-SHA256 download signature for CPE <cwmp:Download> URLs
+   */
+  static generateSignedDownloadParams(
+    firmwareId: string | Types.ObjectId,
+    tenantId: string | Types.ObjectId,
+    ttlSeconds = 86400
+  ): { exp: number; token: string } {
+    const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+    const payload = `${firmwareId.toString()}:${tenantId.toString()}:${exp}`;
+    const token = crypto.createHmac('sha256', this.getDownloadSigningSecret()).update(payload).digest('hex');
+    return { exp, token };
+  }
+
+  static verifySignedDownloadParams(
+    firmwareId: string | Types.ObjectId,
+    tenantId: string | Types.ObjectId,
+    token?: string,
+    expRaw?: string | number
+  ): boolean {
+    if (!token || expRaw === undefined) return false;
+    const exp = Number(expRaw);
+    if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+
+    const payload = `${firmwareId.toString()}:${tenantId.toString()}:${exp}`;
+    const expected = crypto.createHmac('sha256', this.getDownloadSigningSecret()).update(payload).digest('hex');
+    const tokenBuf = Buffer.from(String(token).trim(), 'utf8');
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (tokenBuf.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(tokenBuf, expectedBuf);
+  }
+
   /**
    * Calculates MD5 and SHA256 checksums for a file on disk
    */
@@ -149,9 +190,10 @@ export class FirmwareService {
     const { device, firmware } = validation;
     const commandKey = `FW-UPG-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
-    // Construct download URL accessible by the CPE
+    // Construct time-bound signed download URL accessible by the CPE
     const baseUrl = acsDownloadBaseUrl || process.env.ACS_FIRMWARE_BASE_URL || 'http://127.0.0.1:7547';
-    const downloadUrl = `${baseUrl.replace(/\/$/, '')}/firmware/download/${firmware._id}`;
+    const { exp, token } = this.generateSignedDownloadParams(firmware._id, device.tenantId);
+    const downloadUrl = `${baseUrl.replace(/\/$/, '')}/firmware/download/${firmware._id}?exp=${exp}&token=${token}`;
 
     // Create DeviceCommand
     const cmd = await DeviceCommand.create({

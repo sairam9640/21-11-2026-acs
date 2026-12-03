@@ -128,7 +128,7 @@ ACS/
 │   │       ├── firmwareService.ts   # Firmware download & verification
 │   │       ├── metricsService.ts    # Prometheus metrics exporter
 │   │       └── ztpService.ts        # Zero-Touch Provisioning evaluator
-│   └── tests/                       # 48 Automated Vitest test suites
+│   └── tests/                       # Automated Vitest integration & security test suites
 ├── deploy/
 │   └── nginx/
 │       └── acs.conf                 # Nginx reverse proxy config
@@ -173,7 +173,7 @@ Expected result: 0 errors.
 ```bash
 npm run dev
 ```
-The server will start listening on Port 5000 (API & Web) and Port 7547 (CWMP TR-069).
+The server will start listening on Port 4000 (API & Web) and Port 7547 (CWMP TR-069).
 
 ---
 
@@ -192,7 +192,7 @@ The server will start listening on Port 5000 (API & Web) and Port 7547 (CWMP TR-
 Configure the following in the ONT Web GUI under Management -> TR-069:
 - **ACS URL:** `http://tr069.yourdomain.com:7547/tr069/<operator-slug>`
 - **ACS Username:** `acs_user`
-- **ACS Password:** `<configured-in-env-or-operator-settings>`
+- **ACS Password:** `<configured-in-cwmp-password-or-device-settings>` (Never reuse tenant slug or username as password)
 - **Periodic Inform Enable:** `True`
 - **Periodic Inform Interval:** `300` (or `180` during lab testing)
 

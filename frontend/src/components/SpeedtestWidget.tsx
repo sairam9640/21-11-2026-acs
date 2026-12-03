@@ -26,7 +26,9 @@ interface OoklaServerRef {
 }
 
 function getSpeedtestApiOrigin(): string {
-  const envUrl = (import.meta as any).env?.VITE_API_URL;
+  const envUrl =
+    (import.meta as any).env?.VITE_API_BASE_URL ||
+    (import.meta as any).env?.VITE_API_URL;
   if (envUrl && typeof envUrl === 'string') {
     return envUrl.replace(/\/api\/v1\/?$/, '').replace(/\/$/, '');
   }

@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
 import { Customer } from '../models/Customer.js';
@@ -34,8 +35,31 @@ authRouter.get('/superadmin/setup-status', async (_req, res: Response) => {
  * ONLY allows creating the first Super Admin when totalSuperAdmins === 0.
  * Once created, this endpoint is permanently locked.
  */
+let initialSetupInProgress = false;
+
 authRouter.post('/superadmin/register-initial', async (req: AuthenticatedRequest, res: Response) => {
+  if (initialSetupInProgress) {
+    return res.status(409).json({
+      success: false,
+      error: 'Initial Super Administrator registration is already in progress. Please retry shortly.',
+    });
+  }
+  initialSetupInProgress = true;
+
   try {
+    const requiredSetupToken = (process.env.INITIAL_SETUP_TOKEN || '').trim();
+    if (requiredSetupToken) {
+      const providedToken = String(req.body?.setupToken || req.headers['x-setup-token'] || '').trim();
+      const providedBuf = Buffer.from(providedToken, 'utf8');
+      const expectedBuf = Buffer.from(requiredSetupToken, 'utf8');
+      if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: Valid initial setup token is required.',
+        });
+      }
+    }
+
     const totalSuperAdmins = await User.countDocuments({ role: 'super_admin' });
     if (totalSuperAdmins > 0) {
       return res.status(403).json({
@@ -45,6 +69,12 @@ authRouter.post('/superadmin/register-initial', async (req: AuthenticatedRequest
     }
 
     const { fullName, email, phone, password } = req.body;
+    if (!password || String(password).length < 8) {
+      return res.status(400).json({
+        success: false,
+        error: 'A strong password (minimum 8 characters) is required for initial Super Admin setup.',
+      });
+    }
     if (!fullName || !email || !password) {
       return res.status(400).json({ success: false, error: 'Full name, email, and password are required.' });
     }
@@ -98,6 +128,8 @@ authRouter.post('/superadmin/register-initial', async (req: AuthenticatedRequest
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
+  } finally {
+    initialSetupInProgress = false;
   }
 });
 
@@ -818,23 +850,99 @@ authRouter.post('/operator/login', async (req: AuthenticatedRequest, res: Respon
 });
 
 /**
+ * Technician WhatsApp OTP Login Request
+ */
+authRouter.post('/technician/request-otp', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { phone, tenantSlug, slug } = req.body;
+    const requestedSlug = String(tenantSlug || slug || req.headers['x-tenant-slug'] || '').trim().toLowerCase();
+    if (!phone || !requestedSlug) {
+      return res.status(400).json({
+        success: false,
+        error: 'ISP tenant slug and registered technician mobile number are required.',
+      });
+    }
+
+    const tenant = await Tenant.findOne({ slug: requestedSlug });
+    if (!tenant || tenant.status === 'suspended') {
+      return res.status(404).json({ success: false, error: 'Active ISP tenant not found.' });
+    }
+
+    const cleanDigits = String(phone).replace(/[^0-9]/g, '').slice(-10);
+    if (cleanDigits.length < 10) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid 10-digit mobile number.' });
+    }
+
+    const techUser = await User.findOne({
+      tenantId: tenant._id,
+      role: 'technician',
+      phone: { $regex: new RegExp(`${cleanDigits}$`) },
+    });
+
+    if (!techUser || techUser.status !== 'active') {
+      return res.status(401).json({ success: false, error: 'No active technician account matches this phone number.' });
+    }
+
+    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    techUser.otpCode = otpCode;
+    techUser.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    await techUser.save();
+
+    const waResult = await WhatsAppService.sendOtpMessage(
+      techUser.phone || `+91${cleanDigits}`,
+      otpCode,
+      techUser.fullName || 'Technician',
+      tenant.displayName || 'ISP'
+    );
+    return res.json({
+      success: waResult.success,
+      deliveredVia: 'whatsapp',
+      messageId: waResult.messageId,
+      message: waResult.success
+        ? 'Verification OTP sent to your registered technician WhatsApp number.'
+        : 'WhatsApp session unavailable to deliver OTP.',
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
  * Technician Mobile Web Login
  */
 authRouter.post('/technician/login', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { phone, password, tenantSlug = 'apex' } = req.body;
-    if (!phone) {
-      return res.status(400).json({ success: false, error: 'Registered technician mobile number is required.' });
+    const { phone, password, otp, tenantSlug, slug } = req.body;
+    const requestedSlug = String(tenantSlug || slug || req.headers['x-tenant-slug'] || '').trim().toLowerCase();
+    if (!phone || !requestedSlug) {
+      return res.status(400).json({
+        success: false,
+        error: 'ISP tenant slug and registered technician mobile number are required.',
+      });
     }
 
-    const tenant = await Tenant.findOne({ slug: tenantSlug.toLowerCase() });
-    if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found.' });
+    if (!password && !otp) {
+      return res.status(400).json({
+        success: false,
+        error: 'Technician password or WhatsApp OTP is required for login.',
+      });
+    }
 
-    const cleanDigits = phone.replace(/[^0-9]/g, '').slice(-10);
+    const tenant = await Tenant.findOne({ slug: requestedSlug });
+    if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found.' });
+    if (tenant.status === 'suspended') {
+      return res.status(403).json({ success: false, error: 'Tenant account is suspended.' });
+    }
+
+    const cleanDigits = String(phone).replace(/[^0-9]/g, '').slice(-10);
+    if (cleanDigits.length < 10) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid 10-digit mobile number.' });
+    }
+
     const techUser = await User.findOne({
       tenantId: tenant._id,
       role: 'technician',
-      phone: { $regex: new RegExp(cleanDigits + '$') },
+      phone: { $regex: new RegExp(`${cleanDigits}$`) },
     });
 
     if (!techUser) {
@@ -845,14 +953,29 @@ authRouter.post('/technician/login', async (req: AuthenticatedRequest, res: Resp
       return res.status(403).json({ success: false, error: 'Technician account is inactive or suspended.' });
     }
 
-    if (techUser.passwordHash && password) {
-      const isMatch = await bcrypt.compare(password, techUser.passwordHash);
+    if (otp) {
+      const cleanOtp = String(otp).trim();
+      const isOtpValid = Boolean(
+        techUser.otpCode &&
+        techUser.otpCode === cleanOtp &&
+        (!techUser.otpExpiresAt || new Date() <= techUser.otpExpiresAt)
+      );
+      if (!isOtpValid) {
+        return res.status(401).json({ success: false, error: 'Invalid or expired technician verification OTP.' });
+      }
+      techUser.otpCode = undefined;
+      techUser.otpExpiresAt = undefined;
+    } else {
+      if (!techUser.passwordHash) {
+        return res.status(401).json({
+          success: false,
+          error: 'Technician password is not configured. Please sign in using WhatsApp OTP or ask your operator administrator to set a password.',
+        });
+      }
+      const isMatch = await bcrypt.compare(String(password), techUser.passwordHash);
       if (!isMatch) {
         return res.status(401).json({ success: false, error: 'Invalid technician credentials.' });
       }
-    } else if (password && !techUser.passwordHash && password.length >= 6) {
-      techUser.passwordHash = await bcrypt.hash(password, 10);
-      await techUser.save();
     }
 
     const token = generateToken({

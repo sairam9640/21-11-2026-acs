@@ -4385,10 +4385,10 @@ operatorRouter.post('/devices/:id/periodic-inform', async (req: AuthenticatedReq
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     const requestedSec = Number(req.body?.intervalSeconds ?? 300);
-    if (!Number.isFinite(requestedSec) || requestedSec < 60 || requestedSec > 86400) {
+    if (!Number.isFinite(requestedSec) || requestedSec < 30 || requestedSec > 86400) {
       return res.status(400).json({
         success: false,
-        error: 'PeriodicInformInterval must be between 60 and 86400 seconds (recommended: 300s or 3600s).',
+        error: 'PeriodicInformInterval must be between 30 and 86400 seconds (recommended: 30s live debug, 300s normal).',
       });
     }
     const intervalSeconds = Math.round(requestedSec);
@@ -4914,13 +4914,14 @@ operatorRouter.post('/devices/:id/refresh-telemetry', async (req: AuthenticatedR
     const device = await Device.findOne(getSafeDeviceQuery(req.params.id, tenantId));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
-    // 5-MINUTE THROTTLE: Don't issue a live poll if one was triggered less than 5 minutes ago
+    // 30-SECOND THROTTLE: Prevent accidental double-clicks within 30s unless manually forced
     const d = device as any;
+    const forceRefresh = req.body?.force === true || req.query?.force === 'true';
     const lastPoll = d.lastLivePollAt ? new Date(d.lastLivePollAt).getTime() : 0;
     const msSinceLastPoll = Date.now() - lastPoll;
-    const FIVE_MINUTES_MS = 5 * 60 * 1000;
-    if (msSinceLastPoll < FIVE_MINUTES_MS) {
-      const remainingSec = Math.ceil((FIVE_MINUTES_MS - msSinceLastPoll) / 1000);
+    const THIRTY_SECONDS_MS = 30 * 1000;
+    if (!forceRefresh && msSinceLastPoll < THIRTY_SECONDS_MS) {
+      const remainingSec = Math.ceil((THIRTY_SECONDS_MS - msSinceLastPoll) / 1000);
       return res.json({
         success: true,
         throttled: true,
@@ -4930,15 +4931,58 @@ operatorRouter.post('/devices/:id/refresh-telemetry', async (req: AuthenticatedR
       });
     }
 
-    await triggerGenieAcsConnectionRequest(device.serialNumber);
+    const rawKeys = Object.keys(d.rawParameters || {});
+    const isTr181 =
+      d.protocol === 'TR-369' ||
+      String(device.modelName || '').toUpperCase().includes('TR181') ||
+      rawKeys.some((k) => k.startsWith('Device.'));
+    const refreshPaths = isTr181
+      ? [
+          'Device.WiFi.SSID.',
+          'Device.WiFi.Radio.',
+          'Device.WiFi.AccessPoint.',
+          'Device.PPP.Interface.',
+          'Device.IP.Interface.',
+          'Device.Optical.Interface.1.',
+          'Device.Hosts.Host.',
+        ]
+      : [
+          'InternetGatewayDevice.LANDevice.1.WLANConfiguration.',
+          'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.',
+          'InternetGatewayDevice.LANDevice.1.Hosts.',
+        ];
+
+    const cmd = await DeviceCommand.create({
+      tenantId: device.tenantId,
+      deviceId: device._id,
+      serialNumber: device.serialNumber,
+      action: 'GET_PARAMETERS',
+      commandType: 'GetParameterValues',
+      rpcMethod: 'GetParameterValues',
+      status: 'pending',
+      parameters: { parameterNames: refreshPaths, forceRefresh: true },
+      payload: { parameterNames: refreshPaths },
+      requestedBy: {
+        userId: req.user!.id,
+        role: req.user!.role,
+        email: req.user!.email,
+      },
+      queuedAt: new Date(),
+      correlationId: req.correlationId || `refresh_30s_${Date.now()}`,
+    });
+
+    const wokeUp = await triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => false);
 
     const now = new Date();
-    await Device.updateOne({ _id: device._id }, { $set: { lastLivePollAt: now, status: 'online' } });
+    await Device.updateOne({ _id: device._id }, { $set: { lastLivePollAt: now } });
 
     return res.json({
       success: true,
       throttled: false,
-      message: 'Live telemetry polling requested from ACS engine.',
+      commandId: cmd._id,
+      connectionRequestTriggered: wokeUp,
+      refreshWindowSeconds: 30,
+      message: '30-second live WAN, Wi-Fi & optical telemetry refresh initiated.',
       lastLivePollAt: now,
       lastParameterSyncAt: d.lastParameterSyncAt,
     });
@@ -5941,9 +5985,9 @@ operatorRouter.post('/devices/:id/diagnostics/run', async (req: AuthenticatedReq
         latency = 0;
       }
     } else {
-      latency = 15.2;
-      output = `Speed Test Results for ${sanitizedHost}:\nDownload: 98.4 Mbps | Upload: 94.2 Mbps | Ping: 15.2 ms | Jitter: 1.1 ms`;
       isSuccess = true;
+      latency = 0;
+      output = `TR-143 DownloadDiagnostics speed test queued for CPE execution on ONT ${device.serialNumber}. Results will appear automatically after the device completes its diagnostic Inform cycle (8 DIAGNOSTICS COMPLETE).`;
     }
 
     const diagEntry = {
