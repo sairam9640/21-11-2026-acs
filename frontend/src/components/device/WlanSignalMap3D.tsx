@@ -1,5 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw, Wifi, Radio, Eye, EyeOff, ZoomIn, ZoomOut, Play, Pause, Shield } from 'lucide-react';
+import {
+  RotateCcw,
+  Wifi,
+  Radio,
+  Eye,
+  EyeOff,
+  ZoomIn,
+  ZoomOut,
+  Compass,
+  Layers,
+  Box,
+  Smartphone,
+  Laptop,
+  Tv,
+  Shield,
+  Signal,
+} from 'lucide-react';
 
 export interface WlanClientInput {
   id?: string;
@@ -34,11 +50,15 @@ interface WlanSignalMap3DProps {
   className?: string;
 }
 
+type DeviceKind = 'phone' | 'laptop' | 'tv' | 'iot';
+type ViewPreset = 'iso3d' | 'topdown' | 'elevation';
+
 interface PositionedNode {
   key: string;
   label: string;
   mac: string;
   ip: string;
+  kind: DeviceKind;
   band: '5G' | '2.4G' | 'ETH';
   bandLabel: string;
   rssi: number | null;
@@ -55,14 +75,18 @@ interface PositionedNode {
   color: string;
 }
 
-function hashMacToAngle(seed: string, index: number): number {
-  let h = 2166136261 ^ index;
-  for (let i = 0; i < seed.length; i++) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const norm = ((h >>> 0) % 3600) / 3600;
-  return norm * Math.PI * 2;
+const VIEW_PRESETS: Record<ViewPreset, { yaw: number; pitch: number; label: string }> = {
+  iso3d: { yaw: 0.42, pitch: 0.56, label: '3D Isometric' },
+  topdown: { yaw: 0.0, pitch: 1.38, label: 'Top Radar' },
+  elevation: { yaw: 0.0, pitch: 0.18, label: 'Band Layers' },
+};
+
+function inferDeviceKind(label: string): DeviceKind {
+  const lower = label.toLowerCase();
+  if (/iphone|android|galaxy|pixel|oneplus|redmi|poco|vivo|oppo|realme|phone|mobile/.test(lower)) return 'phone';
+  if (/tv|bravia|firetv|chromecast|appletv|roku|samsung-tv|lgwebos/.test(lower)) return 'tv';
+  if (/macbook|thinkpad|laptop|desktop|pc|win-|ubuntu|ipad/.test(lower)) return 'laptop';
+  return 'iot';
 }
 
 function resolveClientBand(c: WlanClientInput): '5G' | '2.4G' | 'ETH' {
@@ -90,7 +114,7 @@ function classifySignal(band: '5G' | '2.4G' | 'ETH', rssi: number | null, isActi
   radiusNorm: number;
 } {
   if (!isActive) {
-    return { quality: rssi !== null ? (rssi >= -67 ? 'Good' : 'Weak') : 'Unreported', color: '#94A3B8', radiusNorm: 0.9 };
+    return { quality: rssi !== null ? (rssi >= -67 ? 'Good' : 'Weak') : 'Unreported', color: '#94A3B8', radiusNorm: 0.94 };
   }
   if (band === 'ETH') {
     return { quality: 'Wired', color: '#38BDF8', radiusNorm: 0.34 };
@@ -98,14 +122,130 @@ function classifySignal(band: '5G' | '2.4G' | 'ETH', rssi: number | null, isActi
   if (rssi === null) {
     return { quality: 'Unreported', color: band === '5G' ? '#A78BFA' : '#34D399', radiusNorm: 0.72 };
   }
-  // Map -30 dBm -> 0.22 (close), -90 dBm -> 0.92 (far perimeter)
   const clamped = Math.max(-92, Math.min(-28, rssi));
-  const radiusNorm = 0.22 + ((-28 - clamped) / 64) * 0.7;
+  const radiusNorm = 0.24 + ((-28 - clamped) / 64) * 0.68;
 
-  if (rssi >= -55) return { quality: 'Excellent', color: '#10B981', radiusNorm };
-  if (rssi >= -67) return { quality: 'Good', color: '#22D3EE', radiusNorm };
+  if (rssi >= -55) return { quality: 'Excellent', color: '#22C55E', radiusNorm };
+  if (rssi >= -67) return { quality: 'Good', color: '#4ADE80', radiusNorm };
   if (rssi >= -77) return { quality: 'Fair', color: '#F59E0B', radiusNorm };
   return { quality: 'Weak', color: '#F43F5E', radiusNorm };
+}
+
+function calculateSignalDiagnostics(node: PositionedNode): {
+  estimatedMbps: string;
+  latencyRisk: string;
+  efficiencyPct: number;
+  verdict: string;
+} {
+  if (node.band === 'ETH') {
+    const phy = node.linkSpeedMbps && node.linkSpeedMbps > 0 ? node.linkSpeedMbps : 1000;
+    return {
+      estimatedMbps: `${Math.round(phy * 0.94)} Mbps`,
+      latencyRisk: '< 1 ms jitter (Low)',
+      efficiencyPct: 98,
+      verdict: 'Optimal Full-Duplex Wired Link',
+    };
+  }
+  if (node.rssi === null) {
+    return {
+      estimatedMbps: node.linkSpeedMbps ? `~${Math.round(node.linkSpeedMbps * 0.65)} Mbps` : 'N/A (No RSSI)',
+      latencyRisk: 'RSSI not reported by CPE',
+      efficiencyPct: 0,
+      verdict: 'Trigger Live Poll to sample client RSSI',
+    };
+  }
+
+  const rssi = node.rssi;
+  const maxBandPhy = node.linkSpeedMbps && node.linkSpeedMbps > 0
+    ? node.linkSpeedMbps
+    : node.band === '5G'
+    ? 866
+    : 144;
+
+  if (rssi >= -55) {
+    return {
+      estimatedMbps: `~${Math.round(maxBandPhy * 0.72)} Mbps`,
+      latencyRisk: 'Minimal (< 2 ms jitter)',
+      efficiencyPct: 95,
+      verdict: 'Strong Green Zone • Peak Plan Speed Supported',
+    };
+  }
+  if (rssi >= -67) {
+    return {
+      estimatedMbps: `~${Math.round(maxBandPhy * 0.55)} Mbps`,
+      latencyRisk: 'Low (2–5 ms jitter)',
+      efficiencyPct: 78,
+      verdict: 'Healthy Coverage • Stable HD Streaming',
+    };
+  }
+  if (rssi >= -77) {
+    return {
+      estimatedMbps: `~${Math.round(maxBandPhy * 0.32)} Mbps`,
+      latencyRisk: 'Moderate (Packet Retry Risk)',
+      efficiencyPct: 48,
+      verdict: node.band === '5G' ? 'Fair Signal • Consider 2.4 GHz / Move Closer' : 'Fair Signal • Check Wall Obstruction',
+    };
+  }
+  return {
+    estimatedMbps: `~${Math.round(maxBandPhy * 0.14)} Mbps`,
+    latencyRisk: 'High Latency / Dropouts Likely',
+    efficiencyPct: 20,
+    verdict: 'Weak Edge Signal • Recommend Mesh Extender',
+  };
+}
+
+function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+function drawDeviceGlyph(ctx: CanvasRenderingContext2D, kind: DeviceKind, cx: number, cy: number, color: string) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (kind === 'phone') {
+    ctx.strokeRect(cx - 3.5, cy - 5.5, 7, 11);
+    ctx.beginPath();
+    ctx.arc(cx, cy + 3.6, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'laptop') {
+    ctx.strokeRect(cx - 5, cy - 4, 10, 6.5);
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, cy + 4);
+    ctx.lineTo(cx + 7, cy + 4);
+    ctx.stroke();
+  } else if (kind === 'tv') {
+    ctx.strokeRect(cx - 6, cy - 4.5, 12, 7.5);
+    ctx.beginPath();
+    ctx.moveTo(cx - 3, cy + 5);
+    ctx.lineTo(cx + 3, cy + 5);
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx, cy + 2, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy + 2, 4.5, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy + 2, 7.2, Math.PI * 1.2, Math.PI * 1.8);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
@@ -117,14 +257,25 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [bandFilter, setBandFilter] = useState<'ALL' | '5G' | '2.4G' | 'ETH'>('ALL');
   const [showInactive, setShowInactive] = useState<boolean>(false);
-  const [autoOrbit, setAutoOrbit] = useState<boolean>(true);
-  const [zoom, setZoom] = useState<number>(1.0);
+  const [preset, setPreset] = useState<ViewPreset>('iso3d');
+  const [zoom, setZoom] = useState<number>(1.05);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
-  const cameraRef = useRef<{ yaw: number; pitch: number; dragging: boolean; lastX: number; lastY: number }>({
-    yaw: 0.58,
-    pitch: 0.48,
+  // Smooth static camera state (only moves when user drags or switches preset)
+  const cameraRef = useRef<{
+    yaw: number;
+    pitch: number;
+    targetYaw: number;
+    targetPitch: number;
+    dragging: boolean;
+    lastX: number;
+    lastY: number;
+  }>({
+    yaw: VIEW_PRESETS.iso3d.yaw,
+    pitch: VIEW_PRESETS.iso3d.pitch,
+    targetYaw: VIEW_PRESETS.iso3d.yaw,
+    targetPitch: VIEW_PRESETS.iso3d.pitch,
     dragging: false,
     lastX: 0,
     lastY: 0,
@@ -132,6 +283,13 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
 
   const screenNodesRef = useRef<Array<{ key: string; sx: number; sy: number; r: number }>>([]);
 
+  const applyPreset = (p: ViewPreset) => {
+    setPreset(p);
+    cameraRef.current.targetYaw = VIEW_PRESETS[p].yaw;
+    cameraRef.current.targetPitch = VIEW_PRESETS[p].pitch;
+  };
+
+  // Evenly distribute devices around their frequency band ring sorted by dBm so nodes NEVER collide or stack!
   const positionedNodes = useMemo<PositionedNode[]>(() => {
     const filtered = (clients || []).filter((c) => {
       const isActive = c.connected !== false && c.active !== false && c.status !== 'Offline';
@@ -141,44 +299,67 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       return true;
     });
 
-    return filtered.map((c, idx) => {
-      const isActive = c.connected !== false && c.active !== false && c.status !== 'Offline';
-      const band = resolveClientBand(c);
-      const { rssi, supported } = resolveClientRssi(c);
-      const { quality, color, radiusNorm } = classifySignal(band, rssi, isActive);
-      const mac = String(c.mac || c.macAddress || `00:00:00:00:00:${String(idx).padStart(2, '0')}`);
-      const angle = hashMacToAngle(mac, idx);
+    const grouped: Record<'5G' | '2.4G' | 'ETH', WlanClientInput[]> = { '5G': [], '2.4G': [], ETH: [] };
+    filtered.forEach((c) => grouped[resolveClientBand(c)].push(c));
 
-      // 3D coordinates inside normalized cylinder [-1..1]
-      // Z/Y elevation separates Frequency Planes cleanly in 3D space:
-      // 5 GHz top plane (+0.48), 2.4 GHz center plane (0), Ethernet base plane (-0.42)
-      const planeY = band === '5G' ? 0.48 : band === '2.4G' ? 0.0 : -0.42;
-      const worldRadius = radiusNorm * 1.15;
-      const x = Math.cos(angle) * worldRadius;
-      const z = Math.sin(angle) * worldRadius;
+    const nodes: PositionedNode[] = [];
+    (['5G', '2.4G', 'ETH'] as const).forEach((band, bandIdx) => {
+      const list = [...grouped[band]].sort((a, b) => {
+        const ra = resolveClientRssi(a).rssi ?? -95;
+        const rb = resolveClientRssi(b).rssi ?? -95;
+        return rb - ra;
+      });
+      const count = list.length;
+      const bandPhase = bandIdx * 0.65;
 
-      return {
-        key: `${mac}_${idx}`,
-        label: String(c.hostname || c.name || c.ip || c.ipAddress || `Client-${idx + 1}`),
-        mac,
-        ip: String(c.ip || c.ipAddress || 'Pending IP'),
-        band,
-        bandLabel: band === '5G' ? '5.0 GHz' : band === 'ETH' ? 'Ethernet' : '2.4 GHz',
-        rssi,
-        rssiSupported: supported,
-        linkSpeedMbps: c.linkSpeedMbps != null ? Number(c.linkSpeedMbps) : null,
-        ssid: c.ssid,
-        isActive,
-        isBlocked: Boolean(c.isBlocked),
-        x,
-        y: planeY,
-        z,
-        radiusNorm,
-        quality,
-        color,
-      };
+      list.forEach((c, idx) => {
+        const isActive = c.connected !== false && c.active !== false && c.status !== 'Offline';
+        const { rssi, supported } = resolveClientRssi(c);
+        const { quality, color, radiusNorm } = classifySignal(band, rssi, isActive);
+        const mac = String(c.mac || c.macAddress || `00:00:00:00:00:${String(idx).padStart(2, '0')}`);
+        const label = String(c.hostname || c.name || c.ip || c.ipAddress || `Client-${idx + 1}`);
+        const kind = inferDeviceKind(label);
+
+        // Clean uniform angular distribution across the 360-degree pie sectors
+        const angle = bandPhase + (idx / Math.max(1, count)) * Math.PI * 2;
+        const planeY = band === '5G' ? 0.44 : band === '2.4G' ? 0.0 : -0.36;
+        const worldRadius = radiusNorm * 1.15;
+
+        nodes.push({
+          key: `${mac}_${band}_${idx}`,
+          label,
+          mac,
+          ip: String(c.ip || c.ipAddress || 'Pending IP'),
+          kind,
+          band,
+          bandLabel: band === '5G' ? '5.0 GHz' : band === 'ETH' ? 'Ethernet' : '2.4 GHz',
+          rssi,
+          rssiSupported: supported,
+          linkSpeedMbps: c.linkSpeedMbps != null ? Number(c.linkSpeedMbps) : null,
+          ssid: c.ssid,
+          isActive,
+          isBlocked: Boolean(c.isBlocked),
+          x: Math.cos(angle) * worldRadius,
+          y: planeY,
+          z: Math.sin(angle) * worldRadius,
+          radiusNorm,
+          quality,
+          color,
+        });
+      });
     });
+
+    return nodes;
   }, [clients, bandFilter, showInactive]);
+
+  // Auto-select strongest/first active device initially if none selected so inspector is helpful right away
+  useEffect(() => {
+    if (positionedNodes.length > 0 && (!selectedKey || !positionedNodes.some((n) => n.key === selectedKey))) {
+      setSelectedKey(positionedNodes[0].key);
+    } else if (positionedNodes.length === 0) {
+      setSelectedKey(null);
+    }
+  }, [positionedNodes, selectedKey]);
 
   const activeNode = useMemo(() => {
     const targetKey = hoveredKey || selectedKey;
@@ -188,92 +369,118 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
 
   const stats = useMemo(() => {
     const activeClients = (clients || []).filter((c) => c.connected !== false && c.active !== false && c.status !== 'Offline');
-    const c5 = activeClients.filter((c) => resolveClientBand(c) === '5G').length;
-    const c24 = activeClients.filter((c) => resolveClientBand(c) === '2.4G').length;
-    const cEth = activeClients.filter((c) => resolveClientBand(c) === 'ETH').length;
-    return { totalActive: activeClients.length, c5, c24, cEth };
+    return {
+      totalActive: activeClients.length,
+      c5: activeClients.filter((c) => resolveClientBand(c) === '5G').length,
+      c24: activeClients.filter((c) => resolveClientBand(c) === '2.4G').length,
+      cEth: activeClients.filter((c) => resolveClientBand(c) === 'ETH').length,
+    };
   }, [clients]);
 
   useEffect(() => {
     let rafId = 0;
-    let t = 0;
 
-    const project = (px: number, py: number, pz: number, width: number, height: number, yaw: number, pitch: number, zScale: number) => {
-      // Rotate Y (yaw)
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
-      const x1 = px * cosY - pz * sinY;
-      const z1 = px * sinY + pz * cosY;
-
-      // Rotate X (pitch)
-      const cosP = Math.cos(pitch);
-      const sinP = Math.sin(pitch);
-      const y2 = py * cosP - z1 * sinP;
-      const z2 = py * sinP + z1 * cosP;
-
-      const cameraDist = 3.4;
-      const denom = Math.max(0.6, cameraDist + z2);
-      const focal = Math.min(width, height) * 0.85 * zScale;
-      const sx = width / 2 + (x1 * focal) / denom;
-      const sy = height / 2 - (y2 * focal) / denom;
-      const scale = focal / denom;
-      return { sx, sy, depth: z2, scale };
-    };
-
-    const drawRingPlane = (
-      ctx: CanvasRenderingContext2D,
-      planeY: number,
-      ringColor: string,
-      label: string,
+    const project = (
+      px: number,
+      py: number,
+      pz: number,
       width: number,
       height: number,
       yaw: number,
       pitch: number,
       zScale: number
     ) => {
-      const radii = [0.35, 0.65, 0.95, 1.15];
-      radii.forEach((r, idx) => {
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const x1 = px * cosY - pz * sinY;
+      const z1 = px * sinY + pz * cosY;
+
+      const cosP = Math.cos(pitch);
+      const sinP = Math.sin(pitch);
+      const y2 = py * cosP - z1 * sinP;
+      const z2 = py * sinP + z1 * cosP;
+
+      const cameraDist = 3.5;
+      const denom = Math.max(0.7, cameraDist + z2);
+      const focal = Math.min(width, height) * 0.88 * zScale;
+      const sx = width / 2 + (x1 * focal) / denom;
+      const sy = height / 2 - (y2 * focal) / denom;
+      return { sx, sy, depth: z2, scale: focal / denom };
+    };
+
+    const drawRadarZonesPlane = (
+      ctx: CanvasRenderingContext2D,
+      planeY: number,
+      ringAccent: string,
+      bandTag: string,
+      showSignalFills: boolean,
+      width: number,
+      height: number,
+      yaw: number,
+      pitch: number,
+      zScale: number
+    ) => {
+      // Concentric dBm zones from outer to inner so green core sits cleanly inside
+      const zones = [
+        { r: 1.15, fill: 'rgba(244, 63, 94, 0.08)', stroke: showSignalFills ? 'rgba(244, 63, 94, 0.42)' : ringAccent, tag: '-85 dBm Edge' },
+        { r: 0.86, fill: 'rgba(245, 158, 11, 0.09)', stroke: showSignalFills ? 'rgba(245, 158, 11, 0.45)' : ringAccent, tag: '-70 dBm Fair' },
+        { r: 0.58, fill: 'rgba(34, 197, 94, 0.16)', stroke: showSignalFills ? 'rgba(34, 197, 94, 0.65)' : ringAccent, tag: '-60 dBm Good' },
+        { r: 0.34, fill: 'rgba(34, 197, 94, 0.28)', stroke: showSignalFills ? 'rgba(74, 222, 128, 0.90)' : ringAccent, tag: '-45 dBm Strong' },
+      ];
+
+      zones.forEach((zone, zIdx) => {
         ctx.beginPath();
-        const steps = 64;
+        const steps = 72;
         for (let i = 0; i <= steps; i++) {
           const theta = (i / steps) * Math.PI * 2;
-          const pt = project(Math.cos(theta) * r, planeY, Math.sin(theta) * r, width, height, yaw, pitch, zScale);
+          const pt = project(Math.cos(theta) * zone.r, planeY, Math.sin(theta) * zone.r, width, height, yaw, pitch, zScale);
           if (i === 0) ctx.moveTo(pt.sx, pt.sy);
           else ctx.lineTo(pt.sx, pt.sy);
         }
         ctx.closePath();
-        ctx.strokeStyle = ringColor;
-        ctx.globalAlpha = idx === radii.length - 1 ? 0.32 : 0.14;
-        ctx.lineWidth = idx === radii.length - 1 ? 1.4 : 1;
-        if (idx < radii.length - 1) ctx.setLineDash([4, 4]);
+        if (showSignalFills) {
+          ctx.fillStyle = zone.fill;
+          ctx.fill();
+        }
+        ctx.strokeStyle = zone.stroke;
+        ctx.globalAlpha = showSignalFills ? 0.9 : zIdx === 0 ? 0.32 : 0.12;
+        ctx.lineWidth = zIdx === 0 || showSignalFills ? 1.3 : 0.8;
+        if (!showSignalFills && zIdx > 0) ctx.setLineDash([4, 4]);
         else ctx.setLineDash([]);
         ctx.stroke();
       });
 
       ctx.setLineDash([]);
-      // Cross axes on plane
-      const axes: Array<[number, number, number, number]> = [
-        [-1.15, 0, 1.15, 0],
-        [0, -1.15, 0, 1.15],
-      ];
-      axes.forEach(([x1, z1, x2, z2]) => {
-        const p1 = project(x1, planeY, z1, width, height, yaw, pitch, zScale);
-        const p2 = project(x2, planeY, z2, width, height, yaw, pitch, zScale);
-        ctx.beginPath();
-        ctx.moveTo(p1.sx, p1.sy);
-        ctx.lineTo(p2.sx, p2.sy);
-        ctx.strokeStyle = ringColor;
-        ctx.globalAlpha = 0.12;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      });
-
-      const labelPt = project(1.18, planeY, 0, width, height, yaw, pitch, zScale);
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = ringColor;
-      ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(label, labelPt.sx + 6, labelPt.sy + 3);
       ctx.globalAlpha = 1;
+
+      // 8 pie-sector spokes on primary floor radar for spatial clarity
+      if (showSignalFills) {
+        for (let s = 0; s < 8; s++) {
+          const theta = (s / 8) * Math.PI * 2;
+          const p0 = project(0, planeY, 0, width, height, yaw, pitch, zScale);
+          const p1 = project(Math.cos(theta) * 1.15, planeY, Math.sin(theta) * 1.15, width, height, yaw, pitch, zScale);
+          ctx.beginPath();
+          ctx.moveTo(p0.sx, p0.sy);
+          ctx.lineTo(p1.sx, p1.sy);
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        // Static dBm ring markers along right front spoke
+        zones.forEach((z) => {
+          const markerPt = project(z.r * 0.72, planeY, z.r * 0.69, width, height, yaw, pitch, zScale);
+          ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+          ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillText(z.tag.split(' ')[0] + ' dBm', markerPt.sx + 4, markerPt.sy + 3);
+        });
+      }
+
+      // Layer badge
+      const tagPt = project(-1.22, planeY, 0, width, height, yaw, pitch, zScale);
+      ctx.fillStyle = ringAccent;
+      ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(bandTag, tagPt.sx - 66, tagPt.sy + 3);
     };
 
     const renderFrame = () => {
@@ -285,7 +492,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
       const targetW = Math.max(320, Math.floor(rect.width * dpr));
-      const targetH = Math.max(240, Math.floor(rect.height * dpr));
+      const targetH = Math.max(260, Math.floor(rect.height * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -296,149 +503,189 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      if (autoOrbit && !cameraRef.current.dragging) {
-        cameraRef.current.yaw += 0.0032;
+      // Gentle damping toward target preset (no endless dizzy spinning!)
+      if (!cameraRef.current.dragging) {
+        cameraRef.current.yaw += (cameraRef.current.targetYaw - cameraRef.current.yaw) * 0.14;
+        cameraRef.current.pitch += (cameraRef.current.targetPitch - cameraRef.current.pitch) * 0.14;
       }
-      t += 0.03;
 
       const { yaw, pitch } = cameraRef.current;
 
-      // Deep RF dark backdrop with subtle radial glow
-      const bgGrad = ctx.createRadialGradient(width / 2, height / 2, 10, width / 2, height / 2, Math.max(width, height) * 0.72);
-      bgGrad.addColorStop(0, '#0F1E3A');
-      bgGrad.addColorStop(0.55, '#091124');
+      // Crisp midnight slate architectural backdrop
+      const bgGrad = ctx.createRadialGradient(width / 2, height / 2, 16, width / 2, height / 2, Math.max(width, height) * 0.75);
+      bgGrad.addColorStop(0, '#0F1C36');
+      bgGrad.addColorStop(0.65, '#091122');
       bgGrad.addColorStop(1, '#040814');
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);
 
-      // Vertical spine connecting frequency strata through router origin
-      const spineTop = project(0, 0.58, 0, width, height, yaw, pitch, zoom);
-      const spineBot = project(0, -0.52, 0, width, height, yaw, pitch, zoom);
+      // Draw central vertical axis pillar connecting frequency layers
+      const topAxis = project(0, 0.54, 0, width, height, yaw, pitch, zoom);
+      const botAxis = project(0, -0.44, 0, width, height, yaw, pitch, zoom);
       ctx.beginPath();
-      ctx.moveTo(spineTop.sx, spineTop.sy);
-      ctx.lineTo(spineBot.sx, spineBot.sy);
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-      ctx.setLineDash([3, 3]);
+      ctx.moveTo(topAxis.sx, topAxis.sy);
+      ctx.lineTo(botAxis.sx, botAxis.sy);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Draw 3 frequency strata ordered back-to-front by pitch orientation
-      const planes = [
-        { y: -0.42, color: '#38BDF8', label: 'LAN / ETH' },
-        { y: 0.0, color: '#34D399', label: '2.4 GHz RF' },
-        { y: 0.48, color: '#A78BFA', label: '5.0 GHz RF' },
-      ];
-      planes.forEach((p) => drawRingPlane(ctx, p.y, p.color, p.label, width, height, yaw, pitch, zoom));
+      // Draw Ethernet base, 2.4 GHz primary green-zoned radar floor, and 5.0 GHz upper stratum
+      drawRadarZonesPlane(ctx, -0.36, 'rgba(56, 189, 248, 0.65)', 'LAN WIRED', false, width, height, yaw, pitch, zoom);
+      drawRadarZonesPlane(ctx, 0.0, 'rgba(34, 197, 94, 0.90)', '2.4 GHz', true, width, height, yaw, pitch, zoom);
+      drawRadarZonesPlane(ctx, 0.44, 'rgba(167, 139, 250, 0.85)', '5.0 GHz', false, width, height, yaw, pitch, zoom);
 
-      // Project router origin
       const routerPt = project(0, 0, 0, width, height, yaw, pitch, zoom);
 
-      // Project client nodes & sort back-to-front (painter's algorithm)
-      const projectedClients = positionedNodes
+      // Painter's sort back-to-front
+      const projected = positionedNodes
         .map((node) => ({
           node,
           proj: project(node.x, node.y, node.z, width, height, yaw, pitch, zoom),
+          floorPt: project(node.x, 0, node.z, width, height, yaw, pitch, zoom),
         }))
         .sort((a, b) => b.proj.depth - a.proj.depth);
 
       const hitList: Array<{ key: string; sx: number; sy: number; r: number }> = [];
-
-      // Draw nodes behind center router, then center router, then nodes in front
       let routerDrawn = false;
+
       const drawRouter = () => {
-        const pulseRadius = 18 + Math.sin(t * 1.8) * 4;
+        // Static clean halo + crisp AP pedestal
         ctx.beginPath();
-        ctx.arc(routerPt.sx, routerPt.sy, pulseRadius, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.arc(routerPt.sx, routerPt.sy, 22, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.16)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        const rGrad = ctx.createRadialGradient(routerPt.sx - 2, routerPt.sy - 2, 2, routerPt.sx, routerPt.sy, 14);
-        rGrad.addColorStop(0, '#E0F2FE');
-        rGrad.addColorStop(0.5, '#0EA5E9');
-        rGrad.addColorStop(1, '#0369A1');
         ctx.beginPath();
-        ctx.arc(routerPt.sx, routerPt.sy, 11, 0, Math.PI * 2);
-        ctx.fillStyle = rGrad;
+        ctx.arc(routerPt.sx, routerPt.sy, 13, 0, Math.PI * 2);
+        ctx.fillStyle = '#0284C7';
         ctx.fill();
-        ctx.strokeStyle = '#BAE6FD';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#E0F2FE';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Wi-Fi AP glyph inside center
+        drawDeviceGlyph(ctx, 'iot', routerPt.sx, routerPt.sy, '#FFFFFF');
+
+        // Clean pill label below router
+        const textW = ctx.measureText(routerLabel).width + 16;
+        drawRoundedRect(ctx, routerPt.sx - textW / 2, routerPt.sy + 18, textW, 18, 9);
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+        ctx.lineWidth = 1;
         ctx.stroke();
 
         ctx.fillStyle = '#E0F2FE';
         ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(routerLabel, routerPt.sx, routerPt.sy + 23);
+        ctx.fillText(routerLabel, routerPt.sx, routerPt.sy + 30);
         ctx.textAlign = 'left';
       };
 
-      projectedClients.forEach(({ node, proj }) => {
+      // Track placed label boxes to prevent label overlaps
+      const placedLabels: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+      projected.forEach(({ node, proj, floorPt }) => {
         if (!routerDrawn && proj.depth < routerPt.depth) {
           drawRouter();
           routerDrawn = true;
         }
 
-        const bandAnchor = project(0, node.y, 0, width, height, yaw, pitch, zoom);
         const isSelected = node.key === selectedKey || node.key === hoveredKey;
+        const bandCenter = project(0, node.y, 0, width, height, yaw, pitch, zoom);
 
-        // Vertical drop line to band anchor & signal beam
-        ctx.beginPath();
-        ctx.moveTo(bandAnchor.sx, bandAnchor.sy);
-        ctx.lineTo(proj.sx, proj.sy);
-        ctx.strokeStyle = node.color;
-        ctx.globalAlpha = node.isActive ? (isSelected ? 0.9 : 0.45) : 0.2;
-        ctx.lineWidth = isSelected ? 2 : 1.2;
-        if (!node.rssiSupported && node.band !== 'ETH') ctx.setLineDash([4, 3]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.globalAlpha = 1;
-
-        const baseRadius = Math.max(5.5, Math.min(11, (isSelected ? 10.5 : 7.5) * (proj.scale / 220)));
-
-        // Outer halo for active wireless clients
-        if (node.isActive) {
+        // Vertical drop pin to main radar plane so 3D height is crystal clear!
+        if (Math.abs(node.y) > 0.05) {
           ctx.beginPath();
-          ctx.arc(proj.sx, proj.sy, baseRadius + 4 + (isSelected ? 2 : 0), 0, Math.PI * 2);
+          ctx.moveTo(proj.sx, proj.sy);
+          ctx.lineTo(floorPt.sx, floorPt.sy);
+          ctx.strokeStyle = node.color;
+          ctx.globalAlpha = 0.28;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 2]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.beginPath();
+          ctx.arc(floorPt.sx, floorPt.sy, 2.5, 0, Math.PI * 2);
           ctx.fillStyle = node.color;
-          ctx.globalAlpha = isSelected ? 0.3 : 0.14;
           ctx.fill();
           ctx.globalAlpha = 1;
         }
 
-        // Device sphere
+        // Direct signal link line from band center to device node
         ctx.beginPath();
-        ctx.arc(proj.sx, proj.sy, baseRadius, 0, Math.PI * 2);
+        ctx.moveTo(bandCenter.sx, bandCenter.sy);
+        ctx.lineTo(proj.sx, proj.sy);
+        ctx.strokeStyle = node.color;
+        ctx.globalAlpha = isSelected ? 0.9 : 0.45;
+        ctx.lineWidth = isSelected ? 2 : 1.2;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        const rNode = isSelected ? 16 : 13;
+
+        // Outer green/status ring halo
+        ctx.beginPath();
+        ctx.arc(proj.sx, proj.sy, rNode + 4, 0, Math.PI * 2);
         ctx.fillStyle = node.isBlocked ? '#EF4444' : node.color;
+        ctx.globalAlpha = isSelected ? 0.28 : 0.14;
         ctx.fill();
-        ctx.strokeStyle = isSelected ? '#FFFFFF' : 'rgba(255,255,255,0.65)';
-        ctx.lineWidth = isSelected ? 2 : 1;
+        ctx.globalAlpha = 1;
+
+        // Device badge circle with device icon silhouette inside
+        ctx.beginPath();
+        ctx.arc(proj.sx, proj.sy, rNode, 0, Math.PI * 2);
+        ctx.fillStyle = '#0F172A';
+        ctx.fill();
+        ctx.strokeStyle = node.isBlocked ? '#EF4444' : isSelected ? '#FFFFFF' : node.color;
+        ctx.lineWidth = isSelected ? 2.5 : 2;
         ctx.stroke();
 
-        // Compact label pill
-        const rssiTag = node.rssi !== null ? `${node.rssi} dBm` : node.band === 'ETH' ? 'Wired' : 'N/A';
-        const shortName = node.label.length > 16 ? `${node.label.slice(0, 14)}…` : node.label;
-        ctx.font = `${isSelected ? 'bold ' : ''}10px ui-sans-serif, system-ui, sans-serif`;
-        ctx.fillStyle = node.isActive ? '#F8FAFC' : '#94A3B8';
-        ctx.fillText(`${shortName} (${rssiTag})`, proj.sx + baseRadius + 6, proj.sy + 3);
+        drawDeviceGlyph(ctx, node.kind, proj.sx, proj.sy, node.isBlocked ? '#FCA5A5' : node.color);
 
-        hitList.push({ key: node.key, sx: proj.sx, sy: proj.sy, r: Math.max(14, baseRadius + 8) });
+        // Collision-checked dark pill label with device name + dBm
+        const shortName = node.label.length > 14 ? `${node.label.slice(0, 12)}…` : node.label;
+        const rssiText = node.rssi !== null ? `${node.rssi} dBm` : node.band === 'ETH' ? 'LAN' : 'N/A';
+        const pillText = `${shortName} • ${rssiText}`;
+        ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+        const pillW = ctx.measureText(pillText).width + 14;
+        const pillH = 19;
+
+        let lx = proj.sx + rNode + 6;
+        let ly = proj.sy - pillH / 2;
+        if (lx + pillW > width - 12) {
+          lx = proj.sx - rNode - pillW - 6;
+        }
+        // Nudge vertically if colliding with an earlier label pill
+        for (const box of placedLabels) {
+          if (lx < box.x + box.w && lx + pillW > box.x && ly < box.y + box.h && ly + pillH > box.y) {
+            ly = box.y + box.h + 4;
+          }
+        }
+        placedLabels.push({ x: lx, y: ly, w: pillW, h: pillH });
+
+        drawRoundedRect(ctx, lx, ly, pillW, pillH, 6);
+        ctx.fillStyle = isSelected ? 'rgba(15, 23, 42, 0.96)' : 'rgba(2, 6, 23, 0.82)';
+        ctx.fill();
+        ctx.strokeStyle = isSelected ? '#FFFFFF' : node.color;
+        ctx.lineWidth = isSelected ? 1.4 : 0.85;
+        ctx.stroke();
+
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillText(pillText, lx + 7, ly + 13);
+
+        hitList.push({ key: node.key, sx: proj.sx, sy: proj.sy, r: rNode + 8 });
       });
 
       if (!routerDrawn) {
         drawRouter();
       }
-
-      // Draw dBm Attenuation Key in top-left of canvas
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-      ctx.fillRect(12, 12, 198, 54);
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-      ctx.strokeRect(12, 12, 198, 54);
-      ctx.fillStyle = '#E2E8F0';
-      ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
-      ctx.fillText('3D RF PROXIMITY (dBm → Distance)', 20, 29);
-      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillStyle = '#10B981';
-      ctx.fillText('● -30..-55  ● -56..-67  ● -68..-77  ● <-78', 20, 48);
 
       screenNodesRef.current = hitList;
       ctx.restore();
@@ -447,7 +694,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
 
     rafId = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(rafId);
-  }, [positionedNodes, routerLabel, autoOrbit, zoom, selectedKey, hoveredKey]);
+  }, [positionedNodes, routerLabel, zoom, selectedKey, hoveredKey]);
 
   const findHitNode = (clientX: number, clientY: number): string | null => {
     const canvas = canvasRef.current;
@@ -466,28 +713,60 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
     return null;
   };
 
+  const renderDeviceIcon = (kind: DeviceKind) => {
+    if (kind === 'phone') return <Smartphone className="w-4 h-4" />;
+    if (kind === 'tv') return <Tv className="w-4 h-4" />;
+    if (kind === 'laptop') return <Laptop className="w-4 h-4" />;
+    return <Wifi className="w-4 h-4" />;
+  };
+
   return (
-    <div className={`bg-[#091124] border border-slate-800 rounded-2xl overflow-hidden shadow-lg text-white ${className}`}>
+    <div className={`bg-[#091122] border border-slate-800 rounded-2xl overflow-hidden shadow-lg text-white ${className}`}>
       {/* Header Toolbar */}
-      <div className="px-4 py-3 border-b border-slate-800/90 bg-slate-950/60 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/75 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center space-x-2.5">
-          <div className="p-2 rounded-xl bg-sky-500/15 text-sky-400 border border-sky-500/30">
+          <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
             <Radio className="w-4 h-4" />
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-100 flex items-center space-x-2">
-              <span>3D WLAN Signal Map</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">
-                {stats.totalActive} ACTIVE
+              <span>WLAN 3D Signal Map</span>
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                {stats.totalActive} ONLINE
               </span>
             </h3>
             <p className="text-[11px] text-slate-400">
-              Drag to orbit 3D RF strata • Elevation = Frequency Band (5 GHz / 2.4 GHz / LAN) • Distance = RSSI dBm
+              Stable view • Drag to rotate anytime • Green center = strong signal • Click any device for dBm details
             </p>
           </div>
         </div>
 
+        {/* Controls: View Presets + Band Filters + Zoom */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* View Presets */}
+          <div className="flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 mr-1">
+            {([
+              { id: 'iso3d', label: '3D View', icon: Box },
+              { id: 'topdown', label: 'Top Radar', icon: Compass },
+              { id: 'elevation', label: 'Band Layers', icon: Layers },
+            ] as const).map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => applyPreset(item.id)}
+                  className={`inline-flex items-center space-x-1 px-2 py-1 rounded-md text-[11px] font-semibold transition ${
+                    preset === item.id ? 'bg-sky-500 text-white' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
           {(['ALL', '5G', '2.4G', 'ETH'] as const).map((b) => (
             <button
               key={b}
@@ -495,7 +774,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
               onClick={() => setBandFilter(b)}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition border ${
                 bandFilter === b
-                  ? 'bg-sky-500 text-white border-sky-400'
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold'
                   : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
               }`}
             >
@@ -512,28 +791,19 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           <button
             type="button"
             onClick={() => setShowInactive((v) => !v)}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition border inline-flex items-center space-x-1 ${
+            className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition border inline-flex items-center space-x-1 ${
               showInactive
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                 : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-slate-200'
             }`}
           >
             {showInactive ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-            <span>Inactive</span>
+            <span>History</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setAutoOrbit((v) => !v)}
-            className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800"
-            title={autoOrbit ? 'Pause 3D Orbit' : 'Resume 3D Orbit'}
-          >
-            {autoOrbit ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.min(1.75, Number((z + 0.15).toFixed(2))))}
             className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800"
             title="Zoom In"
           >
@@ -541,7 +811,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
             className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800"
             title="Zoom Out"
           >
@@ -550,123 +820,198 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           <button
             type="button"
             onClick={() => {
-              cameraRef.current.yaw = 0.58;
-              cameraRef.current.pitch = 0.48;
-              setZoom(1.0);
-              setSelectedKey(null);
+              applyPreset('iso3d');
+              setZoom(1.05);
             }}
             className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800"
-            title="Reset 3D Camera"
+            title="Reset Camera View"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* 3D Interactive Canvas + Inspector Strip */}
-      <div className="relative">
-        <canvas
-          ref={canvasRef}
-          className={`w-full block cursor-grab active:cursor-grabbing select-none ${compact ? 'h-[300px]' : 'h-[400px]'}`}
-          onMouseDown={(e) => {
-            cameraRef.current.dragging = true;
-            cameraRef.current.lastX = e.clientX;
-            cameraRef.current.lastY = e.clientY;
-            const hit = findHitNode(e.clientX, e.clientY);
-            if (hit) setSelectedKey(hit);
-          }}
-          onMouseMove={(e) => {
-            if (cameraRef.current.dragging) {
-              const dx = e.clientX - cameraRef.current.lastX;
-              const dy = e.clientY - cameraRef.current.lastY;
+      {/* Main Split: Interactive 3D Map + Fixed Right Device Inspector Panel */}
+      <div className="grid grid-cols-1 lg:grid-cols-12">
+        <div className="lg:col-span-8 relative">
+          <canvas
+            ref={canvasRef}
+            className={`w-full block cursor-grab active:cursor-grabbing select-none ${compact ? 'h-[320px]' : 'h-[420px]'}`}
+            onMouseDown={(e) => {
+              cameraRef.current.dragging = true;
               cameraRef.current.lastX = e.clientX;
               cameraRef.current.lastY = e.clientY;
-              cameraRef.current.yaw += dx * 0.008;
-              cameraRef.current.pitch = Math.max(-0.2, Math.min(1.25, cameraRef.current.pitch + dy * 0.008));
-            } else {
-              setHoveredKey(findHitNode(e.clientX, e.clientY));
-            }
-          }}
-          onMouseUp={() => {
-            cameraRef.current.dragging = false;
-          }}
-          onMouseLeave={() => {
-            cameraRef.current.dragging = false;
-            setHoveredKey(null);
-          }}
-        />
+              const hit = findHitNode(e.clientX, e.clientY);
+              if (hit) setSelectedKey(hit);
+            }}
+            onMouseMove={(e) => {
+              if (cameraRef.current.dragging) {
+                const dx = e.clientX - cameraRef.current.lastX;
+                const dy = e.clientY - cameraRef.current.lastY;
+                cameraRef.current.lastX = e.clientX;
+                cameraRef.current.lastY = e.clientY;
+                cameraRef.current.yaw += dx * 0.007;
+                cameraRef.current.targetYaw = cameraRef.current.yaw;
+                cameraRef.current.pitch = Math.max(0.05, Math.min(1.45, cameraRef.current.pitch + dy * 0.007));
+                cameraRef.current.targetPitch = cameraRef.current.pitch;
+              } else {
+                setHoveredKey(findHitNode(e.clientX, e.clientY));
+              }
+            }}
+            onMouseUp={() => {
+              cameraRef.current.dragging = false;
+            }}
+            onMouseLeave={() => {
+              cameraRef.current.dragging = false;
+              setHoveredKey(null);
+            }}
+          />
 
-        {positionedNodes.length === 0 && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-14 flex justify-center">
-            <div className="px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700 text-xs text-slate-300">
-              No devices match the current frequency / active filter
+          {positionedNodes.length === 0 && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-12 flex justify-center">
+              <div className="px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-slate-700 text-xs text-slate-300">
+                No connected devices match the active frequency filter
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        {/* Selected / Hovered Device Telemetry Overlay */}
-        {activeNode && (
-          <div className="absolute right-3 top-3 w-64 bg-slate-950/90 backdrop-blur-md border border-slate-700/90 rounded-xl p-3 text-xs shadow-xl">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="font-bold text-white truncate">{activeNode.label}</span>
-              <span
-                className="text-[10px] font-mono px-1.5 py-0.5 rounded font-bold"
-                style={{ backgroundColor: `${activeNode.color}22`, color: activeNode.color }}
-              >
-                {activeNode.bandLabel}
-              </span>
-            </div>
-            <div className="space-y-1 text-[11px] font-mono text-slate-300">
-              <div className="flex justify-between">
-                <span className="text-slate-400">IP:</span>
-                <span>{activeNode.ip}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">MAC:</span>
-                <span>{activeNode.mac}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">RSSI Signal:</span>
-                <span style={{ color: activeNode.color }}>
-                  {activeNode.rssi !== null ? `${activeNode.rssi} dBm (${activeNode.quality})` : activeNode.band === 'ETH' ? 'Wired Link' : 'Not Reported'}
+        {/* Fixed Side Device Details & dBm List Panel */}
+        <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-slate-800 bg-slate-950/70 p-4 flex flex-col justify-between space-y-4">
+          {activeNode ? (
+            <div className="bg-slate-900/90 border border-slate-700/80 rounded-xl p-3.5 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center space-x-2.5 min-w-0">
+                  <div
+                    className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: `${activeNode.color}22`, color: activeNode.color }}
+                  >
+                    {renderDeviceIcon(activeNode.kind)}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white truncate">{activeNode.label}</p>
+                    <p className="text-[11px] font-mono text-slate-400 truncate">{activeNode.ip}</p>
+                  </div>
+                </div>
+                <span
+                  className="text-[10px] font-mono px-2 py-0.5 rounded-md font-bold shrink-0"
+                  style={{ backgroundColor: `${activeNode.color}22`, color: activeNode.color }}
+                >
+                  {activeNode.bandLabel}
                 </span>
               </div>
-              {activeNode.linkSpeedMbps !== null && activeNode.linkSpeedMbps > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-slate-400">PHY Rate:</span>
-                  <span>{activeNode.linkSpeedMbps} Mbps</span>
+
+              <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400 flex items-center space-x-1">
+                    <Signal className="w-3.5 h-3.5" />
+                    <span>Signal (RSSI):</span>
+                  </span>
+                  <span className="font-mono font-bold" style={{ color: activeNode.color }}>
+                    {activeNode.rssi !== null
+                      ? `${activeNode.rssi} dBm (${activeNode.quality})`
+                      : activeNode.band === 'ETH'
+                      ? 'Ethernet Wired'
+                      : 'Not Reported'}
+                  </span>
                 </div>
-              )}
-              {activeNode.ssid && (
-                <div className="flex justify-between">
-                  <span className="text-slate-400">SSID:</span>
-                  <span className="truncate max-w-[130px]">{activeNode.ssid}</span>
+                <div className="flex items-center justify-between text-[11px] font-mono text-slate-300">
+                  <span className="text-slate-400">MAC Address:</span>
+                  <span>{activeNode.mac}</span>
                 </div>
-              )}
+                {activeNode.linkSpeedMbps !== null && activeNode.linkSpeedMbps > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">PHY Rate:</span>
+                    <span>{activeNode.linkSpeedMbps} Mbps</span>
+                  </div>
+                )}
+              </div>
+
+              {(() => {
+                const diag = calculateSignalDiagnostics(activeNode);
+                return (
+                  <div className="p-2.5 rounded-lg bg-slate-950/90 border border-slate-800 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Est. Speedtest Rate:</span>
+                      <span className="font-mono font-bold text-emerald-400">{diag.estimatedMbps}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Latency / Jitter:</span>
+                      <span className="font-mono text-slate-200">{diag.latencyRisk}</span>
+                    </div>
+                    {diag.efficiencyPct > 0 && (
+                      <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{ width: `${diag.efficiencyPct}%`, backgroundColor: activeNode.color }}
+                        />
+                      </div>
+                    )}
+                    <p className="text-[10px] font-medium pt-0.5" style={{ color: activeNode.color }}>
+                      {diag.verdict}
+                    </p>
+                  </div>
+                );
+              })()}
             </div>
+          ) : (
+            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs text-slate-400 text-center">
+              Click any device node on the 3D radar to inspect signal dBm &amp; frequency details.
+            </div>
+          )}
+
+          {/* Quick Select List */}
+          <div className="space-y-1.5 max-h-[210px] overflow-y-auto pr-1">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Mapped Devices ({positionedNodes.length})
+            </p>
+            {positionedNodes.map((n) => (
+              <button
+                key={n.key}
+                type="button"
+                onClick={() => setSelectedKey(n.key)}
+                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between transition border ${
+                  n.key === (hoveredKey || selectedKey)
+                    ? 'bg-slate-800 border-sky-500/60'
+                    : 'bg-slate-900/60 border-slate-800/80 hover:bg-slate-800/70'
+                }`}
+              >
+                <div className="flex items-center space-x-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: n.color }} />
+                  <span className="text-xs font-medium text-slate-200 truncate">{n.label}</span>
+                </div>
+                <span className="text-[10px] font-mono shrink-0 ml-2" style={{ color: n.color }}>
+                  {n.bandLabel} • {n.rssi !== null ? `${n.rssi} dBm` : n.band === 'ETH' ? 'LAN' : 'N/A'}
+                </span>
+              </button>
+            ))}
           </div>
-        )}
+        </div>
       </div>
 
-      {/* Bottom Legend Bar */}
-      <div className="px-4 py-2.5 bg-slate-950/80 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-        <div className="flex flex-wrap items-center gap-4">
+      {/* Bottom Signal Ring Legend */}
+      <div className="px-4 py-2.5 bg-slate-950/90 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+        <div className="flex flex-wrap items-center gap-3.5">
           <span className="inline-flex items-center space-x-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-violet-400" />
-            <span>Top Plane: 5.0 GHz</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+            <span>-30 to -55 dBm (Strong)</span>
           </span>
           <span className="inline-flex items-center space-x-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-            <span>Mid Plane: 2.4 GHz</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-teal-400" />
+            <span>-56 to -67 dBm (Good)</span>
           </span>
           <span className="inline-flex items-center space-x-1.5">
-            <Shield className="w-3 h-3 text-sky-400" />
-            <span>Base Plane: Ethernet LAN</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
+            <span>-68 to -77 dBm (Fair)</span>
+          </span>
+          <span className="inline-flex items-center space-x-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
+            <span>&lt;-78 dBm (Weak)</span>
           </span>
         </div>
         <div className="flex items-center space-x-1.5 font-mono text-[10px]">
-          <Wifi className="w-3 h-3 text-emerald-400" />
-          <span>Closer to center = stronger dBm</span>
+          <Shield className="w-3 h-3 text-violet-400" />
+          <span>Top: 5 GHz • Mid: 2.4 GHz • Base: LAN</span>
         </div>
       </div>
     </div>
