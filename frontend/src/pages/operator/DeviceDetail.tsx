@@ -57,6 +57,9 @@ import {
   Smartphone,
   Laptop,
   Tv,
+  MoreHorizontal,
+  Download,
+  UploadCloud,
 } from 'lucide-react';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
@@ -66,6 +69,9 @@ import { Modal } from '../../components/ui/Modal.js';
 import { api } from '../../services/api.js';
 import { WanManagementSuite } from '../../components/device/WanManagementSuite.js';
 import { WlanSignalMap3D } from '../../components/device/WlanSignalMap3D.js';
+import { GponOpticalChartPanel } from '../../components/device/GponOpticalChartPanel.js';
+import { WanSlideOverDrawer } from '../../components/device/WanSlideOverDrawer.js';
+import { SpeedtestWidget } from '../../components/SpeedtestWidget.js';
 
 type TabType =
   | 'analysis'
@@ -493,22 +499,24 @@ const ModelSpecificOntGraphic: React.FC<ModelSpecificOntGraphicProps> = ({
 };
 
 const CircularGauge: React.FC<{ score: number | null; quality: string }> = ({ score, quality }) => {
-  const radius = 38;
+  const radius = 40;
   const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = score != null ? circumference - (score / 100) * circumference : circumference;
+  const clamped = score != null ? Math.max(0, Math.min(100, score)) : 0;
+  const strokeDashoffset = score != null ? circumference - (clamped / 100) * circumference : circumference;
+  const arcColor = clamped >= 80 ? '#10B981' : clamped >= 60 ? '#F59E0B' : '#EF4444';
 
   return (
     <div className="flex flex-col items-center justify-center">
-      <span className="text-xs font-semibold text-[#64748B] mb-2">Overall Health Score</span>
+      <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] mb-2">SLA Health Index</span>
       <div className="relative w-28 h-28 flex items-center justify-center">
         <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-          <circle cx="50" cy="50" r={radius} stroke="#1E293B" strokeWidth="7" fill="transparent" />
+          <circle cx="50" cy="50" r={radius} stroke="#E2E8F0" strokeWidth="8" fill="transparent" />
           <circle
             cx="50"
             cy="50"
             r={radius}
-            stroke="#10B981"
-            strokeWidth="7"
+            stroke={arcColor}
+            strokeWidth="8"
             fill="transparent"
             strokeDasharray={circumference}
             strokeDashoffset={strokeDashoffset}
@@ -516,11 +524,14 @@ const CircularGauge: React.FC<{ score: number | null; quality: string }> = ({ sc
             className="transition-all duration-700 ease-out"
           />
         </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <div className="absolute inset-0 flex flex-col items-center justify-center tabular-nums">
           <span className="text-xl font-bold font-mono text-[#0F172A]">
             {score != null ? score.toFixed(1) : 'N/A'}
           </span>
-          <span className="text-[10px] text-[#047857] font-semibold">{quality}</span>
+          <span className="text-[10px] font-mono text-[#64748B]">/ 100</span>
+          <span className={`text-[10px] font-bold mt-0.5 ${clamped >= 80 ? 'text-[#047857]' : clamped >= 60 ? 'text-[#B45309]' : 'text-[#B91C1C]'}`}>
+            {quality}
+          </span>
         </div>
       </div>
     </div>
@@ -579,6 +590,20 @@ export const DeviceDetail: React.FC = () => {
   const [cwmpStats, setCwmpStats] = useState<any | null>(null);
   const [copiedCwmpUrl, setCopiedCwmpUrl] = useState<string | null>(null);
   const [blockingClientMac, setBlockingClientMac] = useState<string | null>(null);
+
+  // Enterprise NOC Header, Overflow, Drawer & Sub-Tab State
+  const [serialCopied, setSerialCopied] = useState(false);
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [wanDrawerOpen, setWanDrawerOpen] = useState(false);
+  const [wanDrawerProfile, setWanDrawerProfile] = useState<any | null>(null);
+  const [liveCountdownSec, setLiveCountdownSec] = useState<number | null>(null);
+  const [quickPingRunning, setQuickPingRunning] = useState(false);
+  const [logsSubView, setLogsSubView] = useState<'logs' | 'discovery' | 'rpc' | 'history' | 'location'>('logs');
+  const [tasksSubView, setTasksSubView] = useState<'queue' | 'firmware' | 'audit' | 'actions'>('queue');
+  const [firmwaresList, setFirmwaresList] = useState<any[]>([]);
+  const [selectedFirmwareId, setSelectedFirmwareId] = useState<string>('');
+  const [isDeployingFirmware, setIsDeployingFirmware] = useState(false);
+  const [firmwareDeployMsg, setFirmwareDeployMsg] = useState<string | null>(null);
 
   // Actions Confirmation Modal
   const [actionConfirm, setActionConfirm] = useState<{ action: string; label: string; danger: boolean } | null>(null);
@@ -1560,26 +1585,126 @@ export const DeviceDetail: React.FC = () => {
     setIsDeleting(false);
   };
 
+  useEffect(() => {
+    const initialSec = workspace?.sessionTracker?.secondsUntilNextInform;
+    if (initialSec == null || Number.isNaN(Number(initialSec))) {
+      setLiveCountdownSec(null);
+      return;
+    }
+    setLiveCountdownSec(Math.max(0, Number(initialSec)));
+    const timer = setInterval(() => {
+      setLiveCountdownSec((prev) => {
+        if (prev === null) return null;
+        if (prev <= 0) return Number(workspace?.sessionTracker?.periodicIntervalSeconds || 300);
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [workspace?.sessionTracker?.secondsUntilNextInform, workspace?.sessionTracker?.periodicIntervalSeconds]);
+
+  const formatCountdownMMSS = (sec: number | null): string => {
+    if (sec === null || !Number.isFinite(sec)) return '00:00s';
+    const clamped = Math.max(0, Math.floor(sec));
+    const mins = Math.floor(clamped / 60);
+    const rem = clamped % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}s`;
+  };
+
+  const handleExportAudit = () => {
+    if (!workspace) return;
+    const exportPayload = {
+      exportedAt: new Date().toISOString(),
+      serialNumber: workspace.header?.serialNumber,
+      header: workspace.header,
+      optical: workspace.optical,
+      hardware: workspace.hardware,
+      wan: workspace.wan,
+      wifi: workspace.wifi,
+      connectedDevices: workspace.connectedDevices,
+      diagnostics: workspace.diagnostics,
+      auditLogs: workspace.auditLogs,
+      logs: workspace.logs,
+      queue: workspace.queue,
+    };
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${workspace.header?.serialNumber || 'ont'}-noc-audit.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleQuickPingOverview = async () => {
+    if (!id) return;
+    setQuickPingRunning(true);
+    try {
+      const res = await api.post(`/operator/devices/${id}/diagnostics/run`, {
+        type: 'ping',
+        targetHost: diagHost || '8.8.8.8',
+      });
+      if (res.success && res.diagnostic) {
+        setDiagResult(res.diagnostic);
+        setPendingToast({
+          type: res.diagnostic.success ? 'success' : 'warning',
+          message: `Quick Ping (${diagHost || '8.8.8.8'}): ${res.diagnostic.success ? `${res.diagnostic.latencyAvgMs} ms` : 'Failed'}`,
+        });
+        await fetchWorkspace(id, true);
+      }
+    } catch (_) {}
+    setQuickPingRunning(false);
+  };
+
+  useEffect(() => {
+    if (activeTab === 'queue' && tasksSubView === 'firmware' && firmwaresList.length === 0) {
+      api.get('/operator/firmware').then((res: any) => {
+        if (res?.success && Array.isArray(res.firmwares)) {
+          setFirmwaresList(res.firmwares);
+          if (res.firmwares[0]?._id) setSelectedFirmwareId(res.firmwares[0]._id);
+        }
+      }).catch(() => {});
+    }
+  }, [activeTab, tasksSubView]);
+
+  const handleDeployFirmware = async () => {
+    if (!id || !selectedFirmwareId) return;
+    setIsDeployingFirmware(true);
+    setFirmwareDeployMsg(null);
+    try {
+      const res: any = await api.post('/operator/firmware/deploy', {
+        deviceId: id,
+        firmwareId: selectedFirmwareId,
+      });
+      if (res?.success) {
+        setFirmwareDeployMsg(`Firmware upgrade dispatched (${res.message || 'Queued via TR-069 Download'})`);
+        if (res.command?._id) {
+          start30sCommandTracking(res.command._id, 'Deploying TR-069 <cwmp:Download> firmware image...');
+        }
+        await fetchWorkspace(id, true);
+      } else {
+        setFirmwareDeployMsg(res?.error || res?.message || 'Firmware safety check prevented deployment.');
+      }
+    } catch (err: any) {
+      setFirmwareDeployMsg(err?.message || 'Error deploying firmware.');
+    } finally {
+      setIsDeployingFirmware(false);
+    }
+  };
+
   const isOnline = workspace?.header?.status === 'online';
   const pendingCmdCount = workspace?.queue?.filter((q: any) => q.status === 'pending' || q.status === 'sending').length || 0;
+  const activeClientsCount = (workspace?.connectedDevices || []).filter(
+    (c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline'
+  ).length;
 
   const tabs: { key: TabType; label: string; icon: any }[] = [
     { key: 'analysis', label: 'Overview', icon: Home },
-    { key: 'wifi', label: 'Wi-Fi', icon: Wifi },
+    { key: 'wifi', label: 'Wi-Fi & Radio', icon: Wifi },
     { key: 'wan', label: 'WAN & PPPoE', icon: Globe },
-    { key: 'connected', label: 'Connected Devices', icon: Monitor },
-    { key: 'signal_map', label: 'WLAN Signal Map 3D', icon: Radio },
-    { key: 'survey', label: 'Site Survey', icon: Compass },
-    { key: 'diagnostics', label: 'Diagnostic', icon: Zap },
-    { key: 'actions', label: 'Actions', icon: Sliders },
-    { key: 'ports', label: 'Ports', icon: Network },
-    { key: 'logs', label: 'Logs', icon: FileText },
-    { key: 'location', label: 'Location', icon: MapPin },
-    { key: 'history', label: 'History', icon: History },
-    { key: 'discovery', label: 'Discovery', icon: Search },
-    { key: 'rpc', label: 'Custom RPCs', icon: Terminal },
-    { key: 'audit', label: 'Audit Trails', icon: Shield },
-    { key: 'queue', label: pendingCmdCount > 0 ? `Pending Updates (${pendingCmdCount})` : 'Pending Updates', icon: ListOrdered },
+    { key: 'connected', label: `Connected Clients (${activeClientsCount})`, icon: Monitor },
+    { key: 'diagnostics', label: 'Diagnostics', icon: Zap },
+    { key: 'logs', label: 'TR-069 RPC Logs', icon: FileText },
+    { key: 'queue', label: pendingCmdCount > 0 ? `Firmware & Tasks (${pendingCmdCount})` : 'Firmware & Tasks', icon: ListOrdered },
   ];
 
   return (
@@ -1594,230 +1719,312 @@ export const DeviceDetail: React.FC = () => {
       <StateWrapper isLoading={isLoading && !workspace} hasData={Boolean(workspace)} error={error} onRetry={() => fetchWorkspace(id, false)}>
         {workspace && (
           <div className="space-y-5">
-            {/* Top Back Navigation & Action Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-4 border border-[#CBD5E1] rounded-2xl shadow-xs">
-              <div className="flex items-center space-x-3.5">
-                <button
-                  onClick={() => navigate('/operator/devices')}
-                  className="p-2 rounded-xl bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] transition"
-                  title="Back to ONT Fleet"
-                >
-                  <ArrowLeft className="w-5 h-5" />
-                </button>
-                <div>
-                  <div className="flex items-center space-x-2.5 flex-wrap gap-y-1">
-                    <h2 className="text-lg font-bold text-[#0F172A] font-mono tracking-tight">{workspace.header.serialNumber}</h2>
-                    <Badge variant={isOnline ? 'success' : 'danger'} dot>
-                      {isOnline ? 'ONLINE' : 'OFFLINE'}
-                    </Badge>
-                    {!isOnline && (workspace.livenessInfo?.offlineReason || workspace.header?.offlineReason) && (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
-                        <AlertTriangle className="w-3 h-3 mr-1 text-rose-600" />
-                        {(() => {
-                          const r = workspace.livenessInfo?.offlineReason || workspace.header?.offlineReason;
-                          const missed = workspace.livenessInfo?.missedInformCount || workspace.header?.missedInformCount || 0;
-                          if (r === 'OPTICAL_LOS') return 'Reason: Optical LOS';
-                          if (r === 'DYING_GASP') return 'Reason: Dying Gasp';
-                          if (r === 'NEVER_REPORTED') return 'Reason: Never Reported';
-                          if (r === 'MISSED_PERIODIC_INFORM') return `Reason: Missed Inform${missed > 0 ? ` (${missed}x)` : ''}`;
-                          return `Reason: ${r}`;
-                        })()}
-                      </span>
-                    )}
-                    {(isSummoning || isUpdatingInterval) ? (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse">
-                        ● OPENING SESSION...
-                      </span>
-                    ) : (workspace.sessionTracker?.isSessionActive || workspace.sessionTracker?.isSessionOpened) ? (
-                      <span
-                        className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-400 shadow-xs animate-pulse"
-                        title={`Live CWMP Session Active (${workspace.sessionTracker?.liveCwmpStage || 'INFORM_ACKED'})`}
-                      >
-                        <span className="w-2 h-2 rounded-full bg-emerald-600 mr-1.5" />
-                        SESSION LIVE • SESSION OPENED
-                      </span>
-                    ) : isOnline ? (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                        SESSION IDLE
-                      </span>
-                    ) : null}
-                    <Badge variant={workspace.header.protocol.includes('TR-369') ? 'purple' : 'info'}>
-                      {workspace.header.protocol}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-[#475569] font-medium mt-0.5">
-                    {workspace.header.vendor} {workspace.header.model} | FW: <span className="font-mono text-[#0F172A] font-semibold">{workspace.header.firmwareVersion}</span>
-                  </p>
+            {/* Enterprise NOC Region / Broker Strip + Breadcrumb & Action Bar */}
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-card overflow-visible">
+              <div className="px-4 py-2 bg-[#F8FAFC] border-b border-[#E2E8F0] rounded-t-2xl flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center space-x-2 text-[#64748B]">
+                  <span className="inline-flex items-center space-x-1.5 font-mono font-semibold text-[#0F172A]">
+                    <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                    <span>NOC Broker: TR-069 / TR-369 ACS</span>
+                  </span>
+                  <span>•</span>
+                  <nav className="flex items-center space-x-1.5 font-medium">
+                    <button type="button" onClick={() => navigate('/operator/devices')} className="hover:text-[#2563EB] transition">
+                      Network Inventory
+                    </button>
+                    <span>/</span>
+                    <span className="font-mono text-[#334155]">
+                      {workspace.location?.oltName && workspace.location?.oltName !== 'Unmapped'
+                        ? `${workspace.location.oltName}${workspace.location?.ponPort ? `-${workspace.location.ponPort}` : ''}`
+                        : workspace.header?.vendor || 'ONT'}
+                    </span>
+                    <span>/</span>
+                    <span className="font-mono font-bold text-[#0F172A] tabular-nums">{workspace.header.serialNumber}</span>
+                  </nav>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <span className="font-mono text-[#64748B]">
+                    Model: <strong className="text-[#0F172A]">{workspace.header.model}</strong>
+                  </span>
+                  <span>•</span>
+                  <span className="font-mono text-[#64748B]">
+                    FW: <strong className="text-[#0F172A]">{workspace.header.firmwareVersion}</strong>
+                  </span>
                 </div>
               </div>
 
-              <div className="flex items-center space-x-2.5 flex-wrap">
-                {/* Active Command in Progress Indicator */}
-                {workspace.activeCommand?.exists && (
-                  <div className="flex items-center space-x-2 px-3 py-1.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs font-bold animate-pulse">
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-700" />
-                    <span>In-flight: {workspace.activeCommand.action} ({workspace.activeCommand.status})</span>
-                  </div>
-                )}
-
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={handleSummonDevice}
-                  isLoading={isSummoning}
-                  disabled={!isOnline || workspace.activeCommand?.exists || isSummoning || isFetchingParams || isRefreshing || isOverlayActive}
-                  title={!isOnline ? "Device Offline - configuration changes unavailable" : (workspace.activeCommand?.exists || isSummoning) ? "Summon / command already in progress" : undefined}
-                  className="bg-amber-600 hover:bg-amber-500 text-white font-bold disabled:opacity-50"
-                >
-                  <Zap className="w-4 h-4 mr-1.5" />
-                  <span>{isSummoning ? 'Summoning...' : 'Summon / Live Poll'}</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={handleFetchParameters}
-                  isLoading={isFetchingParams}
-                  disabled={!isOnline || workspace.activeCommand?.exists || isSummoning || isFetchingParams || isRefreshing || isOverlayActive}
-                  title={!isOnline ? "Device Offline - configuration changes unavailable" : (workspace.activeCommand?.exists || isFetchingParams) ? "Parameter fetch already in progress" : "Fetch all live parameters and optical power from router via TR-069"}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold disabled:opacity-50"
-                >
-                  <Cpu className="w-4 h-4 mr-1.5" />
-                  <span>{isFetchingParams ? 'Fetching...' : 'Fetch Parameters'}</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleRefreshTelemetry}
-                  isLoading={isRefreshing}
-                  disabled={!isOnline || workspace.activeCommand?.exists || isSummoning || isFetchingParams || isRefreshing || isOverlayActive}
-                  title={!isOnline ? "Device Offline - configuration changes unavailable" : workspace.activeCommand?.exists ? "Command already in progress" : undefined}
-                >
-                  <RefreshCw className="w-4 h-4 mr-1.5" />
-                  <span>Refresh Telemetry</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={handleOpenEditConfig}
-                  disabled={!isOnline || workspace.activeCommand?.exists || isSummoning || isFetchingParams || isRefreshing || isOverlayActive}
-                  title={!isOnline ? "Device Offline - configuration changes unavailable" : workspace.activeCommand?.exists ? "Command already in progress" : undefined}
-                >
-                  <Edit3 className="w-4 h-4 mr-1.5" />
-                  <span>Edit Config</span>
-                </Button>
-                <Button size="sm" variant="danger" onClick={() => setDeleteConfirmOpen(true)}>
-                  <Power className="w-4 h-4 mr-1.5" />
-                  <span>Delete ONT</span>
-                </Button>
-              </div>
-            </div>
-
-            {/* LIVE CWMP SESSION, PORT LISTENERS & LIVENESS SCHEDULE TRACKER */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                <div className="flex items-start sm:items-center space-x-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
-                    workspace.sessionTracker?.isSessionActive
-                      ? 'bg-emerald-50 text-emerald-600 border border-emerald-200 animate-pulse'
-                      : isOnline
-                      ? 'bg-blue-50 text-blue-600 border border-blue-200'
-                      : 'bg-rose-50 text-rose-500 border border-rose-200'
-                  }`}>
-                    <Radio className="w-5 h-5" />
-                  </div>
+              <div className="p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+                <div className="flex items-center space-x-3.5">
+                  <button
+                    onClick={() => navigate('/operator/devices')}
+                    className="p-2 rounded-xl bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A] transition"
+                    title="Back to Network Inventory"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
                   <div>
-                    <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                      <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                        CWMP Session & Liveness Schedule
+                    <div className="flex items-center space-x-2 flex-wrap gap-y-1.5">
+                      <h2 className="text-lg font-bold text-[#0F172A] font-mono tracking-tight tabular-nums">
+                        {workspace.header.serialNumber}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(workspace.header.serialNumber || '');
+                          setSerialCopied(true);
+                          setTimeout(() => setSerialCopied(false), 1800);
+                        }}
+                        className="p-1.5 rounded-lg bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] text-[#475569] hover:text-[#2563EB] transition"
+                        title="Copy Serial Number"
+                      >
+                        {serialCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide border ${
+                          isOnline
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-rose-50 text-rose-800 border-rose-200'
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                        {isOnline ? 'ONLINE • CWMP READY' : 'OFFLINE'}
                       </span>
-                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide ${
-                        (isSummoning || isUpdatingInterval)
-                          ? 'bg-amber-100 text-amber-800 border border-amber-300 animate-pulse'
-                          : (workspace.sessionTracker?.isSessionActive || workspace.sessionTracker?.isSessionOpened)
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-400 animate-pulse'
-                          : isOnline
-                          ? 'bg-blue-50 text-blue-800 border border-blue-200'
-                          : 'bg-rose-50 text-rose-700 border border-rose-200'
-                      }`}>
-                        {(isSummoning || isUpdatingInterval)
-                          ? '● OPENING SESSION...'
-                          : (workspace.sessionTracker?.isSessionActive || workspace.sessionTracker?.isSessionOpened)
-                          ? '● SESSION LIVE — ACTIVE'
-                          : isOnline
-                          ? 'CONNECTED • NEXT SCHEDULED INFORM'
-                          : `OFFLINE • ${workspace.livenessInfo?.offlineReason || 'UNREACHABLE'}`}
-                      </span>
+
+                      {!isOnline && (workspace.livenessInfo?.offlineReason || workspace.header?.offlineReason) && (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                          <AlertTriangle className="w-3 h-3 mr-1 text-rose-600" />
+                          {(() => {
+                            const r = workspace.livenessInfo?.offlineReason || workspace.header?.offlineReason;
+                            const missed = workspace.livenessInfo?.missedInformCount || workspace.header?.missedInformCount || 0;
+                            if (r === 'OPTICAL_LOS') return 'Optical LOS';
+                            if (r === 'DYING_GASP') return 'Dying Gasp';
+                            if (r === 'NEVER_REPORTED') return 'Never Reported';
+                            if (r === 'MISSED_PERIODIC_INFORM') return `Missed Inform${missed > 0 ? ` (${missed}x)` : ''}`;
+                            return String(r);
+                          })()}
+                        </span>
+                      )}
+
+                      {(isSummoning || isUpdatingInterval) ? (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-300 animate-pulse">
+                          ● OPENING SESSION...
+                        </span>
+                      ) : (workspace.sessionTracker?.isSessionActive || workspace.sessionTracker?.isSessionOpened) ? (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 animate-pulse">
+                          SESSION LIVE
+                        </span>
+                      ) : null}
+
+                      <Badge variant={workspace.header.protocol.includes('TR-369') ? 'purple' : 'info'}>
+                        {workspace.header.protocol}
+                      </Badge>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Periodic Interval:{' '}
-                      <strong className="font-mono text-slate-700">
-                        {workspace.sessionTracker?.periodicIntervalSeconds || 300}s (
-                        {(workspace.sessionTracker?.periodicIntervalSeconds || 300) >= 60
-                          ? `${Math.round((workspace.sessionTracker?.periodicIntervalSeconds || 300) / 60)}m`
-                          : `${workspace.sessionTracker?.periodicIntervalSeconds}s`}
-                        )
-                      </strong>
-                      <span className="ml-2 text-slate-400">
-                        • Liveness Grace: {Math.round((workspace.livenessInfo?.livenessThresholdSeconds || 7200) / 60)}m
-                        {' • '}Session Timeout: {workspace.sessionTracker?.sessionTimeoutSeconds || 120}s
-                        {workspace.header?.cwmpNamespace && ` • ${workspace.header.cwmpNamespace.split(':').pop()}`}
-                      </span>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      Subscriber: <span className="font-semibold text-[#0F172A]">{workspace.location?.subscriberName || 'Unassigned'}</span>
+                      {workspace.header?.wanIp && (
+                        <span className="ml-2 font-mono text-[#2563EB] tabular-nums">• WAN {workspace.header.wanIp}</span>
+                      )}
                     </p>
                   </div>
                 </div>
 
-                {/* Metric Badges: Last Inform, Next Inform, Interval Selector & Instant Wakeup */}
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {/* Last Inform */}
-                  <div className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-left">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Last Inform</span>
-                    <span className="text-xs font-mono font-bold text-slate-900">
-                      {workspace.sessionTracker?.lastInformAt ? new Date(workspace.sessionTracker.lastInformAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Never'}
-                    </span>
-                    <span className="text-[10px] text-slate-500 ml-1.5">
-                      (
-                      {workspace.sessionTracker?.lastInformAgoSeconds != null
-                        ? workspace.sessionTracker.lastInformAgoSeconds < 60
-                          ? `${workspace.sessionTracker.lastInformAgoSeconds}s ago`
-                          : workspace.sessionTracker.lastInformAgoSeconds < 3600
-                          ? `${Math.round(workspace.sessionTracker.lastInformAgoSeconds / 60)}m ago`
-                          : `${Math.round(workspace.sessionTracker.lastInformAgoSeconds / 3600)}h ago`
-                        : 'No telemetry'}
-                      )
+                {/* Cohesive NOC Toolbar + Overflow Menu */}
+                <div className="flex items-center space-x-2 flex-wrap gap-y-2 relative">
+                  {workspace.activeCommand?.exists && (
+                    <div className="flex items-center space-x-1.5 px-2.5 py-1.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs font-semibold">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-700" />
+                      <span>{workspace.activeCommand.action}</span>
+                    </div>
+                  )}
+
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleRefreshTelemetry}
+                    isLoading={isRefreshing || isFetchingParams}
+                    disabled={!isOnline || workspace.activeCommand?.exists || isSummoning || isFetchingParams || isRefreshing || isOverlayActive}
+                    title="Trigger 30s live WAN, Wi-Fi & optical telemetry sync"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${(isRefreshing || isFetchingParams) ? 'animate-spin' : ''}`} />
+                    <span>Refresh Telemetry</span>
+                  </Button>
+
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const primaryProfile = (workspace.wan?.profiles || [])[0] || null;
+                      setWanDrawerProfile(primaryProfile);
+                      setWanDrawerOpen(true);
+                    }}
+                  >
+                    <Globe className="w-3.5 h-3.5 mr-1.5 text-[#2563EB]" />
+                    <span>WAN Profiles</span>
+                  </Button>
+
+                  <Button size="sm" variant="outline" onClick={handleExportAudit} title="Download full NOC JSON snapshot & audit">
+                    <Download className="w-3.5 h-3.5 mr-1.5" />
+                    <span>Export Audit</span>
+                  </Button>
+
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={handleSummonDevice}
+                    isLoading={isSummoning}
+                    disabled={!isOnline || workspace.activeCommand?.exists || isSummoning || isFetchingParams || isRefreshing || isOverlayActive}
+                    className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold"
+                  >
+                    <Zap className="w-3.5 h-3.5 mr-1.5" />
+                    <span>{isSummoning ? 'Connecting...' : 'Connection Request'}</span>
+                  </Button>
+
+                  {/* ... Overflow Menu */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setOverflowMenuOpen((v) => !v)}
+                      className="p-2 rounded-xl bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#334155] transition"
+                      aria-label="More device actions"
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+                    {overflowMenuOpen && (
+                      <div className="absolute right-0 mt-1.5 w-48 bg-white border border-[#E2E8F0] rounded-xl shadow-elevated z-40 py-1 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverflowMenuOpen(false);
+                            handleFetchParameters();
+                          }}
+                          disabled={!isOnline}
+                          className="w-full px-3.5 py-2 text-left text-[#0F172A] hover:bg-[#F8FAFC] flex items-center space-x-2 disabled:opacity-40"
+                        >
+                          <Cpu className="w-3.5 h-3.5 text-[#2563EB]" />
+                          <span>Full Tree Sync (GPN/GPV)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverflowMenuOpen(false);
+                            handleOpenEditConfig();
+                          }}
+                          disabled={!isOnline}
+                          className="w-full px-3.5 py-2 text-left text-[#0F172A] hover:bg-[#F8FAFC] flex items-center space-x-2 disabled:opacity-40"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-[#475569]" />
+                          <span>Quick Wi-Fi &amp; WAN Modal</span>
+                        </button>
+                        <div className="my-1 border-t border-[#F1F5F9]" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverflowMenuOpen(false);
+                            setActionConfirm({ action: 'reboot', label: 'Reboot ONT', danger: false });
+                          }}
+                          disabled={!isOnline}
+                          className="w-full px-3.5 py-2 text-left text-[#0F172A] hover:bg-[#F8FAFC] flex items-center space-x-2 disabled:opacity-40"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Reboot ONT</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverflowMenuOpen(false);
+                            setActionConfirm({ action: 'reset', label: 'Factory Reset', danger: true });
+                          }}
+                          disabled={!isOnline}
+                          className="w-full px-3.5 py-2 text-left text-rose-700 hover:bg-rose-50 flex items-center space-x-2 disabled:opacity-40"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span>Factory Reset</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverflowMenuOpen(false);
+                            setDeleteConfirmOpen(true);
+                          }}
+                          className="w-full px-3.5 py-2 text-left text-rose-700 hover:bg-rose-50 flex items-center space-x-2 font-semibold"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete ONT</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* UNIFIED CWMP SESSION & ENDPOINT BAR */}
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-card space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                <div className="flex items-center space-x-3">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                      workspace.sessionTracker?.isSessionActive
+                        ? 'bg-emerald-50 text-emerald-600 border-emerald-200 animate-pulse'
+                        : isOnline
+                        ? 'bg-blue-50 text-[#2563EB] border-blue-200'
+                        : 'bg-rose-50 text-rose-500 border-rose-200'
+                    }`}
+                  >
+                    <Radio className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                      <span className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
+                        Unified CWMP Session &amp; Endpoints
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono tabular-nums border ${
+                          (isSummoning || isUpdatingInterval || isOverlayActive)
+                            ? 'bg-amber-50 text-amber-800 border-amber-300 animate-pulse'
+                            : (workspace.sessionTracker?.isSessionActive || workspace.sessionTracker?.isSessionOpened)
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                            : isOnline
+                            ? 'bg-blue-50 text-[#1D4ED8] border-blue-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}
+                      >
+                        {(isSummoning || isUpdatingInterval || isOverlayActive)
+                          ? `LIVE CONNECTION • ${overlaySecondsLeft}s`
+                          : isOnline
+                          ? `NEXT INFORM ${formatCountdownMMSS(liveCountdownSec ?? workspace.sessionTracker?.secondsUntilNextInform ?? null)}`
+                          : `OFFLINE • ${workspace.livenessInfo?.offlineReason || 'UNREACHABLE'}`}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#64748B] font-mono tabular-nums mt-0.5">
+                      Last Inform: <strong className="text-[#0F172A]">{workspace.sessionTracker?.lastInformAt ? new Date(workspace.sessionTracker.lastInformAt).toLocaleTimeString('en-IN') : 'Never'}</strong>
+                      {' • '}Interval: <strong className="text-[#0F172A]">{workspace.sessionTracker?.periodicIntervalSeconds || 300}s</strong>
+                      {workspace.header?.cwmpNamespace && ` • ${workspace.header.cwmpNamespace.split(':').pop()}`}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Live Countdown + Inline Interval Selector + Copyable Endpoints */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="px-3 py-1.5 bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl flex items-center space-x-2 tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span className="text-xs font-mono font-bold text-[#1E3A8A]">
+                      {formatCountdownMMSS(liveCountdownSec ?? workspace.sessionTracker?.secondsUntilNextInform ?? null)}
                     </span>
                   </div>
 
-                  {/* Next Scheduled Inform */}
-                  <div className="px-3.5 py-2 bg-blue-50/70 border border-blue-200 rounded-xl text-left">
-                    <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">Next Scheduled Inform</span>
-                    <span className="text-xs font-mono font-bold text-blue-900">
-                      {workspace.sessionTracker?.nextScheduledInformAt ? new Date(workspace.sessionTracker.nextScheduledInformAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'N/A'}
-                    </span>
-                    <span className="text-[10px] text-blue-600 font-semibold ml-1.5">
-                      (
-                      {workspace.sessionTracker?.secondsUntilNextInform != null
-                        ? workspace.sessionTracker.secondsUntilNextInform < 60
-                          ? `in ${workspace.sessionTracker.secondsUntilNextInform}s`
-                          : `in ${Math.round(workspace.sessionTracker.secondsUntilNextInform / 60)}m`
-                        : 'N/A'}
-                      )
-                    </span>
-                  </div>
-
-                  {/* Quick Periodic Inform Selector */}
-                  <div className="flex items-center space-x-1.5 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl">
+                  <div className="flex items-center space-x-1.5 px-2.5 py-1 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl">
                     <select
                       value={selectedInformInterval}
                       onChange={(e) => setSelectedInformInterval(Number(e.target.value))}
-                      className="text-xs font-semibold text-slate-700 bg-transparent focus:outline-none"
+                      className="text-xs font-mono font-semibold text-[#0F172A] bg-transparent focus:outline-none"
                       aria-label="Select Periodic Inform Interval"
                     >
-                      <option value={30}>30s (Live Debug)</option>
-                      <option value={60}>60s (Rapid)</option>
-                      <option value={300}>300s (5m Recommended)</option>
-                      <option value={900}>900s (15m)</option>
-                      <option value={1800}>1800s (30m)</option>
-                      <option value={3600}>3600s (60m Low-Load)</option>
+                      <option value={30}>30s</option>
+                      <option value={60}>60s</option>
+                      <option value={300}>300s</option>
+                      <option value={900}>900s</option>
                     </select>
                     <Button
                       size="sm"
@@ -1826,55 +2033,47 @@ export const DeviceDetail: React.FC = () => {
                       isLoading={isUpdatingInterval}
                       disabled={!isOnline || isUpdatingInterval}
                       className="text-[11px] px-2 py-1"
-                      title="Set PeriodicInformInterval and push immediately via Connection Request"
                     >
                       Apply
                     </Button>
                   </div>
 
-                  {/* Instant Wakeup Button */}
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={handleSummonDevice}
-                    isLoading={isSummoning}
-                    disabled={!isOnline || isSummoning}
-                    className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs"
-                    title="Trigger immediate Connection Request to open live CWMP session"
-                  >
-                    <Zap className="w-3.5 h-3.5 mr-1" />
-                    <span>Open Session Now</span>
-                  </Button>
+                  {cwmpStats && [
+                    { k: 'primary', label: 'Primary :9090', url: cwmpStats.port9090CwmpUrl, cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+                    { k: 'legacy', label: 'Legacy :7547', url: cwmpStats.port7547CwmpUrl, cls: 'bg-slate-50 border-slate-200 text-slate-700' },
+                  ].filter((ep) => Boolean(ep.url)).map((ep) => (
+                    <button
+                      key={ep.k}
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(ep.url);
+                        setCopiedCwmpUrl(ep.k);
+                        setTimeout(() => setCopiedCwmpUrl(null), 1800);
+                      }}
+                      title={`Copy ${ep.url}`}
+                      className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-mono hover:opacity-85 transition ${ep.cls}`}
+                    >
+                      <span className="font-bold">{ep.label}</span>
+                      {copiedCwmpUrl === ep.k ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 opacity-70" />}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Active CWMP Endpoints Strip */}
-              {cwmpStats && (
-                <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="font-bold text-slate-600 uppercase tracking-wider text-[10px]">
-                    Active ACS CWMP Endpoints:
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {[
-                      { k: '9090', label: 'Port 9090', url: cwmpStats.port9090CwmpUrl, cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
-                      { k: '7547', label: 'Port 7547', url: cwmpStats.port7547CwmpUrl, cls: 'bg-blue-50 border-blue-200 text-blue-800' },
-                      { k: '80', label: 'HTTP /tr069 :80', url: cwmpStats.port80CwmpUrl || cwmpStats.cwmpPathUrl, cls: 'bg-slate-50 border-slate-200 text-slate-700' },
-                    ].filter((ep) => Boolean(ep.url)).map((ep) => (
-                      <button
-                        key={ep.k}
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(ep.url);
-                          setCopiedCwmpUrl(ep.k);
-                          setTimeout(() => setCopiedCwmpUrl(null), 2000);
-                        }}
-                        className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border font-mono hover:opacity-85 transition ${ep.cls}`}
-                      >
-                        <span className="font-bold">{ep.label}</span>
-                        <span className="hidden md:inline opacity-75 truncate max-w-[210px]">{ep.url}</span>
-                        {copiedCwmpUrl === ep.k ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 opacity-70" />}
-                      </button>
-                    ))}
+              {/* Live Connection Request Progress Bar */}
+              {(isOverlayActive || isSummoning || isUpdatingInterval || workspace.activeCommand?.exists) && (
+                <div className="pt-1 space-y-1">
+                  <div className="flex justify-between text-[10px] font-mono text-[#2563EB] tabular-nums">
+                    <span>{overlayTitle || 'Executing TR-069 Connection Request session...'}</span>
+                    <span>{isOverlayActive ? `${overlaySecondsLeft}s window` : 'Active'}</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#2563EB] rounded-full transition-all duration-500"
+                      style={{
+                        width: isOverlayActive ? `${Math.max(8, Math.round(((30 - overlaySecondsLeft) / 30) * 100))}%` : '65%',
+                      }}
+                    />
                   </div>
                 </div>
               )}
@@ -1975,20 +2174,20 @@ export const DeviceDetail: React.FC = () => {
               </div>
             )}
 
-            {/* Top Horizontal Navigation Tabs */}
-            <div className="border-b border-[#E2E8F0] flex space-x-4 overflow-x-auto pb-0.5 scrollbar-thin">
+            {/* 7-Tab Engineering Console Navigation */}
+            <div className="bg-white border border-[#E2E8F0] rounded-xl px-2 pt-1.5 shadow-subtle flex space-x-2 overflow-x-auto scrollbar-thin">
               {tabs.map(({ key, label, icon: Icon }) => (
                 <button
                   key={key}
                   onClick={() => setActiveTab(key)}
-                  className={`flex items-center space-x-1.5 pb-2.5 pt-1 text-xs font-semibold whitespace-nowrap border-b-2 transition ${
+                  className={`flex items-center space-x-1.5 px-3 pb-2.5 pt-2 text-xs font-semibold whitespace-nowrap border-b-2 transition ${
                     activeTab === key
-                      ? 'border-[#E05638] text-[#E05638] font-bold'
-                      : 'border-transparent text-[#64748B] hover:text-[#1E293B]'
+                      ? 'border-[#2563EB] text-[#2563EB] font-bold'
+                      : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
                   }`}
                 >
-                  <span className="capitalize">{label}</span>
-                  <Icon className={`w-3.5 h-3.5 ${activeTab === key ? 'text-[#E05638]' : 'text-[#64748B]'}`} />
+                  <Icon className={`w-3.5 h-3.5 ${activeTab === key ? 'text-[#2563EB]' : 'text-[#64748B]'}`} />
+                  <span>{label}</span>
                 </button>
               ))}
             </div>
@@ -1996,161 +2195,167 @@ export const DeviceDetail: React.FC = () => {
             {/* TAB CONTENT 1: ANALYSIS */}
             {activeTab === 'analysis' && (
               <div className="space-y-5">
-                {/* 1. Device Information Card (With Left ONT Graphic) */}
-                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm">
-                  <h3 className="text-sm font-bold text-[#0F172A] mb-5">
-                    Device Information
-                  </h3>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-center">
-                    {/* Left ONT Hardware Graphic */}
-                    <div className="lg:col-span-1 flex justify-center">
-                      <ModelSpecificOntGraphic
-                        model={workspace.header.model}
-                        vendor={workspace.header.vendor}
-                        oui={workspace.header.oui}
-                        productClass={workspace.device?.productClass || (workspace.header as any)?.productClass || 'ONT'}
-                        hardwareVersion={workspace.header.hardwareVersion}
-                        softwareVersion={workspace.header.softwareVersion}
-                        serialNumber={workspace.header.serialNumber}
-                        isOnline={workspace.header.status === 'online'}
-                        rxPower={workspace.optical?.rxPowerDbm}
-                      />
+                {/* 1. Hardware Identity Card (Front-Panel LED Illustration + SLA Gauge + Identity) */}
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                  <div className="xl:col-span-8 bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-card space-y-5">
+                    <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                        Hardware Identity &amp; Front-Panel LEDs
+                      </h3>
+                      <span className="text-[11px] font-mono text-[#64748B]">{workspace.header.dataModel}</span>
                     </div>
 
-                    {/* Right Metadata Grid */}
-                    <div className="lg:col-span-4 grid grid-cols-2 sm:grid-cols-4 gap-y-4 gap-x-6 text-xs">
-                      <div>
-                        <span className="text-[#64748B] block mb-0.5">Serial Number</span>
-                        <span className="font-mono font-bold text-[#0F172A] text-sm">{workspace.header.serialNumber}</span>
-                      </div>
-                      <div>
-                        <span className="text-[#64748B] block mb-0.5">Model</span>
-                        <span className="font-semibold text-[#1E293B]">{workspace.header.model}</span>
-                      </div>
-                      <div>
-                        <span className="text-[#64748B] block mb-0.5">Vendor</span>
-                        <span className="font-semibold text-[#1E293B]">{workspace.header.vendor}</span>
-                      </div>
-                      <div>
-                        <span className="text-[#64748B] block mb-0.5">Firmware Version</span>
-                        <span className="font-mono text-[#1E293B]">{workspace.header.firmwareVersion}</span>
-                      </div>
+                    <div className="grid grid-cols-1 md:grid-cols-5 gap-6 items-center">
+                      <div className="md:col-span-2 flex flex-col items-center space-y-3">
+                        <ModelSpecificOntGraphic
+                          model={workspace.header.model}
+                          vendor={workspace.header.vendor}
+                          oui={workspace.header.oui}
+                          productClass={workspace.device?.productClass || (workspace.header as any)?.productClass || 'ONT'}
+                          hardwareVersion={workspace.header.hardwareVersion}
+                          softwareVersion={workspace.header.softwareVersion}
+                          serialNumber={workspace.header.serialNumber}
+                          isOnline={isOnline}
+                          rxPower={workspace.optical?.rxPowerDbm}
+                          className="w-full"
+                        />
 
-                      <div>
-                        <span className="text-[#64748B] block mb-0.5">WAN IP</span>
-                        <span className="font-mono font-bold text-[#1677FF]">{workspace.header.wanIp}</span>
-                      </div>
-                      <div>
-                        <span className="text-[#64748B] block mb-0.5">WAN MAC</span>
-                        <span className="font-mono text-[#334155]">{workspace.header.wanMac}</span>
-                      </div>
-                      <div>
-                        <span className="text-[#64748B] block mb-0.5">Data Model</span>
-                        <span className="font-mono text-[#5B21B6]">{workspace.header.dataModel}</span>
-                      </div>
-                      <div>
-                        <span className="text-[#64748B] block mb-0.5">Uptime</span>
-                        <span className="font-mono text-[#334155]">{workspace.header.uptime}</span>
-                      </div>
-
-                      <div>
-                        <span className="text-[#64748B] block mb-1">Quality</span>
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]">
-                          {workspace.header?.quality || 'Good'}
-                        </span>
-                      </div>
-                      <div className="sm:col-span-3">
-                        <span className="text-[#64748B] block mb-0.5">Last Seen</span>
-                        <span className="font-mono text-[#334155]">
-                          {workspace.header?.lastSeen ? new Date(workspace.header.lastSeen).toLocaleString() : 'Just now'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 2. Quality Ratings Card */}
-                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm">
-                  <h3 className="text-sm font-bold text-[#0F172A] mb-5">
-                    Quality Ratings
-                  </h3>
-
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-8 items-center">
-                    {/* Overall Circular Gauge */}
-                    <div className="md:col-span-1 flex justify-center">
-                      <CircularGauge score={workspace.ratings?.overallScore ?? 100} quality={workspace.header?.quality ?? 'Good'} />
-                    </div>
-
-                    {/* Horizontal Progress Bars */}
-                    <div className="md:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-6">
-                      <div className="space-y-1.5">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-[#334155] font-medium">Ping Health Score</span>
-                          <span className="font-mono font-bold text-[#0F172A]">{workspace.ratings?.pingHealth || '100%'}</span>
-                        </div>
-                        <div className="w-full bg-[#F1F5F9] h-1.5 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-500 rounded-full" style={{ width: '100%' }}></div>
+                        {/* Front-Panel Labeled LED Strip */}
+                        <div className="w-full px-3 py-2 bg-[#0F172A] rounded-xl border border-slate-800 grid grid-cols-6 gap-1 text-center">
+                          {[
+                            { name: 'PWR', ok: isOnline },
+                            { name: 'PON', ok: isOnline && (workspace.optical?.rxPowerDbm == null || workspace.optical.rxPowerDbm > -29) },
+                            { name: 'LOS', ok: false, warn: !isOnline || (workspace.optical?.rxPowerDbm != null && workspace.optical.rxPowerDbm <= -29) },
+                            { name: 'NET', ok: isOnline && Boolean(workspace.header?.wanIp && workspace.header.wanIp !== 'Unassigned') },
+                            { name: 'WLAN', ok: isOnline && (workspace.wifi?.band24?.status === 'Active' || workspace.wifi?.band5g?.status === 'Active') },
+                            { name: 'LAN', ok: isOnline && activeClientsCount > 0 },
+                          ].map((led) => (
+                            <div key={led.name} className="flex flex-col items-center space-y-1">
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  led.warn
+                                    ? 'bg-rose-500 animate-pulse shadow-[0_0_6px_#F43F5E]'
+                                    : led.ok
+                                    ? 'bg-emerald-400 shadow-[0_0_6px_#34D399]'
+                                    : 'bg-slate-600'
+                                }`}
+                              />
+                              <span className="text-[9px] font-mono text-slate-300 font-semibold">{led.name}</span>
+                            </div>
+                          ))}
                         </div>
                       </div>
 
-                      <div className="space-y-1.5">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-[#334155] font-medium">Signal Health Score</span>
-                          <span className="font-mono font-bold text-[#0F172A]">{workspace.ratings?.signalHealth || '100%'}</span>
+                      <div className="md:col-span-3 grid grid-cols-2 gap-y-4 gap-x-5 text-xs tabular-nums">
+                        <div>
+                          <span className="text-[#64748B] block mb-0.5">Serial Number</span>
+                          <span className="font-mono font-bold text-[#0F172A]">{workspace.header.serialNumber}</span>
                         </div>
-                        <div className="w-full bg-[#F1F5F9] h-1.5 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${workspace.ratings?.overallScore || 100}%` }}></div>
+                        <div>
+                          <span className="text-[#64748B] block mb-0.5">Hardware Vendor / Model</span>
+                          <span className="font-semibold text-[#0F172A]">{workspace.header.vendor} {workspace.header.model}</span>
                         </div>
-                      </div>
-
-                      <div className="space-y-1.5 sm:col-span-2">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-[#334155] font-medium">Hardware Health Score</span>
-                          <span className="font-mono font-bold text-[#0F172A]">{workspace.ratings?.hardwareHealth || '100%'}</span>
+                        <div>
+                          <span className="text-[#64748B] block mb-0.5">Firmware Version</span>
+                          <span className="font-mono text-[#0F172A]">{workspace.header.firmwareVersion}</span>
                         </div>
-                        <div className="w-full bg-[#F1F5F9] h-1.5 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-500 rounded-full" style={{ width: '100%' }}></div>
+                        <div>
+                          <span className="text-[#64748B] block mb-0.5">System Uptime</span>
+                          <span className="font-mono text-[#0F172A]">{workspace.header.uptime}</span>
+                        </div>
+                        <div>
+                          <span className="text-[#64748B] block mb-0.5">Primary WAN IP</span>
+                          <span className="font-mono font-bold text-[#2563EB]">{workspace.header.wanIp}</span>
+                        </div>
+                        <div>
+                          <span className="text-[#64748B] block mb-0.5">WAN MAC Address</span>
+                          <span className="font-mono text-[#334155]">{workspace.header.wanMac}</span>
+                        </div>
+                        <div className="col-span-2">
+                          <span className="text-[#64748B] block mb-0.5">Last CPE Heartbeat</span>
+                          <span className="font-mono text-[#334155]">
+                            {workspace.header?.lastSeen ? new Date(workspace.header.lastSeen).toLocaleString() : 'Just now'}
+                          </span>
                         </div>
                       </div>
                     </div>
                   </div>
+
+                  {/* Right SLA Health Gauge Card */}
+                  <div className="xl:col-span-4 bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-card flex flex-col justify-between space-y-4">
+                    <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">SLA Health Gauge</h3>
+                      <Badge variant={isOnline ? 'success' : 'danger'}>{workspace.header?.quality || (isOnline ? 'Good' : 'Critical')}</Badge>
+                    </div>
+
+                    <CircularGauge score={workspace.ratings?.overallScore ?? 88.5} quality={workspace.header?.quality ?? 'Good'} />
+
+                    <div className="space-y-2.5 text-xs tabular-nums">
+                      {[
+                        { label: 'Ping Health', val: workspace.ratings?.pingHealth || '100%' },
+                        { label: 'Optical Signal Health', val: workspace.ratings?.signalHealth || '96%' },
+                        { label: 'Hardware Stability', val: workspace.ratings?.hardwareHealth || '98%' },
+                      ].map((row) => (
+                        <div key={row.label} className="space-y-1">
+                          <div className="flex justify-between">
+                            <span className="text-[#475569] font-medium">{row.label}</span>
+                            <span className="font-mono font-bold text-[#0F172A]">{row.val}</span>
+                          </div>
+                          <div className="w-full bg-[#F1F5F9] h-1.5 rounded-full overflow-hidden">
+                            <div className="h-full bg-emerald-500 rounded-full" style={{ width: row.val.includes('%') ? row.val : '95%' }} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
-                {/* 3. Hardware Metrics & Average Ping Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-3">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#334155] flex items-center space-x-2">
-                      <Cpu className="w-4 h-4 text-[#6D28D9]" />
-                      <span>Hardware Metrics</span>
+                {/* 2. System & Thermal Telemetry + Active Diagnostics w/ Run Quick Ping */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 tabular-nums">
+                  <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-card space-y-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F172A] flex items-center space-x-2">
+                      <Cpu className="w-4 h-4 text-[#2563EB]" />
+                      <span>System &amp; Thermal Telemetry</span>
                     </h4>
                     <div className="grid grid-cols-3 gap-3">
                       <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
-                        <span className="text-[11px] text-[#64748B] block">CPU Usage</span>
-                        <span className="text-base font-mono font-bold text-[#1677FF] mt-0.5 block">
+                        <span className="text-[11px] text-[#64748B] block">CPU Load</span>
+                        <span className="text-base font-mono font-bold text-[#2563EB] mt-0.5 block">
                           {workspace.hardware?.cpuUsagePercent != null ? `${workspace.hardware.cpuUsagePercent}%` : 'N/A'}
                         </span>
                       </div>
                       <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
-                        <span className="text-[11px] text-[#64748B] block">RAM Usage</span>
-                        <span className="text-base font-mono font-bold text-[#6D28D9] mt-0.5 block">
+                        <span className="text-[11px] text-[#64748B] block">Memory</span>
+                        <span className="text-base font-mono font-bold text-[#5B21B6] mt-0.5 block">
                           {workspace.hardware?.memoryUsagePercent != null ? `${workspace.hardware.memoryUsagePercent}%` : 'N/A'}
                         </span>
                       </div>
                       <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
                         <span className="text-[11px] text-[#64748B] block">Board Temp</span>
-                        <span className="text-base font-mono font-bold text-[#1E293B] mt-0.5 block">
+                        <span className="text-base font-mono font-bold text-[#0F172A] mt-0.5 block">
                           {workspace.hardware?.temperatureC != null ? `${workspace.hardware.temperatureC} °C` : 'N/A'}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-3">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#334155] flex items-center space-x-2">
-                      <Clock className="w-4 h-4 text-[#1677FF]" />
-                      <span>Diagnostics & Latency</span>
-                    </h4>
+                  <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-card space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F172A] flex items-center space-x-2">
+                        <Activity className="w-4 h-4 text-emerald-600" />
+                        <span>Active Diagnostics</span>
+                      </h4>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleQuickPingOverview}
+                        isLoading={quickPingRunning}
+                        className="text-[11px] px-2.5 py-1"
+                      >
+                        <Play className="w-3 h-3 mr-1 text-[#2563EB]" />
+                        <span>Run Quick Ping</span>
+                      </Button>
+                    </div>
                     <div className="grid grid-cols-3 gap-3">
                       <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
                         <span className="text-[11px] text-[#64748B] block">ICMP Latency</span>
@@ -2159,126 +2364,70 @@ export const DeviceDetail: React.FC = () => {
                         </span>
                       </div>
                       <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
-                        <span className="text-[11px] text-[#64748B] block">Last Result</span>
-                        <span className="text-base font-mono font-bold text-[#1677FF] mt-0.5 block">
+                        <span className="text-[11px] text-[#64748B] block">Probe Status</span>
+                        <span className="text-base font-mono font-bold text-[#2563EB] mt-0.5 block">
                           {workspace.diagnostics?.[0]?.success != null ? (workspace.diagnostics[0].success ? 'PASS' : 'FAIL') : 'No Run'}
                         </span>
                       </div>
                       <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
-                        <span className="text-[11px] text-[#64748B] block">Packet Loss</span>
-                        <span className="text-base font-mono font-bold text-[#047857] mt-0.5 block">
-                          {workspace.diagnostics?.[0]?.success != null ? '0.0%' : 'N/A'}
+                        <span className="text-[11px] text-[#64748B] block">Target</span>
+                        <span className="text-xs font-mono font-bold text-[#0F172A] mt-1 block truncate">
+                          {workspace.diagnostics?.[0]?.targetHost || diagHost || '8.8.8.8'}
                         </span>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* 4. Optical Telemetry Panel */}
-                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
-                  <div className="flex justify-between items-center border-b border-[#E2E8F0] pb-3">
-                    <div className="flex items-center space-x-2">
-                      <Signal className="w-4 h-4 text-[#047857]" />
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">Live Optical Telemetry</h3>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      {workspace.optical?.deltaDbm != null && (
-                        <Badge variant={workspace.optical.deltaDbm > 0 ? 'success' : workspace.optical.deltaDbm < 0 ? 'warning' : 'neutral'}>
-                          {workspace.optical.deltaDbm > 0 ? `+${workspace.optical.deltaDbm}` : workspace.optical.deltaDbm} dBm
-                          {workspace.optical.deltaDbm > 0 ? ' ↑ (Improved)' : workspace.optical.deltaDbm < 0 ? ' ↓ (Degraded)' : ' → (Stable)'}
-                        </Badge>
-                      )}
-                      <Badge variant="neutral">Source: {workspace.optical?.source || 'Physical CPE'}</Badge>
-                      <span className="text-xs text-[#64748B]">
-                        Updated: <span className="font-mono text-[#1E293B]">{workspace.optical?.lastUpdated ? new Date(workspace.optical.lastUpdated).toLocaleTimeString() : 'Just now'}</span>
-                      </span>
-                    </div>
-                  </div>
+                {/* 3. GPON Optical Transceiver w/ ITU-T G.984 Range Tracks & Dual-Axis Timeline */}
+                <GponOpticalChartPanel
+                  rxPowerDbm={workspace.optical?.rxPowerDbm}
+                  txPowerDbm={workspace.optical?.txPowerDbm}
+                  biasCurrentMa={workspace.optical?.biasCurrentMa}
+                  opticalVoltageV={workspace.optical?.opticalVoltageV}
+                  temperatureC={workspace.hardware?.temperatureC}
+                  deltaDbm={workspace.optical?.deltaDbm}
+                  source={workspace.optical?.source}
+                  lastUpdated={workspace.optical?.lastUpdated}
+                  history={workspace.optical?.history}
+                  historyFilter={historyFilter}
+                  onChangeFilter={setHistoryFilter}
+                />
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {[
-                      { label: 'RX Optical Power', value: workspace.optical?.rxPowerDbm, unit: 'dBm', color: 'text-[#047857]' },
-                      { label: 'TX Optical Power', value: workspace.optical?.txPowerDbm, unit: 'dBm', color: 'text-[#1677FF]' },
-                      { label: 'Bias Current', value: workspace.optical?.biasCurrentMa, unit: 'mA', color: 'text-[#B45309]' },
-                      { label: 'Optical Voltage', value: workspace.optical?.opticalVoltageV, unit: 'V', color: 'text-[#5B21B6]' },
-                    ].map(({ label, value, unit, color }) => (
-                      <div key={label} className="p-3.5 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
-                        <span className="text-[11px] text-[#64748B] block">{label}:</span>
-                        {value != null ? (
-                          <div className="mt-1">
-                            <span className={`text-xl font-mono font-bold ${color}`}>{value}</span>
-                            <span className="text-xs text-[#64748B] ml-1">{unit}</span>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-[#94A3B8] italic mt-1 block">Not available</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Optical History Timeline */}
-                  <div className="pt-2">
-                    <div className="flex justify-between items-center mb-3">
-                      <span className="text-xs font-semibold text-[#334155]">RX Power Attenuation History Timeline</span>
-                      <div className="flex space-x-1">
-                        {(['1h', '6h', '24h', '7d', '30d'] as const).map((tf) => (
-                          <button
-                            key={tf}
-                            onClick={() => setHistoryFilter(tf)}
-                            className={`px-2.5 py-1 rounded text-[11px] font-mono transition ${
-                              historyFilter === tf ? 'bg-[#E05638] text-white font-bold' : 'bg-[#F1F5F9] text-[#64748B] hover:text-white'
-                            }`}
-                          >
-                            {tf}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {workspace.optical.history && workspace.optical.history.length > 0 ? (
-                      <div className="p-4 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] space-y-2">
-                        <div className="flex justify-between text-[11px] text-[#64748B] font-mono pb-2 border-b border-[#E2E8F0]">
-                          <span>Timestamp</span>
-                          <span>RX Power (dBm)</span>
-                          <span>TX Power (dBm)</span>
-                          <span>Temperature (°C)</span>
-                        </div>
-                        {workspace.optical.history.slice(-5).map((rec: any, idx: number) => (
-                          <div key={idx} className="flex justify-between text-xs font-mono text-[#334155]">
-                            <span className="text-[#64748B]">{new Date(rec.timestamp).toLocaleTimeString()}</span>
-                            <span className="text-[#047857] font-bold">{rec.valueDbm} dBm</span>
-                            <span className="text-[#1677FF]">{rec.txPowerDbm != null ? `${rec.txPowerDbm} dBm` : '-'}</span>
-                            <span className="text-[#334155]">{rec.temperatureC != null ? `${rec.temperatureC} °C` : '-'}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="p-6 bg-[#F8FAFC] rounded-xl text-center text-xs text-[#94A3B8] italic">
-                        No historical telemetry points stored yet.
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 4. WAN Profiles & Routing Overview Card */}
-                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm space-y-4">
+                {/* 4. WAN Logical Interfaces (Slide-Over Edit Drawer Enabled) */}
+                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-card space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[#E2E8F0]">
                     <div>
                       <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
-                        <Globe className="w-4 h-4 text-[#1677FF]" />
-                        <span>WAN Profiles & Interface Summary ({(workspace.wan?.profiles || []).length})</span>
+                        <Globe className="w-4 h-4 text-[#2563EB]" />
+                        <span>WAN Logical Interfaces ({(workspace.wan?.profiles || []).length})</span>
                       </h3>
-                      <p className="text-xs text-[#64748B] mt-0.5">Live WAN instances synchronized from TR-069 (Protected TR-069 vs Customer INTERNET)</p>
+                      <p className="text-xs text-[#64748B] mt-0.5">
+                        TR-069 synchronized logical interfaces — click Edit to open the Slide-Over Configuration Drawer
+                      </p>
                     </div>
-                    <Button size="sm" variant="primary" onClick={() => setActiveTab('wan')}>
-                      <Edit3 className="w-3.5 h-3.5 mr-1.5" />
-                      <span>Manage & Edit WAN Profiles</span>
-                    </Button>
+                    <div className="flex items-center space-x-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setWanDrawerProfile(null);
+                          setWanDrawerOpen(true);
+                        }}
+                      >
+                        <Plus className="w-3.5 h-3.5 mr-1" />
+                        <span>New Interface</span>
+                      </Button>
+                      <Button size="sm" variant="primary" onClick={() => setActiveTab('wan')}>
+                        <Edit3 className="w-3.5 h-3.5 mr-1.5" />
+                        <span>Full WAN Suite</span>
+                      </Button>
+                    </div>
                   </div>
 
                   {(workspace.wan?.profiles || []).length > 0 ? (
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs font-sans">
+                      <table className="w-full text-left text-xs font-sans tabular-nums">
                         <thead className="bg-[#F8FAFC] text-[#64748B] border-b border-[#E2E8F0] font-semibold text-[11px]">
                           <tr>
                             <th className="py-2.5 px-3">Interface</th>
@@ -2287,7 +2436,7 @@ export const DeviceDetail: React.FC = () => {
                             <th className="py-2.5 px-3">VLAN / NAT</th>
                             <th className="py-2.5 px-3">IP / Gateway</th>
                             <th className="py-2.5 px-3">DNS Servers</th>
-                            <th className="py-2.5 px-3 text-right">Action</th>
+                            <th className="py-2.5 px-3 text-right">Edit</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#F1F5F9]">
@@ -2313,7 +2462,7 @@ export const DeviceDetail: React.FC = () => {
                                 {prof.vlanId ? `VLAN ${prof.vlanId}` : 'Untagged'} • {prof.natEnabled !== false ? 'NAT' : 'No NAT'}
                               </td>
                               <td className="py-2.5 px-3 font-mono text-[11px]">
-                                <div className="text-[#1677FF] font-bold">{prof.ipAddress || 'Unassigned'}</div>
+                                <div className="text-[#2563EB] font-bold">{prof.ipAddress || 'Unassigned'}</div>
                                 <div className="text-[#64748B]">GW: {prof.gateway || '—'}</div>
                               </td>
                               <td className="py-2.5 px-3 font-mono text-[11px] text-[#334155]">
@@ -2323,12 +2472,12 @@ export const DeviceDetail: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    handleOpenEditProfile(prof);
-                                    setActiveTab('wan');
+                                    setWanDrawerProfile(prof);
+                                    setWanDrawerOpen(true);
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] text-[#1677FF] hover:bg-[#DBEAFE] text-[11px] font-bold transition"
+                                  className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE] text-[11px] font-bold transition"
                                 >
-                                  Edit
+                                  Edit Drawer
                                 </button>
                               </td>
                             </tr>
@@ -2339,7 +2488,16 @@ export const DeviceDetail: React.FC = () => {
                   ) : (
                     <div className="p-4 bg-[#F8FAFC] rounded-xl text-xs text-[#64748B] flex items-center justify-between">
                       <span>Primary WAN IP: <strong className="font-mono text-[#0F172A]">{workspace.wan?.ip || 'Unassigned'}</strong> • VLAN: <strong className="font-mono">{workspace.wan?.vlanId ?? 'Untagged'}</strong></span>
-                      <Button size="sm" variant="outline" onClick={() => setActiveTab('wan')}>Add WAN Profile</Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setWanDrawerProfile(null);
+                          setWanDrawerOpen(true);
+                        }}
+                      >
+                        Add WAN Interface
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -3522,26 +3680,27 @@ export const DeviceDetail: React.FC = () => {
 
             {/* TAB CONTENT 5: DIAGNOSTICS */}
             {activeTab === 'diagnostics' && (
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-sm font-bold text-[#0F172A]">Live Network Diagnostics Workbench</h3>
-                  <Badge variant="info">Real CPE Execution</Badge>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="text-xs text-[#64748B] block mb-1">Diagnostic Test</label>
-                    <select
-                      value={diagType}
-                      onChange={(e: any) => setDiagType(e.target.value)}
-                      className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
-                    >
-                      <option value="ping">ICMP Ping Test</option>
-                      <option value="traceroute">Traceroute Diagnostics</option>
-                      <option value="dns">DNS Query Resolution</option>
-                      <option value="speedtest">HTTP Speed Test</option>
-                    </select>
+              <div className="space-y-5">
+                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-card space-y-4">
+                  <div className="flex justify-between items-center">
+                    <h3 className="text-sm font-bold text-[#0F172A]">Live Network Diagnostics Workbench</h3>
+                    <Badge variant="info">Real CPE Execution (TR-069 / TR-143)</Badge>
                   </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs text-[#64748B] block mb-1">Diagnostic Test</label>
+                      <select
+                        value={diagType}
+                        onChange={(e: any) => setDiagType(e.target.value)}
+                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A]"
+                      >
+                        <option value="ping">ICMP Ping Test (TR-069 IPPingDiagnostics)</option>
+                        <option value="traceroute">Traceroute Diagnostics</option>
+                        <option value="dns">DNS Query Resolution</option>
+                        <option value="speedtest">CPE Speed Test (TR-143 DownloadDiagnostics)</option>
+                      </select>
+                    </div>
                   <div>
                     <label className="text-xs text-[#64748B] block mb-1">Target Host / IP</label>
                     <input
@@ -3605,11 +3764,15 @@ export const DeviceDetail: React.FC = () => {
                     </div>
                   </div>
                 )}
+                </div>
+
+                {/* Live Interactive Ookla-Style Throughput Speed Test */}
+                <SpeedtestWidget compact />
               </div>
             )}
 
             {/* TAB CONTENT 6: ACTIONS */}
-            {activeTab === 'actions' && (
+            {(activeTab === 'actions' || (activeTab === 'queue' && tasksSubView === 'actions')) && (
               <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
                 <div>
                   <h3 className="text-sm font-bold text-[#0F172A]">ACS / USP Remote Operations & Commands</h3>
@@ -3654,8 +3817,8 @@ export const DeviceDetail: React.FC = () => {
               </div>
             )}
 
-            {/* TAB CONTENT 7: PORTS */}
-            {activeTab === 'ports' && (
+            {/* TAB CONTENT 7: PORTS (Rendered directly inside WAN & PPPoE or via Ports shortcut) */}
+            {(activeTab === 'ports' || activeTab === 'wan') && (
               <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
                 <div className="flex justify-between items-center">
                   <div>
@@ -3707,10 +3870,35 @@ export const DeviceDetail: React.FC = () => {
               </div>
             )}
 
-            {/* TAB CONTENT 8: LOGS */}
+            {/* TAB 6: TR-069 RPC LOGS (Logs, Parameter Discovery, Custom RPCs, History & Topology) */}
             {activeTab === 'logs' && (
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
-                <h3 className="text-sm font-bold text-[#0F172A]">Device Event & CWMP Protocol Logs</h3>
+              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-2 shadow-card flex flex-wrap gap-1.5">
+                {[
+                  { k: 'logs', label: 'Live CWMP & Event Logs' },
+                  { k: 'discovery', label: 'Parameter Tree Discovery' },
+                  { k: 'rpc', label: 'Custom RPCs' },
+                  { k: 'history', label: 'Optical & State History' },
+                  { k: 'location', label: 'Fiber Topology & Location' },
+                ].map((sub) => (
+                  <button
+                    key={sub.k}
+                    type="button"
+                    onClick={() => setLogsSubView(sub.k as any)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                      logsSubView === sub.k
+                        ? 'bg-[#0F172A] text-white'
+                        : 'text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'logs' && logsSubView === 'logs' && (
+              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-card space-y-4">
+                <h3 className="text-sm font-bold text-[#0F172A]">Device Event &amp; CWMP Protocol Logs</h3>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs font-mono">
                     <thead className="bg-[#F8FAFC] text-[#64748B] border-b border-[#E2E8F0]">
@@ -3741,7 +3929,7 @@ export const DeviceDetail: React.FC = () => {
             )}
 
             {/* TAB CONTENT 9: LOCATION */}
-            {activeTab === 'location' && (
+            {(activeTab === 'location' || (activeTab === 'logs' && logsSubView === 'location')) && (
               <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
                 <div className="flex justify-between items-center">
                   <h3 className="text-sm font-bold text-[#0F172A]">Subscriber Physical & Fiber Topology Location</h3>
@@ -3767,7 +3955,7 @@ export const DeviceDetail: React.FC = () => {
             )}
 
             {/* TAB CONTENT 10: HISTORY */}
-            {activeTab === 'history' && (
+            {(activeTab === 'history' || (activeTab === 'logs' && logsSubView === 'history')) && (
               <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
                 <h3 className="text-sm font-bold text-[#0F172A]">Telemetry & State Mutation Timeline</h3>
                 {workspace.optical?.history && workspace.optical.history.length > 0 ? (
@@ -3804,7 +3992,7 @@ export const DeviceDetail: React.FC = () => {
             )}
 
             {/* TAB CONTENT 11: DISCOVERY */}
-            {activeTab === 'discovery' && (
+            {(activeTab === 'discovery' || (activeTab === 'logs' && logsSubView === 'discovery')) && (
               <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
@@ -3915,7 +4103,7 @@ export const DeviceDetail: React.FC = () => {
             )}
 
             {/* TAB CONTENT 12: CUSTOM RPCS */}
-            {activeTab === 'rpc' && (
+            {(activeTab === 'rpc' || (activeTab === 'logs' && logsSubView === 'rpc')) && (
               <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
                 <h3 className="text-sm font-bold text-[#0F172A]">Custom ACS / USP Remote Procedure Calls (RPCs)</h3>
 
@@ -3966,7 +4154,92 @@ export const DeviceDetail: React.FC = () => {
             )}
 
             {/* TAB CONTENT 13: AUDIT TRAILS */}
-            {activeTab === 'audit' && (
+            {/* TAB 7: FIRMWARE & TASKS */}
+            {activeTab === 'queue' && (
+              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-2 shadow-card flex flex-wrap gap-1.5">
+                {[
+                  { k: 'queue', label: pendingCmdCount > 0 ? `Task Queue (${pendingCmdCount})` : 'Task Queue' },
+                  { k: 'firmware', label: 'Firmware Upgrade' },
+                  { k: 'audit', label: 'Security Audit Trails' },
+                  { k: 'actions', label: 'Remote Operations' },
+                ].map((sub) => (
+                  <button
+                    key={sub.k}
+                    type="button"
+                    onClick={() => setTasksSubView(sub.k as any)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                      tasksSubView === sub.k
+                        ? 'bg-[#0F172A] text-white'
+                        : 'text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'queue' && tasksSubView === 'firmware' && (
+              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-card space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+                  <div className="flex items-center space-x-2.5">
+                    <div className="p-2 rounded-xl bg-blue-50 text-[#2563EB] border border-blue-200">
+                      <UploadCloud className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-[#0F172A]">TR-069 Firmware Image Deployment</h3>
+                      <p className="text-xs text-[#64748B]">
+                        Current ONT Software: <strong className="font-mono text-[#0F172A]">{workspace.header.firmwareVersion}</strong> • Optical Brick-Protection Active (-27.0 dBm guard)
+                      </p>
+                    </div>
+                  </div>
+                  <Badge variant={isOnline ? 'success' : 'warning'}>{isOnline ? 'CPE Ready' : 'CPE Offline'}</Badge>
+                </div>
+
+                {firmwareDeployMsg && (
+                  <div className="p-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-xs font-semibold text-[#1E3A8A]">
+                    {firmwareDeployMsg}
+                  </div>
+                )}
+
+                {firmwaresList.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                    <div className="md:col-span-2">
+                      <label className="text-xs font-semibold text-[#334155] block mb-1">Select Published Firmware Package</label>
+                      <select
+                        value={selectedFirmwareId}
+                        onChange={(e) => setSelectedFirmwareId(e.target.value)}
+                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2 text-xs font-mono text-[#0F172A]"
+                      >
+                        {firmwaresList.map((fw: any) => (
+                          <option key={fw._id} value={fw._id}>
+                            {fw.vendor} {fw.modelName} — {fw.targetVersion} ({fw.fileName})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <Button
+                      variant="primary"
+                      onClick={handleDeployFirmware}
+                      isLoading={isDeployingFirmware}
+                      disabled={!isOnline || !selectedFirmwareId}
+                    >
+                      <UploadCloud className="w-4 h-4 mr-1.5" />
+                      <span>Deploy &lt;cwmp:Download&gt;</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="p-6 bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1] text-center space-y-1.5">
+                    <p className="text-xs font-semibold text-[#0F172A]">No Firmware Packages Registered for This Tenant Yet</p>
+                    <p className="text-[11px] text-[#64748B]">
+                      Register firmware binaries under Operator Firmware Repository to push signed TR-069 upgrades.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(activeTab === 'audit' || (activeTab === 'queue' && tasksSubView === 'audit')) && (
               <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3">
                   <div>
@@ -4020,7 +4293,7 @@ export const DeviceDetail: React.FC = () => {
             )}
 
             {/* TAB CONTENT 14: PENDING UPDATES & COMMAND QUEUE */}
-            {activeTab === 'queue' && (
+            {activeTab === 'queue' && tasksSubView === 'queue' && (
               <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4 shadow-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#E2E8F0] pb-4">
                   <div>
@@ -4641,6 +4914,20 @@ export const DeviceDetail: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Slide-Over WAN Interface Edit Drawer */}
+      <WanSlideOverDrawer
+        isOpen={wanDrawerOpen}
+        deviceId={id || ''}
+        profile={wanDrawerProfile}
+        onClose={() => setWanDrawerOpen(false)}
+        onSaved={(cmdId) => {
+          if (cmdId) {
+            start30sCommandTracking(cmdId, 'Applying WAN interface configuration on ONT (up to 30s)...');
+          }
+          if (id) fetchWorkspace(id, true);
+        }}
+      />
     </Shell>
   );
 };

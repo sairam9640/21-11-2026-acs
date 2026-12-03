@@ -107,32 +107,32 @@ describe('AI ACS OS Comprehensive Upgrade & TR-069 v1.3 Verification', () => {
     expect(stats.listeningPorts).toEqual(expect.arrayContaining([7547, 9090]));
   });
 
-  it('2. Deliverable 2: Liveness threshold enforces max(7200s, interval*3+300s) and reports accurate offlineReason', () => {
-    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 300 })).toBe(7200 * 1000);
-    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 1800 })).toBe(7200 * 1000);
-    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 3600 })).toBe((3600 * 3 + 300) * 1000);
+  it('2. Deliverable 2: Liveness threshold enforces max(120s, interval*2+60s) and reports accurate offlineReason', () => {
+    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 300 })).toBe(660 * 1000);
+    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 1800 })).toBe(3660 * 1000);
+    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 3600 })).toBe((3600 * 2 + 60) * 1000);
 
     const now = Date.now();
-    // 2.5h old Inform on a 3600s periodic device must stay ONLINE (threshold 3h 5m)
+    // 1.5h old Inform on a 3600s periodic device must stay ONLINE (threshold 2h 1m)
     const devLongInterval = {
       periodicInformInterval: 3600,
-      lastInform: new Date(now - 2.5 * 3600 * 1000),
+      lastInform: new Date(now - 1.5 * 3600 * 1000),
       opticalStatus: 'normal',
     };
     const evAlive = evaluateDeviceLiveness(devLongInterval, now);
     expect(evAlive.isOnline).toBe(true);
     expect(evAlive.offlineReason).toBeNull();
 
-    // Past 3*3600+300s -> MISSED_PERIODIC_INFORM
+    // Past 2*3600+60s -> MISSED_PERIODIC_INFORM
     const devExpired = {
       periodicInformInterval: 3600,
-      lastInform: new Date(now - 3.5 * 3600 * 1000),
+      lastInform: new Date(now - 2.2 * 3600 * 1000),
       opticalStatus: 'normal',
     };
     const evExpired = evaluateDeviceLiveness(devExpired, now);
     expect(evExpired.isOnline).toBe(false);
     expect(evExpired.offlineReason).toBe('MISSED_PERIODIC_INFORM');
-    expect(evExpired.missedInformCount).toBeGreaterThanOrEqual(3);
+    expect(evExpired.missedInformCount).toBeGreaterThanOrEqual(2);
 
     // Explicit Optical LOS marks offline immediately with OPTICAL_LOS
     const devLos = {

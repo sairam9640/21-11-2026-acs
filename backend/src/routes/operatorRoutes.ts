@@ -89,7 +89,7 @@ function isDeviceAlive(device: any): boolean {
  * synchronized with real PeriodicInformInterval telemetry without premature flapping.
  */
 async function reconcileFleetLiveness(tenantId: Types.ObjectId): Promise<void> {
-  const minCutoff = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  const minCutoff = new Date(Date.now() - 2 * 60 * 1000);
   const healWindowStart = new Date(Date.now() - 72 * 60 * 60 * 1000);
   const [staleCandidates, healCandidates] = await Promise.all([
     Device.find({
@@ -1239,7 +1239,7 @@ operatorRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
       Device.countDocuments(query),
       Device.find(query)
         .populate('customerId', 'fullName accountNumber phone')
-        .sort({ updatedAt: -1 })
+        .sort({ status: -1, lastInform: -1, updatedAt: -1 })
         .skip(skip)
         .limit(limit)
         .lean(),

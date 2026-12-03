@@ -45,11 +45,11 @@ export function getDeviceIntervalSeconds(device: any): number {
 
 /**
  * Computes liveness grace window respecting PeriodicInformInterval:
- * max(2 * 3600s, periodicInformInterval * 3 + 300s)
+ * max(120s, periodicInformInterval * 2 + 60s) so missed-inform ONTs transition promptly to offline.
  */
 export function getDeviceLivenessThresholdMs(device: any): number {
   const safeIntervalSec = getDeviceIntervalSeconds(device);
-  return Math.max(2 * 3600 * 1000, (safeIntervalSec * 3 + 300) * 1000);
+  return Math.max(120 * 1000, (safeIntervalSec * 2 + 60) * 1000);
 }
 
 export function evaluateDeviceLiveness(device: any, nowMs: number = Date.now()): DeviceLivenessEvaluation {
