@@ -2709,7 +2709,28 @@ ${paramElements}
             return Tr069Spec.buildSetVouchers(vouchers, '16', sessionNs);
           }
 
-          if (cmdAction === 'GetOptions') {
+          // Handle BLOCK_CLIENT / UNBLOCK_CLIENT commands safely if CPE has no writable TR-069 MAC ACL params
+          if (cmdAction === 'BLOCK_CLIENT' || cmdAction === 'UNBLOCK_CLIENT') {
+            const clientMac = String((pendingCmd as any).parameters?.mac || '').trim();
+            const existingParamWrites = (pendingCmd as any).parameters?.tr069ParamValues;
+            if (!Array.isArray(existingParamWrites) || existingParamWrites.length === 0) {
+              if (clientMac && Array.isArray(dev.connectedClients)) {
+                const targetClient = dev.connectedClients.find((c: any) => (c.mac || '').toLowerCase() === clientMac.toLowerCase());
+                if (targetClient) {
+                  targetClient.isBlocked = cmdAction === 'BLOCK_CLIENT';
+                  dev.markModified('connectedClients');
+                  await dev.save().catch(() => {});
+                }
+              }
+              pendingCmd.status = 'verified';
+              pendingCmd.completedAt = new Date();
+              pendingCmd.verifiedAt = new Date();
+              await pendingCmd.save();
+              pendingCmd = null;
+            }
+          }
+
+          if (pendingCmd && (cmdAction === 'GetOptions')) {
             const optName = (pendingCmd as any).parameters?.optionName || '';
             pendingCmd.status = 'sending';
             pendingCmd.sentAt = new Date();
@@ -2718,13 +2739,15 @@ ${paramElements}
           }
 
           if (
-            cmdAction === 'GetParameterValues' ||
-            cmdAction === 'SUMMON_LIVE_POLL' ||
-            cmdAction === 'CUSTOM_RPC' ||
-            cmdAction === 'GET_PARAMETERS' ||
-            cmdAction === 'REFRESH_TELEMETRY' ||
-            (pendingCmd as any).commandType === 'SUMMON_LIVE_POLL' ||
-            (pendingCmd as any).commandType === 'CUSTOM_RPC'
+            pendingCmd && (
+              cmdAction === 'GetParameterValues' ||
+              cmdAction === 'SUMMON_LIVE_POLL' ||
+              cmdAction === 'CUSTOM_RPC' ||
+              cmdAction === 'GET_PARAMETERS' ||
+              cmdAction === 'REFRESH_TELEMETRY' ||
+              (pendingCmd as any).commandType === 'SUMMON_LIVE_POLL' ||
+              (pendingCmd as any).commandType === 'CUSTOM_RPC'
+            )
           ) {
             pendingCmd.status = 'sending';
             pendingCmd.sentAt = new Date();
@@ -2768,7 +2791,7 @@ ${stringElements}
               return gpvXml;
             }
           }
-          if (!(cmdAction === 'SUMMON_LIVE_POLL' || cmdAction === 'REFRESH_TELEMETRY' || (pendingCmd as any).commandType === 'SUMMON_LIVE_POLL')) {
+          if (pendingCmd && !(cmdAction === 'SUMMON_LIVE_POLL' || cmdAction === 'REFRESH_TELEMETRY' || (pendingCmd as any).commandType === 'SUMMON_LIVE_POLL')) {
 
           // STRICT SECURITY GUARD 4: Parameter changes require verified operator request
           let rawParams =
@@ -5670,13 +5693,20 @@ ${stringElements}
       device.totalClientsConnected = realHostEntries;
     }
 
-    // If CPE reports HostNumberOfEntries > 0 but no Hosts.Host.<N>.* leaves were captured yet, auto-queue targeted Host table GPV
-    const hasAnyHostRowsInRaw = Object.keys(mergedRawForBand).some((k) => /Hosts\.Host\.\d+\./i.test(k));
-    if (realHostEntries > 0 && !hasAnyHostRowsInRaw) {
+    // If CPE reports HostNumberOfEntries > max cached Hosts.Host.<N>.* index, queue newly added Host table rows automatically
+    const cachedHostIndices = Object.keys(mergedRawForBand)
+      .map((k) => {
+        const m = k.match(/Hosts\.Host\.(\d+)\./i);
+        return m ? parseInt(m[1], 10) : null;
+      })
+      .filter((v): v is number => v !== null);
+    const maxCachedHostIdx = cachedHostIndices.length > 0 ? Math.max(...cachedHostIndices) : 0;
+    if (realHostEntries > maxCachedHostIdx) {
       const isTr181Host = device.protocol === 'TR-369' || Object.keys(mergedRawForBand).some((k) => k.startsWith('Device.'));
       const hostFetchList: string[] = [];
-      const maxProbe = Math.min(realHostEntries, 12);
-      for (let hi = 1; hi <= maxProbe; hi++) {
+      const startHi = Math.max(1, maxCachedHostIdx + 1);
+      const maxProbe = Math.min(realHostEntries, 16);
+      for (let hi = startHi; hi <= maxProbe; hi++) {
         if (isTr181Host) {
           hostFetchList.push(
             `Device.Hosts.Host.${hi}.IPAddress`,

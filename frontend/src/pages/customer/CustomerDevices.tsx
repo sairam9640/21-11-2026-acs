@@ -31,14 +31,21 @@ export const CustomerDevices: React.FC = () => {
     }
   };
 
+  const activeDevices = devices.filter((d) => !d.isBlocked);
+  const blockedDevices = devices.filter((d) => Boolean(d.isBlocked));
+
   return (
     <MobileShell portalType="customer" title="Connected Home Devices">
       <StateWrapper isLoading={isLoading} isEmpty={devices.length === 0} emptyTitle="No Devices Connected">
         <div className="space-y-4">
           <WlanSignalMap3D clients={devices} compact routerLabel="Home Wi-Fi Router" />
 
-          <div className="space-y-3">
-          {devices.map((d, idx) => (
+          {/* Active Devices */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A] px-1">
+              Active Devices ({activeDevices.length})
+            </h3>
+            {activeDevices.map((d, idx) => (
             <div
               key={d.mac || d.ip || idx}
               className="p-3.5 bg-white border border-[#E2E8F0] rounded-2xl flex items-center justify-between shadow-xs hover:border-slate-300 transition"
@@ -102,6 +109,46 @@ export const CustomerDevices: React.FC = () => {
               </div>
             </div>
           ))}
+          </div>
+
+          {/* Dedicated Blocked / Paused Devices Section */}
+          <div className="space-y-2.5 pt-2 border-t border-[#E2E8F0]">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#991B1B] px-1">
+              Blocked / Paused Devices ({blockedDevices.length})
+            </h3>
+            {blockedDevices.length > 0 ? (
+              <div className="space-y-2.5">
+                {blockedDevices.map((d, idx) => (
+                  <div
+                    key={`blocked-${d.mac || idx}`}
+                    className="p-3.5 bg-rose-50/60 border border-rose-200 rounded-2xl flex items-center justify-between shadow-xs"
+                  >
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <p className="text-xs font-bold text-[#0F172A]">{d.hostname || d.name || 'Paused Device'}</p>
+                        <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                          BLOCKED
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#64748B] font-mono mt-0.5">
+                        {d.ip || d.ipAddress || '—'} • {d.mac}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="success"
+                      onClick={() => handleToggleBlock(d.mac, true)}
+                      className="text-xs shrink-0"
+                    >
+                      <Play className="w-3.5 h-3.5 mr-1" />
+                      <span>Unblock</span>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[#64748B] px-1">No devices are currently paused or blocked.</p>
+            )}
           </div>
         </div>
       </StateWrapper>

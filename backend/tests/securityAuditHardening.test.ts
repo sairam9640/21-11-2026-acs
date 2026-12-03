@@ -14,6 +14,8 @@ import { Firmware } from '../src/models/Firmware.js';
 import { PaymentGatewayService, GatewayCrypto } from '../src/services/paymentGatewayService.js';
 import { CwmpService } from '../src/services/cwmpService.js';
 import { FirmwareService } from '../src/services/firmwareService.js';
+import { DeviceManagementService } from '../src/services/deviceManagementService.js';
+import { DeviceCommand } from '../src/models/DeviceCommand.js';
 import { seedDatabase } from '../src/seed.js';
 
 describe('Security Audit Hardening & Regression Suite', () => {
@@ -352,6 +354,60 @@ describe('Security Audit Hardening & Regression Suite', () => {
       await expect(seedDatabase()).rejects.toThrow(/REFUSING DESTRUCTIVE SEED/i);
     } finally {
       if (prevConfirm !== undefined) process.env.CONFIRM_DESTRUCTIVE_SEED = prevConfirm;
+    }
+  });
+
+  it('8. BLOCK_CLIENT / UNBLOCK_CLIENT transitions cleanly without stalling in pending queue', async () => {
+    const dev = await Device.create({
+      tenantId: tenantA._id,
+      serialNumber: 'SEC-DEV-A',
+      vendor: 'SYROTECH',
+      modelName: 'SY-GPON-1110',
+      status: 'online',
+      connectedClients: [
+        {
+          mac: 'AA:BB:CC:DD:EE:11',
+          hostname: 'Phone-01',
+          ip: '192.168.1.50',
+          interfaceType: '5GHz',
+          connected: true,
+          isBlocked: false,
+          lastSeen: new Date(),
+        },
+      ],
+    });
+
+    try {
+      const blockRes = await DeviceManagementService.queueAndExecuteCommand({
+        tenantId: tenantA._id,
+        deviceId: dev._id,
+        action: 'BLOCK_CLIENT',
+        parameters: { mac: 'AA:BB:CC:DD:EE:11' },
+        user: { id: techWithPass._id.toString(), role: 'operator_admin', email: 'alpha@sec.local' },
+        correlationId: 'blk_test_1',
+      });
+      expect(blockRes.status).toBe('verified');
+
+      const afterBlock = await Device.findById(dev._id);
+      expect(afterBlock?.connectedClients?.[0]?.isBlocked).toBe(true);
+      const blockCmd = await DeviceCommand.findById(blockRes.commandId);
+      expect(blockCmd?.status).toBe('verified');
+
+      const unblockRes = await DeviceManagementService.queueAndExecuteCommand({
+        tenantId: tenantA._id,
+        deviceId: dev._id,
+        action: 'UNBLOCK_CLIENT',
+        parameters: { mac: 'AA:BB:CC:DD:EE:11' },
+        user: { id: techWithPass._id.toString(), role: 'operator_admin', email: 'alpha@sec.local' },
+        correlationId: 'unblk_test_1',
+      });
+      expect(unblockRes.status).toBe('verified');
+
+      const afterUnblock = await Device.findById(dev._id);
+      expect(afterUnblock?.connectedClients?.[0]?.isBlocked).toBe(false);
+    } finally {
+      await DeviceCommand.deleteMany({ deviceId: dev._id });
+      await Device.deleteOne({ _id: dev._id });
     }
   });
 });

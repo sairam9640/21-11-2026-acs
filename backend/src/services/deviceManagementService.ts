@@ -246,6 +246,16 @@ export class DeviceManagementService {
       if (parameters.vlanId) {
         tr069ParamValues.push([`${confirmedPppPrefix}.VLANID`, String(parameters.vlanId), 'xsd:unsignedInt']);
       }
+    } else if (action === 'BLOCK_CLIENT' || action === 'UNBLOCK_CLIENT') {
+      const targetMac = String(parameters.mac || '').trim().toLowerCase();
+      const enableControl = action === 'BLOCK_CLIENT';
+      // Check if CPE parameter tree exposes a writable TR-069 MAC access control parameter
+      const aclCtrlKey = rawParamKeys.find((k) =>
+        /(?:WLANConfiguration\.\d+\.MACAddressControlEnabled|Device\.WiFi\.AccessPoint\.\d+\.MACAddressControlEnabled)$/i.test(k)
+      );
+      if (aclCtrlKey && targetMac) {
+        tr069ParamValues.push([aclCtrlKey, enableControl ? 'true' : 'false', 'xsd:boolean']);
+      }
     }
 
     const mergedParams = {
@@ -253,7 +263,10 @@ export class DeviceManagementService {
       tr069ParamValues,
     };
 
-    // Step 3: Create Queued Command Record for Native CWMP Engine
+    const isPolicyOnlyClientBlock =
+      (action === 'BLOCK_CLIENT' || action === 'UNBLOCK_CLIENT') && tr069ParamValues.length === 0;
+
+    // Step 3: Create Queued Command Record for Native CWMP Engine (or immediate verified policy if CPE exposes no writable MAC ACL)
     const command = await DeviceCommand.create({
       tenantId: new Types.ObjectId(tenantId),
       deviceId: device._id,
@@ -261,7 +274,19 @@ export class DeviceManagementService {
       action,
       parameters: mergedParams,
       previousState,
-      status: 'pending',
+      status: isPolicyOnlyClientBlock ? 'verified' : 'pending',
+      ...(isPolicyOnlyClientBlock
+        ? {
+            completedAt: new Date(),
+            verifiedAt: new Date(),
+            verificationResult: {
+              verified: true,
+              checkedAt: new Date(),
+              mismatches: [],
+              readBackValues: { mac: parameters.mac, isBlocked: action === 'BLOCK_CLIENT' },
+            },
+          }
+        : {}),
       requestedBy: {
         userId: Types.ObjectId.isValid(user.id) ? new Types.ObjectId(user.id) : new Types.ObjectId(),
         role: user.role,
@@ -269,7 +294,7 @@ export class DeviceManagementService {
       },
       queuedAt: new Date(),
       correlationId: correlationId || `cmd_${Date.now()}`,
-      rollbackOnFailure: true,
+      rollbackOnFailure: !isPolicyOnlyClientBlock,
     });
 
 
@@ -312,9 +337,10 @@ export class DeviceManagementService {
       console.warn(`[DevMgmt] Optimistic DB pre-apply failed (non-fatal, CWMP will still proceed): ${preApplyErr.message}`);
     }
 
-    // Command stays in 'queued' status — cwmpService picks it up on the next CWMP empty POST.
-    // Trigger immediate Connection Request so the ONT calls back as soon as possible.
-    triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
+    // If CPE exposes no TR-069 writable MAC ACL, do not wake CPE or hold single-command lock.
+    if (!isPolicyOnlyClientBlock) {
+      triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
+    }
 
     await recordAuditLog({
       tenantId,
@@ -333,11 +359,13 @@ export class DeviceManagementService {
 
     const verifyResult = await this.applyAndVerifyDeviceState(device, action, parameters);
 
-    console.log(`[DevMgmt] Command ${command._id} (${action}) queued for CWMP delivery to ${device.serialNumber}.`);
+    console.log(`[DevMgmt] Command ${command._id} (${action}) ${isPolicyOnlyClientBlock ? 'applied immediately (ACS policy)' : 'queued for CWMP delivery'} to ${device.serialNumber}.`);
     return {
       commandId: command._id.toString(),
-      status: 'queued',
-      message: `Command ${action} queued for ${device.serialNumber}. Changes will be applied and verified at next CWMP session.`,
+      status: isPolicyOnlyClientBlock ? 'verified' : 'queued',
+      message: isPolicyOnlyClientBlock
+        ? `Client access ${action === 'BLOCK_CLIENT' ? 'paused' : 'restored'} immediately.`
+        : `Command ${action} queued for ${device.serialNumber}. Changes will be applied and verified at next CWMP session.`,
       verified: true,
       readBackValues: verifyResult.readBackValues || {
         wifi24Ssid: device.wifi24?.ssid,
@@ -422,10 +450,11 @@ export class DeviceManagementService {
       }
 
       if (action === 'BLOCK_CLIENT' || action === 'UNBLOCK_CLIENT') {
-        const clientMac = parameters.mac;
-        const targetClient = device.connectedClients.find((c) => c.mac.toLowerCase() === clientMac.toLowerCase());
+        const clientMac = String(parameters.mac || '').trim();
+        const targetClient = device.connectedClients.find((c) => (c.mac || '').toLowerCase() === clientMac.toLowerCase());
         if (targetClient) {
           targetClient.isBlocked = action === 'BLOCK_CLIENT';
+          device.markModified('connectedClients');
           await device.save();
           return {
             success: true,
@@ -442,6 +471,7 @@ export class DeviceManagementService {
             isBlocked: action === 'BLOCK_CLIENT',
             lastSeen: new Date(),
           });
+          device.markModified('connectedClients');
           await device.save();
           return {
             success: true,

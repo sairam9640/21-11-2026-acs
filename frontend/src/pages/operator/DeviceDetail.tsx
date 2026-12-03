@@ -3161,6 +3161,8 @@ export const DeviceDetail: React.FC = () => {
 
               const filteredActiveClients = activeAll.filter(matchesClientFilter);
               const filteredInactiveClients = inactiveAll.filter(matchesClientFilter);
+              const blockedClientsAll = allClients.filter((c: any) => Boolean(c.isBlocked));
+              const filteredBlockedClients = blockedClientsAll.filter(matchesClientFilter);
 
               return (
                 <div className="space-y-6">
@@ -3571,6 +3573,72 @@ export const DeviceDetail: React.FC = () => {
                     ) : (
                       <div className="py-8 bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1] text-center">
                         <p className="text-xs font-semibold text-[#64748B]">No previously connected / inactive devices recorded yet.</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Section 3: Blocked / Paused Devices List (With Instant Unblock) */}
+                  <div className="bg-white border border-rose-200 rounded-2xl p-5 space-y-4 shadow-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-rose-100">
+                      <div className="flex items-center space-x-2">
+                        <Lock className="w-4 h-4 text-rose-600" />
+                        <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
+                          3. Blocked / Paused Wi-Fi &amp; LAN Clients ({filteredBlockedClients.length})
+                        </h3>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                          ACCESS RESTRICTED
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-[#64748B]">
+                        Devices paused by operator or customer self-service — click Unblock to restore access
+                      </span>
+                    </div>
+
+                    {filteredBlockedClients.length > 0 ? (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs font-sans">
+                          <thead className="bg-rose-50/50 text-[#64748B] border-b border-rose-100 font-semibold text-[11px]">
+                            <tr>
+                              <th className="py-2.5 px-3">Device / Hostname</th>
+                              <th className="py-2.5 px-3">IP Address</th>
+                              <th className="py-2.5 px-3">MAC Address</th>
+                              <th className="py-2.5 px-3">Band</th>
+                              <th className="py-2.5 px-3 text-right">Unblock Control</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-rose-100/70 font-mono text-xs">
+                            {filteredBlockedClients.map((client: any, idx: number) => (
+                              <tr key={`blocked-${client.mac || idx}`} className="hover:bg-rose-50/30 transition">
+                                <td className="py-2.5 px-3 font-sans">
+                                  <div className="font-bold text-[#0F172A]">{client.name || client.hostname || 'Blocked Host'}</div>
+                                  <div className="text-[10px] text-rose-600 font-mono">PAUSED</div>
+                                </td>
+                                <td className="py-2.5 px-3 text-[#334155]">{client.ip || client.ipAddress || '—'}</td>
+                                <td className="py-2.5 px-3 font-bold text-[#0F172A]">{client.mac}</td>
+                                <td className="py-2.5 px-3 font-sans">
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                    {client.band || client.interfaceType || 'Wi-Fi'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-sans">
+                                  <button
+                                    type="button"
+                                    disabled={!client.mac || blockingClientMac === client.mac}
+                                    onClick={() => handleToggleClientBlock(client.mac, true)}
+                                    className="inline-flex items-center px-3 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition disabled:opacity-50"
+                                  >
+                                    <Play className="w-3 h-3 mr-1" />
+                                    <span>{blockingClientMac === client.mac ? 'Restoring...' : 'Unblock Access'}</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="py-6 bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1] text-center">
+                        <p className="text-xs font-semibold text-[#64748B]">No devices are currently blocked or paused.</p>
                       </div>
                     )}
                   </div>
