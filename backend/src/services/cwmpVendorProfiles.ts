@@ -1289,12 +1289,16 @@ export class CwmpVendorProfiles {
     const deviceOnline = options.deviceOnline !== false;
     const lastSeenDefault = options.lastInform ? new Date(options.lastInform) : new Date();
 
-    // Index existing clients by normalized MAC to preserve block state and prior hostnames if needed
+    // Index existing clients by normalized MAC to preserve block state and disconnected history
     const blockedByMac = new Map<string, boolean>();
+    const existingByMac = new Map<string, any>();
     if (Array.isArray(options.existingClients)) {
       for (const ec of options.existingClients) {
         const norm = this.normalizeMac(ec?.mac || ec?.macAddress);
-        if (norm) blockedByMac.set(norm, Boolean(ec?.isBlocked));
+        if (norm) {
+          blockedByMac.set(norm, Boolean(ec?.isBlocked));
+          existingByMac.set(norm, ec);
+        }
       }
     }
 
@@ -1489,7 +1493,7 @@ export class CwmpVendorProfiles {
       }
 
       const friendlyName = this.resolveFriendlyDeviceName(entry.rawName, entry.mac, band);
-      const isOnline = deviceOnline && (entry.fromAssoc ? entry.authState !== false : entry.active !== false) && (entry.active !== false);
+      const isOnline = deviceOnline && (entry.fromHost ? entry.active !== false : true) && (entry.fromAssoc ? entry.authState !== false : true);
       const signalRange = this.deriveSignalRange(entry.signalDbm);
       const rssiSupported = entry.signalDbm !== null;
       const leaseStr = entry.leaseSeconds
@@ -1522,9 +1526,63 @@ export class CwmpVendorProfiles {
         active: isOnline,
         status: isOnline ? 'Online' : 'Offline',
         isBlocked: blockedByMac.get(entry.mac) ?? false,
-        lastSeen: lastSeenDefault,
+        lastSeen: isOnline ? lastSeenDefault : (existingByMac.get(entry.mac)?.lastSeen ? new Date(existingByMac.get(entry.mac).lastSeen) : lastSeenDefault),
       });
     }
+
+    // 4. Preserve previously connected devices cleanly as Offline / Inactive history
+    const hasLiveHostReport = hostIndices.length > 0 || assocPairs.length > 0;
+    const seenKeys = new Set(results.map((r) => this.normalizeMac(r.mac) || r.ip));
+    const offlineHistory: NormalizedConnectedClient[] = [];
+
+    for (const [normMac, prev] of existingByMac.entries()) {
+      if (seenKeys.has(normMac)) continue;
+      // If router sent no Host/Assoc telemetry at all in a minimal inform, preserve prior online flag;
+      // once router reports live host tables without this MAC, mark it disconnected (Previously Connected).
+      const prevOnline = !hasLiveHostReport && prev?.connected !== false && prev?.active !== false && prev?.status !== 'Offline' && deviceOnline;
+      const bandVal: '2.4GHz' | '5GHz' | 'Ethernet' =
+        prev?.band === '5GHz' || prev?.interfaceType === '5GHz'
+          ? '5GHz'
+          : prev?.band === 'Ethernet' || prev?.interfaceType === 'Ethernet'
+          ? 'Ethernet'
+          : '2.4GHz';
+      const connTypeLabel = bandVal === '5GHz' ? '5GHz High-Speed' : bandVal === 'Ethernet' ? 'LAN Ethernet' : '2.4GHz Primary';
+      const ifaceLabel = bandVal === 'Ethernet' ? 'LAN Ethernet' : `${connTypeLabel} Wi-Fi`;
+
+      offlineHistory.push({
+        mac: normMac,
+        macAddress: normMac,
+        name: prev?.name || prev?.hostname || this.resolveFriendlyDeviceName('', normMac, bandVal),
+        hostname: prev?.hostname || prev?.name || normMac,
+        hostName: prev?.hostName || prev?.hostname || normMac,
+        ip: prev?.ip || prev?.ipAddress || 'DHCP Expired',
+        ipAddress: prev?.ipAddress || prev?.ip || '',
+        interfaceType: bandVal,
+        band: bandVal,
+        connectionType: prev?.connectionType || connTypeLabel,
+        interface: prev?.interface || ifaceLabel,
+        connectedInterface: prev?.connectedInterface || ifaceLabel,
+        signalDbm: null,
+        signal: null,
+        signalRange: null,
+        rssiSupported: false,
+        linkSpeedMbps: prev?.linkSpeedMbps ?? null,
+        leaseTimeRemaining: null,
+        connected: prevOnline,
+        active: prevOnline,
+        status: prevOnline ? 'Online' : 'Offline',
+        isBlocked: Boolean(prev?.isBlocked),
+        lastSeen: prev?.lastSeen ? new Date(prev.lastSeen) : lastSeenDefault,
+      });
+    }
+
+    offlineHistory.sort((a, b) => new Date(b.lastSeen).getTime() - new Date(a.lastSeen).getTime());
+    results.push(...offlineHistory.slice(0, 40));
+
+    results.sort((a, b) => {
+      if (a.connected !== b.connected) return a.connected ? -1 : 1;
+      return new Date(b.lastSeen).getTime() - new Date(a.lastSeen).getTime();
+    });
 
     return results;
   }

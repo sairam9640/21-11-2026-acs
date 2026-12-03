@@ -747,13 +747,20 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
     }
 
     if (boundDevice || assignedDeviceId) {
-      await Device.findByIdAndUpdate(assignedDeviceId, {
-        $set: {
-          customerId: customer._id,
-          assigned: true,
-          ...(!isUntagged && finalVlanId > 0 && !(boundDevice as any)?.wanVlan ? { wanVlan: finalVlanId } : {}),
-        },
-      });
+      const devUpdates: any = {
+        customerId: customer._id,
+        assigned: true,
+      };
+      if (!isUntagged && finalVlanId > 0 && !(boundDevice as any)?.wanVlan) {
+        devUpdates.wanVlan = finalVlanId;
+      }
+      if (resolvedWanConfig.pppoeUsername && !(boundDevice as any)?.pppoeUsername) {
+        devUpdates.pppoeUsername = resolvedWanConfig.pppoeUsername;
+      }
+      if (wanConfig?.pppoePassword && String(wanConfig.pppoePassword).trim()) {
+        devUpdates.pppoePassword = String(wanConfig.pppoePassword).trim();
+      }
+      await Device.findByIdAndUpdate(assignedDeviceId, { $set: devUpdates });
     }
 
     // Create or update Customer Portal User credentials cleanly (with optional initial password)
@@ -2889,6 +2896,27 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
       const resolvedSecondaryDns = dnsParts[1] || p.secondaryDns || '';
       const parsedMtu = slotLiveMtu ? parseInt(String(slotLiveMtu), 10) : NaN;
 
+      const rawPassCandidate =
+        p.pppoePassword ||
+        p.pppoePasswordEncrypted ||
+        (prefix ? (raw[`${prefix}.Password`] || raw[`${prefix}.X_CT-COM_Password`]) : '') ||
+        (isPrimaryProfile ? pppoePass : '');
+      const decodePass = (val: any): string => {
+        if (!val || typeof val !== 'string') return '';
+        const t = val.trim();
+        if (!t || /^\*+$/.test(t)) return '';
+        if (/^[A-Za-z0-9+/=]{4,}$/.test(t) && t.length % 4 === 0) {
+          try {
+            const dec = Buffer.from(t, 'base64').toString('utf8');
+            if (dec && /^[\x20-\x7E]+$/.test(dec) && Buffer.from(dec, 'utf8').toString('base64').replace(/=+$/, '') === t.replace(/=+$/, '')) {
+              return dec;
+            }
+          } catch {}
+        }
+        return t;
+      };
+      const resolvedPlainPass = isManagement ? '' : decodePass(rawPassCandidate);
+
       return {
         _id: stableId,
         index: idx,
@@ -2927,7 +2955,8 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         lanPortBindings: isManagement ? [] : (p.lanPortBindings && p.lanPortBindings.length > 0 ? p.lanPortBindings : (is2Port ? ['FE', 'GE'] : ['LAN1', 'LAN2'])),
         ssidBindings: isManagement ? [] : (p.ssidBindings && p.ssidBindings.length > 0 ? p.ssidBindings : ['SSID1']),
         pppoeUsername: resolvedPppUser,
-        passwordConfigured: isManagement ? false : (Boolean(p.pppoePasswordEncrypted || p.pppoePassword || p.passwordConfigured || (isPrimaryProfile && pppoePass))),
+        ...(resolvedPlainPass ? { pppoePassword: resolvedPlainPass } : {}),
+        passwordConfigured: isManagement ? false : Boolean(resolvedPlainPass || p.passwordConfigured),
         pppoePasswordMasked: '••••••••',
         ipAddress: isManagement ? (slotLiveIp || wan1LiveIp || null) : (slotLiveIp || p.ipAddress || (isPrimaryProfile ? wan2LiveIp : null) || null),
         subnetMask: (slotLiveMask && slotLiveMask !== '0.0.0.0' ? slotLiveMask : '') || p.subnetMask || (isManagement ? '255.255.255.0' : '0.0.0.0'),
@@ -5059,7 +5088,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
       existingClients: Array.isArray(d.connectedClients) ? d.connectedClients : [],
       lastInform: device.lastInform || new Date(),
     });
-    const liveOnlineCount = connectedDevices.filter((c: any) => c.status === 'Online').length;
+    const liveOnlineCount = connectedDevices.filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline').length;
 
     // Build Complete Dynamic Parameter Discovery Tree directly from reported CPE parameters
     let discoveryTree: any[] = [];
@@ -5481,7 +5510,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
             radioPath: primary24?.sourcePaths?.channelPath || 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.',
             sourcePaths: primary24?.sourcePaths || {},
             txPowerPercent: d.wifi24?.txPowerPercent || 100,
-            connectedClients: connectedDevices.filter((c: any) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length,
+            connectedClients: connectedDevices.filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline' && (c.band === '2.4GHz' || c.interfaceType === '2.4GHz')).length,
             noiseDbm: d.wifi24?.noiseDbm ?? -92,
             signalQuality: d.wifi24?.signalQuality ?? (primary24?.ssid ? 'Good' : '—'),
             passwordConfigured: Boolean(
@@ -5508,7 +5537,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
             radioPath: isDualBandCapable ? (primary5g?.sourcePaths?.channelPath || 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.') : null,
             sourcePaths: isDualBandCapable ? (primary5g?.sourcePaths || {}) : {},
             txPowerPercent: isDualBandCapable ? (d.wifi5g?.txPowerPercent || 100) : null,
-            connectedClients: isDualBandCapable ? connectedDevices.filter((c: any) => c.band === '5GHz' || c.interfaceType === '5GHz').length : 0,
+            connectedClients: isDualBandCapable ? connectedDevices.filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline' && (c.band === '5GHz' || c.interfaceType === '5GHz')).length : 0,
             noiseDbm: isDualBandCapable ? (d.wifi5g?.noiseDbm ?? -95) : null,
             signalQuality: isDualBandCapable ? (d.wifi5g?.signalQuality ?? (primary5g?.ssid ? 'Excellent' : '—')) : '—',
             passwordConfigured: isDualBandCapable && Boolean(

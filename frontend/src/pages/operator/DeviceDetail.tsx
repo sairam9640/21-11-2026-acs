@@ -2960,12 +2960,23 @@ export const DeviceDetail: React.FC = () => {
             {/* TAB CONTENT 3: CONNECTED DEVICES */}
             {activeTab === 'connected' && (() => {
               const allClients = workspace.connectedDevices || [];
-              const clients24 = allClients.filter((c: any) => String(c.connectionType || c.interface || '').includes('2.4') || (!String(c.connectionType || c.interface || '').includes('5') && !String(c.connectionType || c.interface || '').toLowerCase().includes('eth')));
-              const clients5g = allClients.filter((c: any) => String(c.connectionType || c.interface || '').includes('5G') || String(c.connectionType || c.interface || '').includes('5.0') || String(c.connectionType || c.interface || '').includes('5 GHz'));
-              const clientsEth = allClients.filter((c: any) => String(c.connectionType || c.interface || '').toLowerCase().includes('eth') || String(c.connectionType || c.interface || '').toLowerCase().includes('lan'));
+              const activeAll = allClients.filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline');
+              const inactiveAll = allClients.filter((c: any) => c.connected === false || c.active === false || c.status === 'Offline');
+              const clients24 = activeAll.filter((c: any) => {
+                const bl = String(c.band || c.interfaceType || c.connectionType || c.interface || '').toLowerCase();
+                return bl.includes('2.4') || (!bl.includes('5') && !bl.includes('eth') && !bl.includes('lan'));
+              });
+              const clients5g = activeAll.filter((c: any) => {
+                const bl = String(c.band || c.interfaceType || c.connectionType || c.interface || '').toLowerCase();
+                return bl.includes('5g') || bl.includes('5.0') || bl.includes('5 ghz');
+              });
+              const clientsEth = activeAll.filter((c: any) => {
+                const bl = String(c.band || c.interfaceType || c.connectionType || c.interface || '').toLowerCase();
+                return bl.includes('eth') || bl.includes('lan');
+              });
 
-              const filteredClients = allClients.filter((c: any) => {
-                const matchesSearch = !clientSearchTerm || 
+              const matchesClientFilter = (c: any) => {
+                const matchesSearch = !clientSearchTerm ||
                   (c.name && c.name.toLowerCase().includes(clientSearchTerm.toLowerCase())) ||
                   (c.hostname && c.hostname.toLowerCase().includes(clientSearchTerm.toLowerCase())) ||
                   (c.ip && c.ip.toLowerCase().includes(clientSearchTerm.toLowerCase())) ||
@@ -2977,7 +2988,10 @@ export const DeviceDetail: React.FC = () => {
                 if (clientFilterBand === '5G') return bandLabel.includes('5g') || bandLabel.includes('5.0') || bandLabel.includes('5 ghz');
                 if (clientFilterBand === 'ETH') return bandLabel.includes('eth') || bandLabel.includes('lan');
                 return true;
-              });
+              };
+
+              const filteredActiveClients = activeAll.filter(matchesClientFilter);
+              const filteredInactiveClients = inactiveAll.filter(matchesClientFilter);
 
               return (
                 <div className="space-y-6">
@@ -3011,17 +3025,20 @@ export const DeviceDetail: React.FC = () => {
 
                   {/* 4 Summary Stat Cards */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {/* Card 1: Total Active Hosts */}
+                    {/* Card 1: Total Active Connected */}
                     <div className="p-4 bg-white border border-[#CBD5E1] rounded-2xl shadow-xs flex items-center space-x-3.5">
                       <div className="p-3 bg-[#EFF6FF] rounded-xl text-[#1677FF]">
                         <Monitor className="w-5 h-5" />
                       </div>
                       <div>
-                        <span className="text-[11px] font-semibold text-[#64748B] block">Total Active Hosts</span>
+                        <span className="text-[11px] font-semibold text-[#64748B] block">Active Connected Devices</span>
                         <div className="flex items-baseline space-x-2">
-                          <span className="text-xl font-bold text-[#0F172A]">{Math.max(workspace.lanHostCount || 0, allClients.length)}</span>
+                          <span className="text-xl font-bold text-[#0F172A]">{activeAll.length}</span>
                           <span className="text-[10px] font-bold text-[#047857] bg-[#ECFDF5] px-1.5 py-0.5 rounded border border-[#A7F3D0]">
-                            {workspace.liveOnlineCount ?? Math.max(workspace.lanHostCount || 0, allClients.filter((c: any) => c.status === 'Online').length)} ONLINE
+                            {activeAll.length} ONLINE
+                          </span>
+                          <span className="text-[10px] font-semibold text-[#64748B] bg-[#F1F5F9] px-1.5 py-0.5 rounded border border-[#E2E8F0]">
+                            {inactiveAll.length} INACTIVE
                           </span>
                         </div>
                       </div>
@@ -3070,28 +3087,27 @@ export const DeviceDetail: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Main Inventory Card */}
-                  <div className="bg-white border border-[#CBD5E1] rounded-2xl p-5 space-y-4 shadow-xs">
-                    {/* Card Controls Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
+                  {/* Section 1: Active Connected Devices (Currently Connected) */}
+                  <div className="bg-white border border-emerald-200 rounded-2xl p-5 space-y-4 shadow-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-emerald-100">
                       <div className="flex items-center space-x-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
                         <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
-                          Active Client Leases & Associations ({filteredClients.length})
+                          1. Active Connected Devices ({filteredActiveClients.length})
                         </h3>
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]">
-                          Live Telemetry
+                          Currently Online
                         </span>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2.5">
-                        {/* Band Filter Pills */}
                         <div className="inline-flex rounded-xl p-0.5 bg-[#F1F5F9] border border-[#E2E8F0] text-xs font-semibold text-[#64748B]">
                           <button
                             type="button"
                             onClick={() => setClientFilterBand('ALL')}
                             className={`px-2.5 py-1 rounded-lg transition ${clientFilterBand === 'ALL' ? 'bg-white text-[#0F172A] shadow-xs font-bold' : 'hover:text-[#0F172A]'}`}
                           >
-                            All ({allClients.length})
+                            All ({activeAll.length})
                           </button>
                           <button
                             type="button"
@@ -3116,7 +3132,6 @@ export const DeviceDetail: React.FC = () => {
                           </button>
                         </div>
 
-                        {/* Search Input */}
                         <div className="relative">
                           <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[#94A3B8]" />
                           <input
@@ -3130,12 +3145,12 @@ export const DeviceDetail: React.FC = () => {
                       </div>
                     </div>
 
-                    {(workspace.lanHostCount || 0) > allClients.length && (
+                    {(workspace.lanHostCount || 0) > activeAll.length && (
                       <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-900">
                         <div>
                           <span className="font-bold">Host Table Sync Pending:</span> Router reports{' '}
                           <span className="font-mono font-bold">{workspace.lanHostCount}</span> host entries (`HostNumberOfEntries`), while{' '}
-                          <span className="font-mono font-bold">{allClients.length}</span> lease details are cached.
+                          <span className="font-mono font-bold">{activeAll.length}</span> active lease details are cached.
                         </div>
                         <button
                           type="button"
@@ -3148,7 +3163,7 @@ export const DeviceDetail: React.FC = () => {
                       </div>
                     )}
 
-                    {filteredClients.length > 0 ? (
+                    {filteredActiveClients.length > 0 ? (
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs font-sans">
                           <thead className="bg-[#F8FAFC] text-[#64748B] border-b border-[#E2E8F0] font-semibold text-[11px]">
@@ -3159,15 +3174,15 @@ export const DeviceDetail: React.FC = () => {
                               <th className="py-3 px-3">Band / Interface</th>
                               <th className="py-3 px-3">Signal Range (RSSI)</th>
                               <th className="py-3 px-3">Link Speed</th>
-                              <th className="py-3 px-3 text-right">Status & Control</th>
+                              <th className="py-3 px-3 text-right">Status &amp; Control</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#F1F5F9] font-mono text-xs">
-                            {filteredClients.map((client: any, idx: number) => {
+                            {filteredActiveClients.map((client: any, idx: number) => {
                               const bandVal = client.band || client.interfaceType || '2.4GHz';
                               const is5G = bandVal === '5GHz' || String(client.connectionType || client.interface || '').includes('5G') || String(client.connectionType || client.interface || '').includes('5.0');
                               const isEth = bandVal === 'Ethernet' || String(client.connectionType || client.interface || '').toLowerCase().includes('eth') || String(client.connectionType || client.interface || '').toLowerCase().includes('lan');
-                              
+
                               const bandBadge = is5G
                                 ? 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]'
                                 : isEth
@@ -3267,12 +3282,10 @@ export const DeviceDetail: React.FC = () => {
                                       <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${
                                         client.isBlocked
                                           ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                          : client.status === 'Online'
-                                          ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
-                                          : 'bg-[#F1F5F9] text-[#64748B] border border-[#CBD5E1]'
+                                          : 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
                                       }`}>
-                                        <span className={`w-1.5 h-1.5 rounded-full mr-1 ${client.isBlocked ? 'bg-rose-500' : client.status === 'Online' ? 'bg-[#10B981]' : 'bg-[#94A3B8]'}`} />
-                                        {client.isBlocked ? 'Paused' : client.status || 'Online'}
+                                        <span className={`w-1.5 h-1.5 rounded-full mr-1 ${client.isBlocked ? 'bg-rose-500' : 'bg-[#10B981]'}`} />
+                                        {client.isBlocked ? 'Paused' : 'Active'}
                                       </span>
                                       <button
                                         type="button"
@@ -3305,10 +3318,84 @@ export const DeviceDetail: React.FC = () => {
                         </table>
                       </div>
                     ) : (
-                      <div className="py-12 bg-[#F8FAFC] rounded-2xl border border-dashed border-[#CBD5E1] text-center space-y-2">
+                      <div className="py-10 bg-[#F8FAFC] rounded-2xl border border-dashed border-[#CBD5E1] text-center space-y-2">
                         <Monitor className="w-8 h-8 text-[#94A3B8] mx-auto opacity-70" />
-                        <p className="text-sm font-semibold text-[#0F172A]">No Connected Clients Found</p>
-                        <p className="text-xs text-[#64748B]">No active DHCP leases match your filter criteria or no wireless devices are currently associated.</p>
+                        <p className="text-sm font-semibold text-[#0F172A]">No Active Connected Devices</p>
+                        <p className="text-xs text-[#64748B]">No devices are currently online matching your search/band filter.</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Section 2: Previously Connected / Inactive Devices */}
+                  <div className="bg-white border border-[#CBD5E1] rounded-2xl p-5 space-y-4 shadow-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
+                      <div className="flex items-center space-x-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
+                        <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
+                          2. Previously Connected / Inactive Devices ({filteredInactiveClients.length})
+                        </h3>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#F1F5F9] text-[#475569] border border-[#CBD5E1]">
+                          Offline History
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-[#64748B]">
+                        Devices seen in previous router reports that are currently disconnected
+                      </span>
+                    </div>
+
+                    {filteredInactiveClients.length > 0 ? (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs font-sans">
+                          <thead className="bg-[#F8FAFC] text-[#64748B] border-b border-[#E2E8F0] font-semibold text-[11px]">
+                            <tr>
+                              <th className="py-3 px-3">Device / Hostname</th>
+                              <th className="py-3 px-3">Last IP</th>
+                              <th className="py-3 px-3">MAC Address</th>
+                              <th className="py-3 px-3">Band / Interface</th>
+                              <th className="py-3 px-3">Last Seen</th>
+                              <th className="py-3 px-3 text-right">Status &amp; Control</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#F1F5F9] font-mono text-xs">
+                            {filteredInactiveClients.map((client: any, idx: number) => {
+                              const bandVal = client.band || client.interfaceType || '2.4GHz';
+                              const is5G = bandVal === '5GHz' || String(client.connectionType || client.interface || '').includes('5G');
+                              const isEth = bandVal === 'Ethernet' || String(client.connectionType || client.interface || '').toLowerCase().includes('eth') || String(client.connectionType || client.interface || '').toLowerCase().includes('lan');
+                              return (
+                                <tr key={`inactive-${client.mac || idx}`} className="hover:bg-[#F8FAFC] text-slate-600 transition">
+                                  <td className="py-3 px-3 font-sans">
+                                    <div className="font-semibold text-slate-800">{client.name || client.hostname || 'Previous Host'}</div>
+                                    <div className="text-[10px] text-slate-400 font-mono">{client.hostname || 'offline-client'}</div>
+                                  </td>
+                                  <td className="py-3 px-3">{client.ip || client.ipAddress || 'DHCP Expired'}</td>
+                                  <td className="py-3 px-3 font-semibold">{client.mac}</td>
+                                  <td className="py-3 px-3 font-sans">
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                      {is5G ? '5 GHz Wi-Fi' : isEth ? 'LAN Ethernet' : '2.4 GHz Wi-Fi'}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-3 font-sans text-[11px] text-slate-500">
+                                    {client.lastSeen ? new Date(client.lastSeen).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Earlier Report'}
+                                  </td>
+                                  <td className="py-3 px-3 text-right font-sans">
+                                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${
+                                      client.isBlocked
+                                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                        : 'bg-[#F1F5F9] text-[#64748B] border border-[#CBD5E1]'
+                                    }`}>
+                                      <span className={`w-1.5 h-1.5 rounded-full mr-1 ${client.isBlocked ? 'bg-rose-500' : 'bg-[#94A3B8]'}`} />
+                                      {client.isBlocked ? 'Paused (Offline)' : 'Inactive / Offline'}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="py-8 bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1] text-center">
+                        <p className="text-xs font-semibold text-[#64748B]">No previously connected / inactive devices recorded yet.</p>
                       </div>
                     )}
                   </div>

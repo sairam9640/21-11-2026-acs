@@ -1020,9 +1020,12 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
                       pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`) ||
                       pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`);
       const vlan = vlanRaw ? parseInt(String(vlanRaw), 10) : undefined;
-      const rawEponMode = pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`) ||
-                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`);
-      const isVlanTagMode = rawEponMode !== undefined ? String(rawEponMode) === '1' : Boolean(vlan && vlan > 0);
+      const rawEponMode = pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`) ??
+                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`) ??
+                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`) ??
+                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`);
+      const isExplicitUntag = rawEponMode !== undefined && (/^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)) || (String(rawEponMode) === '0' && !vlan));
+      const isVlanTagMode = isExplicitUntag ? false : (rawEponMode !== undefined && String(rawEponMode) === '1') || Boolean(vlan && vlan > 0);
 
       const status = pMap.get(`${prefix}.ConnectionStatus`) || (extIp && extIp !== '0.0.0.0' ? 'Connected' : 'Connecting');
       const serviceRaw = pMap.get(`${prefix}.X_CT-COM_ServiceList`) || pMap.get(`${prefix}.X_CT_COM_ServiceList`) || pMap.get(`${prefix}.X_HW_SERVICELIST`) || pMap.get(`${prefix}.ServiceList`) || '';
@@ -1089,9 +1092,12 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
                       pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`) ||
                       pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`);
       const vlan = vlanRaw ? parseInt(String(vlanRaw), 10) : undefined;
-      const rawEponMode = pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`) ||
-                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`);
-      const isVlanTagMode = rawEponMode !== undefined ? String(rawEponMode) === '1' : Boolean(vlan && vlan > 0);
+      const rawEponMode = pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`) ??
+                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`) ??
+                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`) ??
+                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`);
+      const isExplicitUntag = rawEponMode !== undefined && (/^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)) || (String(rawEponMode) === '0' && !vlan));
+      const isVlanTagMode = isExplicitUntag ? false : (rawEponMode !== undefined && String(rawEponMode) === '1') || Boolean(vlan && vlan > 0);
 
       const connType = pMap.get(`${prefix}.ConnectionType`) || '';
       const isBridged = connType === 'IP_Bridged' || /bridge/i.test(rawName);
@@ -5415,9 +5421,14 @@ ${stringElements}
         `${prefix}.X_CT-COM_VLANEnabled`,
         `${prefix}.VLANEnabled`,
       ]);
-      const isVlanTagMode = rawEponMode !== undefined
-        ? (String(rawEponMode) === '1' || String(rawEponMode).toLowerCase() === 'true' || /^tag$/i.test(String(rawEponMode)))
-        : (existingProfile?.vlanMode === 'TAG' || Boolean(connVlan));
+      const explicitUntag =
+        rawEponMode !== undefined &&
+        (/^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)) || (String(rawEponMode) === '0' && !connVlan));
+      const isVlanTagMode = explicitUntag
+        ? false
+        : (rawEponMode !== undefined && (String(rawEponMode) === '1' || String(rawEponMode).toLowerCase() === 'true' || /^tag$/i.test(String(rawEponMode)))) ||
+          Boolean(connVlan && connVlan > 0) ||
+          existingProfile?.vlanMode === 'TAG';
 
       // Resolve service type cleanly (never misclassify compound TR069,INTERNET or OTHER/IPTV)
       const serviceList = getSlotOrConn([

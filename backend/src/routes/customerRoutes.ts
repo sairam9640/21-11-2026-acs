@@ -314,7 +314,30 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
     }
 
     const liveClients = extractLiveConnectedClients(devAny);
-    const connectedCount = liveClients.length > 0 ? liveClients.length : (devAny?.lanHostCount || 0);
+    const activeClientsOnly = liveClients.filter((c) => c.connected !== false && c.active !== false && c.status !== 'Offline');
+    const connectedCount = activeClientsOnly.length > 0 ? activeClientsOnly.length : (devAny?.lanHostCount || 0);
+
+    const decodeCustomerSecret = (rawVal?: any): string => {
+      if (!rawVal || typeof rawVal !== 'string') return '';
+      const t = rawVal.trim();
+      if (!t || /^\*+$/.test(t)) return '';
+      if (/^[A-Za-z0-9+/=]{4,}$/.test(t) && t.length % 4 === 0) {
+        try {
+          const dec = Buffer.from(t, 'base64').toString('utf8');
+          if (dec && /^[\x20-\x7E]+$/.test(dec) && Buffer.from(dec, 'utf8').toString('base64').replace(/=+$/, '') === t.replace(/=+$/, '')) {
+            return dec;
+          }
+        } catch {}
+      }
+      return t;
+    };
+
+    const resolvedPppPass =
+      decodeCustomerSecret((internetWan as any)?.pppoePassword) ||
+      decodeCustomerSecret((internetWan as any)?.pppoePasswordEncrypted) ||
+      decodeCustomerSecret(devAny?.pppoePassword) ||
+      decodeCustomerSecret(customer.wanConfig?.pppoePasswordEncrypted) ||
+      decodeCustomerSecret(customer.wanConfig?.pppoePassword);
 
     // Compute seconds until next periodic inform sync using actual PeriodicInformInterval
     const periodicIntervalSec = Number(devAny?.periodicInformInterval) > 0 ? Number(devAny.periodicInformInterval) : 300;
@@ -368,6 +391,8 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
       wan: {
         connectionType: internetWan?.connectionType || customer.wanConfig?.connectionType || 'PPPoE',
         pppoeUsername: internetWan?.pppoeUsername || liveRawPppUser || devAny?.pppoeUsername || customer.wanConfig?.pppoeUsername || '',
+        pppoePassword: resolvedPppPass || null,
+        passwordConfigured: Boolean(resolvedPppPass),
         ipAddress: internetWan?.ipAddress || devAny?.ipAddress || '',
         vlanId: resolvedVlanId,
         vlanMode: isVlanTagged ? 'TAG' : 'UNTAG',

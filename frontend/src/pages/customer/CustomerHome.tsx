@@ -13,6 +13,7 @@ export const CustomerHome: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showWifiPasswords, setShowWifiPasswords] = useState(false);
+  const [showWanPass, setShowWanPass] = useState(false);
 
   const navigate = useNavigate();
 
@@ -133,6 +134,44 @@ export const CustomerHome: React.FC = () => {
                       </p>
                     </div>
                   )}
+                </div>
+              </div>
+            )}
+
+            {/* Broadband WAN, VLAN & PPPoE Credentials */}
+            {data?.wan && (
+              <div className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl space-y-2 text-xs font-mono">
+                <div className="flex items-center justify-between font-sans">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#0F172A]">
+                    WAN &amp; VLAN Session ({data.wan.connectionType || 'PPPoE'})
+                  </span>
+                  {data.wan.pppoePassword && (
+                    <button
+                      type="button"
+                      onClick={() => setShowWanPass(!showWanPass)}
+                      className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+                    >
+                      {showWanPass ? 'Hide PPPoE Pass' : 'Show PPPoE Pass'}
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="p-2 bg-white border border-slate-200 rounded-lg">
+                    <span className="text-[10px] font-sans text-slate-400 font-bold block">PPPoE Username</span>
+                    <span className="font-bold text-slate-800 truncate block">{data.wan.pppoeUsername || 'Not Configured'}</span>
+                  </div>
+                  <div className="p-2 bg-white border border-slate-200 rounded-lg">
+                    <span className="text-[10px] font-sans text-slate-400 font-bold block">PPPoE Password</span>
+                    <span className="font-bold text-slate-800 truncate block">
+                      {data.wan.pppoePassword ? (showWanPass ? data.wan.pppoePassword : '••••••••') : 'Configured on Router'}
+                    </span>
+                  </div>
+                  <div className="p-2 bg-white border border-slate-200 rounded-lg">
+                    <span className="text-[10px] font-sans text-slate-400 font-bold block">VLAN Tag</span>
+                    <span className="font-bold text-slate-800">
+                      {data.wan.vlanEnabled !== false && data.wan.vlanId ? `VLAN ${data.wan.vlanId} (Tagged)` : 'Untagged'}
+                    </span>
+                  </div>
                 </div>
               </div>
             )}

@@ -130,14 +130,14 @@ export const Customer360: React.FC = () => {
   });
 
   const handleOpenEditWan = (wanProf: any) => {
-    const resolvedVlan = wanProf?.vlanId ?? data?.device?.wanVlan ?? data?.customer?.wanConfig?.vlanId;
+    const resolvedVlan = wanProf?.vlanId ?? data?.wanCredentials?.vlanId ?? data?.device?.wanVlan ?? data?.customer?.wanConfig?.vlanId;
     const isTagged = resolvedVlan != null && Number(resolvedVlan) > 0 && wanProf?.vlanMode !== 'UNTAG' && wanProf?.vlanMode !== 'TRANSPARENT' && (wanProf ? (wanProf.vlanEnabled !== false || wanProf.vlanMode === 'TAG' || Number(resolvedVlan) > 0) : true);
     setEditWanForm({
       profileId: wanProf?._id || '',
       name: wanProf?.name || 'INTERNET_PPPoE',
       connectionType: wanProf?.connectionType || 'PPPoE',
-      pppoeUsername: wanProf?.pppoeUsername || data?.device?.pppoeUsername || data?.customer?.wanConfig?.pppoeUsername || '',
-      pppoePassword: '',
+      pppoeUsername: wanProf?.pppoeUsername || data?.wanCredentials?.pppoeUsername || data?.device?.pppoeUsername || data?.customer?.wanConfig?.pppoeUsername || '',
+      pppoePassword: wanProf?.pppoePassword || data?.wanCredentials?.pppoePassword || data?.customer?.wanConfig?.pppoePassword || '',
       vlanId: resolvedVlan != null && Number(resolvedVlan) > 0 ? String(resolvedVlan) : '100',
       vlanEnabled: isTagged,
       natEnabled: wanProf?.natEnabled !== false,
@@ -610,17 +610,20 @@ export const Customer360: React.FC = () => {
                   const isMgmtOnly = (/TR069|MGMT/.test(svc) || p.isProtected) && !/INTERNET/.test(svc);
                   return !isMgmtOnly && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET/i.test(p.name || ''));
                 }) || (device?.wanProfiles || []).find((p: any) => !p.isProtected && p.serviceType !== 'TR069') || device?.wanProfiles?.[0];
-                const resolvedVlan = customerInternetWan?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || null;
-                const isUntagged = customer?.wanConfig?.vlanMode === 'UNTAG' || (customerInternetWan?.vlanMode === 'UNTAG' && !resolvedVlan);
+                const resolvedVlan = customerInternetWan?.vlanId || data?.wanCredentials?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || null;
+                const isUntagged = customerInternetWan
+                  ? (customerInternetWan.vlanMode === 'UNTAG' && !resolvedVlan)
+                  : (customer?.wanConfig?.vlanMode === 'UNTAG' && !resolvedVlan);
+                const resolvedPass = data?.wanCredentials?.pppoePassword || customerInternetWan?.pppoePassword || customer?.wanConfig?.pppoePassword || device?.pppoePassword || '';
 
                 return (
                   <div className="space-y-1">
                     <span className="text-[10px] uppercase font-bold text-[#8B5CF6] tracking-wider">WAN &amp; IP Session</span>
                     <p className="text-xs font-mono font-bold text-[#0F172A] truncate">
-                      {customerInternetWan?.pppoeUsername || customerInternetWan?.username || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || `${customer?.accountNumber?.toLowerCase()}@isp`}
+                      {customerInternetWan?.pppoeUsername || data?.wanCredentials?.pppoeUsername || customerInternetWan?.username || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || `${customer?.accountNumber?.toLowerCase()}@isp`}
                     </p>
                     <div className="text-[11px] text-[#475569] font-mono space-y-0.5">
-                      <p>PPPoE Pass: {isUnmasked ? (customer?.wanConfig?.pppoePassword || customerInternetWan?.password || '••••••••') : '••••••••'}</p>
+                      <p>PPPoE Pass: {isUnmasked ? (resolvedPass || 'Not Reported by CPE') : '••••••••'}</p>
                       <p>VLAN: {!isUntagged && resolvedVlan ? `${resolvedVlan} (Tagged)` : 'Untagged'} • IP: {customerInternetWan?.ipAddress || device?.externalIpAddress || 'No IP Assigned'}</p>
                     </div>
                   </div>
@@ -825,17 +828,19 @@ export const Customer360: React.FC = () => {
                   <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
                     <span className="text-slate-500 font-sans">Connected Clients:</span>
                     <span className="font-bold text-slate-900">
-                      {device?.connectedClients?.filter((c: any) => c.connected !== false).length || device?.lanHostCount || 0} Devices Active
+                      {(device?.connectedClients || []).filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline').length} Active
+                      {' • '}
+                      {(device?.connectedClients || []).filter((c: any) => c.connected === false || c.active === false || c.status === 'Offline').length} Inactive
                     </span>
                   </div>
 
                   {/* Connected Wi-Fi Devices List with Device Names */}
                   {(device?.connectedClients || []).length > 0 && (
-                    <div className="p-2.5 bg-slate-50 rounded-lg space-y-1.5">
+                    <div className="p-2.5 bg-slate-50 rounded-lg space-y-2">
                       <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
                         <span className="flex items-center space-x-1">
-                          <Wifi className="w-3 h-3 text-sky-600" />
-                          <span>Active Device Names</span>
+                          <Wifi className="w-3 h-3 text-emerald-600" />
+                          <span>Active Connected Devices</span>
                         </span>
                         <button
                           type="button"
@@ -845,15 +850,15 @@ export const Customer360: React.FC = () => {
                           View Full Details &rarr;
                         </button>
                       </div>
-                      <div className="flex flex-wrap gap-1.5 pt-1">
+                      <div className="flex flex-wrap gap-1.5">
                         {(device?.connectedClients || [])
-                          .filter((c: any) => c.connected !== false)
+                          .filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline')
                           .map((c: any, i: number) => {
-                            const name = c.hostname || `Device (${c.mac?.slice(-5) || i + 1})`;
+                            const name = c.name || c.hostname || `Device (${c.mac?.slice(-5) || i + 1})`;
                             return (
                               <span
-                                key={i}
-                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium bg-white border border-slate-200 text-slate-800 shadow-2xs"
+                                key={`act-${i}`}
+                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium bg-white border border-emerald-200 text-slate-800 shadow-2xs"
                                 title={`MAC: ${c.mac || 'N/A'} | IP: ${c.ip || 'N/A'}`}
                               >
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5"></span>
@@ -862,6 +867,29 @@ export const Customer360: React.FC = () => {
                             );
                           })}
                       </div>
+                      {(device?.connectedClients || []).some((c: any) => c.connected === false || c.active === false || c.status === 'Offline') && (
+                        <>
+                          <div className="text-[10px] font-bold text-slate-500 pt-1">Previously Connected / Inactive</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(device?.connectedClients || [])
+                              .filter((c: any) => c.connected === false || c.active === false || c.status === 'Offline')
+                              .slice(0, 6)
+                              .map((c: any, i: number) => {
+                                const name = c.name || c.hostname || `Device (${c.mac?.slice(-5) || i + 1})`;
+                                return (
+                                  <span
+                                    key={`inact-${i}`}
+                                    className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-100 border border-slate-200 text-slate-500"
+                                    title={`Offline • MAC: ${c.mac || 'N/A'}`}
+                                  >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400 mr-1.5"></span>
+                                    {name}
+                                  </span>
+                                );
+                              })}
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1038,8 +1066,11 @@ export const Customer360: React.FC = () => {
                     const isMgmtOnly = (/TR069|MGMT/.test(svc) || p.isProtected) && !/INTERNET/.test(svc);
                     return !isMgmtOnly && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET/i.test(p.name || ''));
                   }) || (device?.wanProfiles || []).find((p: any) => !p.isProtected && p.serviceType !== 'TR069') || device?.wanProfiles?.[0];
-                  const resolvedVlanId = customerInternetWan?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || null;
-                  const isVlanUntagged = customer?.wanConfig?.vlanMode === 'UNTAG' || (customerInternetWan?.vlanMode === 'UNTAG' && !resolvedVlanId);
+                  const resolvedVlanId = customerInternetWan?.vlanId || data?.wanCredentials?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || null;
+                  const isVlanUntagged = customerInternetWan
+                    ? (customerInternetWan.vlanMode === 'UNTAG' && !resolvedVlanId)
+                    : (customer?.wanConfig?.vlanMode === 'UNTAG' && !resolvedVlanId);
+                  const resolvedPppPassword = data?.wanCredentials?.pppoePassword || customerInternetWan?.pppoePassword || customer?.wanConfig?.pppoePassword || device?.pppoePassword || '';
 
                   return (
                     <Card className="p-5 border border-slate-200 bg-white rounded-2xl shadow-xs space-y-3">
@@ -1078,7 +1109,15 @@ export const Customer360: React.FC = () => {
                         </div>
                         <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
                           <span className="text-slate-500 font-sans">PPPoE Username:</span>
-                          <span className="font-bold text-slate-900">{customerInternetWan?.pppoeUsername || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || 'Not Configured'}</span>
+                          <span className="font-bold text-slate-900">{customerInternetWan?.pppoeUsername || data?.wanCredentials?.pppoeUsername || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || 'Not Configured'}</span>
+                        </div>
+                        <div className="flex justify-between items-center p-2 bg-slate-50 rounded-lg">
+                          <span className="text-slate-500 font-sans">PPPoE Password:</span>
+                          <span className="font-bold text-slate-900">
+                            {isUnmasked
+                              ? (resolvedPppPassword || 'Not Reported by CPE (Click Edit WAN to set)')
+                              : (resolvedPppPassword ? '••••••••' : (data?.wanCredentials?.passwordConfigured ? 'Configured (Unmask PII above)' : 'Not Configured'))}
+                          </span>
                         </div>
                         <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
                           <span className="text-slate-500 font-sans">Assigned External IP:</span>
@@ -1107,195 +1146,245 @@ export const Customer360: React.FC = () => {
                 })()}
               </div>
 
-              {/* LIVE CONNECTED WI-FI & LAN CLIENTS TABLE */}
-              <Card className="overflow-hidden border border-slate-200 bg-white rounded-2xl shadow-xs">
-                <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
-                  <div className="flex items-center space-x-2">
-                    <Network className="w-4 h-4 text-sky-600" />
-                    <div>
-                      <h3 className="font-bold text-slate-900 text-sm">
-                        Live Connected Devices & Wi-Fi Clients
-                        <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-sky-100 text-sky-800 font-mono">
-                          {device?.connectedClients?.length || 0} Registered
-                        </span>
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">Real-time LAN Host table & active Wi-Fi associations direct from router via TR-069</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
-                      <input
-                        type="text"
-                        placeholder="Search Host / IP / MAC..."
-                        value={clientSearch}
-                        onChange={(e) => setClientSearch(e.target.value)}
-                        className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500 w-48 sm:w-60 font-sans"
-                      />
-                    </div>
-                    <Button
-                      size="sm"
-                      onClick={handleRefreshOntLive}
-                      disabled={isRefreshingOnt || !device?._id}
-                      className="text-xs bg-sky-600 hover:bg-sky-700 text-white font-bold"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isRefreshingOnt ? 'animate-spin' : ''}`} />
-                      {isRefreshingOnt ? 'Querying ONT...' : 'Refresh Live from ONT'}
-                    </Button>
-                  </div>
-                </div>
+              {/* LIVE & PREVIOUSLY CONNECTED WI-FI & LAN CLIENTS */}
+              {(() => {
+                const matchingClients = (device?.connectedClients || []).filter((c: any) => {
+                  if (!clientSearch) return true;
+                  const q = clientSearch.toLowerCase();
+                  return (
+                    (c.name && c.name.toLowerCase().includes(q)) ||
+                    (c.hostname && c.hostname.toLowerCase().includes(q)) ||
+                    (c.ip && c.ip.toLowerCase().includes(q)) ||
+                    (c.mac && c.mac.toLowerCase().includes(q))
+                  );
+                });
+                const activeClientsList = matchingClients.filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline');
+                const inactiveClientsList = matchingClients.filter((c: any) => c.connected === false || c.active === false || c.status === 'Offline');
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px] tracking-wider">
+                const renderClientRows = (rows: any[], emptyTitle: string, emptySub: string) => {
+                  if (rows.length === 0) {
+                    return (
                       <tr>
-                        <th className="py-3 px-4">Device Hostname</th>
-                        <th className="py-3 px-4">Band / Interface</th>
-                        <th className="py-3 px-4">Signal Range</th>
-                        <th className="py-3 px-4">Link Rate</th>
-                        <th className="py-3 px-4">Assigned IP</th>
-                        <th className="py-3 px-4">MAC Address</th>
-                        <th className="py-3 px-4 text-center">Status</th>
-                        <th className="py-3 px-4 text-right">Access</th>
+                        <td colSpan={8} className="py-8 text-center text-slate-400 font-sans">
+                          <Network className="w-7 h-7 mx-auto text-slate-300 mb-1.5" />
+                          <p className="font-semibold text-slate-600">{emptyTitle}</p>
+                          <p className="text-xs text-slate-400 mt-0.5">{emptySub}</p>
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 font-mono">
-                      {(() => {
-                        const allClients = (device?.connectedClients || []).filter((c: any) => {
-                          if (!clientSearch) return true;
-                          const q = clientSearch.toLowerCase();
-                          return (
-                            (c.name && c.name.toLowerCase().includes(q)) ||
-                            (c.hostname && c.hostname.toLowerCase().includes(q)) ||
-                            (c.ip && c.ip.toLowerCase().includes(q)) ||
-                            (c.mac && c.mac.toLowerCase().includes(q))
-                          );
-                        });
+                    );
+                  }
+                  return rows.map((client: any, idx: number) => {
+                    const bandVal = client.band || client.interfaceType || '2.4GHz';
+                    const isWifi5G = bandVal === '5GHz' || /5g/i.test(bandVal);
+                    const isEthernet = bandVal === 'Ethernet' || /eth|lan/i.test(bandVal);
+                    const isOnline = client.connected !== false && client.active !== false && client.status !== 'Offline';
+                    const hasRssi = client.rssiSupported && client.signalDbm != null;
 
-                        if (allClients.length === 0) {
-                          return (
-                            <tr>
-                              <td colSpan={8} className="py-8 text-center text-slate-400 font-sans">
-                                <Network className="w-8 h-8 mx-auto text-slate-300 mb-2" />
-                                <p className="font-semibold text-slate-600">No active client devices detected on LAN/Wi-Fi</p>
-                                <p className="text-xs text-slate-400 mt-1">Click "Refresh Live from ONT" to summon real-time host table from router</p>
-                              </td>
-                            </tr>
-                          );
-                        }
+                    const nameForCheck = `${client.name || ''} ${client.hostname || ''}`.toLowerCase();
+                    const DeviceIcon = nameForCheck.match(/phone|iphone|galaxy|oppo|realme|vivo|xiaomi|redmi|poco|pixel|android|smartphone/i)
+                      ? Smartphone
+                      : nameForCheck.match(/desktop|pc|laptop|macbook|dell|lenovo|hp|thinkpad/i)
+                      ? Laptop
+                      : nameForCheck.match(/tv|smart|roku|firestick|cast/i)
+                      ? HardDrive
+                      : isEthernet ? Globe : Wifi;
 
-                        return allClients.map((client: any, idx: number) => {
-                          const bandVal = client.band || client.interfaceType || '2.4GHz';
-                          const isWifi5G = bandVal === '5GHz' || /5g/i.test(bandVal);
-                          const isEthernet = bandVal === 'Ethernet' || /eth|lan/i.test(bandVal);
-                          const isOnline = client.connected !== false;
-                          const hasRssi = client.rssiSupported && client.signalDbm != null;
-
-                          const nameForCheck = `${client.name || ''} ${client.hostname || ''}`.toLowerCase();
-                          const DeviceIcon = nameForCheck.match(/phone|iphone|galaxy|oppo|realme|vivo|xiaomi|redmi|poco|pixel|android|smartphone/i)
-                            ? Smartphone
-                            : nameForCheck.match(/desktop|pc|laptop|macbook|dell|lenovo|hp|thinkpad/i)
-                            ? Laptop
-                            : nameForCheck.match(/tv|smart|roku|firestick|cast/i)
-                            ? HardDrive
-                            : isEthernet ? Globe : Wifi;
-
-                          return (
-                            <tr key={client.mac || idx} className="hover:bg-slate-50/80 transition-colors">
-                              <td className="py-3 px-4 font-sans font-bold text-slate-900 flex items-center space-x-2">
-                                <div className="p-1.5 rounded-lg bg-slate-100 text-slate-600">
-                                  <DeviceIcon className="w-4 h-4" />
-                                </div>
-                                <div>
-                                  <p className="text-xs font-bold text-slate-900 truncate max-w-[200px]">
-                                    {client.name || client.hostname || `Device (${client.mac?.slice(-5) || idx + 1})`}
-                                  </p>
-                                  <span className="text-[10px] font-mono text-slate-400 font-normal">
-                                    {client.hostname || (client.isBlocked ? 'Paused' : 'Authorized Client')}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="py-3 px-4 font-sans">
-                                <Badge
-                                  variant={isWifi5G ? 'info' : isEthernet ? 'warning' : 'success'}
-                                  className="text-[10px]"
-                                >
-                                  {isWifi5G ? '5 GHz Wi-Fi' : isEthernet ? 'LAN Ethernet' : '2.4 GHz Wi-Fi'}
-                                </Badge>
-                              </td>
-                              <td className="py-3 px-4 font-sans">
-                                {isEthernet ? (
-                                  <span className="text-[11px] text-slate-500">Wired Link</span>
-                                ) : hasRssi ? (
-                                  <div className="flex items-center space-x-1.5">
-                                    <span className={`font-mono font-bold text-[11px] ${
-                                      client.signalDbm >= -55 ? 'text-emerald-700' : client.signalDbm >= -70 ? 'text-amber-700' : 'text-rose-700'
-                                    }`}>
-                                      {client.signalDbm} dBm
-                                    </span>
-                                    {client.signalRange && (
-                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
-                                        {client.signalRange}
-                                      </span>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-[11px] text-slate-400 italic">N/A (No RSSI)</span>
-                                )}
-                              </td>
-                              <td className="py-3 px-4 text-slate-700 font-semibold">
-                                {client.linkSpeedMbps != null && client.linkSpeedMbps > 0 ? `${client.linkSpeedMbps} Mbps` : '—'}
-                              </td>
-                              <td className="py-3 px-4 font-bold text-slate-800">
-                                {client.ip || client.ipAddress || 'DHCP Dynamic'}
-                              </td>
-                              <td className="py-3 px-4 text-slate-600 font-semibold">
-                                {client.mac || 'N/A'}
-                              </td>
-                              <td className="py-3 px-4 text-center">
-                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-sans ${
-                                  client.isBlocked
-                                    ? 'bg-rose-100 text-rose-800'
-                                    : isOnline
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-slate-100 text-slate-600'
-                                }`}>
-                                  <span className={`w-1.5 h-1.5 rounded-full mr-1 ${client.isBlocked ? 'bg-rose-500' : isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`}></span>
-                                  {client.isBlocked ? 'Paused' : isOnline ? 'Connected' : 'Offline'}
+                    return (
+                      <tr key={client.mac || idx} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-4 font-sans font-bold text-slate-900 flex items-center space-x-2">
+                          <div className="p-1.5 rounded-lg bg-slate-100 text-slate-600">
+                            <DeviceIcon className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-slate-900 truncate max-w-[200px]">
+                              {client.name || client.hostname || `Device (${client.mac?.slice(-5) || idx + 1})`}
+                            </p>
+                            <span className="text-[10px] font-mono text-slate-400 font-normal">
+                              {client.hostname || (client.isBlocked ? 'Paused' : isOnline ? 'Active Host' : 'Last Seen')}
+                              {!isOnline && client.lastSeen ? ` • ${new Date(client.lastSeen).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}` : ''}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-sans">
+                          <Badge variant={isWifi5G ? 'info' : isEthernet ? 'warning' : 'success'} className="text-[10px]">
+                            {isWifi5G ? '5 GHz Wi-Fi' : isEthernet ? 'LAN Ethernet' : '2.4 GHz Wi-Fi'}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-4 font-sans">
+                          {isEthernet ? (
+                            <span className="text-[11px] text-slate-500">Wired Link</span>
+                          ) : hasRssi ? (
+                            <div className="flex items-center space-x-1.5">
+                              <span className={`font-mono font-bold text-[11px] ${
+                                client.signalDbm >= -55 ? 'text-emerald-700' : client.signalDbm >= -70 ? 'text-amber-700' : 'text-rose-700'
+                              }`}>
+                                {client.signalDbm} dBm
+                              </span>
+                              {client.signalRange && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                  {client.signalRange}
                                 </span>
-                              </td>
-                              <td className="py-3 px-4 text-right font-sans">
-                                <button
-                                  type="button"
-                                  disabled={!client.mac || blockingClientMac === client.mac}
-                                  onClick={() => handleToggleClientBlock(client.mac, Boolean(client.isBlocked))}
-                                  className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold border transition disabled:opacity-50 ${
-                                    client.isBlocked
-                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                      : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                  }`}
-                                >
-                                  {client.isBlocked ? (
-                                    <>
-                                      <Play className="w-3 h-3 mr-1" />
-                                      Unpause
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Pause className="w-3 h-3 mr-1" />
-                                      Pause
-                                    </>
-                                  )}
-                                </button>
-                              </td>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic">N/A</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-slate-700 font-semibold">
+                          {client.linkSpeedMbps != null && client.linkSpeedMbps > 0 ? `${client.linkSpeedMbps} Mbps` : '—'}
+                        </td>
+                        <td className="py-3 px-4 font-bold text-slate-800">
+                          {client.ip || client.ipAddress || 'DHCP Dynamic'}
+                        </td>
+                        <td className="py-3 px-4 text-slate-600 font-semibold">
+                          {client.mac || 'N/A'}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-sans ${
+                            client.isBlocked
+                              ? 'bg-rose-100 text-rose-800'
+                              : isOnline
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            <span className={`w-1.5 h-1.5 rounded-full mr-1 ${client.isBlocked ? 'bg-rose-500' : isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`}></span>
+                            {client.isBlocked ? 'Paused' : isOnline ? 'Active Connected' : 'Inactive / Disconnected'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-sans">
+                          <button
+                            type="button"
+                            disabled={!client.mac || blockingClientMac === client.mac}
+                            onClick={() => handleToggleClientBlock(client.mac, Boolean(client.isBlocked))}
+                            className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold border transition disabled:opacity-50 ${
+                              client.isBlocked
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                            }`}
+                          >
+                            {client.isBlocked ? (
+                              <>
+                                <Play className="w-3 h-3 mr-1" />
+                                Unpause
+                              </>
+                            ) : (
+                              <>
+                                <Pause className="w-3 h-3 mr-1" />
+                                Pause
+                              </>
+                            )}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  });
+                };
+
+                return (
+                  <div className="space-y-4">
+                    <Card className="overflow-hidden border border-emerald-200 bg-white rounded-2xl shadow-xs">
+                      <div className="p-4 border-b border-emerald-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-emerald-50/40">
+                        <div className="flex items-center space-x-2">
+                          <Network className="w-4 h-4 text-emerald-600" />
+                          <div>
+                            <h3 className="font-bold text-slate-900 text-sm">
+                              1. Active Connected Devices
+                              <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-800 font-mono">
+                                {activeClientsList.length} Active Now
+                              </span>
+                            </h3>
+                            <p className="text-xs text-slate-500 mt-0.5">Devices currently online and associated with the router</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+                            <input
+                              type="text"
+                              placeholder="Search Host / IP / MAC..."
+                              value={clientSearch}
+                              onChange={(e) => setClientSearch(e.target.value)}
+                              className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500 w-48 sm:w-60 font-sans"
+                            />
+                          </div>
+                          <Button
+                            size="sm"
+                            onClick={handleRefreshOntLive}
+                            disabled={isRefreshingOnt || !device?._id}
+                            className="text-xs bg-sky-600 hover:bg-sky-700 text-white font-bold"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isRefreshingOnt ? 'animate-spin' : ''}`} />
+                            {isRefreshingOnt ? 'Querying ONT...' : 'Refresh Live from ONT'}
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px] tracking-wider">
+                            <tr>
+                              <th className="py-3 px-4">Device Hostname</th>
+                              <th className="py-3 px-4">Band / Interface</th>
+                              <th className="py-3 px-4">Signal Range</th>
+                              <th className="py-3 px-4">Link Rate</th>
+                              <th className="py-3 px-4">Assigned IP</th>
+                              <th className="py-3 px-4">MAC Address</th>
+                              <th className="py-3 px-4 text-center">Status</th>
+                              <th className="py-3 px-4 text-right">Access</th>
                             </tr>
-                          );
-                        });
-                      })()}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 font-mono">
+                            {renderClientRows(
+                              activeClientsList,
+                              'No active connected devices right now',
+                              'Click "Refresh Live from ONT" to poll current connections'
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </Card>
+
+                    <Card className="overflow-hidden border border-slate-200 bg-white rounded-2xl shadow-xs">
+                      <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+                        <div className="flex items-center space-x-2">
+                          <Clock className="w-4 h-4 text-slate-500" />
+                          <div>
+                            <h3 className="font-bold text-slate-900 text-sm">
+                              2. Previously Connected / Inactive Devices
+                              <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-slate-200 text-slate-700 font-mono">
+                                {inactiveClientsList.length} Offline History
+                              </span>
+                            </h3>
+                            <p className="text-xs text-slate-500 mt-0.5">Devices previously connected to this ONT that are now disconnected</p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px] tracking-wider">
+                            <tr>
+                              <th className="py-3 px-4">Device Hostname</th>
+                              <th className="py-3 px-4">Band / Interface</th>
+                              <th className="py-3 px-4">Signal Range</th>
+                              <th className="py-3 px-4">Link Rate</th>
+                              <th className="py-3 px-4">Last IP</th>
+                              <th className="py-3 px-4">MAC Address</th>
+                              <th className="py-3 px-4 text-center">Status</th>
+                              <th className="py-3 px-4 text-right">Access</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 font-mono">
+                            {renderClientRows(
+                              inactiveClientsList,
+                              'No previously disconnected devices recorded yet',
+                              'Disconnected clients are retained here automatically after router reports'
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </Card>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

@@ -7,6 +7,7 @@ import { User } from '../src/models/User.js';
 import { Customer } from '../src/models/Customer.js';
 import { Device } from '../src/models/Device.js';
 import { CustomerPlan } from '../src/models/CustomerPlan.js';
+import { CwmpVendorProfiles } from '../src/services/cwmpVendorProfiles.js';
 import { generateToken } from '../src/middleware/auth.js';
 
 describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi & Speedtest', () => {
@@ -141,6 +142,7 @@ describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi 
         wanConfig: {
           connectionType: 'PPPoE',
           pppoeUsername: 'pppoe_vlan245@isp',
+          pppoePassword: 'PppSecretPassword245!',
           vlanMode: 'TAG',
           vlanEnabled: true,
           vlanId: 245,
@@ -171,6 +173,8 @@ describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi 
     expect(wanProf.vlanId).toBe(245);
     expect(wanProf.vlanMode).toBe('TAG');
     expect(wanProf.vlanEnabled).toBe(true);
+    expect(c360Res.body.data.wanCredentials.pppoePassword).toBe('PppSecretPassword245!');
+    expect(c360Res.body.data.customer.wanConfig.pppoePassword).toBe('PppSecretPassword245!');
   });
 
   it('3. Customer login strictly rejects hardcoded 123456 OTP and allows ONLY real DB OTP', async () => {
@@ -258,6 +262,41 @@ describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi 
     expect(homeRes.body.wan.vlanId).toBe(245);
     expect(homeRes.body.wan.vlanMode).toBe('TAG');
     expect(homeRes.body.wan.vlanEnabled).toBe(true);
+    expect(homeRes.body.wan.pppoePassword).toBe('PppSecretPassword245!');
+  });
+
+  it('7. Connected client extraction separates active online devices from previously connected offline history', () => {
+    const merged = CwmpVendorProfiles.extractAndMergeConnectedClients(
+      {
+        'InternetGatewayDevice.LANDevice.1.Hosts.Host.1.MACAddress': '11:22:33:44:55:66',
+        'InternetGatewayDevice.LANDevice.1.Hosts.Host.1.IPAddress': '192.168.1.10',
+        'InternetGatewayDevice.LANDevice.1.Hosts.Host.1.HostName': 'Active-Phone',
+        'InternetGatewayDevice.LANDevice.1.Hosts.Host.1.Active': '1',
+        'InternetGatewayDevice.LANDevice.1.Hosts.Host.2.MACAddress': 'AA:BB:CC:DD:EE:FF',
+        'InternetGatewayDevice.LANDevice.1.Hosts.Host.2.IPAddress': '192.168.1.11',
+        'InternetGatewayDevice.LANDevice.1.Hosts.Host.2.HostName': 'Idle-TV',
+        'InternetGatewayDevice.LANDevice.1.Hosts.Host.2.Active': '0',
+      },
+      {
+        deviceOnline: true,
+        existingClients: [
+          {
+            mac: '99:88:77:66:55:44',
+            name: 'Old-Laptop',
+            hostname: 'Old-Laptop',
+            ip: '192.168.1.22',
+            band: '5GHz',
+            connected: true,
+            lastSeen: new Date(Date.now() - 3600_000),
+          },
+        ],
+      }
+    );
+
+    const active = merged.filter((c) => c.connected && c.status === 'Online');
+    const inactive = merged.filter((c) => !c.connected && c.status === 'Offline');
+    expect(active.map((c) => c.mac)).toEqual(['11:22:33:44:55:66']);
+    expect(inactive.map((c) => c.mac).sort()).toEqual(['99:88:77:66:55:44', 'AA:BB:CC:DD:EE:FF']);
   });
 
   it('6. Ookla-style speedtest config, ping, download and upload endpoints stream cleanly without buffering', async () => {

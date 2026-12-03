@@ -74,6 +74,14 @@ export interface ICustomerOperationalReports {
 export interface ICustomer360View {
   customer: ICustomer;
   device: IDevice | null;
+  wanCredentials?: {
+    pppoeUsername: string;
+    pppoePassword: string;
+    passwordConfigured: boolean;
+    vlanId: number | null;
+    vlanMode: string;
+    vlanEnabled: boolean;
+  };
   capabilities: any;
   fiberRoute: any;
   assignedAssets: ICustomerAssignedAssets;
@@ -112,6 +120,31 @@ export class CustomerService {
 
     const capabilities = deviceDoc ? await DeviceManagementService.getDeviceCapabilities(deviceDoc) : null;
     const device: any = deviceDoc ? deviceDoc.toObject() : null;
+
+    const decodeStoredSecret = (rawVal?: any): string => {
+      if (!rawVal || typeof rawVal !== 'string') return '';
+      const trimmed = rawVal.trim();
+      if (!trimmed || /^\*+$/.test(trimmed)) return '';
+      if (/^[A-Za-z0-9+/=]{4,}$/.test(trimmed) && trimmed.length % 4 === 0) {
+        try {
+          const decoded = Buffer.from(trimmed, 'base64').toString('utf8');
+          if (
+            decoded &&
+            /^[\x20-\x7E]+$/.test(decoded) &&
+            Buffer.from(decoded, 'utf8').toString('base64').replace(/=+$/, '') === trimmed.replace(/=+$/, '')
+          ) {
+            return decoded;
+          }
+        } catch {}
+      }
+      return trimmed;
+    };
+
+    const customerPlain: any = typeof customer.toObject === 'function' ? customer.toObject() : { ...(customer as any) };
+    let resolvedCustomerPppPass =
+      decodeStoredSecret(customerPlain?.wanConfig?.pppoePasswordEncrypted) ||
+      decodeStoredSecret(customerPlain?.wanConfig?.pppoePassword) ||
+      decodeStoredSecret((device as any)?.pppoePassword);
 
     if (device) {
       const rawParams = device.rawParameters || {};
@@ -188,12 +221,47 @@ export class CustomerService {
             if (!isNaN(parsed) && parsed > 0) return parsed;
           }
         }
+        if (slotNum) {
+          const slotVlanKey = rawKeys.find(
+            (k) =>
+              new RegExp(`WANConnectionDevice\\.${slotNum}\\.`, 'i').test(k) &&
+              /(?:VLANIDMark|VlanMuxID|VLANID|VlanID|X_CT[-_]COM_VLAN)$/i.test(k) &&
+              !/multicast|priority|802_1p/i.test(k)
+          );
+          if (slotVlanKey && rawParams[slotVlanKey] !== undefined && rawParams[slotVlanKey] !== '') {
+            const parsed = parseInt(String(rawParams[slotVlanKey]), 10);
+            if (!isNaN(parsed) && parsed > 0) return parsed;
+          }
+        }
         const vidMatch = String(nameStr || '').match(/VID_(\d+)/i);
         if (vidMatch) {
           const parsed = parseInt(vidMatch[1], 10);
           if (!isNaN(parsed) && parsed > 0) return parsed;
         }
         return undefined;
+      };
+
+      const pickRawSlotPassword = (slotNum?: string, prefix?: string): string => {
+        const candidates = [
+          ...(prefix
+            ? [
+                rawParams[`${prefix}.Password`],
+                rawParams[`${prefix}.X_CT-COM_Password`],
+                rawParams[`${prefix}.X_HW_Password`],
+              ]
+            : []),
+          ...(slotNum
+            ? [
+                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.Password`],
+                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.X_CT-COM_Password`],
+              ]
+            : []),
+        ];
+        for (const c of candidates) {
+          const d = decodeStoredSecret(c);
+          if (d) return d;
+        }
+        return '';
       };
 
       if (!device.wanProfiles || device.wanProfiles.length === 0) {
@@ -253,9 +321,15 @@ export class CustomerService {
           const resolvedTagged = Boolean(resolvedVlan && resolvedVlan > 0 && !explicitUntag);
           const liveUser = (prefix ? rawParams[`${prefix}.Username`] : undefined) || rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.Username`];
           const liveIp = (prefix ? rawParams[`${prefix}.ExternalIPAddress`] : undefined) || rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.ExternalIPAddress`];
+          const rawSlotPass = !isMgmtOnly ? pickRawSlotPassword(slotNum, prefix) : '';
+          const profPass = !isMgmtOnly
+            ? (decodeStoredSecret(p.pppoePassword) || decodeStoredSecret(p.pppoePasswordEncrypted) || rawSlotPass || resolvedCustomerPppPass)
+            : '';
+          if (profPass && !resolvedCustomerPppPass) resolvedCustomerPppPass = profPass;
           return {
             ...p,
             pppoeUsername: p.pppoeUsername || liveUser || (!isMgmtOnly ? customer.wanConfig?.pppoeUsername : '') || '',
+            ...(profPass ? { pppoePassword: profPass, passwordConfigured: true } : {}),
             ipAddress: (liveIp && liveIp !== '0.0.0.0' ? liveIp : null) || p.ipAddress,
             vlanId: resolvedVlan,
             vlanMode: resolvedTagged ? 'TAG' : 'UNTAG',
@@ -642,9 +716,46 @@ export class CustomerService {
       }
     }
 
+    const primaryDeviceInternetWan = device?.wanProfiles
+      ? ((device.wanProfiles as any[]).find((p: any) => {
+          const svc = `${p.name || ''} ${p.serviceType || ''} ${p.bearerService || ''}`.toUpperCase();
+          const isMgmtOnly = (/TR069|MGMT/.test(svc) || p.isProtected) && !/INTERNET/.test(svc);
+          return !isMgmtOnly && (p.bearerService === 'INTERNET' || p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || /INTERNET/i.test(p.name || ''));
+        }) || (device.wanProfiles as any[]).find((p: any) => !p.isProtected && p.serviceType !== 'TR069'))
+      : null;
+
+    if (!resolvedCustomerPppPass && primaryDeviceInternetWan?.pppoePassword) {
+      resolvedCustomerPppPass = primaryDeviceInternetWan.pppoePassword;
+    }
+
+    if (customerPlain?.wanConfig) {
+      delete customerPlain.wanConfig.pppoePasswordEncrypted;
+      if (resolvedCustomerPppPass) {
+        customerPlain.wanConfig.pppoePassword = resolvedCustomerPppPass;
+        customerPlain.wanConfig.passwordConfigured = true;
+      }
+      if (!customerPlain.wanConfig.vlanId && primaryDeviceInternetWan?.vlanId) {
+        customerPlain.wanConfig.vlanId = primaryDeviceInternetWan.vlanId;
+        customerPlain.wanConfig.vlanMode = primaryDeviceInternetWan.vlanMode || 'TAG';
+        customerPlain.wanConfig.vlanEnabled = primaryDeviceInternetWan.vlanEnabled !== false;
+      }
+    }
+
     return {
-      customer,
+      customer: customerPlain,
       device,
+      wanCredentials: {
+        pppoeUsername:
+          primaryDeviceInternetWan?.pppoeUsername ||
+          (device as any)?.pppoeUsername ||
+          customerPlain?.wanConfig?.pppoeUsername ||
+          '',
+        pppoePassword: resolvedCustomerPppPass || '',
+        passwordConfigured: Boolean(resolvedCustomerPppPass),
+        vlanId: primaryDeviceInternetWan?.vlanId ?? (device as any)?.wanVlan ?? customerPlain?.wanConfig?.vlanId ?? null,
+        vlanMode: primaryDeviceInternetWan?.vlanMode || customerPlain?.wanConfig?.vlanMode || ((primaryDeviceInternetWan?.vlanId || customerPlain?.wanConfig?.vlanId) ? 'TAG' : 'UNTAG'),
+        vlanEnabled: primaryDeviceInternetWan?.vlanEnabled ?? customerPlain?.wanConfig?.vlanEnabled ?? Boolean(primaryDeviceInternetWan?.vlanId || customerPlain?.wanConfig?.vlanId),
+      },
       capabilities,
       fiberRoute,
       assignedAssets,
