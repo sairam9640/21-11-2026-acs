@@ -251,10 +251,6 @@ export const Customer360: React.FC = () => {
 
   useEffect(() => {
     fetch360Data(Boolean(data));
-    const poll = setInterval(() => {
-      fetch360Data(true);
-    }, 15000);
-    return () => clearInterval(poll);
   }, [id]);
 
   // Actions
@@ -556,14 +552,14 @@ export const Customer360: React.FC = () => {
             </div>
           )}
 
-          {/* TOP VITALS SUMMARY CARD */}
-          <Card className="p-5 bg-gradient-to-br from-slate-900 to-slate-950 text-white rounded-2xl shadow-sm space-y-4">
+          {/* TOP VITALS SUMMARY CARD (Enterprise Light) */}
+          <Card className="p-5 bg-white border border-[#E2E8F0] text-[#0F172A] rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               {/* Subscriber Info */}
-              <div className="space-y-1 md:border-r border-slate-800 pr-3">
-                <span className="text-[10px] uppercase font-bold text-sky-400 tracking-wider">Subscriber Identity</span>
-                <h2 className="text-lg font-black text-white truncate">{customer?.fullName}</h2>
-                <div className="text-xs font-mono text-slate-300 space-y-0.5">
+              <div className="space-y-1 md:border-r border-[#EEF2F7] pr-3">
+                <span className="text-[10px] uppercase font-bold text-[#2563EB] tracking-wider">Subscriber Identity</span>
+                <h2 className="text-lg font-bold text-[#0F172A] truncate">{customer?.fullName}</h2>
+                <div className="text-xs font-mono text-[#475569] space-y-0.5">
                   <p>Acc #: {customer?.accountNumber}</p>
                   <p>Phone: {customer?.phone}</p>
                   <p className="truncate">Area: {customer?.address?.area}, {customer?.address?.city}</p>
@@ -571,36 +567,36 @@ export const Customer360: React.FC = () => {
               </div>
 
               {/* Plan & Expiry */}
-              <div className="space-y-1 md:border-r border-slate-800 pr-3">
-                <span className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider">Subscribed Plan</span>
-                <h3 className="text-sm font-black text-white truncate">{plan?.name}</h3>
+              <div className="space-y-1 md:border-r border-[#EEF2F7] pr-3">
+                <span className="text-[10px] uppercase font-bold text-[#10B981] tracking-wider">Subscribed Plan</span>
+                <h3 className="text-sm font-bold text-[#0F172A] truncate">{plan?.name}</h3>
                 <div className="flex items-baseline space-x-2">
-                  <span className="text-2xl font-black font-mono text-emerald-400">₹{plan?.price || plan?.monthlyFee}</span>
-                  <span className="text-xs text-slate-400">/mo</span>
+                  <span className="text-2xl font-bold font-mono text-[#047857] tabular-nums">₹{plan?.price || plan?.monthlyFee}</span>
+                  <span className="text-xs text-[#64748B]">/mo</span>
                 </div>
                 <div className="flex items-center space-x-2 text-xs font-mono">
                   <Badge variant={isExpired ? 'danger' : remainingDays <= 3 ? 'warning' : 'success'} className="text-[10px]">
                     {isExpired ? `Expired (${Math.abs(remainingDays)}d ago)` : `${remainingDays} Days Left`}
                   </Badge>
-                  <span className="text-slate-400 text-[11px]">
+                  <span className="text-[#64748B] text-[11px]">
                     Exp: {plan?.endDate ? new Date(plan.endDate).toLocaleDateString() : 'N/A'}
                   </span>
                 </div>
               </div>
 
               {/* Live Optical Signal */}
-              <div className="space-y-1 md:border-r border-slate-800 pr-3">
-                <span className="text-[10px] uppercase font-bold text-sky-400 tracking-wider">Live Optical Power</span>
+              <div className="space-y-1 md:border-r border-[#EEF2F7] pr-3">
+                <span className="text-[10px] uppercase font-bold text-[#2563EB] tracking-wider">Live Optical Power</span>
                 <div className="flex items-baseline space-x-2">
-                  <span className={`text-2xl font-black font-mono ${opticalColor}`}>
+                  <span className={`text-2xl font-bold font-mono tabular-nums ${rxPower == null ? 'text-[#64748B]' : rxPower < -27 ? 'text-[#EF4444]' : rxPower < -24.5 ? 'text-[#F59E0B]' : 'text-[#047857]'}`}>
                     {rxPower != null ? `${rxPower.toFixed(2)} dBm` : 'N/A'}
                   </span>
                   <Badge variant={device?.status === 'online' ? 'success' : 'neutral'} className="text-[10px]">
                     {device?.status === 'online' ? 'TR-069 Online' : 'Offline'}
                   </Badge>
                 </div>
-                <div className="text-[11px] text-slate-400 font-mono space-y-0.5">
-                  <p>TX Power: {device?.currentTxPowerDbm != null ? `${device.currentTxPowerDbm} dBm` : '2.14 dBm'}</p>
+                <div className="text-[11px] text-[#64748B] font-mono space-y-0.5">
+                  <p>TX Power: {device?.currentTxPowerDbm != null ? `${device.currentTxPowerDbm} dBm` : 'N/A'}</p>
                   <p>Serial: {device?.serialNumber || 'No ONT Bound'}</p>
                 </div>
               </div>
@@ -613,11 +609,11 @@ export const Customer360: React.FC = () => {
 
                 return (
                   <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-purple-400 tracking-wider">WAN & IP Session</span>
-                    <p className="text-xs font-mono font-bold text-slate-200 truncate">
+                    <span className="text-[10px] uppercase font-bold text-[#8B5CF6] tracking-wider">WAN & IP Session</span>
+                    <p className="text-xs font-mono font-bold text-[#0F172A] truncate">
                       {customerInternetWan?.pppoeUsername || customerInternetWan?.username || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || `${customer?.accountNumber?.toLowerCase()}@isp`}
                     </p>
-                    <div className="text-[11px] text-slate-300 font-mono space-y-0.5">
+                    <div className="text-[11px] text-[#475569] font-mono space-y-0.5">
                       <p>PPPoE Pass: {isUnmasked ? (customer?.wanConfig?.pppoePassword || customerInternetWan?.password || '••••••••') : '••••••••'}</p>
                       <p>VLAN: {customerInternetWan?.vlanId || device?.wanVlan || customer?.wanConfig?.vlanId || 100} • IP: {customerInternetWan?.ipAddress || device?.externalIpAddress || 'No IP Assigned'}</p>
                     </div>
@@ -664,7 +660,7 @@ export const Customer360: React.FC = () => {
           {activeTab === 'cockpit' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               {/* AI Diagnostic Brief */}
-              <Card className="p-5 bg-gradient-to-br from-sky-50 to-blue-50/50 border border-sky-200 rounded-2xl shadow-xs space-y-3">
+              <Card className="p-5 bg-white border border-[#E2E8F0] rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold uppercase text-sky-900 tracking-wider flex items-center">
                     <Sparkles className="w-4 h-4 mr-1.5 text-sky-600" />

@@ -28,41 +28,51 @@ export const CustomerHome: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchHome(Boolean(data));
-    const interval = setInterval(() => {
-      fetchHome(true);
-    }, 10000);
-    return () => clearInterval(interval);
+    fetchHome(false);
   }, []);
 
   const conn = data?.connection || {};
   const cust = data?.customer || {};
+  const hasOptical = typeof conn.opticalPowerDbm === 'number';
 
   return (
-    <MobileShell portalType="customer" title="Apex Fiber Home">
+    <MobileShell portalType="customer" title="Subscriber Self-Care">
       <StateWrapper isLoading={isLoading && !data} hasData={Boolean(data)} error={error} onRetry={() => fetchHome(false)}>
         <div className="space-y-4">
-          {/* Main Status Hero Card */}
-          <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-sky-950/40 border border-[#E2E8F0] rounded-3xl p-5 shadow-2xl space-y-4">
+          {/* Main Status Hero Card (Clean Light Enterprise SaaS) */}
+          <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-subtle space-y-4">
             <div className="flex justify-between items-start">
               <div>
                 <span className="text-xs text-[#64748B]">Welcome,</span>
-                <h2 className="text-lg font-bold text-[#0F172A]">{cust.name || 'Arjun Sharma'}</h2>
-                <p className="text-[11px] font-mono text-[#1677FF] mt-0.5">{cust.accountNumber}</p>
+                <h2 className="text-lg font-bold text-[#0F172A]">{cust.name || 'Subscriber'}</h2>
+                <p className="text-[11px] font-mono text-[#2563EB] mt-0.5">{cust.accountNumber || '—'}</p>
               </div>
-              <Badge variant={conn.status === 'online' ? 'success' : 'danger'} dot>
-                {conn.status === 'online' ? 'Connected' : 'Offline'}
-              </Badge>
+              <div className="flex items-center space-x-2">
+                <button
+                  onClick={() => fetchHome(false)}
+                  className="text-[11px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] px-2 py-1 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] transition"
+                >
+                  Refresh
+                </button>
+                <Badge variant={conn.status === 'online' ? 'success' : 'danger'} dot>
+                  {conn.status === 'online' ? 'Connected' : 'Offline'}
+                </Badge>
+              </div>
             </div>
 
-            <div className="p-4 bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl flex items-center justify-between">
+            <div className="p-4 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl flex items-center justify-between">
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#047857]">
                   <CheckCircle2 className="w-6 h-6" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-[#0F172A]">{cust.plan?.name || '100 Mbps Unlimited'}</p>
-                  <p className="text-[11px] text-[#64748B]">Optical Signal: {conn.opticalPowerDbm || -21.4} dBm (Optimal)</p>
+                  <p className="text-xs font-bold text-[#0F172A]">{cust.plan?.name || 'No active plan assigned'}</p>
+                  <p className="text-[11px] text-[#64748B]">
+                    Optical Signal:{' '}
+                    {hasOptical
+                      ? `${conn.opticalPowerDbm} dBm (${conn.opticalPowerDbm >= -25 ? 'Optimal' : conn.opticalPowerDbm >= -27 ? 'Warning' : 'Low'})`
+                      : 'Not reported'}
+                  </p>
                 </div>
               </div>
             </div>

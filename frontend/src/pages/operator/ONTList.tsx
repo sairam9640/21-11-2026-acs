@@ -40,6 +40,7 @@ import { DataTable, Column } from '../../components/ui/DataTable.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
+import { StatCard } from '../../components/ui/StatCard.js';
 import { api } from '../../services/api.js';
 import { AnimatedCounter } from '../../components/ui/AnimatedCounter.js';
 
@@ -378,10 +379,6 @@ export const ONTList: React.FC = () => {
     api.getCwmpStatus().then((res) => {
       if (res?.success) setCwmpStats(res);
     }).catch(() => {});
-    const fleetInterval = setInterval(() => {
-      fetchDevices(true);
-    }, 8000);
-    return () => clearInterval(fleetInterval);
   }, [statusFilter]);
 
   const handleOpenAssignModal = (d: any) => {
@@ -732,71 +729,52 @@ export const ONTList: React.FC = () => {
           </div>
         )}
 
-        {/* Fleet Inventory Summary Bar (High-Density NOC Operations Cards) */}
+        {/* Fleet Inventory Summary Bar (Enterprise Light KPI Cards) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1: Total Fleet */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#1E56A0] via-[#16407B] to-[#11315E] text-white p-5 shadow-md">
-            <div className="relative z-10 space-y-1">
-              <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                <AnimatedCounter value={devices.length} />
-              </h4>
-              <p className="text-xs uppercase tracking-wider font-bold text-blue-200">TOTAL ONTs IN FLEET</p>
-              <p className="text-[11px] text-blue-300 font-medium">Provisioned CPE inventory</p>
-            </div>
-            <Radio className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-          </div>
-
-          {/* Card 2: Online Fleet */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#059669] via-[#047857] to-[#065F46] text-white p-5 shadow-md">
-            <div className="relative z-10 space-y-1">
-              <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                <AnimatedCounter value={devices.filter((d) => d.status === 'online').length} />
-              </h4>
-              <p className="text-xs uppercase tracking-wider font-bold text-emerald-200">ONLINE ONT FLEET</p>
-              <p className="text-[11px] text-emerald-300 font-medium">
-                {devices.length > 0
-                  ? `${Math.round((devices.filter((d) => d.status === 'online').length / devices.length) * 100)}% operational`
-                  : '0% operational'}
-              </p>
-            </div>
-            <Zap className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-          </div>
-
-          {/* Card 3: Offline Fleet */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#DC2626] via-[#B91C1C] to-[#991B1B] text-white p-5 shadow-md">
-            <div className="relative z-10 space-y-1">
-              <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                <AnimatedCounter value={devices.filter((d) => d.status !== 'online').length} />
-              </h4>
-              <p className="text-xs uppercase tracking-wider font-bold text-rose-200">OFFLINE / UNREACHABLE</p>
-              <p className="text-[11px] text-rose-300 font-medium">Attention required</p>
-            </div>
-            <Power className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-          </div>
-
-          {/* Card 4: Unassigned Pool / Selected */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0284C7] via-[#0369A1] to-[#075985] text-white p-5 shadow-md flex flex-col justify-between">
-            <div className="relative z-10 space-y-1">
-              <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                <AnimatedCounter value={devices.filter((d) => !d.customerId).length} />
-              </h4>
-              <p className="text-xs uppercase tracking-wider font-bold text-sky-200">UNASSIGNED POOL</p>
-              <p className="text-[11px] text-sky-300 font-medium">
-                {selectedDeviceIds.length > 0 ? `${selectedDeviceIds.length} row(s) selected` : 'Ready for onboarding'}
-              </p>
-            </div>
+          <StatCard
+            title="Total ONTs in Fleet"
+            value={devices.length}
+            subtitle="Provisioned CPE inventory"
+            icon={Radio}
+            variant="sky"
+          />
+          <StatCard
+            title="Online ONT Fleet"
+            value={devices.filter((d) => d.status === 'online').length}
+            percentage={
+              devices.length > 0
+                ? `${Math.round((devices.filter((d) => d.status === 'online').length / devices.length) * 100)}%`
+                : '0%'
+            }
+            subtitle="Active CWMP connections"
+            icon={Zap}
+            variant="emerald"
+          />
+          <StatCard
+            title="Offline / Unreachable"
+            value={devices.filter((d) => d.status !== 'online').length}
+            subtitle="Liveness threshold attention"
+            icon={Power}
+            variant="rose"
+          />
+          <div className="flex flex-col gap-2">
+            <StatCard
+              title="Unassigned Pool"
+              value={devices.filter((d) => !d.customerId).length}
+              subtitle={selectedDeviceIds.length > 0 ? `${selectedDeviceIds.length} row(s) selected` : 'Ready for onboarding'}
+              icon={Server}
+              variant="purple"
+            />
             {selectedDeviceIds.length > 0 && (
-              <div className="relative z-10 pt-2">
-                <button
-                  onClick={() => setIsBulkDeleteOpen(true)}
-                  className="px-2.5 py-1 text-xs font-bold bg-white text-rose-700 hover:bg-rose-50 rounded-lg shadow-sm flex items-center space-x-1 transition"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete Selected ({selectedDeviceIds.length})</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkDeleteOpen(true)}
+                className="px-3 py-1.5 text-xs font-semibold bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA] hover:bg-[#FEE2E2] rounded-lg flex items-center justify-center space-x-1.5 transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Selected ({selectedDeviceIds.length})</span>
+              </button>
             )}
-            <Server className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
           </div>
         </div>
 

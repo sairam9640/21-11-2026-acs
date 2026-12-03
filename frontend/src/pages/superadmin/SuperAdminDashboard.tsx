@@ -279,80 +279,51 @@ export const SuperAdminDashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* 5 Prominent High-Density KPI Cards */}
+            {/* 5 Prominent Enterprise Light KPI Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-              {/* Total Connections */}
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#1E56A0] via-[#16407B] to-[#11315E] text-white p-4 shadow-sm">
-                <div className="relative z-10 space-y-0.5">
-                  <h4 className="text-2xl font-extrabold tracking-tight font-sans">
-                    {totalDevices.toLocaleString()}
-                  </h4>
-                  <p className="text-[11px] uppercase tracking-wider font-bold text-blue-200">TOTAL CONNECTIONS</p>
-                  <p className="text-[10px] text-blue-300 font-medium">Provisioned CPEs</p>
-                </div>
-                <Radio className="absolute right-2 top-2 w-16 h-16 text-white/10 pointer-events-none" />
-              </div>
-
-              {/* Reported / Online */}
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#059669] via-[#047857] to-[#065F46] text-white p-4 shadow-sm">
-                <div className="relative z-10 space-y-0.5">
-                  <h4 className="text-2xl font-extrabold tracking-tight font-sans">
-                    {totalOnline.toLocaleString()}
-                  </h4>
-                  <p className="text-[11px] uppercase tracking-wider font-bold text-emerald-200">REPORTED / ONLINE</p>
-                  <p className="text-[10px] text-emerald-300 font-medium">
-                    {totalDevices > 0 ? `${Math.round((totalOnline / totalDevices) * 100)}% active fleet` : '0%'}
-                  </p>
-                </div>
-                <Zap className="absolute right-2 top-2 w-16 h-16 text-white/10 pointer-events-none" />
-              </div>
-
-              {/* Offline / Dark */}
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#DC2626] via-[#B91C1C] to-[#991B1B] text-white p-4 shadow-sm">
-                <div className="relative z-10 space-y-0.5">
-                  <h4 className="text-2xl font-extrabold tracking-tight font-sans">
-                    {offlineDevices.toLocaleString()}
-                  </h4>
-                  <p className="text-[11px] uppercase tracking-wider font-bold text-rose-200">OFFLINE / UNREACHABLE</p>
-                  <p className="text-[10px] text-rose-300 font-medium">Heartbeat lost</p>
-                </div>
-                <Power className="absolute right-2 top-2 w-16 h-16 text-white/10 pointer-events-none" />
-              </div>
-
-              {/* Good Optical Power */}
-              <Link
-                to="/operator/devices?opticalStatus=good"
-                className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0284C7] via-[#0369A1] to-[#075985] text-white p-4 shadow-sm hover:ring-2 hover:ring-sky-300 transition cursor-pointer block group"
-              >
-                <div className="relative z-10 space-y-0.5">
-                  <h4 className="text-2xl font-extrabold tracking-tight font-sans">
-                    {goodOpticalPower.toLocaleString()}
-                  </h4>
-                  <p className="text-[11px] uppercase tracking-wider font-bold text-sky-200">GOOD POWER (≥ -27 dBm)</p>
-                  <p className="text-[10px] text-sky-300 font-medium">Clean optical light · Click to view &rarr;</p>
-                </div>
-                <Signal className="absolute right-2 top-2 w-16 h-16 text-white/10 pointer-events-none group-hover:scale-105 transition-transform" />
-              </Link>
-
-              {/* Bad Optical Power */}
-              <Link
-                to="/operator/devices?opticalStatus=critical"
-                className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#D97706] via-[#B45309] to-[#92400E] text-white p-4 shadow-sm hover:ring-2 hover:ring-amber-300 transition cursor-pointer block group"
-              >
-                <div className="relative z-10 space-y-0.5">
-                  <h4 className="text-2xl font-extrabold tracking-tight font-sans">
-                    {badOpticalPower.toLocaleString()}
-                  </h4>
-                  <p className="text-[11px] uppercase tracking-wider font-bold text-amber-200">BAD POWER (&lt; -27 dBm)</p>
-                  <p className="text-[10px] text-amber-300 font-medium">Needs splice repair · Click to view &rarr;</p>
-                </div>
-                <AlertTriangle className="absolute right-2 top-2 w-16 h-16 text-white/10 pointer-events-none group-hover:scale-105 transition-transform" />
-              </Link>
+              <StatCard
+                title="Total Connections"
+                value={totalDevices.toLocaleString()}
+                subtitle="Provisioned CPEs"
+                icon={Radio}
+                variant="sky"
+              />
+              <StatCard
+                title="Reported / Online"
+                value={totalOnline.toLocaleString()}
+                percentage={totalDevices > 0 ? `${Math.round((totalOnline / totalDevices) * 100)}%` : '0%'}
+                subtitle="Active fleet"
+                icon={Zap}
+                variant="emerald"
+              />
+              <StatCard
+                title="Offline / Unreachable"
+                value={offlineDevices.toLocaleString()}
+                subtitle="Heartbeat lost"
+                icon={Power}
+                variant="rose"
+              />
+              <StatCard
+                title="Good Power (≥ -27 dBm)"
+                value={goodOpticalPower.toLocaleString()}
+                subtitle="Click to inspect fleet"
+                icon={Signal}
+                variant="teal"
+                onClick={() => navigate('/operator/devices?opticalStatus=good')}
+              />
+              <StatCard
+                title="Bad Power (< -27 dBm)"
+                value={badOpticalPower.toLocaleString()}
+                subtitle="Needs splice repair"
+                icon={AlertTriangle}
+                variant="amber"
+                onClick={() => navigate('/operator/devices?opticalStatus=critical')}
+              />
             </div>
 
             {/* Optical Signal Distribution Bar */}
             <div className="space-y-1.5 pt-1">
-              <div className="flex justify-between text-xs font-bold text-slate-700">
+              <div className="flex justify-between text-xs font-semibold text-slate-700">
                 <span className="flex items-center space-x-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                   <span>Optimal Signal: {totalDevices > 0 ? Math.round((goodOpticalPower / totalDevices) * 100) : 0}%</span>
@@ -366,7 +337,7 @@ export const SuperAdminDashboard: React.FC = () => {
                   <span>Offline / Dark: {totalDevices > 0 ? Math.round((offlineDevices / totalDevices) * 100) : 0}%</span>
                 </span>
               </div>
-              <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden flex">
+              <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden flex">
                 <div
                   style={{ width: `${totalDevices > 0 ? (goodOpticalPower / totalDevices) * 100 : 0}%` }}
                   className="bg-emerald-500 h-full transition-all"
@@ -386,88 +357,63 @@ export const SuperAdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* SECTION 3: OPERATOR NOC COMMAND CARDS (4 HIGH-DENSITY GRADIENTS) */}
+          {/* SECTION 3: OPERATOR NOC COMMAND CARDS (LIGHT SAAS CARDS) */}
           <div>
             <div className="flex items-center justify-between mb-2.5">
               <h3 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
                 <Activity className="w-4 h-4 text-blue-600" />
                 <span>NOC Core Fleet Telemetry {selectedTenantSlug ? `(${selectedTenantSlug})` : '(Global Fleet)'}</span>
               </h3>
-              <span className="text-xs font-semibold text-slate-500">Real database counts · Zero dummy fallbacks</span>
+              <span className="text-xs font-medium text-slate-500">Real database counts</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {/* Card 1: Total Online (Cobalt Blue) */}
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#1E56A0] via-[#16407B] to-[#11315E] text-white p-5 shadow-md">
-                <div className="relative z-10 space-y-1">
-                  <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                    {totalOnline.toLocaleString()}
-                  </h4>
-                  <p className="text-xs uppercase tracking-wider font-bold text-blue-200">TOTAL ONLINE</p>
-                  <p className="text-[11px] text-blue-300 font-medium">
-                    {kpis.onlineRatio != null ? `${kpis.onlineRatio}% operational` : 'Fleet active'}
-                  </p>
-                </div>
-                <Users className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-              </div>
-
-              {/* Card 2: Total PPPoE (Cyan / Sky Blue) */}
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0284C7] via-[#0369A1] to-[#075985] text-white p-5 shadow-md">
-                <div className="relative z-10 space-y-1">
-                  <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                    {pppoeCount.toLocaleString()}
-                  </h4>
-                  <p className="text-xs uppercase tracking-wider font-bold text-sky-200">TOTAL PPPoE</p>
-                  <p className="text-[11px] text-sky-300 font-medium">
-                    {totalOnline > 0 ? `${Math.round(pppoePct * 100)}% of online` : '0% of online'}
-                  </p>
-                </div>
-                <Radio className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-              </div>
-
-              {/* Card 3: Total IPoE (Emerald Green) */}
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#059669] via-[#047857] to-[#065F46] text-white p-5 shadow-md">
-                <div className="relative z-10 space-y-1">
-                  <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                    {ipoeCount.toLocaleString()}
-                  </h4>
-                  <p className="text-xs uppercase tracking-wider font-bold text-emerald-200">TOTAL IPoE</p>
-                  <p className="text-[11px] text-emerald-300 font-medium">
-                    {totalOnline > 0 ? `${Math.round(ipoePct * 100)}% of online` : '0% of online'}
-                  </p>
-                </div>
-                <Server className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-              </div>
-
-              {/* Card 4: Total Sessions / Informs (Warm Golden Amber) */}
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#D97706] via-[#B45309] to-[#92400E] text-white p-5 shadow-md">
-                <div className="relative z-10 space-y-1">
-                  <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                    {natCount.toLocaleString()}
-                  </h4>
-                  <p className="text-xs uppercase tracking-wider font-bold text-amber-200">TOTAL SESSIONS & HITS</p>
-                  <p className="text-[11px] text-amber-300 font-medium">CWMP informs & conntrack</p>
-                </div>
-                <Activity className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-              </div>
+              <StatCard
+                title="Total Online"
+                value={totalOnline.toLocaleString()}
+                subtitle={kpis.onlineRatio != null ? `${kpis.onlineRatio}% operational` : 'Fleet active'}
+                icon={Users}
+                variant="sky"
+              />
+              <StatCard
+                title="Total PPPoE"
+                value={pppoeCount.toLocaleString()}
+                subtitle={totalOnline > 0 ? `${Math.round(pppoePct * 100)}% of online` : '0% of online'}
+                icon={Radio}
+                variant="teal"
+              />
+              <StatCard
+                title="Total IPoE"
+                value={ipoeCount.toLocaleString()}
+                subtitle={totalOnline > 0 ? `${Math.round(ipoePct * 100)}% of online` : '0% of online'}
+                icon={Server}
+                variant="emerald"
+              />
+              <StatCard
+                title="Total Sessions & Hits"
+                value={natCount.toLocaleString()}
+                subtitle="CWMP informs & conntrack"
+                icon={Activity}
+                variant="amber"
+              />
             </div>
           </div>
 
-          {/* SECTION 3: SERVER RESOURCE GAUGES (REAL VPS TELEMETRY) */}
+          {/* SECTION 3: SERVER RESOURCE GAUGES (CLEAN LIGHT CARDS) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Sub-card 1: CPU USAGE */}
-            <div className="bg-gradient-to-r from-[#1E56A0] to-[#2563EB] text-white rounded-2xl p-4 flex items-center space-x-3.5 shadow-sm">
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 flex items-center space-x-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
               <div className="relative w-12 h-12 shrink-0">
                 <svg className="w-12 h-12 transform -rotate-90" viewBox="0 0 36 36">
                   <path
-                    className="text-white/20"
+                    className="text-[#E2E8F0]"
                     strokeWidth="3.5"
                     stroke="currentColor"
                     fill="none"
                     d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                   />
                   <path
-                    className="text-white"
+                    className="text-[#2563EB]"
                     strokeDasharray={`${sys.cpuPercent}, 100`}
                     strokeWidth="3.5"
                     strokeLinecap="round"
@@ -476,28 +422,28 @@ export const SuperAdminDashboard: React.FC = () => {
                     d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                   />
                 </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold">{sys.cpuPercent}%</span>
+                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-[#0F172A] tabular-nums">{sys.cpuPercent}%</span>
               </div>
               <div className="text-xs leading-tight">
-                <p className="font-bold uppercase tracking-wider text-[11px] text-blue-100">CPU USAGE</p>
-                <p className="text-blue-200 font-medium mt-0.5">{sys.cpuCores} cores</p>
-                <p className="text-[10px] text-blue-300 font-mono mt-0.5">load {sys.loadAvg}</p>
+                <p className="font-semibold uppercase tracking-wider text-[11px] text-[#64748B]">CPU Usage</p>
+                <p className="text-[#0F172A] font-bold mt-0.5">{sys.cpuCores} cores</p>
+                <p className="text-[10px] text-[#64748B] font-mono mt-0.5">load {sys.loadAvg}</p>
               </div>
             </div>
 
             {/* Sub-card 2: MEMORY */}
-            <div className="bg-gradient-to-r from-[#0284C7] to-[#0EA5E9] text-white rounded-2xl p-4 flex items-center space-x-3.5 shadow-sm">
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 flex items-center space-x-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
               <div className="relative w-12 h-12 shrink-0">
                 <svg className="w-12 h-12 transform -rotate-90" viewBox="0 0 36 36">
                   <path
-                    className="text-white/20"
+                    className="text-[#E2E8F0]"
                     strokeWidth="3.5"
                     stroke="currentColor"
                     fill="none"
                     d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                   />
                   <path
-                    className="text-white"
+                    className="text-[#0891B2]"
                     strokeDasharray={`${sys.memoryPercent}, 100`}
                     strokeWidth="3.5"
                     strokeLinecap="round"
@@ -506,28 +452,28 @@ export const SuperAdminDashboard: React.FC = () => {
                     d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                   />
                 </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold">{sys.memoryPercent}%</span>
+                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-[#0F172A] tabular-nums">{sys.memoryPercent}%</span>
               </div>
               <div className="text-xs leading-tight">
-                <p className="font-bold uppercase tracking-wider text-[11px] text-sky-100">MEMORY</p>
-                <p className="text-white font-bold mt-0.5 font-mono">{sys.memoryUsedGb} GB</p>
-                <p className="text-[10px] text-sky-200 font-mono mt-0.5">of {sys.memoryTotalGb} GB ({sys.memoryFreeGb} GB free)</p>
+                <p className="font-semibold uppercase tracking-wider text-[11px] text-[#64748B]">Memory</p>
+                <p className="text-[#0F172A] font-bold mt-0.5 font-mono">{sys.memoryUsedGb} GB</p>
+                <p className="text-[10px] text-[#64748B] font-mono mt-0.5">of {sys.memoryTotalGb} GB ({sys.memoryFreeGb} GB free)</p>
               </div>
             </div>
 
             {/* Sub-card 3: DISK */}
-            <div className="bg-gradient-to-r from-[#059669] to-[#10B981] text-white rounded-2xl p-4 flex items-center space-x-3.5 shadow-sm">
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 flex items-center space-x-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
               <div className="relative w-12 h-12 shrink-0">
                 <svg className="w-12 h-12 transform -rotate-90" viewBox="0 0 36 36">
                   <path
-                    className="text-white/20"
+                    className="text-[#E2E8F0]"
                     strokeWidth="3.5"
                     stroke="currentColor"
                     fill="none"
                     d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                   />
                   <path
-                    className="text-white"
+                    className="text-[#10B981]"
                     strokeDasharray={`${sys.diskPercent}, 100`}
                     strokeWidth="3.5"
                     strokeLinecap="round"
@@ -536,23 +482,25 @@ export const SuperAdminDashboard: React.FC = () => {
                     d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                   />
                 </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold">{sys.diskPercent}%</span>
+                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-[#0F172A] tabular-nums">{sys.diskPercent}%</span>
               </div>
               <div className="text-xs leading-tight">
-                <p className="font-bold uppercase tracking-wider text-[11px] text-emerald-100">DISK</p>
-                <p className="text-white font-bold mt-0.5 font-mono">{sys.diskUsedGb} GB</p>
-                <p className="text-[10px] text-emerald-200 font-mono mt-0.5">of {sys.diskTotalGb} GB ({sys.diskFreeGb} GB free)</p>
+                <p className="font-semibold uppercase tracking-wider text-[11px] text-[#64748B]">Disk</p>
+                <p className="text-[#0F172A] font-bold mt-0.5 font-mono">{sys.diskUsedGb} GB</p>
+                <p className="text-[10px] text-[#64748B] font-mono mt-0.5">of {sys.diskTotalGb} GB ({sys.diskFreeGb} GB free)</p>
               </div>
             </div>
 
             {/* Sub-card 4: LAST REBOOT / UPTIME */}
-            <div className="bg-gradient-to-r from-[#D97706] to-[#F59E0B] text-white rounded-2xl p-4 flex items-center justify-between shadow-sm">
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 flex items-center justify-between shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
               <div className="text-xs leading-tight space-y-1">
-                <p className="font-bold uppercase tracking-wider text-[11px] text-amber-100">LAST REBOOT / UPTIME</p>
-                <p className="text-white font-bold text-sm">{sys.uptimeFormatted}</p>
-                <p className="text-[10px] text-amber-200">{sys.bootDate}</p>
+                <p className="font-semibold uppercase tracking-wider text-[11px] text-[#64748B]">Last Reboot / Uptime</p>
+                <p className="text-[#0F172A] font-bold text-sm">{sys.uptimeFormatted}</p>
+                <p className="text-[10px] text-[#64748B]">{sys.bootDate}</p>
               </div>
-              <Clock className="w-8 h-8 text-white/30 shrink-0" />
+              <div className="w-10 h-10 rounded-full bg-[#FFFBEB] border border-[#FCD34D] flex items-center justify-center text-[#F59E0B] shrink-0">
+                <Clock className="w-5 h-5" />
+              </div>
             </div>
           </div>
 

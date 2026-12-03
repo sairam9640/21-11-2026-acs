@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Wrench, MapPin, Activity, Home, Wifi, Smartphone, HelpCircle, LogOut } from 'lucide-react';
+import { Wrench, MapPin, Activity, Home, Wifi, Smartphone, HelpCircle, CreditCard, LogOut } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 
 export interface MobileShellProps {
@@ -33,19 +33,20 @@ export const MobileShell: React.FC<MobileShellProps> = ({
     { label: 'Home', path: '/customer/home', icon: Home },
     { label: 'Wi-Fi', path: '/customer/wifi', icon: Wifi },
     { label: 'Devices', path: '/customer/devices', icon: Smartphone },
+    { label: 'Billing', path: '/customer/billing', icon: CreditCard },
     { label: 'Support', path: '/customer/support', icon: HelpCircle },
   ];
 
   const tabs = portalType === 'technician' ? techTabs : customerTabs;
 
   return (
-    <div className="flex flex-col min-h-screen bg-[#F8FAFC] text-[#0F172A] max-w-md mx-auto border-x border-[#E2E8F0] shadow-sm font-sans">
+    <div className="flex flex-col min-h-screen bg-[#F4F7FB] text-[#0F172A] max-w-md mx-auto border-x border-[#E2E8F0] shadow-sm font-sans">
       {/* Mobile Top App Bar */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] px-4 py-3 flex items-center justify-between">
+      <header className="sticky top-0 z-30 bg-white border-b border-[#E2E8F0] px-4 py-3 flex items-center justify-between">
         <div className="flex items-center space-x-2">
           <div
-            className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs text-[#0F172A] shadow-xs ${
-              portalType === 'technician' ? 'bg-amber-500' : 'bg-[#1677FF]'
+            className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs text-white shadow-xs ${
+              portalType === 'technician' ? 'bg-amber-500' : 'bg-[#2563EB]'
             }`}
           >
             {portalType === 'technician' ? 'TECH' : 'ISP'}

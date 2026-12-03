@@ -76,24 +76,33 @@ export const translations: Translations = {
   footerTagline: { en: 'Engineered for ISP Operators, LCOs, and High-Speed Fiber Networks.', te: 'ఐఎస్పీ ఆపరేటర్లు, LCOలు మరియు హై-స్పీడ్ ఫైబర్ నెట్‌వర్క్‌ల కోసం రూపొందించబడింది.' },
 
   // Portal Navigation Items
-  navNoc: { en: 'NOC Dashboard', te: 'NOC డ్యాష్‌బోర్డ్' },
-  navCustomers: { en: 'Customer Directory', te: 'కస్టమర్ల వివరాలు' },
-  navDevices: { en: 'ONT / CPE Fleet', te: 'రౌటర్లు (ONT / CPE)' },
-  navOlt: { en: 'OLT & PON Ports', te: 'OLT & PON పోర్టులు' },
-  navGis: { en: 'Fiber GIS Map', te: 'ఫైబర్ మ్యాప్ (GIS)' },
-  navPlans: { en: 'Plan & Expiry Hub', te: 'ప్లాన్లు & గడువు వివరాలు' },
+  navNoc: { en: 'Dashboard', te: 'డ్యాష్‌బోర్డ్' },
+  navTr069: { en: 'TR-069', te: 'TR-069' },
+  navNetwork: { en: 'Network', te: 'నెట్‌వర్క్' },
+  navBilling: { en: 'Billing', te: 'బిల్లింగ్' },
+  navIptv: { en: 'IPTV', te: 'IPTV' },
+  navReports: { en: 'Reports', te: 'నివేదికలు' },
+  navFirmware: { en: 'Firmware', te: 'ఫర్మ్‌వేర్' },
+  navTasks: { en: 'Tasks', te: 'టాస్క్‌లు' },
+  navAdmin: { en: 'Administration', te: 'అడ్మినిస్ట్రేషన్' },
+  navHelp: { en: 'Help & Support', te: 'సహాయం & మద్దతు' },
+  navCustomers: { en: 'Customers', te: 'కస్టమర్లు' },
+  navDevices: { en: 'Device Inventory', te: 'రౌటర్ జాబితా (ONT)' },
+  navOlt: { en: 'OLT & Topology', te: 'OLT & టోపాలజీ' },
+  navGis: { en: 'Fiber GIS', te: 'ఫైబర్ మ్యాప్ (GIS)' },
+  navPlans: { en: 'Plans & Subscriptions', te: 'ప్లాన్లు & గడువు' },
   navGateways: { en: 'Payment Gateways', te: 'పేమెంట్ గేట్‌వేలు' },
-  navReconciliation: { en: 'Reconciliation', te: 'ఖాతా సరిపోల్చడం (రీకాన్)' },
-  navWhatsapp: { en: 'WhatsApp Live Chat', te: 'వాట్సాప్ లైవ్ చాట్' },
-  navWarehouse: { en: 'Warehouse Spares', te: 'గోడౌన్ స్పేర్ భాగాలు' },
-  navApprovals: { en: 'Approvals Gate', te: 'ఆమోదాల విభాగం' },
-  navAutomation: { en: 'Automation Rules', te: 'ఆటోమేషన్ నిబంధనలు' },
-  navIncidents: { en: 'Alerts & Incidents', te: 'హెచ్చరికలు & సమస్యలు' },
+  navReconciliation: { en: 'Reconciliation', te: 'రీకాన్సిలియేషన్' },
+  navWhatsapp: { en: 'WhatsApp Center', te: 'వాట్సాప్ సెంటర్' },
+  navWarehouse: { en: 'Warehouse', te: 'వేర్‌హౌస్' },
+  navApprovals: { en: 'Approvals', te: 'ఆమోదాలు' },
+  navAutomation: { en: 'Automation Rules', te: 'ఆటోమేషన్' },
+  navIncidents: { en: 'Network Events & Alerts', te: 'నెట్‌వర్క్ హెచ్చరికలు' },
   navTickets: { en: 'Support Tickets', te: 'సపోర్ట్ టిక్కెట్లు' },
   navTechs: { en: 'Field Technicians', te: 'ఫీల్డ్ టెక్నీషియన్లు' },
   navAi: { en: 'AI Command Center', te: 'AI కమాండ్ సెంటర్' },
-  navAnalytics: { en: 'Executive Analytics', te: 'ఎగ్జిక్యూటివ్ అనలిటిక్స్' },
-  navSettings: { en: 'Operator Settings', te: 'ఆపరేటర్ సెట్టింగులు' },
+  navAnalytics: { en: 'Enterprise Analytics', te: 'అనలిటిక్స్' },
+  navSettings: { en: 'Settings', te: 'సెట్టింగులు' },
 
   // Common UI Actions & Status
   actionSave: { en: 'Save Changes', te: 'మార్పులను భద్రపరుచు' },
@@ -107,7 +116,7 @@ export const translations: Translations = {
   statusDisconnected: { en: 'Disconnected', te: 'డిస్‌కనెక్ట్ అయింది' },
   statusProvisioning: { en: 'Provisioning', te: 'కాన్ఫిగర్ అవుతోంది' },
   statusStandby: { en: 'Standby', te: 'సిద్ధంగా ఉంది' },
-  signOut: { en: 'Sign Out', te: 'లాగౌట్' },
+  signOut: { en: 'Logout', te: 'లాగౌట్' },
 };
 
 interface LanguageContextType {
@@ -117,15 +126,15 @@ interface LanguageContextType {
 }
 
 const LanguageContext = createContext<LanguageContextType>({
-  lang: 'te',
+  lang: 'en',
   setLang: () => {},
-  t: (key) => translations[key]?.te || String(key),
+  t: (key) => translations[key]?.en || String(key),
 });
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<Language>(() => {
     const saved = localStorage.getItem('acs_lang');
-    return saved === 'en' ? 'en' : 'te';
+    return saved === 'te' ? 'te' : 'en';
   });
 
   const setLang = (newLang: Language) => {

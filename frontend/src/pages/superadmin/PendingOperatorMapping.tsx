@@ -408,27 +408,27 @@ export const PendingOperatorMapping: React.FC = () => {
     >
       <StateWrapper isLoading={isLoading && items.length === 0} error={error} onRetry={fetchPendingMappings}>
         {/* Isolation Banner */}
-        <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-slate-950 border border-emerald-900/50 rounded-2xl p-4 md:p-5 text-white mb-6 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 md:p-5 text-[#0F172A] mb-6 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-start space-x-3.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0 mt-0.5">
+            <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#10B981] shrink-0 mt-0.5">
               <ShieldAlert className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-bold tracking-tight">Strict Multi-Tenant TR-069 Resolution Active</h2>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                <h2 className="text-sm font-bold tracking-tight text-[#0F172A]">Strict Multi-Tenant TR-069 Resolution Active</h2>
+                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]">
                   Zero Heuristics
                 </span>
               </div>
-              <p className="text-xs text-slate-300 mt-1 max-w-2xl">
+              <p className="text-xs text-[#64748B] mt-1 max-w-2xl">
                 CPEs are mapped strictly by URL Slug or Subdomain. Ambiguous/unmapped devices are quarantined here and trigger instant asynchronous WhatsApp alerts to the Super Admin.
               </p>
             </div>
           </div>
 
-          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 text-right shrink-0">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Super Admin Alert Phone</span>
-            <span className="text-xs font-mono font-bold text-emerald-400">
+          <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3 text-right shrink-0">
+            <span className="text-[10px] uppercase font-bold text-[#64748B] block tracking-wider">Super Admin Alert Phone</span>
+            <span className="text-xs font-mono font-bold text-[#047857]">
               {alertConfig?.superAdminWhatsAppAlerts?.primaryAdminPhone || 'Not Configured (Go to Settings)'}
             </span>
           </div>
@@ -515,16 +515,16 @@ export const PendingOperatorMapping: React.FC = () => {
 
         {/* Floating / Sticky Bulk Action Bar when Checkboxes are selected */}
         {selectedIds.length > 0 && (
-          <div className="bg-slate-900 text-white p-3.5 rounded-2xl shadow-xl border border-slate-800 mb-4 flex items-center justify-between animate-in fade-in slide-in-from-top-2 duration-150">
+          <div className="bg-[#EFF6FF] text-[#0F172A] p-3.5 rounded-xl shadow-xs border border-[#BFDBFE] mb-4 flex items-center justify-between animate-in fade-in slide-in-from-top-2 duration-150">
             <div className="flex items-center space-x-3">
-              <span className="w-7 h-7 rounded-lg bg-[#1677FF] text-white font-mono font-bold text-xs flex items-center justify-center">
+              <span className="w-7 h-7 rounded-lg bg-[#2563EB] text-white font-mono font-bold text-xs flex items-center justify-center">
                 {selectedIds.length}
               </span>
               <div>
-                <p className="text-xs font-bold">
+                <p className="text-xs font-bold text-[#0F172A]">
                   {selectedIds.length} device{selectedIds.length > 1 ? 's' : ''} selected
                 </p>
-                <p className="text-[10px] text-slate-400">Perform bulk batch operations</p>
+                <p className="text-[10px] text-[#64748B]">Perform bulk batch operations</p>
               </div>
             </div>
 

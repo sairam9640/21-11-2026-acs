@@ -67,14 +67,14 @@ export const EnterpriseAnalytics: React.FC = () => {
                 ₹{revenue?.mrr?.toLocaleString() || 0}
               </p>
               <p className="text-[11px] text-emerald-600 font-semibold flex items-center">
-                <TrendingUp className="w-3 h-3 mr-1" /> +14.2% Month-over-Month
+                <TrendingUp className="w-3 h-3 mr-1" /> {revenue?.growthLabel || 'Verified Billing Totals'}
               </p>
             </Card>
 
             <Card className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-1">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Average Revenue Per User (ARPU)</span>
               <p className="text-3xl font-black text-sky-700 font-mono">
-                ₹{revenue?.arpu || 699}
+                ₹{revenue?.arpu ?? 0}
               </p>
               <p className="text-[11px] text-slate-500">Across {revenue?.totalActiveSubscribers || 0} active subscribers</p>
             </Card>

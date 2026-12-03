@@ -306,10 +306,10 @@ const ModelSpecificOntGraphic: React.FC<ModelSpecificOntGraphicProps> = ({
   const wifiColor = isOnline ? '#38BDF8' : '#64748B';
   const lanColor = isOnline ? '#10B981' : '#64748B';
 
-  // 1. GENEXIS PLATINUM-4410 (4 External Antennas, Sleek Charcoal Chassis)
+  // 1. GENEXIS PLATINUM-4410 (4 External Antennas, Crisp Enterprise Light Framing)
   if (profile.profileType === 'GENEXIS_PLATINUM_4410') {
     return (
-      <div className={`flex flex-col items-center justify-center p-3 bg-gradient-to-b from-slate-900 to-slate-950 rounded-2xl border border-slate-700 shadow-lg text-center ${className}`}>
+      <div className={`flex flex-col items-center justify-center p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] shadow-2xs text-center ${className}`}>
         <svg viewBox="0 0 280 185" className="w-full max-w-[210px] h-auto drop-shadow-2xl" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M25 15 L35 15 L45 90 L35 90 Z" fill="#334155" stroke="#475569" strokeWidth="1.5" />
           <line x1="30" y1="25" x2="38" y2="85" stroke="#0EA5E9" strokeWidth="1.5" strokeOpacity="0.7" />
@@ -334,17 +334,17 @@ const ModelSpecificOntGraphic: React.FC<ModelSpecificOntGraphicProps> = ({
           <rect x="196" y="167" width="22" height="6" rx="3" fill="#334155" />
         </svg>
         <div className="mt-2 space-y-0.5">
-          <span className="text-[11px] font-bold text-sky-400 font-mono block">{profile.displayName}</span>
-          <span className="text-[9px] text-slate-400 font-medium block">{profile.subTitle}</span>
+          <span className="text-[11px] font-bold text-[#0F172A] font-mono block">{profile.displayName}</span>
+          <span className="text-[9px] text-[#64748B] font-medium block">{profile.subTitle}</span>
         </div>
       </div>
     );
   }
 
-  // 2. GENEXIS TITANIUM-2122A (Dual External Antennas, Matte Charcoal Chassis)
+  // 2. GENEXIS TITANIUM-2122A (Dual External Antennas, Crisp Enterprise Light Framing)
   if (profile.profileType === 'GENEXIS_TITANIUM_2122A') {
     return (
-      <div className={`flex flex-col items-center justify-center p-3 bg-gradient-to-b from-slate-900 to-slate-950 rounded-2xl border border-slate-700 shadow-lg text-center ${className}`}>
+      <div className={`flex flex-col items-center justify-center p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] shadow-2xs text-center ${className}`}>
         <svg viewBox="0 0 260 185" className="w-full max-w-[195px] h-auto drop-shadow-2xl" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="30" y="12" width="10" height="115" rx="5" fill="#1E293B" stroke="#475569" strokeWidth="1.8" />
           <rect x="33" y="22" width="4" height="95" rx="2" fill="#0284C7" />
@@ -364,8 +364,8 @@ const ModelSpecificOntGraphic: React.FC<ModelSpecificOntGraphicProps> = ({
           <rect x="180" y="160" width="20" height="6" rx="3" fill="#475569" />
         </svg>
         <div className="mt-2 space-y-0.5">
-          <span className="text-[11px] font-bold text-sky-400 font-mono block">{profile.displayName}</span>
-          <span className="text-[9px] text-slate-400 font-medium block">{profile.subTitle}</span>
+          <span className="text-[11px] font-bold text-[#0F172A] font-mono block">{profile.displayName}</span>
+          <span className="text-[9px] text-[#64748B] font-medium block">{profile.subTitle}</span>
         </div>
       </div>
     );
@@ -402,10 +402,10 @@ const ModelSpecificOntGraphic: React.FC<ModelSpecificOntGraphicProps> = ({
     );
   }
 
-  // 4. ZTE ZXHN F670L (4-Antenna White Chassis)
+  // 4. ZTE ZXHN F670L (4-Antenna Chassis, Crisp Enterprise Light Framing)
   if (profile.profileType === 'ZTE_ZXHN_F670L' || profile.profileType === 'HGU_RH821') {
     return (
-      <div className={`flex flex-col items-center justify-center p-3 bg-gradient-to-b from-slate-900 to-slate-950 rounded-2xl border border-slate-700 shadow-lg text-center ${className}`}>
+      <div className={`flex flex-col items-center justify-center p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] shadow-2xs text-center ${className}`}>
         <svg viewBox="0 0 280 185" className="w-full max-w-[200px] h-auto drop-shadow-2xl" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="35" y="12" width="8" height="100" rx="4" fill="#334155" stroke="#475569" strokeWidth="1.5" />
           <rect x="75" y="10" width="8" height="100" rx="4" fill="#334155" stroke="#475569" strokeWidth="1.5" />
@@ -424,8 +424,8 @@ const ModelSpecificOntGraphic: React.FC<ModelSpecificOntGraphicProps> = ({
           <rect x="195" y="162" width="20" height="6" rx="3" fill="#334155" />
         </svg>
         <div className="mt-2 space-y-0.5">
-          <span className="text-[11px] font-bold text-sky-400 font-mono block">{profile.displayName}</span>
-          <span className="text-[9px] text-slate-400 font-medium block">{profile.subTitle}</span>
+          <span className="text-[11px] font-bold text-[#0F172A] font-mono block">{profile.displayName}</span>
+          <span className="text-[9px] text-[#64748B] font-medium block">{profile.subTitle}</span>
         </div>
       </div>
     );
@@ -671,11 +671,6 @@ export const DeviceDetail: React.FC = () => {
       api.getCwmpStatus().then((res) => {
         if (res?.success) setCwmpStats(res);
       }).catch(() => {});
-      // Silent real-time refresh every 15s so SESSION LIVE / SESSION OPENED updates automatically
-      const pollInterval = setInterval(() => {
-        fetchWorkspace(id, true);
-      }, 15_000);
-      return () => clearInterval(pollInterval);
     }
   }, [id]);
 
@@ -4397,7 +4392,7 @@ export const DeviceDetail: React.FC = () => {
 
       {/* Full-Screen 30-Second Progress Overlay */}
       {isOverlayActive && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 backdrop-blur-sm p-4 animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-xs p-4 animate-fadeIn">
           <div className="bg-white rounded-3xl p-8 max-w-md w-full shadow-2xl border border-slate-200 text-center space-y-6">
             <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
               <div className="absolute inset-0 rounded-full border-4 border-slate-100 border-t-[#E05638] animate-spin" />

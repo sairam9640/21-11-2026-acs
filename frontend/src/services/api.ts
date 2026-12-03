@@ -1343,6 +1343,58 @@ class ApiService {
       body: JSON.stringify(payload),
     });
   }
+
+  // ==========================================
+  // TR-069 TASK HISTORY, INFORMS & FIRMWARE
+  // ==========================================
+  async getTr069Tasks(params?: { status?: string; search?: string; page?: number; limit?: number }) {
+    const q = new URLSearchParams();
+    if (params?.status) q.append('status', params.status);
+    if (params?.search) q.append('search', params.search);
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return this.request(`/operator/tr069/tasks${qs}`);
+  }
+
+  async getTr069Informs(params?: { rpcMethod?: string; faultsOnly?: boolean; search?: string; limit?: number }) {
+    const q = new URLSearchParams();
+    if (params?.rpcMethod) q.append('rpcMethod', params.rpcMethod);
+    if (params?.faultsOnly) q.append('faultsOnly', 'true');
+    if (params?.search) q.append('search', params.search);
+    if (params?.limit) q.append('limit', String(params.limit));
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return this.request(`/operator/tr069/informs${qs}`);
+  }
+
+  async getFirmwares(params?: { vendor?: string; modelName?: string }) {
+    const q = new URLSearchParams();
+    if (params?.vendor) q.append('vendor', params.vendor);
+    if (params?.modelName) q.append('modelName', params.modelName);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return this.request(`/operator/firmware${qs}`);
+  }
+
+  async registerFirmware(payload: any) {
+    return this.request('/operator/firmware/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deployFirmware(deviceId: string, firmwareId: string) {
+    return this.request('/operator/firmware/deploy', {
+      method: 'POST',
+      body: JSON.stringify({ deviceId, firmwareId }),
+    });
+  }
+
+  async batchDeployFirmware(firmwareId: string) {
+    return this.request('/operator/firmware/batch-deploy', {
+      method: 'POST',
+      body: JSON.stringify({ firmwareId }),
+    });
+  }
 }
 
 export const api = new ApiService();

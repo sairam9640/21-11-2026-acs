@@ -39,6 +39,17 @@ import { PaymentReconciliation } from './pages/operator/PaymentReconciliation.js
 import { WarehouseInventory } from './pages/operator/WarehouseInventory.js';
 import { EnterpriseAnalytics } from './pages/operator/EnterpriseAnalytics.js';
 import { WhatsAppChatCenter } from './pages/operator/WhatsAppChatCenter.js';
+import {
+  Tr069Overview,
+  Tr069RemoteActions,
+  Tr069ParameterExplorer,
+  Tr069TaskHistory,
+  Tr069UnmatchedDevices,
+  Tr069InformLogs,
+} from './pages/operator/Tr069Pages.js';
+import { FirmwareManagement } from './pages/operator/FirmwareManagement.js';
+import { IptvManagement } from './pages/operator/IptvManagement.js';
+import { HelpSupport } from './pages/operator/HelpSupport.js';
 
 // Technician Pages
 import { TechnicianLogin } from './pages/technician/TechnicianLogin.js';
@@ -292,6 +303,78 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
                 <DeviceDetail />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/tr069/overview"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <Tr069Overview />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/tr069/actions"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+                <Tr069RemoteActions />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/tr069/parameters"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <Tr069ParameterExplorer />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/tr069/tasks"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <Tr069TaskHistory />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/tr069/unmatched"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+                <Tr069UnmatchedDevices />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/tr069/informs"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <Tr069InformLogs />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/firmware"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+                <FirmwareManagement />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/iptv"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <IptvManagement />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/help"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent', 'accountant']} portalType="operator">
+                <HelpSupport />
               </ProtectedRoute>
             }
           />

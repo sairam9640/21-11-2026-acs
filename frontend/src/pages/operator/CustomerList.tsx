@@ -7,6 +7,7 @@ import { DataTable, Column } from '../../components/ui/DataTable.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
+import { StatCard } from '../../components/ui/StatCard.js';
 import { api } from '../../services/api.js';
 
 export const CustomerList: React.FC = () => {
@@ -47,10 +48,6 @@ export const CustomerList: React.FC = () => {
 
   useEffect(() => {
     fetchCustomers(customers.length > 0);
-    const interval = setInterval(() => {
-      fetchCustomers(true);
-    }, 10000);
-    return () => clearInterval(interval);
   }, [statusFilter]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -242,55 +239,41 @@ export const CustomerList: React.FC = () => {
       }
     >
       <div className="space-y-4">
-        {/* Top 4 NOC Operations Cards */}
+        {/* Top 4 Enterprise KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#1E56A0] via-[#16407B] to-[#11315E] text-white p-5 shadow-md">
-            <div className="relative z-10 space-y-1">
-              <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                {customers.length.toLocaleString()}
-              </h4>
-              <p className="text-xs uppercase tracking-wider font-bold text-blue-200">TOTAL SUBSCRIBERS</p>
-              <p className="text-[11px] text-blue-300 font-medium">Provisioned billing accounts</p>
-            </div>
-            <Users className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-          </div>
-
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#059669] via-[#047857] to-[#065F46] text-white p-5 shadow-md">
-            <div className="relative z-10 space-y-1">
-              <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                {customers.filter((c) => c.status === 'active').length.toLocaleString()}
-              </h4>
-              <p className="text-xs uppercase tracking-wider font-bold text-emerald-200">ACTIVE SUBSCRIBERS</p>
-              <p className="text-[11px] text-emerald-300 font-medium">
-                {customers.length > 0
-                  ? `${Math.round((customers.filter((c) => c.status === 'active').length / customers.length) * 100)}% operational`
-                  : '0% operational'}
-              </p>
-            </div>
-            <CheckCircle2 className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-          </div>
-
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0284C7] via-[#0369A1] to-[#075985] text-white p-5 shadow-md">
-            <div className="relative z-10 space-y-1">
-              <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                {customers.filter((c) => c.status === 'pending_install').length.toLocaleString()}
-              </h4>
-              <p className="text-xs uppercase tracking-wider font-bold text-sky-200">PENDING INSTALL</p>
-              <p className="text-[11px] text-sky-300 font-medium">Technician dispatch queue</p>
-            </div>
-            <Signal className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-          </div>
-
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#D97706] via-[#B45309] to-[#92400E] text-white p-5 shadow-md">
-            <div className="relative z-10 space-y-1">
-              <h4 className="text-3xl font-extrabold tracking-tight font-sans">
-                {customers.filter((c) => c.status === 'suspended').length.toLocaleString()}
-              </h4>
-              <p className="text-xs uppercase tracking-wider font-bold text-amber-200">SUSPENDED / PAST DUE</p>
-              <p className="text-[11px] text-amber-300 font-medium">Billing review required</p>
-            </div>
-            <AlertTriangle className="absolute right-3 top-3 w-20 h-20 text-white/10 -mr-2 -mt-2 pointer-events-none" />
-          </div>
+          <StatCard
+            title="Total Subscribers"
+            value={customers.length.toLocaleString()}
+            subtitle="Provisioned billing accounts"
+            icon={Users}
+            variant="sky"
+          />
+          <StatCard
+            title="Active Subscribers"
+            value={customers.filter((c) => c.status === 'active').length.toLocaleString()}
+            percentage={
+              customers.length > 0
+                ? `${Math.round((customers.filter((c) => c.status === 'active').length / customers.length) * 100)}%`
+                : '0%'
+            }
+            subtitle="Active broadband plans"
+            icon={CheckCircle2}
+            variant="emerald"
+          />
+          <StatCard
+            title="Pending Install"
+            value={customers.filter((c) => c.status === 'pending_install').length.toLocaleString()}
+            subtitle="Technician dispatch queue"
+            icon={Signal}
+            variant="purple"
+          />
+          <StatCard
+            title="Suspended / Past Due"
+            value={customers.filter((c) => c.status === 'suspended').length.toLocaleString()}
+            subtitle="Billing review required"
+            icon={AlertTriangle}
+            variant="amber"
+          />
         </div>
 
         {/* Search & Status Toolbar */}

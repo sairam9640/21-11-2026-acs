@@ -77,8 +77,9 @@ export const CustomerWiFi: React.FC = () => {
     fetchWifiSettings();
   }, []);
 
-  // Live countdown timer that refreshes on zero
+  // Live countdown timer only while a Wi-Fi configuration push is pending sync
   useEffect(() => {
+    if (syncStatus !== 'PENDING_PUSH') return;
     const timer = setInterval(() => {
       setCountdownSec((prev) => {
         if (prev <= 1) {
@@ -89,7 +90,7 @@ export const CustomerWiFi: React.FC = () => {
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [syncStatus]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
