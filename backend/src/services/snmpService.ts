@@ -940,10 +940,41 @@ const snmp = require('net-snmp');
 
 const TARGET_IP = ${JSON.stringify(target.ipAddress)};
 const SNMP_PORT = ${Number(target.snmpPort || 161)};
+const SNMP_VERSION = ${JSON.stringify(target.snmpVersion || 'v2c')};
 const COMMUNITY = ${JSON.stringify(target.readOnlyCommunity || 'public')};
+const V3_USER = ${JSON.stringify(target.v3Username || '')};
+const V3_AUTH_PROTO = ${JSON.stringify(target.v3AuthProtocol || 'sha')};
+const V3_AUTH_KEY = ${JSON.stringify(target.v3AuthKey || '')};
+const V3_PRIV_PROTO = ${JSON.stringify(target.v3PrivProtocol || 'des')};
+const V3_PRIV_KEY = ${JSON.stringify(target.v3PrivKey || '')};
 const POLL_INTERVAL_MS = ${Math.max(15, Number(target.pollIntervalSeconds || 60)) * 1000};
 const INGEST_URL = ${JSON.stringify(ingestEndpointUrl)};
 const AGENT_TOKEN = ${JSON.stringify(target.agentToken)};
+
+function createReadOnlyClient() {
+  if (SNMP_VERSION === 'v3' && V3_USER) {
+    const level = V3_PRIV_KEY
+      ? snmp.SecurityLevel.authPriv
+      : V3_AUTH_KEY
+      ? snmp.SecurityLevel.authNoPriv
+      : snmp.SecurityLevel.noAuthNoPriv;
+    return snmp.createV3Session(
+      TARGET_IP,
+      {
+        name: V3_USER,
+        level,
+        ...(V3_AUTH_KEY ? { authProtocol: V3_AUTH_PROTO === 'md5' ? snmp.AuthProtocols.md5 : snmp.AuthProtocols.sha, authKey: V3_AUTH_KEY } : {}),
+        ...(V3_PRIV_KEY ? { privProtocol: V3_PRIV_PROTO === 'aes' ? snmp.PrivProtocols.aes : snmp.PrivProtocols.des, privKey: V3_PRIV_KEY } : {}),
+      },
+      { port: SNMP_PORT, timeout: 4000, version: snmp.Version3 }
+    );
+  }
+  return snmp.createSession(TARGET_IP, COMMUNITY, {
+    port: SNMP_PORT,
+    timeout: 4000,
+    version: SNMP_VERSION === 'v1' ? snmp.Version1 : snmp.Version2c,
+  });
+}
 
 function subtree(session, oid, max = 500) {
   return new Promise((resolve) => {
@@ -985,7 +1016,7 @@ function str(v) {
 
 async function pollOnce() {
   const start = Date.now();
-  const session = snmp.createSession(TARGET_IP, COMMUNITY, { port: SNMP_PORT, timeout: 3500, version: snmp.Version2c });
+  const session = createReadOnlyClient();
   try {
     const sys = await get(session, ['1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.3.0', '1.3.6.1.2.1.1.5.0']);
     const [ifRows, ifXRows] = await Promise.all([

@@ -171,7 +171,7 @@ export const SnmpMonitoringPage: React.FC = () => {
     v3Username: '',
     v3AuthProtocol: 'sha',
     v3AuthKey: '',
-    v3PrivProtocol: 'aes',
+    v3PrivProtocol: 'des',
     v3PrivKey: '',
     pollIntervalSeconds: 60,
     locationName: '',
@@ -1117,15 +1117,39 @@ export const SnmpMonitoringPage: React.FC = () => {
 
           {form.snmpVersion === 'v3' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F8FAFC] p-3 rounded-xl border border-[#E2E8F0]">
+              <div>
+                <label className="block text-xs font-semibold text-[#334155] mb-1.5">Auth Protocol</label>
+                <select
+                  value={form.v3AuthProtocol}
+                  onChange={(e) => setForm({ ...form, v3AuthProtocol: e.target.value })}
+                  className="w-full bg-white border border-[#CBD5E1] rounded-lg px-3 py-2 text-sm text-[#0F172A]"
+                >
+                  <option value="sha">SHA (SHA_AUTH)</option>
+                  <option value="md5">MD5</option>
+                </select>
+              </div>
               <Input
-                label="Auth Password (SHA)"
+                label="Auth Password"
                 type="password"
+                placeholder="Min 8 chars"
                 value={form.v3AuthKey}
                 onChange={(e) => setForm({ ...form, v3AuthKey: e.target.value })}
               />
+              <div>
+                <label className="block text-xs font-semibold text-[#334155] mb-1.5">Privacy Protocol</label>
+                <select
+                  value={form.v3PrivProtocol}
+                  onChange={(e) => setForm({ ...form, v3PrivProtocol: e.target.value })}
+                  className="w-full bg-white border border-[#CBD5E1] rounded-lg px-3 py-2 text-sm text-[#0F172A]"
+                >
+                  <option value="des">DES (DES_PRIV - Syrotech)</option>
+                  <option value="aes">AES (AES-128)</option>
+                </select>
+              </div>
               <Input
-                label="Privacy Password (AES)"
+                label="Privacy Password"
                 type="password"
+                placeholder="Min 8 chars"
                 value={form.v3PrivKey}
                 onChange={(e) => setForm({ ...form, v3PrivKey: e.target.value })}
               />
