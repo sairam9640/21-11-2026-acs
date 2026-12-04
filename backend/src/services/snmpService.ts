@@ -296,7 +296,7 @@ export class SnmpService {
       try {
         session.subtree(
           baseOid,
-          20,
+          10,
           (varbinds) => {
             for (const vb of varbinds || []) {
               if (!netSnmp.isVarbindError(vb)) {
@@ -556,16 +556,22 @@ export class SnmpService {
         if (rawT > 0) temperatureC = rawT > 150 ? Number((rawT / 10).toFixed(1)) : rawT;
       }
 
-      // 2. Standard IF-MIB & IF-X-MIB Interface Table (Ports + 64-bit Bandwidth Counters)
-      const [ifTableRows, ifXRows] = await Promise.all([
-        this.snmpSubtree(session, MIB_OIDS.ifTable, 600),
-        this.snmpSubtree(session, MIB_OIDS.ifXTable, 600),
-      ]);
-
-      const prevByIdx = new Map<number, ISnmpInterfaceSnapshot>();
-      for (const prev of target.interfaces || []) {
-        prevByIdx.set(prev.ifIndex, prev);
-      }
+      // 2. Standard IF-MIB & IF-X-MIB Interface Table (query exact needed columns so large ONU tables never truncate)
+      const ifCols = [
+        { key: 'descr', oid: `${MIB_OIDS.ifTable}.2` },
+        { key: 'speedBps', oid: `${MIB_OIDS.ifTable}.5` },
+        { key: 'adminCode', oid: `${MIB_OIDS.ifTable}.7` },
+        { key: 'operCode', oid: `${MIB_OIDS.ifTable}.8` },
+        { key: 'inOctets32', oid: `${MIB_OIDS.ifTable}.10` },
+        { key: 'rxErrors', oid: `${MIB_OIDS.ifTable}.14` },
+        { key: 'outOctets32', oid: `${MIB_OIDS.ifTable}.16` },
+        { key: 'txErrors', oid: `${MIB_OIDS.ifTable}.20` },
+        { key: 'ifName', oid: `${MIB_OIDS.ifXTable}.1` },
+        { key: 'hcInOctets', oid: `${MIB_OIDS.ifXTable}.6` },
+        { key: 'hcOutOctets', oid: `${MIB_OIDS.ifXTable}.10` },
+        { key: 'highSpeedMbps', oid: `${MIB_OIDS.ifXTable}.15` },
+        { key: 'alias', oid: `${MIB_OIDS.ifXTable}.18` },
+      ];
 
       const ifDataMap = new Map<number, any>();
       const ensureIf = (idx: number) => {
@@ -575,39 +581,29 @@ export class SnmpService {
         return ifDataMap.get(idx);
       };
 
-      // Parse standard IF-MIB columns: 2=descr, 5=speed, 7=adminStatus, 8=operStatus, 10=inOctets, 14=inErrors, 16=outOctets, 20=outErrors
-      for (const row of ifTableRows) {
-        const suffix = row.oid.slice(MIB_OIDS.ifTable.length + 1);
-        const dotIdx = suffix.indexOf('.');
-        if (dotIdx === -1) continue;
-        const col = parseInt(suffix.slice(0, dotIdx), 10);
-        const ifIdx = parseInt(suffix.slice(dotIdx + 1), 10);
-        if (isNaN(col) || isNaN(ifIdx)) continue;
-        const entry = ensureIf(ifIdx);
-        if (col === 2) entry.descr = bufferOrValToString(row.value);
-        else if (col === 5) entry.speedBps = bufferOrValToNumber(row.value);
-        else if (col === 7) entry.adminCode = bufferOrValToNumber(row.value);
-        else if (col === 8) entry.operCode = bufferOrValToNumber(row.value);
-        else if (col === 10) entry.inOctets32 = bufferOrValToNumber(row.value);
-        else if (col === 14) entry.rxErrors = bufferOrValToNumber(row.value);
-        else if (col === 16) entry.outOctets32 = bufferOrValToNumber(row.value);
-        else if (col === 20) entry.txErrors = bufferOrValToNumber(row.value);
+      // Walk in small batches of 3 columns (gentle on Syrotech/V-SOL SNMPv3 & NAT)
+      for (let i = 0; i < ifCols.length; i += 3) {
+        const batch = ifCols.slice(i, i + 3);
+        const results = await Promise.all(batch.map((c) => this.snmpSubtree(session, c.oid, 1200)));
+        results.forEach((rows, bi) => {
+          const colSpec = batch[bi];
+          const prefixLen = colSpec.oid.length + 1;
+          for (const row of rows) {
+            const ifIdx = parseInt(row.oid.slice(prefixLen), 10);
+            if (isNaN(ifIdx)) continue;
+            const entry = ensureIf(ifIdx);
+            if (colSpec.key === 'descr' || colSpec.key === 'ifName' || colSpec.key === 'alias') {
+              entry[colSpec.key] = bufferOrValToString(row.value);
+            } else {
+              entry[colSpec.key] = bufferOrValToNumber(row.value);
+            }
+          }
+        });
       }
 
-      // Parse IF-X-MIB 64-bit counters: 1=ifName, 6=ifHCInOctets, 10=ifHCOutOctets, 15=ifHighSpeed (Mbps), 18=ifAlias
-      for (const row of ifXRows) {
-        const suffix = row.oid.slice(MIB_OIDS.ifXTable.length + 1);
-        const dotIdx = suffix.indexOf('.');
-        if (dotIdx === -1) continue;
-        const col = parseInt(suffix.slice(0, dotIdx), 10);
-        const ifIdx = parseInt(suffix.slice(dotIdx + 1), 10);
-        if (isNaN(col) || isNaN(ifIdx)) continue;
-        const entry = ensureIf(ifIdx);
-        if (col === 1) entry.ifName = bufferOrValToString(row.value);
-        else if (col === 6) entry.hcInOctets = bufferOrValToNumber(row.value);
-        else if (col === 10) entry.hcOutOctets = bufferOrValToNumber(row.value);
-        else if (col === 15) entry.highSpeedMbps = bufferOrValToNumber(row.value);
-        else if (col === 18) entry.alias = bufferOrValToString(row.value);
+      const prevByIdx = new Map<number, ISnmpInterfaceSnapshot>();
+      for (const prev of target.interfaces || []) {
+        prevByIdx.set(prev.ifIndex, prev);
       }
 
       const elapsedSec = target.lastPolledAt
@@ -643,8 +639,9 @@ export class SnmpService {
           const operStatus: 'up' | 'down' | 'unknown' =
             e.operCode === 1 ? 'up' : e.operCode === 2 ? 'down' : 'unknown';
 
-          const isPonPort = /pon|epon|gpon|xgpon/i.test(`${name} ${e.descr || ''}`);
-          const isUplink = /sfp|xg|10g|uplink|ge\d*\/0\/|ether1\b/i.test(`${name} ${e.alias || ''}`) && !isPonPort;
+          const isOnuVirtual = /onu\d+|ont\d+/i.test(`${name} ${e.descr || ''}`);
+          const isPonPort = !isOnuVirtual && /pon|epon|gpon|xgpon/i.test(`${name} ${e.descr || ''}`);
+          const isUplink = !isOnuVirtual && !isPonPort && /sfp|xg|10g|uplink|ge\d*\/0\/|ether1\b/i.test(`${name} ${e.alias || ''}`);
 
           return {
             ifIndex: e.ifIndex,
@@ -1325,10 +1322,10 @@ function createReadOnlyClient() {
   });
 }
 
-function subtree(session, oid, max = 500) {
+function subtree(session, oid, max = 1200) {
   return new Promise((resolve) => {
     const out = [];
-    session.subtree(oid, 20, (vbs) => {
+    session.subtree(oid, 10, (vbs) => {
       for (const vb of vbs || []) {
         if (!snmp.isVarbindError(vb)) out.push({ oid: vb.oid, value: vb.value });
         if (out.length >= max) { resolve(out); return false; }
@@ -1368,51 +1365,60 @@ async function pollOnce() {
   const session = createReadOnlyClient();
   try {
     const sys = await get(session, ['1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.3.0', '1.3.6.1.2.1.1.5.0']);
-    const [ifRows, ifXRows] = await Promise.all([
-      subtree(session, '1.3.6.1.2.1.2.2.1', 600),
-      subtree(session, '1.3.6.1.2.1.31.1.1.1', 600),
-    ]);
+    const cols = [
+      ['descr', '1.3.6.1.2.1.2.2.1.2'],
+      ['speedBps', '1.3.6.1.2.1.2.2.1.5'],
+      ['adminCode', '1.3.6.1.2.1.2.2.1.7'],
+      ['operCode', '1.3.6.1.2.1.2.2.1.8'],
+      ['inOctets32', '1.3.6.1.2.1.2.2.1.10'],
+      ['rxErrors', '1.3.6.1.2.1.2.2.1.14'],
+      ['outOctets32', '1.3.6.1.2.1.2.2.1.16'],
+      ['txErrors', '1.3.6.1.2.1.2.2.1.20'],
+      ['name', '1.3.6.1.2.1.31.1.1.1.1'],
+      ['hcIn', '1.3.6.1.2.1.31.1.1.1.6'],
+      ['hcOut', '1.3.6.1.2.1.31.1.1.1.10'],
+      ['speedMbps', '1.3.6.1.2.1.31.1.1.1.15'],
+      ['alias', '1.3.6.1.2.1.31.1.1.1.18'],
+    ];
     const map = new Map();
     const ensure = (i) => { if (!map.has(i)) map.set(i, { ifIndex: i }); return map.get(i); };
-    for (const r of ifRows) {
-      const s = r.oid.slice('1.3.6.1.2.1.2.2.1.'.length);
-      const d = s.indexOf('.'); if (d < 0) continue;
-      const c = +s.slice(0, d), i = +s.slice(d + 1), e = ensure(i);
-      if (c === 2) e.descr = str(r.value);
-      else if (c === 7) e.adminStatus = num(r.value) === 1 ? 'up' : 'down';
-      else if (c === 8) e.operStatus = num(r.value) === 1 ? 'up' : 'down';
-      else if (c === 10) e.inOctets32 = num(r.value);
-      else if (c === 14) e.rxErrors = num(r.value);
-      else if (c === 16) e.outOctets32 = num(r.value);
-      else if (c === 20) e.txErrors = num(r.value);
+    for (let k = 0; k < cols.length; k += 3) {
+      const batch = cols.slice(k, k + 3);
+      const resArr = await Promise.all(batch.map((c) => subtree(session, c[1], 1200)));
+      resArr.forEach((rows, bi) => {
+        const [field, oid] = batch[bi];
+        const pLen = oid.length + 1;
+        for (const r of rows) {
+          const i = +r.oid.slice(pLen);
+          if (isNaN(i)) continue;
+          const e = ensure(i);
+          e[field] = (field === 'descr' || field === 'name' || field === 'alias') ? str(r.value) : num(r.value);
+        }
+      });
     }
-    for (const r of ifXRows) {
-      const s = r.oid.slice('1.3.6.1.2.1.31.1.1.1.'.length);
-      const d = s.indexOf('.'); if (d < 0) continue;
-      const c = +s.slice(0, d), i = +s.slice(d + 1), e = ensure(i);
-      if (c === 1) e.name = str(r.value);
-      else if (c === 6) e.hcIn = num(r.value);
-      else if (c === 10) e.hcOut = num(r.value);
-      else if (c === 15) e.speedMbps = num(r.value) || 1000;
-      else if (c === 18) e.alias = str(r.value);
-    }
-    const interfaces = Array.from(map.values()).filter((e) => e.name || e.descr).map((e) => ({
-      ifIndex: e.ifIndex,
-      name: e.name || e.descr,
-      descr: e.descr,
-      alias: e.alias,
-      adminStatus: e.adminStatus || 'up',
-      operStatus: e.operStatus || 'unknown',
-      speedMbps: e.speedMbps || 1000,
-      rxMbps: 0,
-      txMbps: 0,
-      rxErrors: e.rxErrors || 0,
-      txErrors: e.txErrors || 0,
-      inOctets: e.hcIn ?? e.inOctets32 ?? 0,
-      outOctets: e.hcOut ?? e.outOctets32 ?? 0,
-      isPonPort: /pon|epon|gpon/i.test((e.name || '') + ' ' + (e.descr || '')),
-      isUplink: /sfp|10g|uplink|ether1/i.test((e.name || '') + ' ' + (e.alias || '')),
-    }));
+    const interfaces = Array.from(map.values()).filter((e) => e.name || e.descr).map((e) => {
+      const nm = e.name || e.descr;
+      const isOnuVirtual = /onu\\d+|ont\\d+/i.test(nm + ' ' + (e.descr || ''));
+      const isPonPort = !isOnuVirtual && /pon|epon|gpon|xgpon/i.test(nm + ' ' + (e.descr || ''));
+      const isUplink = !isOnuVirtual && !isPonPort && /sfp|10g|uplink|ge\\d*\\/0\\/|ether1\\b/i.test(nm + ' ' + (e.alias || ''));
+      return {
+        ifIndex: e.ifIndex,
+        name: nm,
+        descr: e.descr,
+        alias: e.alias,
+        adminStatus: e.adminCode === 2 ? 'down' : 'up',
+        operStatus: e.operCode === 1 ? 'up' : e.operCode === 2 ? 'down' : 'unknown',
+        speedMbps: e.speedMbps || (e.speedBps ? Math.round(e.speedBps / 1000000) : 1000),
+        rxMbps: 0,
+        txMbps: 0,
+        rxErrors: e.rxErrors || 0,
+        txErrors: e.txErrors || 0,
+        inOctets: e.hcIn ?? e.inOctets32 ?? 0,
+        outOctets: e.hcOut ?? e.outOctets32 ?? 0,
+        isPonPort,
+        isUplink,
+      };
+    });
 
     // Vendor Read-Only ONU Optical & Distance/Ranging snapshot (best-effort)
     const onuOpticalSnapshot = [];
