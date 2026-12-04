@@ -30,6 +30,9 @@ import {
   CheckCircle2,
   Clock,
   Sliders,
+  Home,
+  Network,
+  User as UserIcon,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
@@ -51,6 +54,7 @@ interface NavChild {
   label: string;
   path: string;
   matchPrefixes?: string[];
+  exact?: boolean;
 }
 
 interface NavSection {
@@ -136,6 +140,24 @@ export const Shell: React.FC<ShellProps> = ({
           { label: 'Task History', path: '/operator/tr069/tasks' },
           { label: 'Unmatched Devices', path: '/operator/tr069/unmatched' },
           { label: 'Inform & Faults', path: '/operator/tr069/informs' },
+        ],
+      },
+      {
+        id: 'noc-monitoring',
+        label: 'NOC Monitoring',
+        icon: Activity,
+        children: [
+          { label: 'NOC Dashboard', path: '/operator/noc', exact: true },
+          { label: 'OLT Management', path: '/operator/noc/olts' },
+          { label: 'PON Monitoring', path: '/operator/noc/pon' },
+          { label: 'ONT Monitoring', path: '/operator/noc/onts', matchPrefixes: ['/operator/noc/onts', '/operator/noc/ont'] },
+          { label: 'Optical Power', path: '/operator/noc/optical' },
+          { label: 'Network Alerts', path: '/operator/noc/alerts' },
+          { label: 'Historical Reports', path: '/operator/noc/history' },
+          { label: 'Excel Reports', path: '/operator/noc/reports' },
+          { label: 'SNMP Configuration', path: '/operator/noc/snmp-config' },
+          { label: 'Vendor Profiles', path: '/operator/noc/vendors' },
+          { label: 'Collection Logs', path: '/operator/noc/logs' },
         ],
       },
       {
@@ -259,6 +281,9 @@ export const Shell: React.FC<ShellProps> = ({
       : operatorNav;
 
   const isChildActive = (child: NavChild) => {
+    if (child.exact) {
+      return location.pathname === child.path;
+    }
     if (location.pathname === child.path || location.pathname.startsWith(`${child.path}/`)) {
       return true;
     }
@@ -543,8 +568,133 @@ export const Shell: React.FC<ShellProps> = ({
 
         {/* Main Workspace Container */}
         <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
-          {/* Clean Enterprise Top Navbar */}
-          <header className="h-16 border-b border-[#E2E8F0] bg-white px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
+          {/* Mobile / App Cobalt Blue Top Header for NOC App Views */}
+          {portalType === 'operator' && location.pathname.startsWith('/operator/noc') ? (
+            <>
+              <header className="lg:hidden bg-gradient-to-r from-[#0B4EC9] via-[#0F62DB] to-[#063280] text-white px-4 py-3 flex items-center justify-between shadow-md shrink-0">
+                <div className="flex items-center space-x-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSidebarOpen(true)}
+                    className="p-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded-lg transition"
+                    aria-label="Open menu"
+                  >
+                    <Menu className="w-6 h-6" />
+                  </button>
+                  <div className="min-w-0">
+                    <h1 className="text-base font-extrabold tracking-tight leading-tight truncate">
+                      AI ISP OS
+                    </h1>
+                    <p className="text-[11px] text-blue-100/90 font-medium truncate">
+                      Smart Network • Smart Care
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2.5 shrink-0">
+                  <Link
+                    to="/operator/noc/alerts"
+                    className="relative p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition"
+                    title="Network Alerts"
+                  >
+                    <Bell className="w-5 h-5" />
+                    <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#EF4444] border border-white" />
+                  </Link>
+                  <Link
+                    to="/operator/noc/snmp-config"
+                    className="w-9 h-9 rounded-full bg-[#1E56B3] border border-white/40 flex items-center justify-center font-bold text-xs text-white shadow-sm"
+                    title="NOC Settings & Profile"
+                  >
+                    {(user?.fullName || 'KS')
+                      .split(/\s+/)
+                      .map((p) => p[0])
+                      .join('')
+                      .slice(0, 2)
+                      .toUpperCase()}
+                  </Link>
+                </div>
+              </header>
+
+              {/* Desktop Enterprise Top Navbar */}
+              <header className="hidden lg:flex h-16 border-b border-[#E2E8F0] bg-white px-6 items-center justify-between gap-4 shrink-0">
+                <div className="min-w-0">
+                  <h1 className="text-lg font-bold text-[#0F172A] truncate leading-tight">
+                    {title}
+                  </h1>
+                  <p className="text-xs text-[#64748B] truncate">{derivedSubtitle}</p>
+                </div>
+
+                <div className="flex items-center space-x-2.5 shrink-0">
+                  <Link
+                    to="/operator/tr069/overview"
+                    className={`hidden md:inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                      cwmpActive === false
+                        ? 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
+                        : 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{cwmpActive === false ? 'CWMP Standby' : 'CWMP Online'}</span>
+                  </Link>
+
+                  <div className="hidden xl:flex items-center space-x-1.5 text-xs text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-[#64748B]" />
+                    <span>Last Sync: {formattedSync}</span>
+                  </div>
+
+                  <div className="flex items-center space-x-0.5 bg-[#F1F5F9] p-0.5 rounded-lg border border-[#E2E8F0]">
+                    <button
+                      type="button"
+                      onClick={() => setLang('en')}
+                      className={`px-2 py-1 text-[11px] font-bold rounded-md transition ${
+                        lang === 'en' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-[#64748B] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      EN
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLang('te')}
+                      className={`px-2 py-1 text-[11px] font-bold rounded-md transition ${
+                        lang === 'te' ? 'bg-[#2563EB] text-white shadow-2xs' : 'text-[#64748B] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      తెలుగు
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => navigate('/operator/noc/alerts')}
+                    className="p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg transition relative border border-[#E2E8F0]"
+                    title="Network Events & Alerts"
+                  >
+                    <Bell className="w-4 h-4" />
+                    <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
+                  </button>
+
+                  <div className="flex items-center space-x-2 pl-2 border-l border-[#E2E8F0]">
+                    <div className="w-8 h-8 rounded-full bg-[#0B4EC9] text-white flex items-center justify-center font-bold text-xs">
+                      {(user?.fullName || 'KS')
+                        .split(/\s+/)
+                        .map((p) => p[0])
+                        .join('')
+                        .slice(0, 2)
+                        .toUpperCase()}
+                    </div>
+                    <div className="leading-tight text-left">
+                      <p className="text-xs font-semibold text-[#0F172A] max-w-[110px] truncate">
+                        {user?.fullName || 'admin'}
+                      </p>
+                      <p className="text-[10px] text-[#64748B] capitalize">
+                        {user?.role?.replace(/_/g, ' ') || 'Operator'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </header>
+            </>
+          ) : (
+            <header className="h-16 border-b border-[#E2E8F0] bg-white px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
             <div className="flex items-center space-x-3 min-w-0">
               <button
                 type="button"
@@ -636,9 +786,10 @@ export const Shell: React.FC<ShellProps> = ({
               </div>
             </div>
           </header>
+          )}
 
           {/* Main Workspace Canvas */}
-          <main className="flex-1 p-4 sm:p-6 overflow-y-auto bg-[#F4F7FB]">
+          <main className={`flex-1 p-3 sm:p-6 overflow-y-auto bg-[#EEF4FB] ${portalType === 'operator' && location.pathname.startsWith('/operator/noc') ? 'pb-24 lg:pb-6' : ''}`}>
             <div className="max-w-[1440px] mx-auto space-y-5">
               {(breadcrumbs.length > 0 || primaryAction) && (
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -673,6 +824,65 @@ export const Shell: React.FC<ShellProps> = ({
               {children}
             </div>
           </main>
+
+          {/* Mobile App Bottom Navigation Bar for NOC Views */}
+          {portalType === 'operator' && location.pathname.startsWith('/operator/noc') && (
+            <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#06327C] text-white border-t border-[#1D54B5] grid grid-cols-4 h-16 shadow-[0_-4px_16px_rgba(6,50,124,0.28)]">
+              {[
+                {
+                  label: 'Home',
+                  path: '/operator/noc',
+                  icon: Home,
+                  active: location.pathname === '/operator/noc',
+                },
+                {
+                  label: 'Network',
+                  path: '/operator/noc/olts',
+                  icon: Network,
+                  active:
+                    location.pathname.startsWith('/operator/noc/olts') ||
+                    location.pathname.startsWith('/operator/noc/pon') ||
+                    location.pathname.startsWith('/operator/noc/ont'),
+                },
+                {
+                  label: 'Reports',
+                  path: '/operator/noc/reports',
+                  icon: BarChart3,
+                  active:
+                    location.pathname.startsWith('/operator/noc/reports') ||
+                    location.pathname.startsWith('/operator/noc/history') ||
+                    location.pathname.startsWith('/operator/noc/optical') ||
+                    location.pathname.startsWith('/operator/noc/logs'),
+                },
+                {
+                  label: 'Profile',
+                  path: '/operator/noc/snmp-config',
+                  icon: UserIcon,
+                  active:
+                    location.pathname.startsWith('/operator/noc/snmp-config') ||
+                    location.pathname.startsWith('/operator/noc/vendors') ||
+                    location.pathname.startsWith('/operator/noc/alerts'),
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.label}
+                    to={item.path}
+                    className={`relative flex flex-col items-center justify-center space-y-0.5 text-[11px] font-semibold transition ${
+                      item.active ? 'text-[#38BDF8]' : 'text-blue-100/80 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" />
+                    <span>{item.label}</span>
+                    {item.active && (
+                      <span className="absolute bottom-1 w-10 h-0.5 rounded-full bg-[#38BDF8]" />
+                    )}
+                  </Link>
+                );
+              })}
+            </nav>
+          )}
         </div>
       </div>
     </div>

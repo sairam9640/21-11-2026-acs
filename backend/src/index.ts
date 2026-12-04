@@ -28,6 +28,7 @@ import { firmwareRouter } from './routes/firmwareRoutes.js';
 import { CwmpService } from './services/cwmpService.js';
 import { snmpRouter } from './routes/snmpRoutes.js';
 import { SnmpService } from './services/snmpService.js';
+import { nocRouter } from './routes/nocRoutes.js';
 
 import fs from 'fs';
 import path from 'path';
@@ -246,6 +247,8 @@ app.use('/api/superadmin', superAdminRouter); // Direct & backward compatibility
 app.use('/api/v1/operator', operatorRouter);
 app.use('/api/v1/snmp', snmpRouter);
 app.use('/api/v1/operator/snmp', snmpRouter);
+app.use('/api/v1/noc', nocRouter);
+app.use('/api/v1/operator/noc', nocRouter);
 app.use('/api/v1/technician', technicianRouter);
 app.use('/api/v1/customer', customerRouter);
 app.use('/api/speedtest', speedtestRouter);

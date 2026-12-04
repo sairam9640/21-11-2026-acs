@@ -54,10 +54,15 @@ export interface ISnmpInterfaceSnapshot {
 export interface ISnmpOnuOpticalSnapshot {
   ponPort: string;
   onuIndex: string;
+  onuName?: string;
+  ontVendor?: string;
+  modelName?: string;
   serialNumber?: string;
   macAddress?: string;
-  rxPowerDbm?: number | null;
-  txPowerDbm?: number | null;
+  rxPowerDbm?: number | null; // ONT Received Optical Power
+  txPowerDbm?: number | null; // ONT Transmitted Optical Power
+  oltRxPowerDbm?: number | null; // OLT PON Received Optical Power (where exposed)
+  oltTxPowerDbm?: number | null; // OLT PON Transmitted Optical Power (where exposed)
   opticalTempC?: number | null;
   opticalVoltageV?: number | null;
   laserBiasMa?: number | null;
@@ -70,6 +75,9 @@ export interface ISnmpOnuOpticalSnapshot {
   txMbps?: number;
   inOctets?: number;
   outOctets?: number;
+  lastOnlineAt?: Date | null;
+  lastOfflineAt?: Date | null;
+  lastPolledAt?: Date | null;
 }
 
 export interface ISnmpTrafficSample {
@@ -107,14 +115,26 @@ export interface ISnmpTarget extends Document {
   lat?: number;
   lng?: number;
   status: 'online' | 'degraded' | 'offline' | 'pending';
+  oltType?: 'EPON' | 'GPON' | 'XGPON' | 'COMBO';
+  sshEnabled?: boolean;
+  sshPort?: number;
+  sshUsername?: string;
+  sshPassword?: string;
+  sshEnablePassword?: string;
+  staleData?: boolean;
+  lastSuccessfulPollAt?: Date;
   lastPolledAt?: Date;
   lastPollDurationMs?: number;
   lastError?: string | null;
+  capabilities?: Record<string, boolean>;
   systemSummary: {
     sysName?: string;
     sysDescr?: string;
     sysObjectID?: string;
     sysLocation?: string;
+    modelName?: string;
+    hardwareVersion?: string;
+    firmwareVersion?: string;
     sysUpTimeSeconds?: number;
     cpuPercent?: number | null;
     memoryPercent?: number | null;
@@ -160,10 +180,15 @@ const SnmpOnuSchema = new Schema(
   {
     ponPort: { type: String, required: true },
     onuIndex: { type: String, required: true },
+    onuName: { type: String },
+    ontVendor: { type: String },
+    modelName: { type: String },
     serialNumber: { type: String },
     macAddress: { type: String },
     rxPowerDbm: { type: Number, default: null },
     txPowerDbm: { type: Number, default: null },
+    oltRxPowerDbm: { type: Number, default: null },
+    oltTxPowerDbm: { type: Number, default: null },
     opticalTempC: { type: Number, default: null },
     opticalVoltageV: { type: Number, default: null },
     laserBiasMa: { type: Number, default: null },
@@ -176,6 +201,9 @@ const SnmpOnuSchema = new Schema(
     txMbps: { type: Number, default: 0 },
     inOctets: { type: Number, default: 0 },
     outOctets: { type: Number, default: 0 },
+    lastOnlineAt: { type: Date, default: null },
+    lastOfflineAt: { type: Date, default: null },
+    lastPolledAt: { type: Date, default: null },
   },
   { _id: false }
 );
@@ -235,14 +263,26 @@ const SnmpTargetSchema = new Schema<ISnmpTarget>(
       default: 'pending',
       index: true,
     },
+    oltType: { type: String, enum: ['EPON', 'GPON', 'XGPON', 'COMBO'], default: 'EPON' },
+    sshEnabled: { type: Boolean, default: false },
+    sshPort: { type: Number, default: 22 },
+    sshUsername: { type: String },
+    sshPassword: { type: String },
+    sshEnablePassword: { type: String },
+    staleData: { type: Boolean, default: false },
+    lastSuccessfulPollAt: { type: Date },
     lastPolledAt: { type: Date },
     lastPollDurationMs: { type: Number },
     lastError: { type: String, default: null },
+    capabilities: { type: Schema.Types.Mixed, default: {} },
     systemSummary: {
       sysName: { type: String },
       sysDescr: { type: String },
       sysObjectID: { type: String },
       sysLocation: { type: String },
+      modelName: { type: String },
+      hardwareVersion: { type: String },
+      firmwareVersion: { type: String },
       sysUpTimeSeconds: { type: Number },
       cpuPercent: { type: Number, default: null },
       memoryPercent: { type: Number, default: null },
@@ -262,9 +302,12 @@ const SnmpTargetSchema = new Schema<ISnmpTarget>(
     toJSON: {
       transform: (_doc, ret: any) => {
         ret.communityConfigured = Boolean(ret.readOnlyCommunity);
+        ret.sshPasswordConfigured = Boolean(ret.sshPassword);
         delete ret.readOnlyCommunity;
         delete ret.v3AuthKey;
         delete ret.v3PrivKey;
+        delete ret.sshPassword;
+        delete ret.sshEnablePassword;
         ret.strictReadOnly = true;
         return ret;
       },
@@ -281,6 +324,11 @@ export type SnmpAlarmEventType =
   | 'PON_LOS'
   | 'DYING_GASP'
   | 'HIGH_ATTENUATION'
+  | 'LOW_OPTICAL_POWER'
+  | 'SUDDEN_OPTICAL_DROP'
+  | 'ONT_OFFLINE'
+  | 'ONU_TEMPERATURE_HIGH'
+  | 'SNMP_POLL_FAILED'
   | 'SPLITTER_OUTAGE'
   | 'OLT_UNREACHABLE'
   | 'TRAFFIC_SPIKE';
@@ -295,6 +343,12 @@ export interface ISnmpTrapLog extends Document {
   severity: 'info' | 'warning' | 'major' | 'critical';
   eventType: SnmpAlarmEventType;
   interfaceName?: string;
+  ponPort?: string;
+  onuIndex?: string;
+  customerId?: Types.ObjectId;
+  customerName?: string;
+  dedupKey?: string;
+  active?: boolean;
   areaTag?: string;
   splitterOrFatName?: string;
   affectedCount?: number;
@@ -328,6 +382,11 @@ const SnmpTrapLogSchema = new Schema<ISnmpTrapLog>(
         'PON_LOS',
         'DYING_GASP',
         'HIGH_ATTENUATION',
+        'LOW_OPTICAL_POWER',
+        'SUDDEN_OPTICAL_DROP',
+        'ONT_OFFLINE',
+        'ONU_TEMPERATURE_HIGH',
+        'SNMP_POLL_FAILED',
         'SPLITTER_OUTAGE',
         'OLT_UNREACHABLE',
         'TRAFFIC_SPIKE',
@@ -336,6 +395,12 @@ const SnmpTrapLogSchema = new Schema<ISnmpTrapLog>(
       index: true,
     },
     interfaceName: { type: String },
+    ponPort: { type: String },
+    onuIndex: { type: String },
+    customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
+    customerName: { type: String },
+    dedupKey: { type: String, index: true },
+    active: { type: Boolean, default: true, index: true },
     areaTag: { type: String },
     splitterOrFatName: { type: String },
     affectedCount: { type: Number, default: 1 },

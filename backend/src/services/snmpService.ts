@@ -63,6 +63,8 @@ import { Customer } from '../models/Customer.js';
 import { Device } from '../models/Device.js';
 import { Alert, Incident } from '../models/Incident.js';
 import { Tenant } from '../models/Tenant.js';
+import { NocCollectionLog } from '../models/NocModels.js';
+import { NocService } from './nocService.js';
 
 const MIB_OIDS = {
   sysDescr: '1.3.6.1.2.1.1.1.0',
@@ -426,6 +428,7 @@ export interface SnmpIngestPayload {
 export class SnmpService {
   private static pollerTimer: NodeJS.Timeout | null = null;
   private static isPollingCycle = false;
+  private static inFlightTargetPolls = new Set<string>();
   private static trapReceiver: any = null;
   private static eventEmitter: ((tenantSlug: string, event: string, data: any) => void) | null = null;
 
@@ -1298,6 +1301,11 @@ export class SnmpService {
     error?: string;
     target: ISnmpTarget;
   }> {
+    const lockKey = String(target._id);
+    if (this.inFlightTargetPolls.has(lockKey)) {
+      return { success: true, target };
+    }
+    this.inFlightTargetPolls.add(lockKey);
     const startedAt = Date.now();
     const session = this.createReadOnlySession(target);
 
@@ -1552,9 +1560,34 @@ export class SnmpService {
       const errMsg = err?.message || 'SNMP Read-Only poll timed out or unreachable';
       const wasOnline = target.status === 'online';
       target.status = 'offline';
+      target.staleData = true;
       target.lastError = errMsg;
       target.lastPollDurationMs = Date.now() - startedAt;
       await target.save();
+
+      await NocCollectionLog.create({
+        tenantId: target.tenantId,
+        targetId: target._id,
+        targetName: target.name,
+        method: 'SNMP',
+        jobType: 'ONT_STATUS',
+        status: 'FAILED',
+        durationMs: target.lastPollDurationMs,
+        itemsCollected: 0,
+        errorMessage: errMsg,
+      }).catch(() => {});
+
+      await NocService.upsertDedupAlarm({
+        tenantId: target.tenantId,
+        targetId: target._id,
+        sourceIp: target.ipAddress,
+        targetName: target.name,
+        severity: wasOnline ? 'critical' : 'warning',
+        eventType: 'SNMP_POLL_FAILED',
+        dedupKey: `POLLFAIL:${target._id}`,
+        areaTag: target.locationName,
+        message: `SNMP polling failed on ${target.name} (${target.ipAddress}): ${errMsg}`,
+      }).catch(() => {});
 
       if (wasOnline) {
         await this.recordSnmpAlarm({
@@ -1571,6 +1604,7 @@ export class SnmpService {
 
       return { success: false, error: errMsg, target };
     } finally {
+      this.inFlightTargetPolls.delete(lockKey);
       try {
         session.close();
       } catch {
@@ -1789,8 +1823,15 @@ export class SnmpService {
     const totalRxMbps = Number(nextInterfaces.reduce((acc, i) => acc + (i.rxMbps || 0), 0).toFixed(2));
     const totalTxMbps = Number(nextInterfaces.reduce((acc, i) => acc + (i.txMbps || 0), 0).toFixed(2));
 
+    const prevOnuMap = new Map<string, ISnmpOnuOpticalSnapshot>();
+    for (const oldOnu of target.onuOpticalSnapshot || []) {
+      prevOnuMap.set(`${(oldOnu.ponPort || '').toUpperCase()}#${oldOnu.onuIndex}`, oldOnu);
+    }
+
     target.status = portsDown > 0 && portsUp === 0 ? 'degraded' : 'online';
+    target.staleData = false;
     target.lastPolledAt = new Date();
+    target.lastSuccessfulPollAt = target.lastPolledAt;
     if (payload.pollDurationMs !== undefined) target.lastPollDurationMs = payload.pollDurationMs;
     target.lastError = null;
     if (payload.systemSummary) {
@@ -1802,6 +1843,13 @@ export class SnmpService {
     if (nextOnus.length > 0) {
       target.onuOpticalSnapshot = nextOnus;
     }
+
+    await NocService.recordPollTelemetry(
+      target,
+      prevOnuMap,
+      target.collectionMode === 'LOCAL_AGENT' ? 'LOCAL_AGENT' : 'SNMP',
+      payload.pollDurationMs || 0
+    ).catch((e) => console.warn('[NocService] Telemetry recording warning:', e?.message));
 
     const hist = Array.isArray(target.trafficHistory) ? [...target.trafficHistory] : [];
     hist.push({
@@ -1817,6 +1865,7 @@ export class SnmpService {
     target.markModified('interfaces');
     target.markModified('onuOpticalSnapshot');
     target.markModified('trafficHistory');
+    target.markModified('capabilities');
     await target.save();
 
     await this.emitTenantEvent(target.tenantId, 'snmp:telemetry', {

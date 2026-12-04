@@ -30,6 +30,8 @@ import { FiberGIS } from './pages/operator/FiberGIS.js';
 import { AlertsAndIncidents } from './pages/operator/AlertsAndIncidents.js';
 import { SnmpMonitoringPage } from './pages/operator/SnmpMonitoringPage.js';
 import { OnuFleetPage } from './pages/operator/OnuFleetPage.js';
+import { NocCenterPage } from './pages/operator/NocCenterPage.js';
+import { NocOntProfilePage } from './pages/operator/NocOntProfilePage.js';
 import { AICommandCenter } from './pages/operator/AICommandCenter.js';
 import { ApprovalsWorkbench } from './pages/operator/ApprovalsWorkbench.js';
 import { InventoryManagement } from './pages/operator/InventoryManagement.js';
@@ -426,6 +428,102 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
                 <OnuFleetPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="dashboard" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/olts"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="olts" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/pon"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="pon" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/onts"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="onts" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/ont/:targetId/:ponPort/:onuIndex"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocOntProfilePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/optical"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="optical" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/alerts"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="alerts" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/history"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="history" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/reports"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="reports" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/snmp-config"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="snmp-config" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/vendors"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="vendors" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/noc/logs"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <NocCenterPage section="logs" />
               </ProtectedRoute>
             }
           />

@@ -68,6 +68,7 @@ class ApiService {
   private isTenantEndpoint(endpoint: string): boolean {
     return (
       endpoint.startsWith('/operator') ||
+      endpoint.startsWith('/noc') ||
       endpoint.startsWith('/customer') ||
       endpoint.startsWith('/technician') ||
       endpoint.startsWith('/auth/operator') ||
@@ -1561,6 +1562,225 @@ class ApiService {
 
   async getSnmpFiberOutages() {
     return this.request('/snmp/fiber-outages');
+  }
+
+  // =========================================================================
+  // TEEVRA-Style NOC Monitoring APIs (/api/v1/operator/noc/* & /api/v1/noc/*)
+  // =========================================================================
+
+  async getNocDashboard(targetId?: string) {
+    const qs = targetId ? `?targetId=${encodeURIComponent(targetId)}` : '';
+    return this.request(`/operator/noc/dashboard${qs}`);
+  }
+
+  async getNocOlts() {
+    return this.request('/operator/noc/olts');
+  }
+
+  async createNocOlt(payload: any) {
+    return this.request('/operator/noc/olts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateNocOlt(id: string, payload: any) {
+    return this.request(`/operator/noc/olts/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteNocOlt(id: string) {
+    return this.request(`/operator/noc/olts/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async toggleNocOlt(id: string) {
+    return this.request(`/operator/noc/olts/${id}/toggle`, {
+      method: 'POST',
+    });
+  }
+
+  async testNocSsh(id: string, payload?: { sshPort?: number; sshUsername?: string; sshPassword?: string; sshEnablePassword?: string; vendor?: string }) {
+    return this.request(`/operator/noc/olts/${id}/test-ssh`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+
+  async pollNocOlt(id: string) {
+    return this.request(`/operator/noc/olts/${id}/poll`, {
+      method: 'POST',
+    });
+  }
+
+  async testNocSnmp(id: string) {
+    return this.request(`/operator/noc/olts/${id}/test-snmp`, {
+      method: 'POST',
+    });
+  }
+
+  async discoverNocOlt(id: string) {
+    return this.request(`/operator/noc/olts/${id}/discover`);
+  }
+
+  async getNocPons(targetId?: string) {
+    const qs = targetId ? `?targetId=${encodeURIComponent(targetId)}` : '';
+    return this.request(`/operator/noc/pons${qs}`);
+  }
+
+  async getNocOnts(params?: {
+    targetId?: string;
+    ponPort?: string;
+    status?: string;
+    signal?: string;
+    unmatchedOnly?: boolean;
+    q?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.targetId) qs.set('targetId', params.targetId);
+    if (params?.ponPort) qs.set('ponPort', params.ponPort);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.signal) qs.set('signal', params.signal);
+    if (params?.unmatchedOnly) qs.set('unmatchedOnly', 'true');
+    if (params?.q) qs.set('q', params.q);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const query = qs.toString();
+    return this.request(`/operator/noc/onts${query ? `?${query}` : ''}`);
+  }
+
+  async getNocOntDetail(targetId: string, ponPort: string, onuIndex: number, range = '24h') {
+    return this.request(
+      `/operator/noc/onts/${encodeURIComponent(targetId)}/${encodeURIComponent(ponPort)}/${encodeURIComponent(String(onuIndex))}?range=${encodeURIComponent(range)}`
+    );
+  }
+
+  async getNocAlerts(params?: { acknowledged?: boolean; severity?: string; targetId?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.acknowledged !== undefined) qs.set('acknowledged', String(params.acknowledged));
+    if (params?.severity) qs.set('severity', params.severity);
+    if (params?.targetId) qs.set('targetId', params.targetId);
+    const query = qs.toString();
+    return this.request(`/operator/noc/alerts${query ? `?${query}` : ''}`);
+  }
+
+  async acknowledgeNocAlert(alarmId: string) {
+    return this.request(`/operator/noc/alerts/${alarmId}/acknowledge`, {
+      method: 'POST',
+    });
+  }
+
+  async getNocThresholds() {
+    return this.request('/operator/noc/thresholds');
+  }
+
+  async saveNocThresholds(payload: any) {
+    return this.request('/operator/noc/thresholds', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getNocVendors() {
+    return this.request('/operator/noc/vendors');
+  }
+
+  async createNocVendor(payload: any) {
+    return this.request('/operator/noc/vendors', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getNocScheduler() {
+    return this.request('/operator/noc/scheduler');
+  }
+
+  async saveNocScheduler(payload: any) {
+    return this.request('/operator/noc/scheduler', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getNocCollectionLogs(params?: { targetId?: string; status?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.targetId) qs.set('targetId', params.targetId);
+    if (params?.status) qs.set('status', params.status);
+    const query = qs.toString();
+    return this.request(`/operator/noc/collection-logs${query ? `?${query}` : ''}`);
+  }
+
+  async getNocHistory(params?: { targetId?: string; range?: string; ponPort?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.targetId) qs.set('targetId', params.targetId);
+    if (params?.range) qs.set('range', params.range);
+    if (params?.ponPort) qs.set('ponPort', params.ponPort);
+    const query = qs.toString();
+    return this.request(`/operator/noc/history${query ? `?${query}` : ''}`);
+  }
+
+  async downloadNocExcel(params: {
+    reportType?: string;
+    targetId?: string;
+    ponPort?: string;
+    status?: string;
+    signal?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }): Promise<{ success: boolean; filename?: string; error?: string }> {
+    const qs = new URLSearchParams();
+    if (params.reportType) qs.set('reportType', params.reportType);
+    if (params.targetId) qs.set('targetId', params.targetId);
+    if (params.ponPort) qs.set('ponPort', params.ponPort);
+    if (params.status) qs.set('status', params.status);
+    if (params.signal) qs.set('signal', params.signal);
+    if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
+    if (params.dateTo) qs.set('dateTo', params.dateTo);
+
+    const headers: Record<string, string> = {};
+    if (this.tenantSlug) headers['x-tenant-slug'] = this.tenantSlug;
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+
+    try {
+      const response = await fetch(`${API_BASE}/operator/noc/export/excel?${qs.toString()}`, {
+        method: 'GET',
+        headers,
+      });
+      if (!response.ok) {
+        let message = `Export failed (${response.status})`;
+        try {
+          const errJson = await response.json();
+          if (errJson?.error) message = errJson.error;
+        } catch {
+          // ignore
+        }
+        return { success: false, error: message };
+      }
+
+      const blob = await response.blob();
+      const cd = response.headers.get('content-disposition') || '';
+      const match = cd.match(/filename="?([^"]+)"?/i);
+      const filename = match?.[1] || `NOC_Report_${params.reportType || 'complete'}.xlsx`;
+
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+
+      return { success: true, filename };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Excel export failed' };
+    }
   }
 }
 
