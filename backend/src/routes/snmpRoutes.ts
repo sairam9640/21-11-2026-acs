@@ -133,6 +133,37 @@ snmpRouter.get('/targets', async (req: AuthenticatedRequest, res: Response) => {
 });
 
 /**
+ * POST /api/v1/snmp/targets/test
+ * Fast Read-Only SNMP probe before/during OLT onboarding to diagnose UDP Firewall vs Auth vs Connected.
+ */
+snmpRouter.post(
+  '/targets/test',
+  requireRole(WRITE_ROLES),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const b = req.body || {};
+      if (!b.ipAddress) {
+        return res.status(400).json({ success: false, error: 'IP address is required for SNMP test' });
+      }
+      const result = await SnmpService.testTargetConnection({
+        ipAddress: String(b.ipAddress).trim(),
+        snmpPort: Number(b.snmpPort || 161),
+        snmpVersion: ['v1', 'v2c', 'v3'].includes(b.snmpVersion) ? b.snmpVersion : 'v2c',
+        readOnlyCommunity: b.readOnlyCommunity ? String(b.readOnlyCommunity).trim() : 'public',
+        v3Username: b.v3Username ? String(b.v3Username).trim() : undefined,
+        v3AuthProtocol: b.v3AuthProtocol,
+        v3AuthKey: b.v3AuthKey,
+        v3PrivProtocol: b.v3PrivProtocol,
+        v3PrivKey: b.v3PrivKey,
+      });
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ success: false, error: error?.message || 'SNMP connection test failed' });
+    }
+  }
+);
+
+/**
  * POST /api/v1/snmp/targets
  * Register a new Strictly Read-Only SNMP device (OLT / Switch / MikroTik / Router).
  */

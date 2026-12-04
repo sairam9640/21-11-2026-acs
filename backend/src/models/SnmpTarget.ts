@@ -1,14 +1,29 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
-export type SnmpVendor =
-  | 'SYROTECH'
-  | 'VSOL'
-  | 'HUAWEI'
-  | 'ZTE'
-  | 'BDCOM'
-  | 'MIKROTIK'
-  | 'CISCO'
-  | 'GENERIC';
+export const SNMP_VENDORS = [
+  'SYROTECH',
+  'VSOL',
+  'DBC',
+  'NETLINK',
+  'OPTILINK',
+  'BDCOM',
+  'CDATA',
+  'TPLINK',
+  'DASAN',
+  'FIBERHOME',
+  'UNIWAY',
+  'NOKIA',
+  'TEJAS',
+  'OPTRONIX',
+  'DIGISOL',
+  'HUAWEI',
+  'ZTE',
+  'MIKROTIK',
+  'CISCO',
+  'GENERIC',
+] as const;
+
+export type SnmpVendor = (typeof SNMP_VENDORS)[number];
 
 export type SnmpDeviceRole = 'OLT' | 'CORE_ROUTER' | 'SWITCH' | 'BNG_MIKROTIK' | 'OTHER';
 
@@ -41,7 +56,10 @@ export interface ISnmpOnuOpticalSnapshot {
   rxPowerDbm?: number | null;
   txPowerDbm?: number | null;
   status: 'online' | 'los' | 'dying_gasp' | 'offline';
-  distanceMeters?: number;
+  distanceMeters?: number | null;
+  rttTimeQuanta?: number | null;
+  propagationDelayUs?: number | null;
+  expectedAttenuationDb?: number | null;
 }
 
 export interface ISnmpTrafficSample {
@@ -131,7 +149,10 @@ const SnmpOnuSchema = new Schema(
     rxPowerDbm: { type: Number, default: null },
     txPowerDbm: { type: Number, default: null },
     status: { type: String, enum: ['online', 'los', 'dying_gasp', 'offline'], default: 'online' },
-    distanceMeters: { type: Number },
+    distanceMeters: { type: Number, default: null },
+    rttTimeQuanta: { type: Number, default: null },
+    propagationDelayUs: { type: Number, default: null },
+    expectedAttenuationDb: { type: Number, default: null },
   },
   { _id: false }
 );
@@ -161,7 +182,7 @@ const SnmpTargetSchema = new Schema<ISnmpTarget>(
     },
     vendor: {
       type: String,
-      enum: ['SYROTECH', 'VSOL', 'HUAWEI', 'ZTE', 'BDCOM', 'MIKROTIK', 'CISCO', 'GENERIC'],
+      enum: [...SNMP_VENDORS],
       default: 'SYROTECH',
     },
     ipAddress: { type: String, required: true, trim: true },

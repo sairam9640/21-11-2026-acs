@@ -38,6 +38,89 @@ const MIB_OIDS = {
   mikrotikVoltage: '1.3.6.1.4.1.14988.1.1.3.8.0',
 };
 
+// Verified Enterprise Read-Only Optical & Ranging MIBs (GET / SUBTREE only)
+const VENDOR_ENTERPRISE_OIDS = {
+  // Syrotech / V-SOL / DBC / Netlink / Optilink (.37950)
+  vsolCpu: '1.3.6.1.4.1.37950.1.1.5.1.1',
+  vsolTemp: '1.3.6.1.4.1.37950.1.1.12.1',
+  vsolGponRx: '1.3.6.1.4.1.37950.101.108.1',
+  vsolGponTx: '1.3.6.1.4.1.37950.101.108.2',
+  vsolGponRunState: '1.3.6.1.4.1.37950.1.1.6.1.1',
+  vsolEponRx: '1.3.6.1.4.1.37950.12.2.1.8',
+  // BDCOM / C-Data (.3320)
+  bdcomOnuStatus: '1.3.6.1.4.1.3320.101.11.1.1.6',
+  bdcomOnuDistance: '1.3.6.1.4.1.3320.101.11.1.1.7',
+  bdcomOnuRtt: '1.3.6.1.4.1.3320.101.11.1.1.8',
+  bdcomOnuRx: '1.3.6.1.4.1.3320.101.11.4.1.5',
+  // Huawei SmartAX (.2011)
+  huaweiOnuDistance: '1.3.6.1.4.1.2011.6.128.1.1.2.46.1.20',
+  huaweiGponRx: '1.3.6.1.4.1.2011.6.128.1.1.2.51.1.4',
+  huaweiOnuStatus: '1.3.6.1.4.1.2011.6.128.1.1.2.62.1.22',
+  // ZTE (.3902)
+  zteOnuPhaseState: '1.3.6.1.4.1.3902.1012.3.28.2.1.4',
+};
+
+// SMF G.652 Fiber speed (~2.042e8 m/s) & IEEE 802.3ah EPON Time Quantum (16 ns)
+const FIBER_VELOCITY_MPS = 204_200_000;
+const EPON_TQ_SECONDS = 16e-9;
+
+function parseOpticalDbm(val: any): number | null {
+  if (val === null || val === undefined) return null;
+  const s = bufferOrValToString(val).replace(/dBm/gi, '').trim();
+  const n = Number(s);
+  if (!Number.isFinite(n)) return null;
+  if (n === 0) return 0;
+  if (n >= -45 && n <= 10) return Number(n.toFixed(2));
+  if (n >= -450 && n <= 100) return Number((n / 10).toFixed(2));
+  if (n >= -4500 && n <= 1000) return Number((n / 100).toFixed(2));
+  return null;
+}
+
+export function calculateOnuRangingMetrics(
+  raw: Partial<ISnmpOnuOpticalSnapshot>
+): ISnmpOnuOpticalSnapshot {
+  const status = raw.status || 'online';
+  let rxPowerDbm = raw.rxPowerDbm ?? null;
+  let distanceMeters = raw.distanceMeters ?? null;
+  const rttTimeQuanta = raw.rttTimeQuanta ?? null;
+
+  // Filter Syrotech/V-SOL GPON registry offline placeholders (0.00 dBm / 0m)
+  if (status !== 'online' && rxPowerDbm === 0) {
+    rxPowerDbm = null;
+  }
+  if (status !== 'online' && distanceMeters === 0) {
+    distanceMeters = null;
+  }
+
+  // Derive fiber distance in meters from IEEE 802.3ah EPON RTT (TQ) if distance is absent
+  if ((distanceMeters === null || distanceMeters === undefined || distanceMeters <= 0) && rttTimeQuanta && rttTimeQuanta > 0) {
+    distanceMeters = Math.round((rttTimeQuanta * EPON_TQ_SECONDS * FIBER_VELOCITY_MPS) / 2);
+  }
+
+  let propagationDelayUs: number | null = raw.propagationDelayUs ?? null;
+  let expectedAttenuationDb: number | null = raw.expectedAttenuationDb ?? null;
+
+  if (distanceMeters !== null && distanceMeters !== undefined && distanceMeters > 0) {
+    propagationDelayUs = Number(((2 * distanceMeters) / 204.2).toFixed(2));
+    // Standard single-mode fiber attenuation (~0.35 dB/km @ 1310nm) + 0.5 dB splice/connector baseline
+    expectedAttenuationDb = Number(((distanceMeters / 1000) * 0.35 + 0.5).toFixed(2));
+  }
+
+  return {
+    ponPort: raw.ponPort || 'PON-1',
+    onuIndex: String(raw.onuIndex || '1'),
+    serialNumber: raw.serialNumber,
+    macAddress: raw.macAddress,
+    rxPowerDbm,
+    txPowerDbm: raw.txPowerDbm ?? null,
+    status,
+    distanceMeters,
+    rttTimeQuanta,
+    propagationDelayUs,
+    expectedAttenuationDb,
+  };
+}
+
 const TRAP_OIDS = {
   coldStart: '1.3.6.1.6.3.1.1.5.1',
   warmStart: '1.3.6.1.6.3.1.1.5.2',
@@ -199,6 +282,199 @@ export class SnmpService {
   }
 
   /**
+   * Read-only Enterprise MIB Walk for OLT CPU/Temp + ONU Optical Power & Ranging Distance.
+   */
+  private static async pollVendorOpticalAndRanging(
+    session: netSnmp.Session,
+    target: ISnmpTarget,
+    currentCpu: number | null,
+    currentTemp: number | null
+  ): Promise<{
+    cpuPercent: number | null;
+    temperatureC: number | null;
+    onuSnapshots: ISnmpOnuOpticalSnapshot[];
+  }> {
+    let cpuPercent = currentCpu;
+    let temperatureC = currentTemp;
+    const byKey = new Map<string, Partial<ISnmpOnuOpticalSnapshot>>();
+    const ensure = (suffix: string) => {
+      const parts = suffix.split('.').filter(Boolean);
+      const onuIndex = parts[parts.length - 1] || suffix;
+      const ponPort = parts.length >= 2 ? `PON-${parts.slice(0, -1).join('/')}` : 'PON-1';
+      if (!byKey.has(suffix)) {
+        byKey.set(suffix, { ponPort, onuIndex, status: 'online' });
+      }
+      return byKey.get(suffix)!;
+    };
+
+    try {
+      const vendor = String(target.vendor || '').toUpperCase();
+
+      if (['SYROTECH', 'VSOL', 'DBC', 'NETLINK', 'OPTILINK'].includes(vendor)) {
+        const [cpuRows, tempRows, gponRxRows, gponTxRows, gponStateRows, eponRxRows] =
+          await Promise.all([
+            cpuPercent == null ? this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolCpu, 16) : Promise.resolve([]),
+            temperatureC == null ? this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolTemp, 16) : Promise.resolve([]),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolGponRx, 200),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolGponTx, 200),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolGponRunState, 200),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolEponRx, 200),
+          ]);
+
+        if (cpuPercent == null && cpuRows.length > 0) {
+          const v = bufferOrValToNumber(cpuRows[0].value);
+          if (v >= 0 && v <= 100) cpuPercent = Math.round(v);
+        }
+        if (temperatureC == null && tempRows.length > 0) {
+          const t = bufferOrValToNumber(tempRows[0].value);
+          if (t > 0 && t < 130) temperatureC = Number(t.toFixed(1));
+        }
+
+        for (const r of gponStateRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.vsolGponRunState.length + 1);
+          const code = bufferOrValToNumber(r.value);
+          const entry = ensure(suffix);
+          entry.status = code === 3 ? 'online' : code === 4 ? 'los' : code === 6 ? 'dying_gasp' : 'offline';
+        }
+        for (const r of gponRxRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.vsolGponRx.length + 1);
+          ensure(suffix).rxPowerDbm = parseOpticalDbm(r.value);
+        }
+        for (const r of gponTxRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.vsolGponTx.length + 1);
+          ensure(suffix).txPowerDbm = parseOpticalDbm(r.value);
+        }
+        for (const r of eponRxRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.vsolEponRx.length + 1);
+          ensure(suffix).rxPowerDbm = parseOpticalDbm(r.value);
+        }
+      } else if (vendor === 'BDCOM' || vendor === 'CDATA') {
+        const [statusRows, distRows, rttRows, rxRows] = await Promise.all([
+          this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.bdcomOnuStatus, 250),
+          this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.bdcomOnuDistance, 250),
+          this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.bdcomOnuRtt, 250),
+          this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.bdcomOnuRx, 250),
+        ]);
+        for (const r of statusRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.bdcomOnuStatus.length + 1);
+          ensure(suffix).status = bufferOrValToNumber(r.value) === 1 ? 'online' : 'offline';
+        }
+        for (const r of distRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.bdcomOnuDistance.length + 1);
+          ensure(suffix).distanceMeters = bufferOrValToNumber(r.value);
+        }
+        for (const r of rttRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.bdcomOnuRtt.length + 1);
+          ensure(suffix).rttTimeQuanta = bufferOrValToNumber(r.value);
+        }
+        for (const r of rxRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.bdcomOnuRx.length + 1);
+          ensure(suffix).rxPowerDbm = parseOpticalDbm(r.value);
+        }
+      } else if (vendor === 'HUAWEI') {
+        const [statusRows, distRows, rxRows] = await Promise.all([
+          this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.huaweiOnuStatus, 250),
+          this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.huaweiOnuDistance, 250),
+          this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.huaweiGponRx, 250),
+        ]);
+        for (const r of statusRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.huaweiOnuStatus.length + 1);
+          ensure(suffix).status = bufferOrValToNumber(r.value) === 1 ? 'online' : 'offline';
+        }
+        for (const r of distRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.huaweiOnuDistance.length + 1);
+          ensure(suffix).distanceMeters = bufferOrValToNumber(r.value);
+        }
+        for (const r of rxRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.huaweiGponRx.length + 1);
+          ensure(suffix).rxPowerDbm = parseOpticalDbm(r.value);
+        }
+      } else if (vendor === 'ZTE') {
+        const phaseRows = await this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.zteOnuPhaseState, 250);
+        for (const r of phaseRows) {
+          const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.zteOnuPhaseState.length + 1);
+          const raw = bufferOrValToNumber(r.value);
+          ensure(suffix).status =
+            raw === 3 ? 'online' : raw === 4 ? 'los' : raw === 5 ? 'dying_gasp' : 'offline';
+        }
+      }
+    } catch {
+      // Vendor subtree unsupported on this firmware; IF-MIB interface poll remains intact
+    }
+
+    const onuSnapshots = Array.from(byKey.values()).map((o) => calculateOnuRangingMetrics(o));
+    return { cpuPercent, temperatureC, onuSnapshots };
+  }
+
+  /**
+   * Fast Read-Only SNMP connectivity diagnostic for Add/Test UI flow.
+   */
+  static async testTargetConnection(input: {
+    ipAddress: string;
+    snmpPort?: number;
+    snmpVersion?: 'v1' | 'v2c' | 'v3';
+    readOnlyCommunity?: string;
+    v3Username?: string;
+    v3AuthProtocol?: 'sha' | 'md5';
+    v3AuthKey?: string;
+    v3PrivProtocol?: 'aes' | 'des';
+    v3PrivKey?: string;
+  }) {
+    const startedAt = Date.now();
+    const port = Number(input.snmpPort || 161);
+    const fakeTarget = {
+      ipAddress: String(input.ipAddress || '').trim(),
+      snmpPort: port,
+      snmpVersion: input.snmpVersion || 'v2c',
+      readOnlyCommunity: input.readOnlyCommunity || 'public',
+      v3Username: input.v3Username,
+      v3AuthProtocol: input.v3AuthProtocol || 'sha',
+      v3AuthKey: input.v3AuthKey,
+      v3PrivProtocol: input.v3PrivProtocol || 'des',
+      v3PrivKey: input.v3PrivKey,
+    } as ISnmpTarget;
+
+    const session = this.createReadOnlySession(fakeTarget);
+    try {
+      const sysMap = await this.snmpGet(session, [
+        MIB_OIDS.sysDescr,
+        MIB_OIDS.sysName,
+        MIB_OIDS.sysUpTime,
+      ]);
+      const upTicks = bufferOrValToNumber(sysMap[MIB_OIDS.sysUpTime]);
+      return {
+        success: true,
+        reachable: true,
+        latencyMs: Date.now() - startedAt,
+        sysName: bufferOrValToString(sysMap[MIB_OIDS.sysName]) || input.ipAddress,
+        sysDescr: bufferOrValToString(sysMap[MIB_OIDS.sysDescr]),
+        sysUpTimeSeconds: upTicks > 0 ? Math.floor(upTicks / 100) : 0,
+        diagnosis: 'CONNECTED',
+        hint: 'SNMP Read-Only probe succeeded.',
+      };
+    } catch (err: any) {
+      const msg = String(err?.message || 'Unknown SNMP error');
+      const isTimeout = /timed out|timeout|econnrefused|ehostunreach/i.test(msg);
+      return {
+        success: false,
+        reachable: false,
+        latencyMs: Date.now() - startedAt,
+        error: msg,
+        diagnosis: isTimeout ? 'UDP_TIMEOUT' : 'SNMP_AUTH_ERROR',
+        hint: isTimeout
+          ? `No UDP SNMP reply from ${fakeTarget.ipAddress}:${port}. Verify MikroTik DST-NAT forwards external UDP ${port} -> OLT_IP:161 (many ISPs block UDP 161 externally; try 2161) and check OLT Login Access List / ACL.`
+          : 'Device replied but rejected SNMP credentials. Verify Read-Only Community (v2c) or SNMPv3 Username / SHA / DES passwords.',
+      };
+    } finally {
+      try {
+        session.close();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  /**
    * Perform a strictly Read-Only SNMP poll on a target device (Public IP or VPN).
    */
   static async pollTargetDirect(target: ISnmpTarget): Promise<{
@@ -356,6 +632,16 @@ export class SnmpService {
         .sort((a, b) => a.ifIndex - b.ifIndex);
 
       const durationMs = Date.now() - startedAt;
+
+      // 3. Multi-Vendor Read-Only OLT Health + ONU Optical Power & Distance Ranging (best-effort)
+      let onuOpticalSnapshot: ISnmpOnuOpticalSnapshot[] = [];
+      if (target.deviceRole === 'OLT') {
+        const vendorExtra = await this.pollVendorOpticalAndRanging(session, target, cpuPercent, temperatureC);
+        cpuPercent = vendorExtra.cpuPercent;
+        temperatureC = vendorExtra.temperatureC;
+        onuOpticalSnapshot = vendorExtra.onuSnapshots;
+      }
+
       await this.ingestAndCorrelate(
         target,
         {
@@ -368,7 +654,8 @@ export class SnmpService {
             temperatureC,
           },
           interfaces,
-          pollDurationMs: durationMs,
+          ...(onuOpticalSnapshot.length > 0 ? { onuOpticalSnapshot } : {}),
+          pollDurationMs: Date.now() - startedAt || durationMs,
         },
         false
       );
@@ -469,12 +756,17 @@ export class SnmpService {
       }
     }
 
-    // 2. Detect ONU Optical Drops (Power Cut Dying-Gasp vs Fiber Cut LOS) & Correlate to Splitters/FATs
-    const nextOnus = payload.onuOpticalSnapshot || target.onuOpticalSnapshot || [];
-    if (Array.isArray(payload.onuOpticalSnapshot) && payload.onuOpticalSnapshot.length > 0) {
-      const losOnus = payload.onuOpticalSnapshot.filter((o) => o.status === 'los');
-      const dyingGaspOnus = payload.onuOpticalSnapshot.filter((o) => o.status === 'dying_gasp');
-      const lowSignalOnus = payload.onuOpticalSnapshot.filter(
+    // 2. Detect ONU Optical Drops (Power Cut Dying-Gasp vs Fiber Cut LOS) & Compute Distance Ranging Metrics
+    const normalizedIncomingOnus = Array.isArray(payload.onuOpticalSnapshot)
+      ? payload.onuOpticalSnapshot.map((o) => calculateOnuRangingMetrics(o))
+      : undefined;
+    const nextOnus =
+      normalizedIncomingOnus ??
+      (target.onuOpticalSnapshot || []).map((o) => calculateOnuRangingMetrics(o));
+    if (normalizedIncomingOnus && normalizedIncomingOnus.length > 0) {
+      const losOnus = normalizedIncomingOnus.filter((o) => o.status === 'los');
+      const dyingGaspOnus = normalizedIncomingOnus.filter((o) => o.status === 'dying_gasp');
+      const lowSignalOnus = normalizedIncomingOnus.filter(
         (o) => o.rxPowerDbm !== null && o.rxPowerDbm !== undefined && o.rxPowerDbm < -27.0
       );
 
@@ -939,6 +1231,8 @@ export class SnmpService {
 const snmp = require('net-snmp');
 
 const TARGET_IP = ${JSON.stringify(target.ipAddress)};
+const DEVICE_ROLE = ${JSON.stringify(target.deviceRole || 'OLT')};
+const VENDOR = ${JSON.stringify(String(target.vendor || 'SYROTECH').toUpperCase())};
 const SNMP_PORT = ${Number(target.snmpPort || 161)};
 const SNMP_VERSION = ${JSON.stringify(target.snmpVersion || 'v2c')};
 const COMMUNITY = ${JSON.stringify(target.readOnlyCommunity || 'public')};
@@ -1065,6 +1359,56 @@ async function pollOnce() {
       isUplink: /sfp|10g|uplink|ether1/i.test((e.name || '') + ' ' + (e.alias || '')),
     }));
 
+    // Vendor Read-Only ONU Optical & Distance/Ranging snapshot (best-effort)
+    const onuOpticalSnapshot = [];
+    if (DEVICE_ROLE === 'OLT') {
+      const onuMap = new Map();
+      const ensureOnu = (s) => {
+        const p = s.split('.').filter(Boolean);
+        const onuIndex = p[p.length - 1] || s;
+        const ponPort = p.length >= 2 ? 'PON-' + p.slice(0, -1).join('/') : 'PON-1';
+        if (!onuMap.has(s)) onuMap.set(s, { ponPort, onuIndex, status: 'online' });
+        return onuMap.get(s);
+      };
+      const parseDbm = (v) => {
+        const n = Number(str(v).replace(/dBm/gi, ''));
+        if (!Number.isFinite(n)) return null;
+        if (n >= -45 && n <= 10) return Number(n.toFixed(2));
+        if (n >= -450 && n <= 100) return Number((n / 10).toFixed(2));
+        if (n >= -4500 && n <= 1000) return Number((n / 100).toFixed(2));
+        return null;
+      };
+      if (['SYROTECH', 'VSOL', 'DBC', 'NETLINK', 'OPTILINK'].includes(VENDOR)) {
+        const [rxRows, stateRows, eponRows] = await Promise.all([
+          subtree(session, '1.3.6.1.4.1.37950.101.108.1', 200),
+          subtree(session, '1.3.6.1.4.1.37950.1.1.6.1.1', 200),
+          subtree(session, '1.3.6.1.4.1.37950.12.2.1.8', 200),
+        ]);
+        for (const r of stateRows) { const c = num(r.value); ensureOnu(r.oid.slice(29)).status = c === 3 ? 'online' : c === 4 ? 'los' : c === 6 ? 'dying_gasp' : 'offline'; }
+        for (const r of rxRows) ensureOnu(r.oid.slice(29)).rxPowerDbm = parseDbm(r.value);
+        for (const r of eponRows) ensureOnu(r.oid.slice(28)).rxPowerDbm = parseDbm(r.value);
+      } else if (VENDOR === 'BDCOM' || VENDOR === 'CDATA') {
+        const [stR, dR, rttR, rxR] = await Promise.all([
+          subtree(session, '1.3.6.1.4.1.3320.101.11.1.1.6', 250),
+          subtree(session, '1.3.6.1.4.1.3320.101.11.1.1.7', 250),
+          subtree(session, '1.3.6.1.4.1.3320.101.11.1.1.8', 250),
+          subtree(session, '1.3.6.1.4.1.3320.101.11.4.1.5', 250),
+        ]);
+        for (const r of stR) ensureOnu(r.oid.slice(29)).status = num(r.value) === 1 ? 'online' : 'offline';
+        for (const r of dR) ensureOnu(r.oid.slice(29)).distanceMeters = num(r.value);
+        for (const r of rttR) ensureOnu(r.oid.slice(29)).rttTimeQuanta = num(r.value);
+        for (const r of rxR) ensureOnu(r.oid.slice(29)).rxPowerDbm = parseDbm(r.value);
+      } else if (VENDOR === 'HUAWEI') {
+        const [dR, rxR] = await Promise.all([
+          subtree(session, '1.3.6.1.4.1.2011.6.128.1.1.2.46.1.20', 250),
+          subtree(session, '1.3.6.1.4.1.2011.6.128.1.1.2.51.1.4', 250),
+        ]);
+        for (const r of dR) ensureOnu(r.oid.slice(36)).distanceMeters = num(r.value);
+        for (const r of rxR) ensureOnu(r.oid.slice(36)).rxPowerDbm = parseDbm(r.value);
+      }
+      for (const o of onuMap.values()) onuOpticalSnapshot.push(o);
+    }
+
     const res = await fetch(INGEST_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-agent-token': AGENT_TOKEN },
@@ -1076,6 +1420,7 @@ async function pollOnce() {
           sysName: str(sys['1.3.6.1.2.1.1.5.0']),
         },
         interfaces,
+        ...(onuOpticalSnapshot.length > 0 ? { onuOpticalSnapshot } : {}),
       }),
     });
     console.log('[SNMP Agent] Pushed', interfaces.length, 'interfaces -> HTTP', res.status);

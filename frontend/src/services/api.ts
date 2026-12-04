@@ -1489,6 +1489,13 @@ class ApiService {
     });
   }
 
+  async testSnmpConnection(payload: any) {
+    return this.request('/snmp/targets/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
   async updateSnmpTarget(id: string, payload: any) {
     return this.request(`/snmp/targets/${id}`, {
       method: 'PUT',

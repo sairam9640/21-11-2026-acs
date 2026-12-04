@@ -57,7 +57,10 @@ interface SnmpOnuSnapshot {
   rxPowerDbm?: number | null;
   txPowerDbm?: number | null;
   status: 'online' | 'los' | 'dying_gasp' | 'offline';
-  distanceMeters?: number;
+  distanceMeters?: number | null;
+  rttTimeQuanta?: number | null;
+  propagationDelayUs?: number | null;
+  expectedAttenuationDb?: number | null;
 }
 
 interface SnmpTargetItem {
@@ -156,9 +159,17 @@ export const SnmpMonitoringPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Add Device Modal State
+  // Add Device Modal & Diagnostic Test State
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isTesting, setIsTesting] = useState(false);
+  const [testResult, setTestResult] = useState<any>(null);
+  const [isMikrotikOpen, setIsMikrotikOpen] = useState(false);
+  const [mikrotikCfg, setMikrotikCfg] = useState({
+    oltIp: '172.18.18.3',
+    externalUdpPort: '2161',
+    vpsIp: '',
+  });
   const [form, setForm] = useState({
     name: '',
     deviceRole: 'OLT',
@@ -349,6 +360,30 @@ export const SnmpMonitoringPage: React.FC = () => {
     }
   };
 
+  const handleTestConnection = async () => {
+    if (!form.ipAddress.trim()) {
+      showToast('Enter IP Address first to test SNMP reachability.');
+      return;
+    }
+    setIsTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api.testSnmpConnection({
+        ...form,
+        snmpPort: Number(form.snmpPort) || 161,
+      });
+      setTestResult(res);
+    } catch (err: any) {
+      setTestResult({
+        success: false,
+        diagnosis: 'REQUEST_FAILED',
+        hint: err?.message || 'Failed to invoke SNMP test endpoint.',
+      });
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
   const handleAcknowledgeAlarm = async (alarmId: string) => {
     try {
       await api.acknowledgeSnmpAlarm(alarmId);
@@ -364,17 +399,28 @@ export const SnmpMonitoringPage: React.FC = () => {
       title="SNMP & OLT Network Monitor (Read-Only)"
       breadcrumbs={[{ label: 'Network' }, { label: 'SNMP & OLT Monitor' }]}
       primaryAction={
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge variant="success" dot>
             <span className="inline-flex items-center space-x-1">
               <Lock className="w-3 h-3" />
               <span>Strict Read-Only (No SNMP SET)</span>
             </span>
           </Badge>
+          <Button variant="outline" size="sm" icon={Terminal} onClick={() => setIsMikrotikOpen(true)}>
+            MikroTik NAT CLI
+          </Button>
           <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => loadAll(false)}>
             Refresh
           </Button>
-          <Button variant="primary" size="sm" icon={Plus} onClick={() => setIsAddOpen(true)}>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={Plus}
+            onClick={() => {
+              setTestResult(null);
+              setIsAddOpen(true);
+            }}
+          >
             Add OLT / Switch
           </Button>
         </div>
@@ -767,78 +813,111 @@ export const SnmpMonitoringPage: React.FC = () => {
                     </div>
                   )}
 
-                  {/* TAB 2: ONU Optical Power */}
+                  {/* TAB 2: ONU Optical Power & Ranging Distance */}
                   {activeTab === 'optical' && (
                     <div>
                       {(selectedTarget?.onuOpticalSnapshot || []).length === 0 ? (
                         <div className="py-10 text-center text-sm text-[#64748B]">
-                          ONU SNMP optical table is empty for this device. Syrotech/VSOL/Huawei OLTs on Private LAN
-                          populate live ONU Rx/Tx power &amp; LOS / Dying-Gasp via the Local Agent or TR-069 optical
-                          snapshots.
+                          ONU SNMP optical &amp; ranging table is empty for this device. Syrotech / V-SOL / BDCOM /
+                          Huawei OLTs populate ONU Rx/Tx power, Fiber Distance (meters), and Propagation Delay via SNMP
+                          Direct Poll or Private-LAN Local Agent.
                         </div>
                       ) : (
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-sm">
-                            <thead>
-                              <tr className="border-b border-[#E2E8F0] text-left text-xs font-semibold text-[#64748B]">
-                                <th className="py-2 pr-3">PON Port / Index</th>
-                                <th className="py-2 px-3">Serial / MAC</th>
-                                <th className="py-2 px-3">Status</th>
-                                <th className="py-2 px-3 text-right">Rx Power (dBm)</th>
-                                <th className="py-2 px-3 text-right">Tx Power (dBm)</th>
-                                <th className="py-2 pl-3 text-right">Distance</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[#F1F5F9]">
-                              {selectedTarget?.onuOpticalSnapshot.map((onu, idx) => {
-                                const rx = onu.rxPowerDbm;
-                                const powerBad = rx !== null && rx !== undefined && (rx < -27 || rx > -8);
-                                return (
-                                  <tr key={`${onu.ponPort}-${onu.onuIndex}-${idx}`} className="hover:bg-[#F8FAFC]">
-                                    <td className="py-2.5 pr-3 font-medium text-[#0F172A]">
-                                      {onu.ponPort} / ONU-{onu.onuIndex}
-                                    </td>
-                                    <td className="py-2.5 px-3 font-mono text-xs text-[#475569]">
-                                      {onu.serialNumber || onu.macAddress || '—'}
-                                    </td>
-                                    <td className="py-2.5 px-3">
-                                      <Badge
-                                        variant={
-                                          onu.status === 'online'
-                                            ? 'success'
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
+                            <span>
+                              Tracked ONUs: <strong>{selectedTarget?.onuOpticalSnapshot.length}</strong> &nbsp;•&nbsp;
+                              Max Fiber Span:{' '}
+                              <strong>
+                                {Math.max(
+                                  0,
+                                  ...(selectedTarget?.onuOpticalSnapshot.map((o) => o.distanceMeters || 0) || [0])
+                                )}{' '}
+                                m
+                              </strong>
+                            </span>
+                            <span>Ranging: G.652 SMF (~204.2 m/µs) • Est. Attenuation @ 0.35 dB/km</span>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-sm">
+                              <thead>
+                                <tr className="border-b border-[#E2E8F0] text-left text-xs font-semibold text-[#64748B]">
+                                  <th className="py-2 pr-3">PON Port / Index</th>
+                                  <th className="py-2 px-3">Serial / MAC</th>
+                                  <th className="py-2 px-3">Status</th>
+                                  <th className="py-2 px-3 text-right">Rx Power (dBm)</th>
+                                  <th className="py-2 px-3 text-right">Tx Power (dBm)</th>
+                                  <th className="py-2 px-3 text-right">Distance</th>
+                                  <th className="py-2 px-3 text-right">Prop. Delay / RTT</th>
+                                  <th className="py-2 pl-3 text-right">Est. Fiber Loss</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#F1F5F9]">
+                                {selectedTarget?.onuOpticalSnapshot.map((onu, idx) => {
+                                  const rx = onu.rxPowerDbm;
+                                  const powerBad = rx !== null && rx !== undefined && (rx < -27 || rx > -8);
+                                  const distM = onu.distanceMeters;
+                                  return (
+                                    <tr key={`${onu.ponPort}-${onu.onuIndex}-${idx}`} className="hover:bg-[#F8FAFC]">
+                                      <td className="py-2.5 pr-3 font-medium text-[#0F172A]">
+                                        {onu.ponPort} / ONU-{onu.onuIndex}
+                                      </td>
+                                      <td className="py-2.5 px-3 font-mono text-xs text-[#475569]">
+                                        {onu.serialNumber || onu.macAddress || '—'}
+                                      </td>
+                                      <td className="py-2.5 px-3">
+                                        <Badge
+                                          variant={
+                                            onu.status === 'online'
+                                              ? 'success'
+                                              : onu.status === 'dying_gasp'
+                                              ? 'warning'
+                                              : 'danger'
+                                          }
+                                          dot
+                                        >
+                                          {onu.status === 'los'
+                                            ? 'LOS (Fiber Cut)'
                                             : onu.status === 'dying_gasp'
-                                            ? 'warning'
-                                            : 'danger'
-                                        }
-                                        dot
+                                            ? 'Dying-Gasp (Power Cut)'
+                                            : onu.status.toUpperCase()}
+                                        </Badge>
+                                      </td>
+                                      <td
+                                        className={`py-2.5 px-3 text-right font-mono font-semibold ${
+                                          powerBad ? 'text-[#B91C1C]' : 'text-[#047857]'
+                                        }`}
                                       >
-                                        {onu.status === 'los'
-                                          ? 'LOS (Fiber Cut)'
-                                          : onu.status === 'dying_gasp'
-                                          ? 'Dying-Gasp (Power Cut)'
-                                          : onu.status.toUpperCase()}
-                                      </Badge>
-                                    </td>
-                                    <td
-                                      className={`py-2.5 px-3 text-right font-mono font-semibold ${
-                                        powerBad ? 'text-[#B91C1C]' : 'text-[#047857]'
-                                      }`}
-                                    >
-                                      {rx !== null && rx !== undefined ? `${rx} dBm` : '—'}
-                                    </td>
-                                    <td className="py-2.5 px-3 text-right font-mono text-xs text-[#475569]">
-                                      {onu.txPowerDbm !== null && onu.txPowerDbm !== undefined
-                                        ? `${onu.txPowerDbm} dBm`
-                                        : '—'}
-                                    </td>
-                                    <td className="py-2.5 pl-3 text-right text-xs text-[#64748B]">
-                                      {onu.distanceMeters ? `${onu.distanceMeters} m` : '—'}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
+                                        {rx !== null && rx !== undefined ? `${rx} dBm` : '—'}
+                                      </td>
+                                      <td className="py-2.5 px-3 text-right font-mono text-xs text-[#475569]">
+                                        {onu.txPowerDbm !== null && onu.txPowerDbm !== undefined
+                                          ? `${onu.txPowerDbm} dBm`
+                                          : '—'}
+                                      </td>
+                                      <td className="py-2.5 px-3 text-right font-mono text-xs font-semibold text-[#0F172A]">
+                                        {distM ? (
+                                          <span>
+                                            {distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${distM} m`}
+                                          </span>
+                                        ) : (
+                                          '—'
+                                        )}
+                                      </td>
+                                      <td className="py-2.5 px-3 text-right font-mono text-xs text-[#475569]">
+                                        {onu.propagationDelayUs
+                                          ? `${onu.propagationDelayUs} µs${onu.rttTimeQuanta ? ` (${onu.rttTimeQuanta} TQ)` : ''}`
+                                          : '—'}
+                                      </td>
+                                      <td className="py-2.5 pl-3 text-right font-mono text-xs text-[#64748B]">
+                                        {onu.expectedAttenuationDb ? `~${onu.expectedAttenuationDb} dB` : '—'}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1026,9 +1105,21 @@ export const SnmpMonitoringPage: React.FC = () => {
               >
                 <option value="SYROTECH">Syrotech</option>
                 <option value="VSOL">V-SOL</option>
+                <option value="DBC">DBC</option>
+                <option value="NETLINK">Netlink</option>
+                <option value="OPTILINK">Optilink</option>
+                <option value="BDCOM">BDCOM</option>
+                <option value="CDATA">C-Data</option>
+                <option value="TPLINK">TP-Link (DS-P7001)</option>
+                <option value="DASAN">Dasan Zhone (DZS)</option>
+                <option value="FIBERHOME">FiberHome</option>
+                <option value="UNIWAY">Uniway</option>
+                <option value="NOKIA">Nokia</option>
+                <option value="TEJAS">Tejas</option>
+                <option value="OPTRONIX">Optronix</option>
+                <option value="DIGISOL">Digisol</option>
                 <option value="HUAWEI">Huawei</option>
                 <option value="ZTE">ZTE</option>
-                <option value="BDCOM">BDCOM</option>
                 <option value="MIKROTIK">MikroTik</option>
                 <option value="CISCO">Cisco</option>
                 <option value="GENERIC">Generic MIB-II</option>
@@ -1156,12 +1247,41 @@ export const SnmpMonitoringPage: React.FC = () => {
             </div>
           )}
 
-          <div className="flex items-center justify-between pt-3 border-t border-[#E2E8F0]">
+          {testResult && (
+            <div
+              className={`rounded-xl border p-3 text-xs space-y-1 ${
+                testResult.success
+                  ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                  : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+              }`}
+            >
+              <div className="flex items-center justify-between font-semibold">
+                <span>
+                  {testResult.success
+                    ? `SNMP Connected (${testResult.latencyMs} ms) — ${testResult.sysName}`
+                    : `${testResult.diagnosis}: ${testResult.error || 'Unreachable'}`}
+                </span>
+              </div>
+              <p>{testResult.sysDescr || testResult.hint}</p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2E8F0]">
             <span className="inline-flex items-center text-xs text-[#047857] font-medium">
               <Lock className="w-3.5 h-3.5 mr-1" />
-              Read-Only enforced: ACS never executes SNMP SET
+              Read-Only SNMP only (No Telnet/SSH or SNMP SET)
             </span>
-            <div className="flex space-x-2">
+            <div className="flex flex-wrap gap-2">
+              {form.collectionMode === 'DIRECT_POLL' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  isLoading={isTesting}
+                  onClick={handleTestConnection}
+                >
+                  Test SNMP Connection
+                </Button>
+              )}
               <Button type="button" variant="secondary" onClick={() => setIsAddOpen(false)}>
                 Cancel
               </Button>
@@ -1218,6 +1338,69 @@ export const SnmpMonitoringPage: React.FC = () => {
             </Button>
             <Button variant="primary" icon={Download} onClick={handleDownloadAgentScript}>
               Download {agentModal.filename}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+      {/* MikroTik Strictly Read-Only SNMP NAT CLI Generator */}
+      <Modal
+        isOpen={isMikrotikOpen}
+        onClose={() => setIsMikrotikOpen(false)}
+        title="MikroTik Strictly Read-Only SNMP Setup & NAT CLI"
+        subtitle="Forward external UDP (e.g. 2161) to your OLT private LAN IP port 161 without exposing Telnet/SSH."
+        maxWidth="2xl"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Input
+              label="OLT Private VLAN IP"
+              value={mikrotikCfg.oltIp}
+              onChange={(e) => setMikrotikCfg({ ...mikrotikCfg, oltIp: e.target.value })}
+              placeholder="e.g. 172.18.18.3"
+            />
+            <Input
+              label="External Forwarded UDP Port"
+              value={mikrotikCfg.externalUdpPort}
+              onChange={(e) => setMikrotikCfg({ ...mikrotikCfg, externalUdpPort: e.target.value })}
+              placeholder="e.g. 2161"
+            />
+            <Input
+              label="ACS Server Public IP (Whitelist)"
+              value={mikrotikCfg.vpsIp}
+              onChange={(e) => setMikrotikCfg({ ...mikrotikCfg, vpsIp: e.target.value })}
+              placeholder="<YOUR_ACS_VPS_IP>"
+            />
+          </div>
+
+          <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-xl p-3 text-xs text-[#B45309] space-y-1">
+            <p className="font-semibold">Why external UDP {mikrotikCfg.externalUdpPort || '2161'} instead of 161?</p>
+            <p>
+              Many upstream ISPs block incoming UDP 161 against DDoS scanners. Forwarding UDP{' '}
+              <code>{mikrotikCfg.externalUdpPort || '2161'}</code> &rarr; <code>{mikrotikCfg.oltIp || '172.18.18.3'}:161</code>{' '}
+              restricted to your ACS VPS IP avoids blocks and keeps Telnet/SSH closed. Also ensure OLT{' '}
+              <strong>Login Access List</strong> permits the incoming source IP and click <strong>Save</strong> on the OLT.
+            </p>
+          </div>
+
+          <pre className="bg-[#0F172A] text-[#E2E8F0] p-3 rounded-xl text-xs overflow-x-auto">
+{`/ip firewall address-list
+add list=acs-snmp-cloud address=${mikrotikCfg.vpsIp.trim() || '<YOUR_ACS_VPS_IP>'} comment="ACS Read-Only SNMP"
+
+/ip firewall nat
+add chain=dstnat action=dst-nat protocol=udp dst-port=${mikrotikCfg.externalUdpPort.trim() || '2161'} src-address-list=acs-snmp-cloud to-addresses=${mikrotikCfg.oltIp.trim() || '172.18.18.3'} to-ports=161 comment="OLT Read-Only SNMP"`}
+          </pre>
+
+          <div className="flex justify-end space-x-2">
+            <Button
+              variant="primary"
+              icon={Copy}
+              onClick={() => {
+                const cmd = `/ip firewall address-list\nadd list=acs-snmp-cloud address=${mikrotikCfg.vpsIp.trim() || '<YOUR_ACS_VPS_IP>'} comment="ACS Read-Only SNMP"\n\n/ip firewall nat\nadd chain=dstnat action=dst-nat protocol=udp dst-port=${mikrotikCfg.externalUdpPort.trim() || '2161'} src-address-list=acs-snmp-cloud to-addresses=${mikrotikCfg.oltIp.trim() || '172.18.18.3'} to-ports=161 comment="OLT Read-Only SNMP"`;
+                navigator.clipboard.writeText(cmd);
+                showToast('MikroTik RouterOS Read-Only SNMP commands copied.');
+              }}
+            >
+              Copy RouterOS Commands
             </Button>
           </div>
         </div>
