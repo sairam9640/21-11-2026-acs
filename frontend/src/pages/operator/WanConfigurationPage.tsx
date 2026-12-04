@@ -460,6 +460,7 @@ export const WanConfigurationPage: React.FC = () => {
           isOpen={quickDrawerOpen}
           deviceId={selectedDevice._id}
           profile={null}
+          lanPortCount={/4410|PLATINUM[-_ ]?4410|GX[-_ ]?4410|EARTH|1010|1001|2[-_ ]?PORT/i.test(String(selectedDevice?.modelName || '')) ? 2 : 4}
           onClose={() => setQuickDrawerOpen(false)}
           onSaved={() => {
             setStatusBanner(`New WAN interface staged and pushed to ${selectedDevice.serialNumber}.`);

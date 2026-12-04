@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Globe, Shield, Lock, Save, CheckCircle2, AlertCircle } from 'lucide-react';
+import { X, Globe, Shield, Lock, Save, CheckCircle2, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { Button, Input } from '../ui/Button.js';
 import { api } from '../../services/api.js';
 
@@ -7,6 +7,8 @@ interface WanSlideOverDrawerProps {
   isOpen: boolean;
   deviceId: string;
   profile: any | null;
+  availableLanPorts?: Array<{ id: string; label: string }>;
+  lanPortCount?: number;
   onClose: () => void;
   onSaved: (commandId?: string) => void;
 }
@@ -15,6 +17,8 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
   isOpen,
   deviceId,
   profile,
+  availableLanPorts: propLanPorts,
+  lanPortCount = 4,
   onClose,
   onSaved,
 }) => {
@@ -30,6 +34,8 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
   const [enableDhcpServer, setEnableDhcpServer] = useState<boolean>(true);
   const [pppoeUsername, setPppoeUsername] = useState('');
   const [pppoePassword, setPppoePassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [lanPortBindings, setLanPortBindings] = useState<string[]>(['LAN1', 'LAN2']);
   const [staticIp, setStaticIp] = useState('');
   const [subnetMask, setSubnetMask] = useState('255.255.255.0');
   const [gateway, setGateway] = useState('');
@@ -39,16 +45,26 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const resolvedLanPorts = propLanPorts && propLanPorts.length > 0
+    ? propLanPorts
+    : Array.from({ length: lanPortCount <= 2 ? 2 : 4 }, (_, i) => ({
+        id: `LAN${i + 1}`,
+        label: lanPortCount <= 2 ? (i === 0 ? 'LAN 1 (GE)' : 'LAN 2 (FE)') : (i === 0 ? 'LAN 1 (GE)' : `LAN ${i + 1}`),
+      }));
+
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
     setSuccessMsg(null);
+    setShowPassword(false);
+    const validIds = new Set(resolvedLanPorts.map((p) => p.id));
     if (profile) {
       const nextConnType = (profile.connectionType as any) || 'PPPoE';
+      const hasVlanId = Number(profile.vlanId) > 0;
       const nextVlanMode: 'TAG' | 'UNTAG' | 'TRANSPARENT' =
         profile.vlanMode === 'UNTAG' || profile.vlanMode === 'TRANSPARENT'
           ? profile.vlanMode
-          : profile.vlanEnabled === false
+          : profile.vlanEnabled === false && !hasVlanId
           ? 'UNTAG'
           : 'TAG';
       setName(profile.name || '1_INTERNET_R_VID');
@@ -62,7 +78,15 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
       setNatEnabled(profile.natEnabled !== false);
       setEnableDhcpServer(profile.enableDhcpServer !== false);
       setPppoeUsername(profile.pppoeUsername || '');
-      setPppoePassword('');
+      setPppoePassword(profile.pppoePassword || '');
+      const rawBindings = Array.isArray(profile.lanPortBindings) ? profile.lanPortBindings : [];
+      const mapped = rawBindings
+        .map((b: string) => {
+          const u = String(b).toUpperCase().replace(/\s+/g, '');
+          return u === 'FE' ? 'LAN1' : u === 'GE' ? 'LAN2' : u;
+        })
+        .filter((id: string) => validIds.has(id));
+      setLanPortBindings(mapped.length > 0 ? Array.from(new Set(mapped)) : resolvedLanPorts.slice(0, 2).map((p) => p.id));
       setStaticIp(profile.ipAddress || profile.staticIp || '');
       setSubnetMask(profile.subnetMask || '255.255.255.0');
       setGateway(profile.gateway || '');
@@ -81,6 +105,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
       setEnableDhcpServer(true);
       setPppoeUsername('');
       setPppoePassword('');
+      setLanPortBindings(resolvedLanPorts.map((p) => p.id));
       setStaticIp('');
       setSubnetMask('255.255.255.0');
       setGateway('');
@@ -129,6 +154,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
         mtu: Number(mtu) || (isPpp ? 1492 : 1500),
         natEnabled: isBridge ? false : natEnabled,
         enableDhcpServer: isBridge ? false : enableDhcpServer,
+        lanPortBindings: serviceType === 'TR069' || serviceType === 'VOICE' ? [] : lanPortBindings,
         pppoeUsername: isPpp ? pppoeUsername.trim() : undefined,
         ipAddress: isStatic ? staticIp.trim() : undefined,
         subnetMask: isStatic ? subnetMask.trim() || '255.255.255.0' : undefined,
@@ -355,13 +381,59 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                   onChange={(e) => setPppoeUsername(e.target.value)}
                   placeholder="subscriber@isp.net"
                 />
-                <Input
-                  label="New PPPoE Password (leave blank to keep)"
-                  type="password"
-                  value={pppoePassword}
-                  onChange={(e) => setPppoePassword(e.target.value)}
-                  placeholder="••••••••"
-                />
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-medium text-[#334155]">
+                      PPPoE Password
+                      {!pppoePassword && profile?.passwordConfigured && (
+                        <span className="ml-1 text-[10px] text-amber-700 font-normal">(Saved on router — masked by CPE)</span>
+                      )}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="inline-flex items-center space-x-1 text-[11px] font-semibold text-[#2563EB] hover:underline"
+                    >
+                      {showPassword ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                      <span>{showPassword ? 'Hide' : 'Show'}</span>
+                    </button>
+                  </div>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={pppoePassword}
+                    onChange={(e) => setPppoePassword(e.target.value)}
+                    placeholder={profile?.passwordConfigured ? 'Configured on ONT (type to replace)' : 'Enter PPPoE password'}
+                    className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs font-mono text-[#0F172A]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {serviceType !== 'TR069' && serviceType !== 'VOICE' && (
+              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#334155] block">
+                  LAN Port Bindings ({resolvedLanPorts.length}-Port Hardware)
+                </span>
+                <div className="flex flex-wrap gap-3">
+                  {resolvedLanPorts.map((port) => {
+                    const checked = lanPortBindings.includes(port.id);
+                    return (
+                      <label key={port.id} className="flex items-center space-x-1.5 text-xs font-semibold text-[#0F172A] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setLanPortBindings((prev) =>
+                              prev.includes(port.id) ? prev.filter((x) => x !== port.id) : [...prev, port.id]
+                            )
+                          }
+                          className="rounded border-slate-300 text-[#2563EB]"
+                        />
+                        <span>{port.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

@@ -5541,6 +5541,18 @@ ${stringElements}
         ? this.pickNonMaskedSecret(pMap, [`${prefix}.Password`, `${prefix}.X_CT-COM_Password`, `${prefix}.X_HW_Password`])
         : undefined;
 
+      const rawLanBind = pMap.get(`${prefix}.X_CT-COM_LanInterface`) || pMap.get(`${prefix}.X_CT_COM_LanInterface`) || rawMap[`${prefix}.X_CT-COM_LanInterface`] || rawMap[`${prefix}.X_CT_COM_LanInterface`] || '';
+      const parsedLanBindings: string[] = [];
+      const parsedSsidBindings: string[] = [];
+      if (rawLanBind) {
+        for (const seg of String(rawLanBind).split(',')) {
+          const lm = seg.match(/LANEthernetInterfaceConfig\.(\d+)/i);
+          if (lm && !parsedLanBindings.includes(`LAN${lm[1]}`)) parsedLanBindings.push(`LAN${lm[1]}`);
+          const wm = seg.match(/WLANConfiguration\.(\d+)/i);
+          if (wm && !parsedSsidBindings.includes(`SSID${wm[1]}`)) parsedSsidBindings.push(`SSID${wm[1]}`);
+        }
+      }
+
       const dnsParts = connDns ? connDns.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
       const normalizedStatus = /connected/i.test(connStatus) && !/dis/i.test(connStatus)
         ? 'Connected'
@@ -5569,6 +5581,8 @@ ${stringElements}
         vlanEnabled: isVlanTagMode && Boolean(connVlan),
         ipAssignment: /static/i.test(connAddressing) ? 'Static' : 'DHCP',
         natEnabled: connNat !== undefined ? (connNat !== '0' && connNat !== 'false') : !isBridged,
+        ...(parsedLanBindings.length > 0 ? { lanPortBindings: parsedLanBindings } : {}),
+        ...(parsedSsidBindings.length > 0 ? { ssidBindings: parsedSsidBindings } : {}),
         ...(connMtuRaw && !isNaN(Number(connMtuRaw)) ? { mtu: Number(connMtuRaw) } : {}),
         isProtected: isTr069,
         cpeObjectPath: `${prefix}.`,
@@ -5637,6 +5651,8 @@ ${stringElements}
             if (incoming.mode) existing.mode = incoming.mode;
             if (incoming.ipAssignment) existing.ipAssignment = incoming.ipAssignment;
             if (incoming.natEnabled !== undefined) existing.natEnabled = incoming.natEnabled;
+            if (Array.isArray(incoming.lanPortBindings) && incoming.lanPortBindings.length > 0) existing.lanPortBindings = incoming.lanPortBindings;
+            if (Array.isArray(incoming.ssidBindings) && incoming.ssidBindings.length > 0) existing.ssidBindings = incoming.ssidBindings;
             if (incoming.mtu) existing.mtu = incoming.mtu;
             if (incoming.cpeObjectPath) existing.cpeObjectPath = incoming.cpeObjectPath;
             if (incoming.serviceType) existing.serviceType = incoming.serviceType;

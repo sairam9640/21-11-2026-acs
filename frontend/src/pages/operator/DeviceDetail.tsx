@@ -1314,7 +1314,10 @@ export const DeviceDetail: React.FC = () => {
 
     // Restore exact Port & SSID Bindings
     setPWanPorts(Array.isArray(profile.wanPortBindings) && profile.wanPortBindings.length > 0 ? profile.wanPortBindings : ['WAN1']);
-    setPLanPorts(Array.isArray(profile.lanPortBindings) && profile.lanPortBindings.length > 0 ? profile.lanPortBindings : ['LAN1', 'LAN2', 'LAN3', 'LAN4']);
+    const hwLanDefault = Array.isArray(workspace?.wan?.availableLanPorts) && workspace.wan.availableLanPorts.length > 0
+      ? workspace.wan.availableLanPorts.map((p: any) => p.id)
+      : ['LAN1', 'LAN2'];
+    setPLanPorts(Array.isArray(profile.lanPortBindings) && profile.lanPortBindings.length > 0 ? profile.lanPortBindings : hwLanDefault);
     setPSsidBindings(Array.isArray(profile.ssidBindings) && profile.ssidBindings.length > 0 ? profile.ssidBindings : ['2.4GHz SSID-1', '5GHz SSID-1']);
     setShowWanPassword(false);
     const formEl = document.getElementById('wan-profile-editor-card');
@@ -2444,10 +2447,22 @@ export const DeviceDetail: React.FC = () => {
                             <tr key={prof._id || pIdx} className="hover:bg-[#F8FAFC]">
                               <td className="py-2.5 px-3">
                                 <div className="font-bold text-[#0F172A]">{prof.name}</div>
-                                <div className="text-[10px] font-mono text-[#64748B]">{prof.pppoeUsername || prof.cpeObjectPath || '—'}</div>
+                                <div className="text-[10px] font-mono text-[#64748B] flex flex-wrap items-center gap-1.5">
+                                  <span>{prof.pppoeUsername || prof.cpeObjectPath || '—'}</span>
+                                  {prof.connectionType === 'PPPoE' && (prof.pppoePassword || prof.passwordConfigured) && (
+                                    <span className="px-1 rounded bg-blue-50 text-[#2563EB] font-semibold">
+                                      {prof.pppoePassword ? 'Pass Stored' : 'Pass On ONT'}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-2.5 px-3 font-mono font-semibold text-[#334155]">
-                                {prof.connectionType || 'PPPoE'} ({prof.mode || 'Route'})
+                                <div>{prof.connectionType || 'PPPoE'} ({prof.mode || 'Route'})</div>
+                                {!prof.isProtected && Array.isArray(prof.lanPortBindings) && prof.lanPortBindings.length > 0 && (
+                                  <div className="text-[10px] font-normal text-[#64748B]">
+                                    Ports: {prof.lanPortBindings.join(', ')}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-2.5 px-3">
                                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
@@ -3113,10 +3128,13 @@ export const DeviceDetail: React.FC = () => {
             {activeTab === 'wan' && (
               <WanManagementSuite
                 deviceId={id || ''}
-                device={workspace?.device || {
-                  modelName: workspace?.header?.model || workspace?.device?.modelName,
-                  serialNumber: workspace?.header?.serialNumber || workspace?.device?.serialNumber,
-                  manufacturer: workspace?.device?.manufacturer || workspace?.header?.vendor
+                device={{
+                  ...(workspace?.device || {
+                    modelName: workspace?.header?.model || workspace?.device?.modelName,
+                    serialNumber: workspace?.header?.serialNumber || workspace?.device?.serialNumber,
+                    manufacturer: workspace?.device?.manufacturer || workspace?.header?.vendor,
+                  }),
+                  lanPortCount: workspace?.wan?.lanPortCount,
                 }}
                 onRefreshTelemetry={handleRefreshTelemetry}
                 onCommandQueued={(cmdId, title) => {
@@ -4988,6 +5006,8 @@ export const DeviceDetail: React.FC = () => {
         isOpen={wanDrawerOpen}
         deviceId={id || ''}
         profile={wanDrawerProfile}
+        availableLanPorts={workspace?.wan?.availableLanPorts}
+        lanPortCount={workspace?.wan?.lanPortCount}
         onClose={() => setWanDrawerOpen(false)}
         onSaved={(cmdId) => {
           if (cmdId) {

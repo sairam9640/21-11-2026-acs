@@ -2561,6 +2561,414 @@ export async function buildTr069WanParams(profile: any, device: any): Promise<Ar
   return params;
 }
 
+function decodeWanSecret(val: any): string {
+  if (!val || typeof val !== 'string') return '';
+  const t = val.trim();
+  if (!t || /^[\*\u2022]+$/.test(t)) return '';
+  if (/^[A-Za-z0-9+/]+={1,2}$/.test(t) || (/^[A-Za-z0-9+/]{8,}$/.test(t) && t.length % 4 === 0)) {
+    try {
+      const dec = Buffer.from(t, 'base64').toString('utf8');
+      if (
+        dec &&
+        /^[\x20-\x7E]+$/.test(dec) &&
+        Buffer.from(dec, 'utf8').toString('base64').replace(/=+$/, '') === t.replace(/=+$/, '') &&
+        (t.endsWith('=') || /[^A-Za-z0-9]/.test(dec))
+      ) {
+        return dec;
+      }
+    } catch {}
+  }
+  return t;
+}
+
+function detectDeviceHardwareLanPorts(device: any, rawParams: Record<string, any> = {}) {
+  const keys = Object.keys(rawParams || {});
+  const detectedIndices = new Set<number>();
+  for (const k of keys) {
+    const m = k.match(/LANDevice\.\d+\.LANEthernetInterfaceConfig\.(\d+)\./i);
+    if (m) {
+      const idx = parseInt(m[1], 10);
+      if (idx >= 1 && idx <= 8) detectedIndices.add(idx);
+    }
+  }
+  if (detectedIndices.size === 0) {
+    for (const k of keys) {
+      const m = k.match(/^Device\.Ethernet\.Interface\.(\d+)\./i);
+      if (m) {
+        const up = String(rawParams[`Device.Ethernet.Interface.${m[1]}.Upstream`] || '').toLowerCase();
+        const nm = String(rawParams[`Device.Ethernet.Interface.${m[1]}.Name`] || '').toUpperCase();
+        if (up === 'true' || up === '1' || /PON|WAN|VEIP/i.test(nm)) continue;
+        const idx = parseInt(m[1], 10);
+        if (idx >= 1 && idx <= 8) detectedIndices.add(idx);
+      }
+    }
+  }
+
+  const maxIdx = detectedIndices.size > 0 ? Math.max(...Array.from(detectedIndices)) : 0;
+  const modelSig = `${device?.manufacturer || ''} ${device?.modelName || ''}`;
+  const is2PortRegex = /4410|PLATINUM[-_ ]?4410|GX[-_ ]?4410|EARTH|SY[-_ ]?GPON[-_ ]?1010|ST[-_ ]?1001|2[-_ ]?PORT/i.test(modelSig);
+
+  const lanPortCount =
+    maxIdx >= 3 && maxIdx <= 8
+      ? (maxIdx <= 4 ? 4 : maxIdx)
+      : maxIdx === 1 || maxIdx === 2
+      ? 2
+      : is2PortRegex
+      ? 2
+      : 4;
+  const is2PortModel = lanPortCount <= 2;
+
+  const availableLanPorts = Array.from({ length: lanPortCount }, (_, i) => {
+    const n = i + 1;
+    const label = is2PortModel
+      ? n === 1
+        ? 'LAN 1 (GE)'
+        : 'LAN 2 (FE)'
+      : n === 1
+      ? 'LAN 1 (GE)'
+      : `LAN ${n}`;
+    return { id: `LAN${n}`, label };
+  });
+
+  return { lanPortCount, is2PortModel, availableLanPorts };
+}
+
+function normalizeLanPortBindings(
+  rawBindings: any[] | undefined,
+  lanPortCount: number,
+  isManagement: boolean
+): string[] {
+  if (isManagement) return [];
+  const validSet = new Set(Array.from({ length: lanPortCount }, (_, i) => `LAN${i + 1}`));
+  const mapped: string[] = [];
+  for (const item of Array.isArray(rawBindings) ? rawBindings : []) {
+    const u = String(item || '').toUpperCase().replace(/\s+/g, '');
+    let norm = u;
+    if (u === 'FE' || u === 'ETH1') norm = 'LAN1';
+    else if (u === 'GE' || u === 'ETH2') norm = 'LAN2';
+    else if (/^ETH(\d+)$/.test(u)) norm = u.replace('ETH', 'LAN');
+    if (validSet.has(norm) && !mapped.includes(norm)) {
+      mapped.push(norm);
+    }
+  }
+  return mapped;
+}
+
+function formatHydratedWanProfile(
+  p: any,
+  idx: number,
+  ctx: {
+    device: any;
+    raw: Record<string, any>;
+    customer: any;
+    primaryWanRef: any;
+    lanCaps: { lanPortCount: number; is2PortModel: boolean };
+    fallbackUser?: string;
+    fallbackPass?: string;
+    wan1LiveName?: string;
+    wan2LiveName?: string;
+    wan2LiveUser?: string;
+    wan2LiveIp?: string;
+    wan1LiveIp?: string;
+  }
+) {
+  const { device, raw, customer, primaryWanRef, lanCaps } = ctx;
+  const slotMatch = (p.cpeObjectPath || '').match(/WANConnectionDevice\.(\d+)\./i);
+  const slotNum = slotMatch ? slotMatch[1] : (idx === 0 ? '1' : idx === 1 ? '2' : String(idx + 1));
+  const prefix = p.cpeObjectPath ? String(p.cpeObjectPath).replace(/\.$/, '') : '';
+  const slotPrefix = `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}`;
+
+  const rawSvcList =
+    (prefix
+      ? raw[`${prefix}.X_CT-COM_ServiceList`] ||
+        raw[`${prefix}.X_CT_COM_ServiceList`] ||
+        raw[`${prefix}.X_HW_SERVICELIST`] ||
+        raw[`${prefix}.ServiceList`]
+      : '') ||
+    p.serviceType ||
+    p.bearerService ||
+    '';
+  const combinedSvcUpper = `${p.name || ''} ${rawSvcList}`.toUpperCase();
+  const isManagement =
+    /TR069|MGMT/.test(combinedSvcUpper) &&
+    !/INTERNET|VOIP|VOICE|IPTV/.test(combinedSvcUpper) &&
+    p.connectionType !== 'PPPoE' &&
+    p.linkMode !== 'PPP';
+  const isVoice = /VOIP|VOICE/.test(combinedSvcUpper) && !/INTERNET/.test(combinedSvcUpper);
+  const isPppoe =
+    !isManagement &&
+    !isVoice &&
+    (p.connectionType === 'PPPoE' || p.linkMode === 'PPP' || /WANPPPConnection/i.test(prefix) || Boolean(p.pppoeUsername));
+  const resolvedBearer = rawSvcList
+    ? String(rawSvcList).toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')
+    : isManagement
+    ? 'TR069'
+    : isVoice
+    ? 'VOICE'
+    : 'INTERNET';
+
+  const liveCpeName =
+    (prefix ? raw[`${prefix}.Name`] : undefined) ||
+    raw[`${slotPrefix}.WANPPPConnection.1.Name`] ||
+    raw[`${slotPrefix}.WANIPConnection.1.Name`];
+  let canonicalName = liveCpeName || p.name;
+  if (!canonicalName || canonicalName === '1_OTHER_IP' || canonicalName === '2_INTERNET_R') {
+    canonicalName = isManagement ? (ctx.wan1LiveName || '1_TR069_R_VID_100') : (ctx.wan2LiveName || 'INTERNET_PPPoE');
+  }
+
+  const slotLiveUser =
+    (prefix ? raw[`${prefix}.Username`] : undefined) ||
+    raw[`${slotPrefix}.WANPPPConnection.1.Username`] ||
+    '';
+  const slotLiveIp =
+    (prefix ? raw[`${prefix}.ExternalIPAddress`] || raw[`${prefix}.RemoteIPAddress`] : undefined) ||
+    raw[`${slotPrefix}.WANPPPConnection.1.ExternalIPAddress`] ||
+    raw[`${slotPrefix}.WANIPConnection.1.ExternalIPAddress`] ||
+    '';
+
+  const rawSlotVlan =
+    raw[`${slotPrefix}.X_CT-COM_WANEponLinkConfig.VLANIDMark`] ||
+    raw[`${slotPrefix}.X_CT_COM_WANEponLinkConfig.VLANIDMark`] ||
+    raw[`${slotPrefix}.X_CT-COM_WANGponLinkConfig.VLANIDMark`] ||
+    raw[`${slotPrefix}.X_CT_COM_WANGponLinkConfig.VLANIDMark`] ||
+    raw[`${slotPrefix}.X_CT-COM_WANLinkConfig.VLANIDMark`] ||
+    raw[`${slotPrefix}.VLANID`] ||
+    (prefix ? raw[`${prefix}.X_CT-COM_VlanID`] : undefined) ||
+    (prefix ? raw[`${prefix}.X_CT_COM_VlanID`] : undefined) ||
+    (prefix ? raw[`${prefix}.X_CT-COM_VLAN`] : undefined) ||
+    (prefix ? raw[`${prefix}.X_HW_VLAN`] : undefined) ||
+    (prefix ? raw[`${prefix}.X_ZTE-COM_VLANID`] : undefined) ||
+    (prefix ? raw[`${prefix}.X_BROADCOM_COM_VlanMuxID`] : undefined) ||
+    (prefix ? raw[`${prefix}.VLANID`] : undefined);
+
+  const parsedRawVlan = rawSlotVlan !== undefined && rawSlotVlan !== '' ? parseInt(String(rawSlotVlan), 10) : NaN;
+  const parsedDbVlan = p.vlanId !== undefined && p.vlanId !== null && p.vlanId !== '' ? Number(p.vlanId) : NaN;
+  let resolvedVlanId: number | undefined =
+    !isNaN(parsedRawVlan) && parsedRawVlan > 0
+      ? parsedRawVlan
+      : !isNaN(parsedDbVlan) && parsedDbVlan > 0
+      ? parsedDbVlan
+      : undefined;
+
+  if (!resolvedVlanId) {
+    const vidMatch = String(canonicalName).match(/VID_(\d+)/i);
+    if (vidMatch) {
+      resolvedVlanId = Number(vidMatch[1]);
+    } else if (isPppoe && ((device as any).wanVlan || (!isManagement && (customer as any)?.wanConfig?.vlanId))) {
+      resolvedVlanId = Number((device as any).wanVlan || (customer as any)?.wanConfig?.vlanId);
+    }
+  }
+
+  const liveConnType =
+    (prefix ? raw[`${prefix}.ConnectionType`] : undefined) ||
+    raw[`${slotPrefix}.WANIPConnection.1.ConnectionType`] ||
+    raw[`${slotPrefix}.WANPPPConnection.1.ConnectionType`] ||
+    p.connectionType ||
+    '';
+  const liveAddressing =
+    (prefix ? raw[`${prefix}.AddressingType`] : undefined) ||
+    raw[`${slotPrefix}.WANIPConnection.1.AddressingType`] ||
+    p.ipAssignment ||
+    '';
+  const isLiveBridged = liveConnType === 'IP_Bridged' || p.connectionType === 'Bridge' || p.mode === 'Bridge' || /bridge/i.test(canonicalName);
+  const resolvedMode = isLiveBridged ? 'Bridge' : 'Route';
+
+  const rawEponMode =
+    raw[`${slotPrefix}.X_CT-COM_WANEponLinkConfig.Mode`] ??
+    raw[`${slotPrefix}.X_CT_COM_WANEponLinkConfig.Mode`] ??
+    raw[`${slotPrefix}.X_CT-COM_WANGponLinkConfig.Mode`] ??
+    raw[`${slotPrefix}.X_CT_COM_WANGponLinkConfig.Mode`] ??
+    (prefix ? raw[`${prefix}.X_CT-COM_VLANEnabled`] ?? raw[`${prefix}.VLANEnabled`] : undefined);
+  const isExplicitUntag =
+    p.vlanMode === 'UNTAG' ||
+    p.vlanMode === 'TRANSPARENT' ||
+    (rawEponMode !== undefined && /^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)));
+  const isTagMode = isExplicitUntag
+    ? false
+    : (rawEponMode !== undefined && /^(?:1|true|tag)$/i.test(String(rawEponMode))) ||
+      Boolean(resolvedVlanId && resolvedVlanId > 0) ||
+      p.vlanMode === 'TAG' ||
+      p.vlanEnabled === true;
+
+  const isPrimaryProfile = Boolean(
+    primaryWanRef &&
+      ((p._id && String(p._id) === String(primaryWanRef._id)) ||
+        (p.cpeObjectPath && p.cpeObjectPath === primaryWanRef.cpeObjectPath) ||
+        p.name === primaryWanRef.name)
+  );
+  const resolvedPppUser = isManagement
+    ? ''
+    : slotLiveUser || p.pppoeUsername || (isPrimaryProfile ? (ctx.wan2LiveUser || ctx.fallbackUser || '') : '');
+
+  const slotLiveGateway =
+    (prefix ? raw[`${prefix}.DefaultGateway`] : undefined) ||
+    raw[`${slotPrefix}.WANPPPConnection.1.DefaultGateway`] ||
+    raw[`${slotPrefix}.WANIPConnection.1.DefaultGateway`] ||
+    '';
+  const slotLiveMask =
+    (prefix ? raw[`${prefix}.SubnetMask`] : undefined) ||
+    raw[`${slotPrefix}.WANPPPConnection.1.SubnetMask`] ||
+    raw[`${slotPrefix}.WANIPConnection.1.SubnetMask`] ||
+    '';
+  const slotLiveDns =
+    (prefix ? raw[`${prefix}.DNSServers`] : undefined) ||
+    raw[`${slotPrefix}.WANPPPConnection.1.DNSServers`] ||
+    raw[`${slotPrefix}.WANIPConnection.1.DNSServers`] ||
+    '';
+  const slotLiveMtu =
+    (prefix ? raw[`${prefix}.MaxMTUSize`] : undefined) ||
+    raw[`${slotPrefix}.WANPPPConnection.1.MaxMTUSize`] ||
+    raw[`${slotPrefix}.WANIPConnection.1.MaxMTUSize`] ||
+    '';
+  const dnsParts = String(slotLiveDns || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const resolvedPrimaryDns = dnsParts[0] || p.primaryDns || '';
+  const resolvedSecondaryDns = dnsParts[1] || p.secondaryDns || '';
+  const parsedMtu = slotLiveMtu ? parseInt(String(slotLiveMtu), 10) : NaN;
+
+  // Dynamic LAN port & SSID bindings from live router parameter X_CT-COM_LanInterface if present
+  const rawLanIntf = prefix
+    ? raw[`${prefix}.X_CT-COM_LanInterface`] || raw[`${prefix}.X_CT_COM_LanInterface`] || ''
+    : '';
+  const liveLanBindings: string[] = [];
+  const liveSsidBindings: string[] = [];
+  if (rawLanIntf) {
+    for (const seg of String(rawLanIntf).split(',')) {
+      const lm = seg.match(/LANEthernetInterfaceConfig\.(\d+)/i);
+      if (lm) liveLanBindings.push(`LAN${lm[1]}`);
+      const wm = seg.match(/WLANConfiguration\.(\d+)/i);
+      if (wm) liveSsidBindings.push(`SSID${wm[1]}`);
+    }
+  }
+
+  const normalizedDbLan = normalizeLanPortBindings(p.lanPortBindings, lanCaps.lanPortCount, isManagement);
+  const resolvedLanBindings = isManagement
+    ? []
+    : liveLanBindings.length > 0
+    ? normalizeLanPortBindings(liveLanBindings, lanCaps.lanPortCount, false)
+    : normalizedDbLan.length > 0
+    ? normalizedDbLan
+    : Array.from({ length: Math.min(2, lanCaps.lanPortCount) }, (_, i) => `LAN${i + 1}`);
+
+  const resolvedSsidBindings = isManagement
+    ? []
+    : liveSsidBindings.length > 0
+    ? Array.from(new Set(liveSsidBindings))
+    : Array.isArray(p.ssidBindings) && p.ssidBindings.length > 0
+    ? p.ssidBindings
+    : ['SSID1'];
+
+  // Decrypt / extract PPPoE password cleanly from DB profile, live CPE params, or assigned customer
+  const slotPassKeys = prefix
+    ? [
+        raw[`${prefix}.Password`],
+        raw[`${prefix}.X_CT-COM_Password`],
+        raw[`${prefix}.X_HW_Password`],
+      ]
+    : [];
+  const rawPassCandidates = [
+    p.pppoePassword,
+    p.pppoePasswordEncrypted,
+    ...slotPassKeys,
+    isPrimaryProfile ? ctx.fallbackPass : '',
+    isPrimaryProfile ? (customer as any)?.wanConfig?.pppoePasswordEncrypted : '',
+    isPrimaryProfile ? (customer as any)?.wanConfig?.pppoePassword : '',
+  ];
+  let resolvedPlainPass = '';
+  if (!isManagement) {
+    for (const cand of rawPassCandidates) {
+      const dec = decodeWanSecret(cand);
+      if (dec) {
+        resolvedPlainPass = dec;
+        break;
+      }
+    }
+  }
+
+  const resolvedIpAssignment: 'DHCP' | 'Static' = isPppoe
+    ? 'DHCP'
+    : /static/i.test(String(liveAddressing || '')) || p.connectionType === 'Static'
+    ? 'Static'
+    : 'DHCP';
+  const resolvedConnectionType: 'PPPoE' | 'IPoE_DHCP' | 'Static' | 'Bridge' = isPppoe
+    ? 'PPPoE'
+    : isLiveBridged
+    ? 'Bridge'
+    : resolvedIpAssignment === 'Static'
+    ? 'Static'
+    : 'IPoE_DHCP';
+
+  const liveStatusRaw = prefix ? raw[`${prefix}.ConnectionStatus`] : undefined;
+  const resolvedStatus: 'Connected' | 'Disconnected' | 'Connecting' | 'Provisioning' = liveStatusRaw
+    ? /connected/i.test(String(liveStatusRaw)) && !/dis/i.test(String(liveStatusRaw))
+      ? 'Connected'
+      : /dis/i.test(String(liveStatusRaw))
+      ? 'Disconnected'
+      : 'Connecting'
+    : p.status || (device.status === 'online' ? 'Connected' : 'Connecting');
+
+  const resolvedIp = isManagement
+    ? slotLiveIp && slotLiveIp !== '0.0.0.0'
+      ? slotLiveIp
+      : p.ipAddress || ctx.wan1LiveIp || null
+    : (slotLiveIp && slotLiveIp !== '0.0.0.0' ? slotLiveIp : null) ||
+      p.ipAddress ||
+      (isPrimaryProfile ? ctx.wan2LiveIp : null) ||
+      null;
+
+  return {
+    _id: p._id ? String(p._id) : String(idx),
+    index: idx,
+    name: canonicalName,
+    transMode: p.transMode || 'PON',
+    mode: resolvedMode,
+    enableWan: p.enableWan !== false,
+    bearerService: resolvedBearer,
+    linkMode: isPppoe ? 'PPP' : p.linkMode || 'IP',
+    ipProtocol: p.ipProtocol || 'IPv4',
+    ipAssignment: resolvedIpAssignment,
+    connectionType: resolvedConnectionType,
+    serviceType: resolvedBearer,
+    serviceUsage: p.serviceUsage || {
+      internet: resolvedBearer.includes('INTERNET'),
+      voip: resolvedBearer.includes('VOIP') || resolvedBearer.includes('VOICE'),
+      tr069: isManagement || resolvedBearer.includes('TR069'),
+      iptvDhcp: resolvedBearer.includes('IPTV') && !isLiveBridged,
+      iptvBridge: isLiveBridged,
+      other: resolvedBearer === 'OTHER',
+    },
+    vlanMode: isTagMode ? 'TAG' : (p.vlanMode === 'TRANSPARENT' ? 'TRANSPARENT' : 'UNTAG'),
+    vlanEnabled: isTagMode && Boolean(resolvedVlanId && resolvedVlanId > 0),
+    vlanId: isTagMode ? resolvedVlanId : undefined,
+    vlanPriority8021p: p.vlanPriority8021p !== undefined ? Number(p.vlanPriority8021p) : 0,
+    multicastVlanId: p.multicastVlanId !== undefined ? Number(p.multicastVlanId) : isManagement ? 0 : -1,
+    enableDhcpServer: isManagement || resolvedMode === 'Bridge' ? false : p.enableDhcpServer !== false,
+    mtu: (!isNaN(parsedMtu) && parsedMtu >= 576 ? parsedMtu : undefined) || p.mtu || (isPppoe ? 1492 : 1500),
+    natEnabled: isManagement || resolvedMode === 'Bridge' ? false : p.natEnabled !== false,
+    firewallEnabled: p.firewallEnabled !== undefined ? Boolean(p.firewallEnabled) : true,
+    dnsStatus: resolvedPrimaryDns ? 'Enable' : p.dnsStatus || 'Disable',
+    dnsServers: slotLiveDns || p.dnsServers || (resolvedPrimaryDns ? `${resolvedPrimaryDns}${resolvedSecondaryDns ? `,${resolvedSecondaryDns}` : ''}` : ''),
+    primaryDns: resolvedPrimaryDns,
+    secondaryDns: resolvedSecondaryDns,
+    wanPortBindings: p.wanPortBindings && p.wanPortBindings.length > 0 ? p.wanPortBindings : ['WAN1'],
+    lanPortBindings: resolvedLanBindings,
+    ssidBindings: resolvedSsidBindings,
+    pppoeUsername: resolvedPppUser,
+    pppoePassword: resolvedPlainPass,
+    passwordConfigured: isManagement ? false : Boolean(resolvedPlainPass || p.passwordConfigured || p.pppoePasswordEncrypted),
+    pppoePasswordMasked: '••••••••',
+    ipAddress: resolvedIp,
+    subnetMask: (slotLiveMask && slotLiveMask !== '0.0.0.0' ? slotLiveMask : '') || p.subnetMask || (isManagement ? '255.255.255.0' : '0.0.0.0'),
+    gateway: (slotLiveGateway && slotLiveGateway !== '0.0.0.0' ? slotLiveGateway : null) || p.gateway || null,
+    dns: slotLiveDns || p.dnsServers || (resolvedPrimaryDns ? `${resolvedPrimaryDns}${resolvedSecondaryDns ? `,${resolvedSecondaryDns}` : ''}` : ''),
+    status: resolvedStatus,
+    isDefault: Boolean(isPrimaryProfile || p.isDefault === true),
+    isProtected: isManagement,
+    cpeObjectPath: p.cpeObjectPath,
+    lastKnownGoodBackup: p.lastKnownGoodBackup,
+    lastError: p.lastError,
+  };
+}
+
 /**
  * Helper to sync primary WAN profile to Customer.wanConfig
  */
@@ -2738,10 +3146,10 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
       device.wanProfiles = [...(device.wanProfiles || []), pppProfile] as any;
       await device.save();
     }
-    const is2Port = /4410|PLATINUM[-_ ]?4410|GX[-_ ]?4410|EARTH|1010|1001/i.test(String(device.modelName || ''));
+    const raw = device.rawParameters || {};
+    const lanCaps = detectDeviceHardwareLanPorts(device, raw);
 
     // Auto-migrate legacy mock/stale profile names (e.g. WAN_PPP_1, WAN_IP_2) to canonical live CPE names
-    const raw = device.rawParameters || {};
     const rawPppEntries = Object.keys(raw)
       .map((k) => {
         const m = k.match(/((?:InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANPPPConnection\.\d+)|(?:Device\.PPP\.Interface\.\d+))\.Username$/i);
@@ -2764,77 +3172,20 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
     let hasModifications = false;
     const primaryWanRef = selectPrimaryInternetWan(device);
     const profiles = (device.wanProfiles || []).map((p: any, idx: number) => {
-      const slotMatch = (p.cpeObjectPath || '').match(/WANConnectionDevice\.(\d+)\./i);
-      const slotNum = slotMatch ? slotMatch[1] : (idx === 0 ? '1' : (idx === 1 ? '2' : '3'));
-      const prefix = p.cpeObjectPath ? p.cpeObjectPath.replace(/\.$/, '') : '';
-      const rawSvcList = (prefix ? (raw[`${prefix}.X_CT-COM_ServiceList`] || raw[`${prefix}.X_CT_COM_ServiceList`] || raw[`${prefix}.X_HW_SERVICELIST`] || raw[`${prefix}.ServiceList`]) : '') || p.serviceType || p.bearerService || '';
-      const combinedSvcUpper = `${p.name || ''} ${rawSvcList}`.toUpperCase();
-      const isManagement = (/TR069|MGMT/.test(combinedSvcUpper)) && !(/INTERNET|VOIP|VOICE|IPTV/.test(combinedSvcUpper)) && p.connectionType !== 'PPPoE' && p.linkMode !== 'PPP';
-      const isVoice = /VOIP|VOICE/.test(combinedSvcUpper) && !/INTERNET/.test(combinedSvcUpper);
-      const isPppoe = !isManagement && !isVoice && (p.connectionType === 'PPPoE' || p.linkMode === 'PPP' || /WANPPPConnection/i.test(prefix) || Boolean(p.pppoeUsername));
-      const resolvedBearer = rawSvcList
-        ? String(rawSvcList).toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')
-        : (isManagement ? 'TR069' : (isVoice ? 'VOICE' : 'INTERNET'));
-
-      const liveCpeName =
-        (prefix ? raw[`${prefix}.Name`] : undefined) ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.Name`] ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.Name`];
-      let canonicalName = liveCpeName || p.name;
-      if (!canonicalName || canonicalName === '1_OTHER_IP' || canonicalName === '2_INTERNET_R') {
-        canonicalName = isManagement ? (wan1LiveName || '1_TR069_R_VID_100') : (wan2LiveName || 'INTERNET_PPPoE');
-      }
-
-      const slotLiveUser =
-        (prefix ? raw[`${prefix}.Username`] : undefined) ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.Username`] ||
-        '';
-      const slotLiveIp =
-        (prefix ? raw[`${prefix}.ExternalIPAddress`] : undefined) ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.ExternalIPAddress`] ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.ExternalIPAddress`] ||
-        '';
-
-      const rawSlotVlan = raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`] ||
-                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.VLANIDMark`] ||
-                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`] ||
-                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.VLANIDMark`] ||
-                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`] ||
-                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`] ||
-                          (prefix ? raw[`${prefix}.X_CT-COM_VlanID`] : undefined) ||
-                          (prefix ? raw[`${prefix}.X_CT_COM_VlanID`] : undefined) ||
-                          (prefix ? raw[`${prefix}.X_HW_VLAN`] : undefined) ||
-                          (prefix ? raw[`${prefix}.X_ZTE-COM_VLANID`] : undefined) ||
-                          (prefix ? raw[`${prefix}.VLANID`] : undefined);
-      let resolvedVlanId = rawSlotVlan ? parseInt(String(rawSlotVlan), 10) : p.vlanId;
-      if (!resolvedVlanId || isNaN(Number(resolvedVlanId))) {
-        const vidMatch = String(canonicalName).match(/VID_(\d+)/i);
-        if (vidMatch) {
-          resolvedVlanId = Number(vidMatch[1]);
-        } else if (isPppoe && ((device as any).wanVlan || (!isManagement && (customer as any)?.wanConfig?.vlanId))) {
-          resolvedVlanId = (device as any).wanVlan || (customer as any)?.wanConfig?.vlanId;
-        }
-      }
-
-      // Check live connection mode and VLAN mode
-      const liveConnType = (prefix ? raw[`${prefix}.ConnectionType`] : undefined) ||
-                           raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.ConnectionType`] ||
-                           raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.ConnectionType`] ||
-                           p.connectionType || '';
-      const isLiveBridged = liveConnType === 'IP_Bridged' || /bridge/i.test(canonicalName) || p.mode === 'Bridge';
-      const resolvedMode = isLiveBridged ? 'Bridge' : 'Route';
-
-      const rawEponMode = raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`] ??
-                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`] ??
-                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`] ??
-                          raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`] ??
-                          (prefix ? raw[`${prefix}.X_CT-COM_VLANEnabled`] : undefined);
-      const isExplicitUntag = rawEponMode !== undefined && /^(?:2|false|untag|transparent)$/i.test(String(rawEponMode));
-      const isTagMode = isExplicitUntag
-        ? false
-        : (rawEponMode !== undefined && String(rawEponMode) === '1') ||
-          Boolean(resolvedVlanId && resolvedVlanId > 0) ||
-          p.vlanMode === 'TAG';
+      const hydrated = formatHydratedWanProfile(p, idx, {
+        device,
+        raw,
+        customer,
+        primaryWanRef,
+        lanCaps,
+        fallbackUser: pppoeUser,
+        fallbackPass: pppoePass,
+        wan1LiveName,
+        wan2LiveName,
+        wan2LiveUser,
+        wan2LiveIp,
+        wan1LiveIp,
+      });
 
       const rawKeys = Object.keys(device?.rawParameters || {});
       const confirmedPppKey = rawKeys.find(k => /WANConnectionDevice\.\d+\.WANPPPConnection\.\d+\./i.test(k));
@@ -2844,140 +3195,40 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         if (m) dynamicCustomerPath = `${m[1]}.`;
       }
       if (!dynamicCustomerPath) {
-        const isGx = /4410|Platinum|GX[-_ ]?4410/i.test(String(device?.modelName || ''));
-        dynamicCustomerPath = isGx
+        dynamicCustomerPath = lanCaps.is2PortModel
           ? 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.'
           : 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.';
       }
-
-      const cpePath = p.cpeObjectPath || (isManagement
+      const cpePath = hydrated.cpeObjectPath || (hydrated.isProtected
         ? 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.'
         : dynamicCustomerPath);
 
       const stableId = p._id ? String(p._id) : new Types.ObjectId().toString();
       if (
         !p._id ||
-        p.name !== canonicalName ||
+        p.name !== hydrated.name ||
         p.cpeObjectPath !== cpePath ||
-        (resolvedVlanId && p.vlanId !== resolvedVlanId) ||
-        p.vlanMode !== (isTagMode ? 'TAG' : 'UNTAG') ||
-        p.vlanEnabled !== (isTagMode && Boolean(resolvedVlanId))
+        (hydrated.vlanId && p.vlanId !== hydrated.vlanId) ||
+        p.vlanMode !== hydrated.vlanMode ||
+        p.vlanEnabled !== hydrated.vlanEnabled
       ) {
         hasModifications = true;
       }
 
-      const isPrimaryProfile = primaryWanRef && ((p._id && String(p._id) === String(primaryWanRef._id)) || (p.cpeObjectPath && p.cpeObjectPath === primaryWanRef.cpeObjectPath) || p.name === primaryWanRef.name);
-      const resolvedPppUser = isManagement
-        ? ''
-        : (slotLiveUser || p.pppoeUsername || (isPrimaryProfile ? (wan2LiveUser || pppoeUser) : ''));
-
-      const slotLiveGateway =
-        (prefix ? raw[`${prefix}.DefaultGateway`] : undefined) ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.DefaultGateway`] ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.DefaultGateway`] ||
-        '';
-      const slotLiveMask =
-        (prefix ? raw[`${prefix}.SubnetMask`] : undefined) ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.SubnetMask`] ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.SubnetMask`] ||
-        '';
-      const slotLiveDns =
-        (prefix ? raw[`${prefix}.DNSServers`] : undefined) ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.DNSServers`] ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.DNSServers`] ||
-        '';
-      const slotLiveMtu =
-        (prefix ? raw[`${prefix}.MaxMTUSize`] : undefined) ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.MaxMTUSize`] ||
-        raw[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.1.MaxMTUSize`] ||
-        '';
-      const dnsParts = String(slotLiveDns || '').split(',').map((s) => s.trim()).filter(Boolean);
-      const resolvedPrimaryDns = dnsParts[0] || p.primaryDns || '';
-      const resolvedSecondaryDns = dnsParts[1] || p.secondaryDns || '';
-      const parsedMtu = slotLiveMtu ? parseInt(String(slotLiveMtu), 10) : NaN;
-
-      const rawPassCandidate =
-        p.pppoePassword ||
-        p.pppoePasswordEncrypted ||
-        (prefix ? (raw[`${prefix}.Password`] || raw[`${prefix}.X_CT-COM_Password`]) : '') ||
-        (isPrimaryProfile ? pppoePass : '');
-      const decodePass = (val: any): string => {
-        if (!val || typeof val !== 'string') return '';
-        const t = val.trim();
-        if (!t || /^\*+$/.test(t)) return '';
-        if (/^[A-Za-z0-9+/=]{4,}$/.test(t) && t.length % 4 === 0) {
-          try {
-            const dec = Buffer.from(t, 'base64').toString('utf8');
-            if (dec && /^[\x20-\x7E]+$/.test(dec) && Buffer.from(dec, 'utf8').toString('base64').replace(/=+$/, '') === t.replace(/=+$/, '')) {
-              return dec;
-            }
-          } catch {}
-        }
-        return t;
-      };
-      const resolvedPlainPass = isManagement ? '' : decodePass(rawPassCandidate);
-
-      return {
-        _id: stableId,
-        index: idx,
-        name: canonicalName,
-        transMode: p.transMode || 'PON',
-        mode: resolvedMode,
-        enableWan: p.enableWan !== false,
-        bearerService: resolvedBearer,
-        linkMode: isPppoe ? 'PPP' : (p.linkMode || 'IP'),
-        ipProtocol: p.ipProtocol || 'IPv4',
-        ipAssignment: isPppoe ? 'DHCP' : (p.ipAssignment || (p.connectionType === 'Static' ? 'Static' : 'DHCP')),
-        connectionType: isPppoe ? 'PPPoE' : (isLiveBridged ? 'Bridge' : (p.connectionType || 'IP_Routed')),
-        serviceType: resolvedBearer,
-        serviceUsage: p.serviceUsage || {
-          internet: resolvedBearer === 'INTERNET',
-          voip: resolvedBearer === 'VOIP' || resolvedBearer === 'VOICE',
-          tr069: isManagement,
-          iptvDhcp: resolvedBearer === 'IPTV',
-          iptvBridge: isLiveBridged,
-          other: resolvedBearer === 'OTHER',
-        },
-        vlanMode: isTagMode ? 'TAG' : 'UNTAG',
-        vlanEnabled: isTagMode && Boolean(resolvedVlanId),
-        vlanId: resolvedVlanId,
-        vlanPriority8021p: p.vlanPriority8021p !== undefined ? Number(p.vlanPriority8021p) : 0,
-        multicastVlanId: p.multicastVlanId !== undefined ? Number(p.multicastVlanId) : (isManagement ? 0 : -1),
-        enableDhcpServer: isManagement ? false : (p.enableDhcpServer !== false),
-        mtu: (!isNaN(parsedMtu) && parsedMtu >= 576 ? parsedMtu : undefined) || p.mtu || (isPppoe ? 1492 : 1500),
-        natEnabled: isManagement || resolvedMode === 'Bridge' ? false : (p.natEnabled !== false),
-        firewallEnabled: p.firewallEnabled !== undefined ? Boolean(p.firewallEnabled) : true,
-        dnsStatus: resolvedPrimaryDns ? 'Enable' : (p.dnsStatus || 'Disable'),
-        dnsServers: slotLiveDns || p.dnsServers || (resolvedPrimaryDns ? `${resolvedPrimaryDns}${resolvedSecondaryDns ? `,${resolvedSecondaryDns}` : ''}` : ''),
-        primaryDns: resolvedPrimaryDns,
-        secondaryDns: resolvedSecondaryDns,
-        wanPortBindings: p.wanPortBindings && p.wanPortBindings.length > 0 ? p.wanPortBindings : ['WAN1'],
-        lanPortBindings: isManagement ? [] : (p.lanPortBindings && p.lanPortBindings.length > 0 ? p.lanPortBindings : (is2Port ? ['FE', 'GE'] : ['LAN1', 'LAN2'])),
-        ssidBindings: isManagement ? [] : (p.ssidBindings && p.ssidBindings.length > 0 ? p.ssidBindings : ['SSID1']),
-        pppoeUsername: resolvedPppUser,
-        ...(resolvedPlainPass ? { pppoePassword: resolvedPlainPass } : {}),
-        passwordConfigured: isManagement ? false : Boolean(resolvedPlainPass || p.passwordConfigured),
-        pppoePasswordMasked: '••••••••',
-        ipAddress: isManagement ? (slotLiveIp || wan1LiveIp || null) : (slotLiveIp || p.ipAddress || (isPrimaryProfile ? wan2LiveIp : null) || null),
-        subnetMask: (slotLiveMask && slotLiveMask !== '0.0.0.0' ? slotLiveMask : '') || p.subnetMask || (isManagement ? '255.255.255.0' : '0.0.0.0'),
-        gateway: (slotLiveGateway && slotLiveGateway !== '0.0.0.0' ? slotLiveGateway : null) || p.gateway || null,
-        status: p.status || 'Connected',
-        isDefault: Boolean(isPrimaryProfile || p.isDefault === true),
-        isProtected: isManagement,
-        cpeObjectPath: cpePath,
-      };
+      return { ...hydrated, _id: stableId, cpeObjectPath: cpePath };
     });
 
     if (hasModifications) {
       device.wanProfiles = profiles.map(p => ({
         ...p,
+        ...(p.pppoePassword ? { pppoePasswordEncrypted: p.pppoePassword } : {}),
         _id: Types.ObjectId.isValid(p._id) ? new Types.ObjectId(p._id) : new Types.ObjectId(),
-      }));
+      })) as any;
       device.markModified('wanProfiles');
       await device.save();
     }
 
-    return res.json({ success: true, profiles, wanProfiles: profiles });
+    return res.json({ success: true, profiles, wanProfiles: profiles, hardwareCapabilities: lanCaps });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -2992,47 +3243,37 @@ operatorRouter.get('/devices/:id/wan/profiles/:profileId', async (req: Authentic
     const device = await Device.findOne({ $or: [{ _id: Types.ObjectId.isValid(id) ? id : undefined }, { serialNumber: id }] });
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
-    let targetProfile = (device.wanProfiles || []).find((p: any) => p._id && String(p._id) === profileId);
-    if (!targetProfile && !isNaN(parseInt(profileId, 10))) {
-      targetProfile = (device.wanProfiles || [])[parseInt(profileId, 10)];
+    let targetIdx = (device.wanProfiles || []).findIndex((p: any) => p._id && String(p._id) === profileId);
+    if (targetIdx === -1 && !isNaN(parseInt(profileId, 10))) {
+      const idx = parseInt(profileId, 10);
+      if ((device.wanProfiles || [])[idx]) targetIdx = idx;
     }
 
+    const targetProfile = targetIdx >= 0 ? (device.wanProfiles || [])[targetIdx] : null;
     if (!targetProfile) {
       return res.status(404).json({ success: false, error: 'WAN profile not found' });
     }
 
-    const p = targetProfile as any;
-    const profile = {
-      _id: p._id ? String(p._id) : profileId,
-      name: p.name,
-      connectionType: p.connectionType || 'PPPoE',
-      serviceType: p.serviceType || 'INTERNET',
-      serviceUsage: p.serviceUsage || {
-        internet: p.serviceType === 'INTERNET' || !p.serviceType,
-        voip: p.serviceType === 'VOIP',
-        tr069: p.serviceType === 'TR069',
-        iptvDhcp: p.serviceType === 'IPTV',
-        iptvBridge: false,
-        other: false,
-      },
-      vlanEnabled: p.vlanEnabled !== undefined ? Boolean(p.vlanEnabled) : true,
-      vlanId: p.vlanId !== undefined ? Number(p.vlanId) : 100,
-      vlanPriority8021p: p.vlanPriority8021p !== undefined ? Number(p.vlanPriority8021p) : 0,
-      mtu: p.mtu || 1492,
-      natEnabled: p.natEnabled !== undefined ? Boolean(p.natEnabled) : true,
-      firewallEnabled: p.firewallEnabled !== undefined ? Boolean(p.firewallEnabled) : true,
-      wanPortBindings: p.wanPortBindings || ['WAN1'],
-      lanPortBindings: p.lanPortBindings || ['LAN1', 'LAN2', 'LAN3', 'LAN4'],
-      ssidBindings: p.ssidBindings || ['2.4GHz SSID-1', '5GHz SSID-1'],
-      pppoeUsername: p.pppoeUsername || '',
-      passwordConfigured: Boolean(p.pppoePasswordEncrypted || p.pppoePassword),
-      pppoePasswordMasked: '••••••••',
-      ipAddress: p.ipAddress || null,
-      status: p.status || 'Connected',
-      isDefault: Boolean(p.isDefault),
-    };
+    const customer = await Customer.findOne({
+      $or: [
+        { assignedDeviceId: device._id },
+        ...(device.customerId ? [{ _id: device.customerId }] : []),
+      ],
+    }).lean();
+    const raw = device.rawParameters || {};
+    const lanCaps = detectDeviceHardwareLanPorts(device, raw);
+    const primaryWanRef = selectPrimaryInternetWan(device);
+    const profile = formatHydratedWanProfile(targetProfile, targetIdx, {
+      device,
+      raw,
+      customer,
+      primaryWanRef,
+      lanCaps,
+      fallbackUser: (device as any).pppoeUsername || (customer as any)?.wanConfig?.pppoeUsername || '',
+      fallbackPass: (device as any).pppoePassword || (customer as any)?.wanConfig?.pppoePasswordEncrypted || '',
+    });
 
-    return res.json({ success: true, profile });
+    return res.json({ success: true, profile, hardwareCapabilities: lanCaps });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -3085,6 +3326,7 @@ const handleAddWanProfile = async (req: AuthenticatedRequest, res: Response) => 
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     if (!device.wanProfiles) device.wanProfiles = [];
+    const lanCaps = detectDeviceHardwareLanPorts(device, device.rawParameters || {});
 
     const isVlanOn = Boolean(vlanEnabled || req.body.vlanMode === 'TAG' || (vlanId && req.body.vlanMode !== 'UNTAG' && req.body.vlanMode !== 'TRANSPARENT'));
     const parsedVlanId = isVlanOn && vlanId !== undefined && vlanId !== '' && !isNaN(Number(vlanId)) ? Number(vlanId) : undefined;
@@ -3094,6 +3336,11 @@ const handleAddWanProfile = async (req: AuthenticatedRequest, res: Response) => 
     const resolvedServiceType = serviceType || req.body.bearerService || 'INTERNET';
     const isVoip = resolvedServiceType === 'VOIP' || resolvedServiceType === 'VOICE' || req.body.bearerService === 'VOIP';
     const isTr069 = resolvedServiceType === 'TR069' || req.body.bearerService === 'TR069';
+    const normalizedLanBindings = normalizeLanPortBindings(
+      Array.isArray(lanPortBindings) ? lanPortBindings : lanCaps.availableLanPorts.map((p) => p.id),
+      lanCaps.lanPortCount,
+      isTr069 && !resolvedServiceType.includes('INTERNET')
+    );
 
     const newWanProfile: any = {
       name: name || `${resolvedServiceType}_${connectionType}_${device.wanProfiles.length + 1}`,
@@ -3127,7 +3374,7 @@ const handleAddWanProfile = async (req: AuthenticatedRequest, res: Response) => 
       natEnabled: isBridged ? false : (natEnabled !== undefined ? Boolean(natEnabled) : true),
       firewallEnabled: Boolean(firewallEnabled),
       wanPortBindings: Array.isArray(wanPortBindings) ? wanPortBindings : ['WAN1'],
-      lanPortBindings: Array.isArray(lanPortBindings) ? lanPortBindings : ['LAN1', 'LAN2', 'LAN3', 'LAN4'],
+      lanPortBindings: normalizedLanBindings,
       ssidBindings: Array.isArray(ssidBindings) ? ssidBindings : ['2.4GHz SSID-1', '5GHz SSID-1'],
       pppoeUsername: pppoeUsername || '',
       pppoePasswordEncrypted: pppoePassword || '',
@@ -3196,13 +3443,20 @@ const handleAddWanProfile = async (req: AuthenticatedRequest, res: Response) => 
 
     triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
 
+    const primaryRefAdd = selectPrimaryInternetWan(device);
+    const hydratedProfilesAdd = (device.wanProfiles || []).map((p: any, i: number) =>
+      formatHydratedWanProfile(p, i, { device, raw: device.rawParameters || {}, customer: null, primaryWanRef: primaryRefAdd, lanCaps })
+    );
+    const savedHydratedAdd = hydratedProfilesAdd[hydratedProfilesAdd.length - 1] || savedProfile;
+
     return res.json({
       success: true,
       status: createdCmd ? 'SAVED_AND_QUEUED' : 'SAVED_LOCALLY',
       commandId: createdCmd?._id,
       message: `New WAN Profile [${savedProfile.name}] created and queued for TR-069 provisioning.`,
-      profile: savedProfile,
-      wanProfiles: device.wanProfiles,
+      profile: savedHydratedAdd,
+      wanProfiles: hydratedProfilesAdd,
+      hardwareCapabilities: lanCaps,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -3317,16 +3571,19 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
     if (req.body.linkMode !== undefined) currentProfile.linkMode = req.body.linkMode;
     if (req.body.ipAssignment !== undefined) currentProfile.ipAssignment = req.body.ipAssignment;
     if (serviceUsage !== undefined) currentProfile.serviceUsage = serviceUsage;
-    if (req.body.vlanMode !== undefined) currentProfile.vlanMode = req.body.vlanMode;
-    if (vlanEnabled !== undefined || req.body.vlanMode !== undefined) {
-      const isTag = req.body.vlanMode === 'TAG' || Boolean(vlanEnabled);
-      currentProfile.vlanEnabled = isTag;
-      if (!isTag && req.body.vlanMode === 'UNTAG') {
-        currentProfile.vlanId = undefined;
+    const rawEditVlanMode = req.body.vlanMode;
+    const explicitUntagEdit = rawEditVlanMode === 'UNTAG' || rawEditVlanMode === 'TRANSPARENT' || vlanEnabled === false;
+    const numericEditVlan = vlanId !== undefined && vlanId !== '' && !isNaN(Number(vlanId)) ? Number(vlanId) : NaN;
+    if (explicitUntagEdit) {
+      currentProfile.vlanMode = rawEditVlanMode === 'TRANSPARENT' ? 'TRANSPARENT' : 'UNTAG';
+      currentProfile.vlanEnabled = false;
+      currentProfile.vlanId = undefined;
+    } else if ((!isNaN(numericEditVlan) && numericEditVlan > 0) || rawEditVlanMode === 'TAG' || vlanEnabled === true) {
+      currentProfile.vlanMode = 'TAG';
+      currentProfile.vlanEnabled = true;
+      if (!isNaN(numericEditVlan) && numericEditVlan > 0) {
+        currentProfile.vlanId = numericEditVlan;
       }
-    }
-    if (vlanId !== undefined && (currentProfile.vlanEnabled || vlanEnabled || req.body.vlanMode === 'TAG')) {
-      currentProfile.vlanId = vlanId !== '' && !isNaN(Number(vlanId)) ? Number(vlanId) : undefined;
     }
     if (vlanPriority8021p !== undefined) currentProfile.vlanPriority8021p = Number(vlanPriority8021p);
     if (multicastVlanId !== undefined) currentProfile.multicastVlanId = Number(multicastVlanId);
@@ -3340,7 +3597,11 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
     if (natEnabled !== undefined) currentProfile.natEnabled = Boolean(natEnabled);
     if (firewallEnabled !== undefined) currentProfile.firewallEnabled = Boolean(firewallEnabled);
     if (wanPortBindings !== undefined) currentProfile.wanPortBindings = wanPortBindings;
-    if (lanPortBindings !== undefined) currentProfile.lanPortBindings = lanPortBindings;
+    if (lanPortBindings !== undefined) {
+      const editLanCaps = detectDeviceHardwareLanPorts(device, device.rawParameters || {});
+      const isMgmtEdit = /TR069|MGMT/i.test(`${currentProfile.serviceType || ''} ${currentProfile.bearerService || ''}`) && !/INTERNET/i.test(`${currentProfile.serviceType || ''} ${currentProfile.bearerService || ''}`);
+      currentProfile.lanPortBindings = normalizeLanPortBindings(lanPortBindings, editLanCaps.lanPortCount, isMgmtEdit);
+    }
     if (ssidBindings !== undefined) currentProfile.ssidBindings = ssidBindings;
     if (pppoeUsername !== undefined) currentProfile.pppoeUsername = pppoeUsername;
     if (pppoePassword && pppoePassword.length >= 1) {
@@ -3455,14 +3716,22 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
 
     triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
 
+    const editCaps = detectDeviceHardwareLanPorts(device, device.rawParameters || {});
+    const primaryRefEdit = selectPrimaryInternetWan(device);
+    const hydratedProfilesEdit = (device.wanProfiles || []).map((p: any, i: number) =>
+      formatHydratedWanProfile(p, i, { device, raw: device.rawParameters || {}, customer: null, primaryWanRef: primaryRefEdit, lanCaps: editCaps })
+    );
+    const hydratedEdited = hydratedProfilesEdit[targetIdx] || currentProfile;
+
     return res.json({
       success: true,
       status: commandId ? 'SAVED_AND_QUEUED' : 'SAVED_LOCALLY',
       message: commandId
         ? `WAN Profile [${currentProfile.name}] saved and queued for TR-069 delivery. Monitor Pending Updates for CPE verification.`
         : `WAN Profile [${currentProfile.name}] saved locally (no TR-069 parameters to push).`,
-      profile: currentProfile,
-      wanProfiles: device.wanProfiles,
+      profile: hydratedEdited,
+      wanProfiles: hydratedProfilesEdit,
+      hardwareCapabilities: editCaps,
       commandId,
     });
   } catch (error: any) {
@@ -3562,75 +3831,35 @@ operatorRouter.post('/devices/:id/wan/sync-live', async (req: AuthenticatedReque
       correlationId: `sync_live_wan_${Date.now()}`,
     }).catch(() => {});
 
-    // Ensure profiles are formatted properly
-    const is2Port = /4410|PLATINUM[-_ ]?4410|GX[-_ ]?4410|EARTH|1010|1001/i.test(String(device.modelName || ''));
-    const profiles = (device.wanProfiles || []).map((p: any, idx: number) => {
-      const isManagement = p.serviceType === 'TR069' || p.serviceType === 'VOIP/TR069' || p.name?.includes('TR069') || p.bearerService === 'TR069';
-      const isPppoe = p.connectionType === 'PPPoE' || p.linkMode === 'PPP' || p.name?.includes('INTERNET') || p.name?.includes('PPP');
-      const resolvedBearer = isManagement ? 'TR069' : (isPppoe ? 'INTERNET' : (p.bearerService || p.serviceType || 'INTERNET'));
-      
-      let resolvedVlanId = p.vlanId;
-      if (!resolvedVlanId || resolvedVlanId === 100) {
-        const vidMatch = String(p.name || '').match(/VID_(\d+)/i);
-        if (vidMatch) resolvedVlanId = Number(vidMatch[1]);
-      }
-      if (!resolvedVlanId) resolvedVlanId = isManagement ? 100 : 488;
+    triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
 
-      const hasVlan = Boolean(p.vlanEnabled !== false || (resolvedVlanId && Number(resolvedVlanId) > 0));
-
-      return {
-        _id: p._id ? String(p._id) : String(idx),
-        index: idx,
-        name: p.name || (isManagement ? '2_TR069_R_VID_100' : '3_INTERNET_R_VID_488'),
-        transMode: p.transMode || 'PON',
-        mode: p.mode || (p.connectionType === 'Bridge' ? 'Bridge' : 'Route'),
-        enableWan: p.enableWan !== false,
-        bearerService: resolvedBearer,
-        linkMode: isPppoe ? 'PPP' : 'IP',
-        ipProtocol: p.ipProtocol || 'IPv4',
-        ipAssignment: isPppoe ? 'DHCP' : (p.ipAssignment || (p.connectionType === 'Static' ? 'Static' : 'DHCP')),
-        connectionType: isPppoe ? 'PPPoE' : (p.connectionType || 'IP_Routed'),
-        serviceType: resolvedBearer,
-        serviceUsage: p.serviceUsage || {
-          internet: resolvedBearer === 'INTERNET',
-          voip: resolvedBearer === 'VOIP',
-          tr069: isManagement,
-          iptvDhcp: resolvedBearer === 'IPTV',
-          iptvBridge: false,
-          other: false,
-        },
-        vlanMode: hasVlan ? 'TAG' : 'UNTAG',
-        vlanEnabled: hasVlan,
-        vlanId: resolvedVlanId,
-        vlanPriority8021p: p.vlanPriority8021p !== undefined ? Number(p.vlanPriority8021p) : 0,
-        multicastVlanId: isManagement ? 0 : (p.multicastVlanId !== undefined ? Number(p.multicastVlanId) : -1),
-        enableDhcpServer: isManagement ? false : (p.enableDhcpServer !== false),
-        mtu: p.mtu || (isPppoe ? 1492 : 1500),
-        natEnabled: isManagement ? false : (p.natEnabled !== false),
-        firewallEnabled: p.firewallEnabled !== undefined ? Boolean(p.firewallEnabled) : true,
-        dnsStatus: p.dnsStatus || 'Disable',
-        primaryDns: p.primaryDns || '',
-        secondaryDns: p.secondaryDns || '',
-        wanPortBindings: p.wanPortBindings && p.wanPortBindings.length > 0 ? p.wanPortBindings : ['WAN1'],
-        lanPortBindings: isManagement ? [] : (p.lanPortBindings && p.lanPortBindings.length > 0 ? p.lanPortBindings : (is2Port ? ['FE', 'GE'] : ['LAN1', 'LAN2'])),
-        ssidBindings: isManagement ? [] : (p.ssidBindings && p.ssidBindings.length > 0 ? p.ssidBindings : ['SSID1']),
-        pppoeUsername: isManagement ? '' : (p.pppoeUsername || ''),
-        passwordConfigured: isManagement ? false : Boolean(p.pppoePasswordEncrypted || p.pppoePassword),
-        pppoePasswordMasked: '••••••••',
-        ipAddress: isManagement ? (p.ipAddress || device.ipAddress || null) : (p.ipAddress || null),
-        subnetMask: p.subnetMask || (isManagement ? '255.255.255.0' : null),
-        gateway: p.gateway || null,
-        status: p.status || (device.status === 'online' ? 'Connected' : 'Connecting'),
-        isDefault: isPppoe ? true : false,
-        isProtected: isManagement,
-      };
-    });
+    const customer = await Customer.findOne({
+      $or: [
+        { assignedDeviceId: device._id },
+        ...(device.customerId ? [{ _id: device.customerId }] : []),
+      ],
+    }).lean();
+    const raw = device.rawParameters || {};
+    const lanCaps = detectDeviceHardwareLanPorts(device, raw);
+    const primaryWanRef = selectPrimaryInternetWan(device);
+    const profiles = (device.wanProfiles || []).map((p: any, idx: number) =>
+      formatHydratedWanProfile(p, idx, {
+        device,
+        raw,
+        customer,
+        primaryWanRef,
+        lanCaps,
+        fallbackUser: (device as any).pppoeUsername || (customer as any)?.wanConfig?.pppoeUsername || '',
+        fallbackPass: (device as any).pppoePassword || (customer as any)?.wanConfig?.pppoePasswordEncrypted || '',
+      })
+    );
 
     return res.json({
       success: true,
       message: 'Live CPE parameters queried and synchronized successfully.',
       profiles,
       wanProfiles: profiles,
+      hardwareCapabilities: lanCaps,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -5602,72 +5831,40 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           },
           discoveredInterfaces,
         },
-        wan: {
-          ip: realWanIp || 'Unassigned',
-          pppoeUsername: realWanUser || null,
-          vlanId: mainWanVlan,
-          connectionType: internetWan?.connectionType || 'PPPoE',
-          status: (internetWan?.status === 'Connected' || device.status === 'online') ? 'Connected' : 'Disconnected',
-          subnetMask: realWanSubnet || internetWan?.subnetMask || null,
-          gateway: realWanGateway || internetWan?.gateway || null,
-          dns: realWanDns || internetWan?.dns || null,
-          mtu: internetWan?.mtu || 1492,
-          natEnabled: internetWan?.natEnabled !== false,
-          firewallEnabled: internetWan?.firewallEnabled !== false,
-          profiles: (d.wanProfiles && d.wanProfiles.length > 0 ? d.wanProfiles : []).map((p: any, idx: number) => {
-            const pPrefix = p.cpeObjectPath ? String(p.cpeObjectPath).replace(/\.$/, '') : '';
-            const pSvcCombined = `${p.name || ''} ${p.serviceType || ''} ${p.bearerService || ''}`.toUpperCase();
-            const pIsMgmt =
-              (/TR069|MGMT/.test(pSvcCombined) && !/INTERNET|VOIP|VOICE|IPTV/.test(pSvcCombined) && p.connectionType !== 'PPPoE' && p.linkMode !== 'PPP') ||
-              Boolean(p.isProtected && !/INTERNET|VOIP|VOICE|IPTV/.test(pSvcCombined));
-            const pIsPrimary = internetWan && ((p._id && String(p._id) === String(internetWan._id)) || (p.cpeObjectPath && p.cpeObjectPath === internetWan.cpeObjectPath) || p.name === internetWan.name);
-            const pRawIp = pPrefix ? (rawParams[`${pPrefix}.ExternalIPAddress`] || rawParams[`${pPrefix}.RemoteIPAddress`]) : undefined;
-            const pRawUser = pPrefix ? rawParams[`${pPrefix}.Username`] : undefined;
-            const pRawGw = pPrefix ? rawParams[`${pPrefix}.DefaultGateway`] : undefined;
-            const pRawDns = pPrefix ? rawParams[`${pPrefix}.DNSServers`] : undefined;
-            const pRawMask = pPrefix ? rawParams[`${pPrefix}.SubnetMask`] : undefined;
-            const pRawConnType = pPrefix ? rawParams[`${pPrefix}.ConnectionType`] : undefined;
-            const pIsBridged = p.mode === 'Bridge' || p.connectionType === 'Bridge' || /_Bridged$/i.test(String(pRawConnType || ''));
-            return {
-              _id: p._id ? String(p._id) : String(idx),
-              index: idx,
-              name: p.name || `WAN_${idx + 1}`,
-              connectionType: p.connectionType || (pIsBridged ? 'Bridge' : 'PPPoE'),
-              mode: p.mode || (pIsBridged ? 'Bridge' : 'Route'),
-              serviceType: p.serviceType || 'INTERNET',
-              serviceUsage: p.serviceUsage || {
-                internet: !pIsMgmt,
-                voip: false,
-                tr069: pIsMgmt,
-                iptvDhcp: false,
-                iptvBridge: false,
-                other: false,
-              },
-              vlanEnabled: Boolean(p.vlanEnabled),
-              vlanId: p.vlanId !== undefined ? Number(p.vlanId) : null,
-              vlanMode: p.vlanMode || (p.vlanEnabled ? 'TAG' : 'UNTAG'),
-              vlanPriority8021p: p.vlanPriority8021p !== undefined ? Number(p.vlanPriority8021p) : 0,
-              mtu: p.mtu || 1492,
-              natEnabled: p.natEnabled !== undefined ? Boolean(p.natEnabled) : (!pIsMgmt && !pIsBridged),
-              firewallEnabled: p.firewallEnabled !== undefined ? Boolean(p.firewallEnabled) : true,
-              wanPortBindings: p.wanPortBindings || ['WAN1'],
-              lanPortBindings: pIsMgmt ? [] : (p.lanPortBindings || (is2PortModel ? ['LAN1', 'LAN2'] : ['LAN1', 'LAN2', 'LAN3', 'LAN4'])),
-              ssidBindings: pIsMgmt ? [] : (p.ssidBindings || ['2.4GHz SSID-1', '5GHz SSID-1']),
-              pppoeUsername: pIsMgmt ? '' : (pRawUser || p.pppoeUsername || (pIsPrimary ? (realWanUser || '') : '')),
-              passwordConfigured: pIsMgmt ? false : Boolean(p.pppoePasswordEncrypted || p.pppoePassword || (pIsPrimary && customerObj?.wanConfig?.pppoePasswordEncrypted)),
-              pppoePasswordMasked: '••••••••',
-              ipAddress: (pRawIp && pRawIp !== '0.0.0.0' ? pRawIp : null) || p.ipAddress || (pIsPrimary ? realWanIp : null) || null,
-              gateway: (pRawGw && pRawGw !== '0.0.0.0' ? pRawGw : null) || p.gateway || (pIsPrimary ? realWanGateway : null),
-              dns: pRawDns || p.dnsServers || p.dns || (pIsPrimary ? realWanDns : null),
-              dnsServers: pRawDns || p.dnsServers || p.dns || (pIsPrimary ? realWanDns : null),
-              subnetMask: (pRawMask && pRawMask !== '0.0.0.0' ? pRawMask : null) || p.subnetMask || (pIsPrimary ? realWanSubnet : null),
-              status: p.status || (device.status === 'online' ? 'Connected' : 'Disconnected'),
-              isDefault: Boolean(pIsPrimary || (p.isDefault !== undefined ? p.isDefault : idx === 0)),
-              isProtected: pIsMgmt,
-              cpeObjectPath: p.cpeObjectPath,
-            };
-          }),
-        },
+        wan: (() => {
+          const wsLanCaps = detectDeviceHardwareLanPorts(device, rawParams);
+          const wsHydratedProfiles = (d.wanProfiles && d.wanProfiles.length > 0 ? d.wanProfiles : []).map((p: any, idx: number) =>
+            formatHydratedWanProfile(p, idx, {
+              device,
+              raw: rawParams,
+              customer: customerObj,
+              primaryWanRef: internetWan,
+              lanCaps: wsLanCaps,
+              fallbackUser: realWanUser || '',
+              fallbackPass: d.pppoePassword || customerObj?.wanConfig?.pppoePasswordEncrypted || customerObj?.wanConfig?.pppoePassword || '',
+              wan2LiveIp: realWanIp || '',
+            })
+          );
+          const wsPrimary = wsHydratedProfiles.find((p: any) => !p.isProtected && (p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE')) || wsHydratedProfiles[0];
+          return {
+            ip: wsPrimary?.ipAddress || realWanIp || 'Unassigned',
+            pppoeUsername: wsPrimary?.pppoeUsername || realWanUser || null,
+            pppoePassword: wsPrimary?.pppoePassword || '',
+            vlanId: wsPrimary?.vlanId ?? mainWanVlan,
+            connectionType: wsPrimary?.connectionType || internetWan?.connectionType || 'PPPoE',
+            status: (wsPrimary?.status === 'Connected' || internetWan?.status === 'Connected' || device.status === 'online') ? 'Connected' : 'Disconnected',
+            subnetMask: wsPrimary?.subnetMask || realWanSubnet || internetWan?.subnetMask || null,
+            gateway: wsPrimary?.gateway || realWanGateway || internetWan?.gateway || null,
+            dns: wsPrimary?.dns || realWanDns || internetWan?.dns || null,
+            mtu: wsPrimary?.mtu || internetWan?.mtu || 1492,
+            natEnabled: wsPrimary?.natEnabled ?? (internetWan?.natEnabled !== false),
+            firewallEnabled: internetWan?.firewallEnabled !== false,
+            lanPortCount: wsLanCaps.lanPortCount,
+            is2PortModel: wsLanCaps.is2PortModel,
+            availableLanPorts: wsLanCaps.availableLanPorts,
+            profiles: wsHydratedProfiles,
+          };
+        })(),
         connectedDevices,
         lanHostCount: Math.max(d.lanHostCount || 0, connectedDevices.length, liveOnlineCount || 0),
         liveOnlineCount,

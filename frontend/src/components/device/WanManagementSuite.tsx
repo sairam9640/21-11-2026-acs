@@ -141,20 +141,43 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
   const [deleteConfirmProfile, setDeleteConfirmProfile] = useState<WanProfileData | null>(null);
 
   const modelUpper = String(device?.modelName || '').toUpperCase();
-  const is2PortModel = /4410|PLATINUM[-_ ]?4410|GX[-_ ]?4410|EARTH|1010|1001/i.test(modelUpper);
+  const inferred2Port = /4410|PLATINUM[-_ ]?4410|GX[-_ ]?4410|EARTH|1010|1001|2[-_ ]?PORT/i.test(modelUpper);
   const supportsVoip = /2122|4420|VOIP|VOICE|FXS|HGU|G-140W|G-240W|F670/i.test(modelUpper);
 
-  const availableLanPorts = is2PortModel
-    ? [
-        { id: 'FE', label: 'FE (Fast Ethernet)' },
-        { id: 'GE', label: 'GE (Gigabit Ethernet)' },
-      ]
-    : [
-        { id: 'LAN1', label: 'LAN 1 (GE)' },
-        { id: 'LAN2', label: 'LAN 2 (FE)' },
-        { id: 'LAN3', label: 'LAN 3' },
-        { id: 'LAN4', label: 'LAN 4' },
-      ];
+  const [hardwareCaps, setHardwareCaps] = useState<{
+    lanPortCount: number;
+    is2PortModel: boolean;
+    availableLanPorts: Array<{ id: string; label: string }>;
+  } | null>(null);
+
+  const is2PortModel = hardwareCaps ? hardwareCaps.is2PortModel : (device?.lanPortCount ? device.lanPortCount <= 2 : inferred2Port);
+  const lanPortCount = hardwareCaps ? hardwareCaps.lanPortCount : (device?.lanPortCount || (is2PortModel ? 2 : 4));
+
+  const availableLanPorts = useMemo(() => {
+    if (hardwareCaps?.availableLanPorts?.length) return hardwareCaps.availableLanPorts;
+    return is2PortModel
+      ? [
+          { id: 'LAN1', label: 'LAN 1 (GE)' },
+          { id: 'LAN2', label: 'LAN 2 (FE)' },
+        ]
+      : [
+          { id: 'LAN1', label: 'LAN 1 (GE)' },
+          { id: 'LAN2', label: 'LAN 2' },
+          { id: 'LAN3', label: 'LAN 3' },
+          { id: 'LAN4', label: 'LAN 4' },
+        ];
+  }, [hardwareCaps, is2PortModel]);
+
+  const normalizeLanBindingsForHardware = (bindings?: string[], count = lanPortCount): string[] => {
+    const valid = new Set(Array.from({ length: count }, (_, i) => `LAN${i + 1}`));
+    const out: string[] = [];
+    for (const rawItem of Array.isArray(bindings) ? bindings : []) {
+      const u = String(rawItem || '').toUpperCase().replace(/\s+/g, '');
+      const mapped = u === 'FE' || u === 'ETH1' ? 'LAN1' : u === 'GE' || u === 'ETH2' ? 'LAN2' : /^ETH\d+$/.test(u) ? u.replace('ETH', 'LAN') : u;
+      if (valid.has(mapped) && !out.includes(mapped)) out.push(mapped);
+    }
+    return out;
+  };
 
   const availableSsids = [
     { id: 'SSID1', label: 'SSID 1 (Primary)' },
@@ -187,7 +210,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       primaryDns: '',
       secondaryDns: '',
       wanPortBindings: ['WAN1'],
-      lanPortBindings: is2PortModel ? ['FE', 'GE'] : ['LAN1', 'LAN2', 'LAN3', 'LAN4'],
+      lanPortBindings: is2PortModel ? ['LAN1', 'LAN2'] : ['LAN1', 'LAN2', 'LAN3', 'LAN4'],
       ssidBindings: ['SSID1'],
       pppoeUsername: '',
       pppoePassword: '',
@@ -209,22 +232,31 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await api.getWanProfiles(deviceId);
+      const res: any = await api.getWanProfiles(deviceId);
+      const nextCaps = res?.hardwareCapabilities || hardwareCaps;
+      const nextPortCount = nextCaps?.lanPortCount || lanPortCount;
+      if (res?.hardwareCapabilities) {
+        setHardwareCaps(res.hardwareCapabilities);
+      }
       if (res.success && res.profiles) {
-        setProfiles(res.profiles);
-        if (res.profiles.length > 0) {
+        const normalizedList = res.profiles.map((p: any) => ({
+          ...p,
+          lanPortBindings: p.isProtected ? [] : normalizeLanBindingsForHardware(p.lanPortBindings, nextPortCount),
+        }));
+        setProfiles(normalizedList);
+        if (normalizedList.length > 0) {
           const internetProf =
-            res.profiles.find(
+            normalizedList.find(
               (p: any) =>
                 p.bearerService === 'INTERNET' ||
                 p.serviceType === 'INTERNET' ||
                 p.connectionType === 'PPPoE' ||
                 /INTERNET|PPP/i.test(p.name || '')
-            ) || res.profiles.find((p: any) => !p.isProtected && p.serviceType !== 'TR069');
+            ) || normalizedList.find((p: any) => !p.isProtected && p.serviceType !== 'TR069');
           const current =
-            (selectedProfileId && res.profiles.find((p: any) => (p._id || p.name) === selectedProfileId)) ||
+            (selectedProfileId && normalizedList.find((p: any) => (p._id || p.name) === selectedProfileId)) ||
             internetProf ||
-            res.profiles[0];
+            normalizedList[0];
           setSelectedProfileId(current._id || '0');
           setActiveForm(JSON.parse(JSON.stringify(current)));
         } else {
@@ -239,13 +271,16 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
   };
 
   useEffect(() => {
+    setHardwareCaps(null);
     setSelectedProfileId('');
     fetchProfiles();
   }, [deviceId]);
 
   const handleSelectProfile = (prof: WanProfileData, idxFallback = 0) => {
     setSelectedProfileId(prof._id || String(idxFallback));
-    setActiveForm(JSON.parse(JSON.stringify(prof)));
+    const clone = JSON.parse(JSON.stringify(prof));
+    clone.lanPortBindings = clone.isProtected ? [] : normalizeLanBindingsForHardware(clone.lanPortBindings);
+    setActiveForm(clone);
     setSuccessMsg(null);
     setErrorMsg(null);
   };
@@ -275,7 +310,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       primaryDns: '',
       secondaryDns: '',
       wanPortBindings: ['WAN1'],
-      lanPortBindings: is2PortModel ? ['FE', 'GE'] : ['LAN1', 'LAN2'],
+      lanPortBindings: ['LAN1', 'LAN2'],
       ssidBindings: ['SSID1'],
       pppoeUsername: '',
       pppoePassword: '',
@@ -295,7 +330,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
   const applyServicePreset = (presetId: PresetTemplateId) => {
     if (!activeForm) return;
-    const defaultLan = is2PortModel ? ['FE', 'GE'] : ['LAN1', 'LAN2'];
+    const defaultLan = ['LAN1', 'LAN2'];
     if (presetId === 'pppoe_internet') {
       setActiveForm({
         ...activeForm,
@@ -312,7 +347,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         mtu: 1492,
         natEnabled: true,
         enableDhcpServer: true,
-        lanPortBindings: activeForm.lanPortBindings?.length ? activeForm.lanPortBindings : defaultLan,
+        lanPortBindings: activeForm.lanPortBindings?.length ? normalizeLanBindingsForHardware(activeForm.lanPortBindings) : defaultLan,
         ssidBindings: activeForm.ssidBindings?.length ? activeForm.ssidBindings : ['SSID1'],
       });
     } else if (presetId === 'ipoe_dhcp') {
@@ -331,7 +366,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         mtu: 1500,
         natEnabled: true,
         enableDhcpServer: true,
-        lanPortBindings: activeForm.lanPortBindings?.length ? activeForm.lanPortBindings : defaultLan,
+        lanPortBindings: activeForm.lanPortBindings?.length ? normalizeLanBindingsForHardware(activeForm.lanPortBindings) : defaultLan,
         ssidBindings: activeForm.ssidBindings?.length ? activeForm.ssidBindings : ['SSID1'],
       });
     } else if (presetId === 'static_biz') {
@@ -353,7 +388,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         dnsStatus: 'Enable',
         primaryDns: activeForm.primaryDns || '8.8.8.8',
         secondaryDns: activeForm.secondaryDns || '1.1.1.1',
-        lanPortBindings: activeForm.lanPortBindings?.length ? activeForm.lanPortBindings : defaultLan,
+        lanPortBindings: activeForm.lanPortBindings?.length ? normalizeLanBindingsForHardware(activeForm.lanPortBindings) : defaultLan,
         ssidBindings: activeForm.ssidBindings?.length ? activeForm.ssidBindings : ['SSID1'],
       });
     } else if (presetId === 'bridge_iptv') {
@@ -372,7 +407,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         mtu: 1500,
         natEnabled: false,
         enableDhcpServer: false,
-        lanPortBindings: is2PortModel ? ['GE'] : ['LAN4'],
+        lanPortBindings: is2PortModel ? ['LAN2'] : ['LAN4'],
         ssidBindings: [],
       });
     } else if (presetId === 'voice_sip') {
@@ -418,19 +453,27 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const res = await api.syncLiveWanProfiles(deviceId);
+      const res: any = await api.syncLiveWanProfiles(deviceId);
+      if (res?.hardwareCapabilities) {
+        setHardwareCaps(res.hardwareCapabilities);
+      }
+      const nextCount = res?.hardwareCapabilities?.lanPortCount || lanPortCount;
       if (res.success && res.profiles) {
-        setProfiles(res.profiles);
-        const internetProf = res.profiles.find(
+        const normalizedList = res.profiles.map((p: any) => ({
+          ...p,
+          lanPortBindings: p.isProtected ? [] : normalizeLanBindingsForHardware(p.lanPortBindings, nextCount),
+        }));
+        setProfiles(normalizedList);
+        const internetProf = normalizedList.find(
           (p: any) =>
             p.bearerService === 'INTERNET' ||
             p.serviceType === 'INTERNET' ||
             p.name?.includes('INTERNET')
         );
         const current =
-          (selectedProfileId && res.profiles.find((p: any) => p._id === selectedProfileId)) ||
+          (selectedProfileId && normalizedList.find((p: any) => p._id === selectedProfileId)) ||
           internetProf ||
-          res.profiles[0];
+          normalizedList[0];
         if (current) {
           setSelectedProfileId(current._id || '0');
           setActiveForm(JSON.parse(JSON.stringify(current)));
@@ -692,11 +735,17 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
           res.message || `WAN Configuration [${activeForm.name}] staged & queued for TR-069 dispatch to ONT.`
         );
         setIsDiffModalOpen(false);
+        if (res.profile) {
+          setSelectedProfileId(res.profile._id || selectedProfileId);
+          setActiveForm(JSON.parse(JSON.stringify(res.profile)));
+        }
+        if (Array.isArray(res.wanProfiles)) {
+          setProfiles(res.wanProfiles);
+        }
+        await fetchProfiles();
+        onRefreshTelemetry?.();
         if (res.commandId && onCommandQueued) {
           onCommandQueued(res.commandId, `Staging WAN Configuration [${activeForm.name}] to physical ONT...`);
-        } else {
-          await fetchProfiles();
-          onRefreshTelemetry?.();
         }
       } else {
         setErrorMsg(res.error || 'Failed to dispatch WAN configuration');
@@ -1241,7 +1290,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           serviceType: s,
                           linkMode: isV || isT ? 'IP' : keepPpp ? 'PPP' : 'IP',
                           connectionType: isV || isT ? 'IPoE_DHCP' : keepPpp ? 'PPPoE' : activeForm.connectionType || 'IPoE_DHCP',
-                          lanPortBindings: isV || isT ? [] : is2PortModel ? ['FE', 'GE'] : ['LAN1', 'LAN2'],
+                          lanPortBindings: isV || isT ? [] : ['LAN1', 'LAN2'],
                           ssidBindings: isV || isT ? [] : ['SSID1'],
                         });
                       }}
@@ -1268,10 +1317,17 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   </label>
                 </div>
 
-                {/* Binding Options (LAN Ports & WLAN SSIDs) */}
+                {/* Binding Options (Dynamic 2-Port vs 4-Port LAN Ports & WLAN SSIDs) */}
                 {!isTr069Service && !isVoipService && (
                   <div className="pt-3 border-t border-[#E2E8F0] space-y-2">
-                    <label className="text-xs font-bold text-[#334155] block">Port &amp; Wi-Fi SSID Binding</label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-[#334155]">
+                        Port &amp; Wi-Fi SSID Binding ({availableLanPorts.length}-Port Hardware)
+                      </label>
+                      <span className="text-[10px] font-mono text-[#64748B]">
+                        Detected: {availableLanPorts.map((p) => p.label).join(' • ')}
+                      </span>
+                    </div>
                     <div className="flex flex-wrap items-center gap-3 bg-white p-3 rounded-xl border border-[#E2E8F0]">
                       {availableLanPorts.map((port) => (
                         <label key={port.id} className="flex items-center space-x-1.5 cursor-pointer text-xs font-semibold text-[#0F172A]">
@@ -1281,7 +1337,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                             onChange={() => handleToggleBinding('lan', port.id)}
                             className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
                           />
-                          <span>{port.id}</span>
+                          <span>{port.label}</span>
                         </label>
                       ))}
                       <span className="text-slate-300">|</span>
@@ -1385,7 +1441,12 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
                       <div>
                         <div className="flex items-center justify-between mb-1">
-                          <label className="text-[11px] font-bold text-[#334155]">PPPoE Password</label>
+                          <label className="text-[11px] font-bold text-[#334155]">
+                            PPPoE Password
+                            {!activeForm.pppoePassword && activeForm.passwordConfigured && (
+                              <span className="ml-1.5 text-[10px] font-normal text-amber-700">(Saved on ONT — masked by router)</span>
+                            )}
+                          </label>
                           <button
                             type="button"
                             onClick={() => setShowPassword((v) => !v)}
@@ -1399,7 +1460,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           type={showPassword ? 'text' : 'password'}
                           value={activeForm.pppoePassword || activeForm.pppoePasswordEncrypted || ''}
                           onChange={(e) => setActiveForm({ ...activeForm, pppoePassword: e.target.value })}
-                          placeholder="••••••••••••"
+                          placeholder={activeForm.passwordConfigured ? 'Configured on ONT (type to replace)' : 'Enter PPPoE password'}
                           className="w-full px-3 py-2 text-xs font-mono font-bold border border-blue-300 rounded-lg bg-white text-[#0F172A]"
                         />
                       </div>
