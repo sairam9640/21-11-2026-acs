@@ -1,4 +1,3 @@
-
 name: Deploy ACS to VPS
 
 on:
@@ -12,6 +11,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Deploy to VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -31,6 +35,16 @@ jobs:
 
           printf '%s\n' '109.122.56.149 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPURAfaMc2FtkGCwnl0KrYKntXXGmNmRtuGTj5hHX5mg' >> ~/.ssh/known_hosts
 
+          echo "Creating git bundle on GitHub runner..."
+          git bundle create /tmp/main.bundle HEAD
+
+          echo "Uploading git bundle to VPS over SSH..."
+          scp -i ~/.ssh/deploy_key \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            /tmp/main.bundle \
+            "$VPS_USER@$VPS_HOST:/tmp/main.bundle"
+
           ssh -i ~/.ssh/deploy_key \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
@@ -41,10 +55,11 @@ jobs:
               set -eu
               cd /root/21-11-2026-acs
 
-              echo "Fetching latest GitHub code..."
+              echo "Importing bundle into local git repo..."
               pkill -x "git-remote-http" || true
               rm -f .git/index.lock .git/FETCH_HEAD.lock || true
-              git -c http.version=HTTP/1.1 -c http.postBuffer=524288000 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -4 origin main || git -c http.version=HTTP/1.1 fetch -4 origin main
+              git fetch /tmp/main.bundle HEAD:refs/remotes/origin/main
+              rm -f /tmp/main.bundle
 
               if ! git diff --quiet || ! git diff --cached --quiet; then
                 echo "ERROR: Local tracked changes detected."
@@ -64,4 +79,3 @@ jobs:
 
               echo "Deployment completed successfully."
             '
- 
