@@ -92,7 +92,9 @@ const VENDOR_ENTERPRISE_OIDS = {
   // V1600D EPON MIB tree (.37950.1.1.5.12)
   v1600dOnuAuthEntry: '1.3.6.1.4.1.37950.1.1.5.12.1.1',
   v1600dOnuAuthInfoTable: '1.3.6.1.4.1.37950.1.1.5.12.1.12',
+  v1600dOnuRttTable: '1.3.6.1.4.1.37950.1.1.5.12.1.17',
   v1600dOnuStatus25: '1.3.6.1.4.1.37950.1.1.5.12.1.25',
+  v1600dOnuSnInfoTable: '1.3.6.1.4.1.37950.1.1.5.12.2.1.2',
   v1600dOnuOptics: '1.3.6.1.4.1.37950.1.1.5.12.2.1.8',
   v1600dOnuOpmPower: '1.3.6.1.4.1.37950.1.1.5.12.2.1.14',
   // V1600G GPON MIB tree & alternate EPON root (.37950.12)
@@ -136,8 +138,37 @@ function extractFloat(val: any): number | null {
 }
 
 function parseOpticalDbm(val: any): number | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val) || val === 2147483648 || val === -2147483648) return null;
+    if (val === 0) return 0;
+    if (val >= -45 && val <= 10) return Number(val.toFixed(2));
+    if (val >= -450 && val <= 100) return Number((val / 10).toFixed(2));
+    if (val >= -4500 && val <= 1000) return Number((val / 100).toFixed(2));
+    return null;
+  }
+  const rawStr = bufferOrValToString(val);
+  if (!rawStr || /^(?:n\/?a|--+|null|none|offline|-)$/i.test(rawStr) || rawStr.includes('2147483648')) {
+    return null;
+  }
+  // V-SOL / Syrotech V1600D commonly formats strings as "0.4119 mW (-3.8521 dbm)" — always prefer the dBm value!
+  const dbmMatch = rawStr.match(/(-?\d+(?:\.\d+)?)\s*dBm/i);
+  if (dbmMatch) {
+    const d = Number(dbmMatch[1]);
+    if (Number.isFinite(d) && d >= -45 && d <= 15) return Number(d.toFixed(2));
+    return null;
+  }
+  const mwMatch = rawStr.match(/(\d+(?:\.\d+)?)\s*mW/i);
+  if (mwMatch) {
+    const mw = Number(mwMatch[1]);
+    if (Number.isFinite(mw) && mw > 0) {
+      const dbm = 10 * Math.log10(mw);
+      if (dbm >= -45 && dbm <= 15) return Number(dbm.toFixed(2));
+    }
+    return null;
+  }
   const n = extractFloat(val);
-  if (n === null || !Number.isFinite(n)) return null;
+  if (n === null || !Number.isFinite(n) || n === 2147483648) return null;
   if (n === 0) return 0;
   if (n >= -45 && n <= 10) return Number(n.toFixed(2));
   if (n >= -450 && n <= 100) return Number((n / 10).toFixed(2));
@@ -510,7 +541,8 @@ export class SnmpService {
     currentCpu: number | null,
     currentMem: number | null,
     currentTemp: number | null,
-    isEponHint = false
+    isEponHint = false,
+    ifIndexToPonOnu?: Map<string, { pon: string; onu: string }>
   ): Promise<{
     cpuPercent: number | null;
     memoryPercent: number | null;
@@ -524,14 +556,22 @@ export class SnmpService {
     const extraMetrics: Array<{ label: string; oid: string; value: string }> = [];
     const byKey = new Map<string, Partial<ISnmpOnuOpticalSnapshot>>();
     const ensure = (suffix: string, isEponStyle = false) => {
-      const parts = suffix.split('.').filter(Boolean);
-      const onuIndex = parts[parts.length - 1] || suffix;
-      const ponNum = parts.length >= 2 ? parts[parts.length - 2] : '1';
-      const ponPort = isEponStyle
-        ? `EPON0/${ponNum}`
-        : parts.length >= 2
-        ? `PON-${parts.slice(0, -1).join('/')}`
-        : 'PON-1';
+      const mapped = ifIndexToPonOnu?.get(suffix);
+      let ponPort: string;
+      let onuIndex: string;
+      if (mapped) {
+        ponPort = mapped.pon;
+        onuIndex = mapped.onu;
+      } else {
+        const parts = suffix.split('.').filter(Boolean);
+        onuIndex = parts[parts.length - 1] || suffix;
+        const ponNum = parts.length >= 2 ? parts[parts.length - 2] : '1';
+        ponPort = isEponStyle
+          ? `EPON0/${ponNum}`
+          : parts.length >= 2
+          ? `PON-${parts.slice(0, -1).join('/')}`
+          : 'PON-1';
+      }
       const mapKey = `${ponPort.toUpperCase()}#${onuIndex}`;
       if (!byKey.has(mapKey)) {
         byKey.set(mapKey, { ponPort, onuIndex, status: isEponStyle ? 'offline' : 'online' });
@@ -592,21 +632,20 @@ export class SnmpService {
         }
 
         if (isEponHint) {
-          // 1) Walk V1600D (.37950.1.1.5.12), V-SOL OPM Power (.12.2.1.14 / .8), AND NSCRTV-EPON-ONU-MIB (.17409.2.3.4)
-          const [authModeRows, authInfoRows, status25Rows] = await Promise.all([
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthEntry, 300),
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthInfoTable, 400),
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25, 400),
-          ]);
-          const [optRows, opmPowerRows, legacyEponRows] = await Promise.all([
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics, 400),
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower, 400),
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolEponRx, 200),
-          ]);
-          const [nscrtvInfoRows, nscrtvOptRows] = await Promise.all([
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuInfoEntry, 400),
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuOpticalEntry, 400),
-          ]);
+          // Helper to walk exact table columns in gentle batches of 3 (prevents multi-column truncation at row limit)
+          const walkTableCols = async (tableBase: string, cols: number[], maxPerCol = 500) => {
+            const allRows: Array<{ oid: string; value: any }> = [];
+            for (let i = 0; i < cols.length; i += 3) {
+              const batch = cols.slice(i, i + 3);
+              const resArr = await Promise.all(
+                batch.map((c) => this.snmpSubtree(session, `${tableBase}.1.${c}`, maxPerCol))
+              );
+              for (const rows of resArr) {
+                for (const r of rows) allRows.push(r);
+              }
+            }
+            return allRows;
+          };
 
           // Helper to group flat or [pon].[onu] indexed V1600D rows before assigning to byKey
           const collectTableRows = (rows: Array<{ oid: string; value: any }>, baseOid: string) => {
@@ -627,6 +666,33 @@ export class SnmpService {
             }
             return byRawIdx;
           };
+
+          // 1) Walk specific V1600D columns directly so Rx/Tx/Distance/MAC never get starved by columns 1..4
+          const [authInfoRows, rttRows, status25Rows, snInfoRows] = await Promise.all([
+            walkTableCols(VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthInfoTable, [2, 3, 4, 5, 6, 10], 400),
+            walkTableCols(VENDOR_ENTERPRISE_OIDS.v1600dOnuRttTable, [1, 2, 3], 400),
+            walkTableCols(VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25, [1, 2, 3, 4, 17], 400),
+            walkTableCols(VENDOR_ENTERPRISE_OIDS.v1600dOnuSnInfoTable, [3, 5], 400),
+          ]);
+          const [optRows, opmPowerRows, authModeRows] = await Promise.all([
+            walkTableCols(VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics, [2, 3, 4, 5, 6, 7], 400),
+            walkTableCols(VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower, [2, 3, 4], 400),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthEntry, 300),
+          ]);
+          const [nscrtvInfoRows, nscrtvOptRows] = await Promise.all([
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuInfoEntry, 400),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuOpticalEntry, 400),
+          ]);
+
+          // Fallback to alternate .37950.12.* root (without .1.1.5 prefix) if primary V1600D optical/RTT tables are empty
+          const [altOptRows, altOpmRows, altRttRows] =
+            optRows.length === 0 && opmPowerRows.length === 0
+              ? await Promise.all([
+                  walkTableCols(VENDOR_ENTERPRISE_OIDS.vsolEponRx, [2, 3, 4, 5, 6, 7], 300),
+                  walkTableCols(VENDOR_ENTERPRISE_OIDS.vsolEponOpmAlt, [2, 3, 4], 300),
+                  walkTableCols('1.3.6.1.4.1.37950.12.1.17', [1, 2, 3], 300),
+                ])
+              : [[], [], []];
 
           // Table: onuAuthInfoTable (.12.1.12.1): .2=ponNo, .3=llid/onuNo, .4=lineStatus, .5/.6=macAddr, .10=onuInterface
           for (const [rawIdx, group] of collectTableRows(authInfoRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthInfoTable)) {
@@ -664,6 +730,20 @@ export class SnmpService {
             }
           }
 
+          // Table: onuSnInfoTable (.12.2.1.2.1): .3=serial/desc, .5=macAddr
+          for (const [rawIdx, group] of collectTableRows(snInfoRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuSnInfoTable)) {
+            const key = group.ponHint && group.onuHint ? `${group.ponHint}.${group.onuHint}` : rawIdx;
+            const entry = ensure(key, true);
+            for (const c of group.cols) {
+              const mac = extractMacAddress(c.value);
+              if (mac) entry.macAddress = entry.macAddress || mac;
+              else if (c.col === 3) {
+                const s = bufferOrValToString(c.value);
+                if (s && !/^\d+$/.test(s)) entry.serialNumber = entry.serialNumber || s;
+              }
+            }
+          }
+
           // Fallback MAC / serial capture from .12.1.1 if any
           for (const r of authModeRows) {
             const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthEntry.length + 1);
@@ -679,6 +759,39 @@ export class SnmpService {
               if ((col === 2 || col === 3) && s && !/^\d+$/.test(s)) entry.serialNumber = entry.serialNumber || s;
             }
           }
+
+          // Table: onuRttTable (.12.1.17.1 & alt): .1=ponNo, .2=onuNo, .3=rttValue (TQ or meters)
+          const parseRttTable = (rows: Array<{ oid: string; value: any }>, baseOid: string) => {
+            for (const [rawIdx, group] of collectTableRows(rows, baseOid)) {
+              let pon = group.ponHint;
+              let onu = group.onuHint;
+              for (const c of group.cols) {
+                const n = bufferOrValToNumber(c.value);
+                if (c.col === 1 && !pon && n > 0 && n <= 16) pon = String(n);
+                else if (c.col === 2 && !onu && n > 0 && n <= 256) onu = String(n);
+              }
+              const entry = ensure(`${pon || '1'}.${onu || rawIdx}`, true);
+              for (const c of group.cols) {
+                if (c.col !== 3) continue;
+                const txt = bufferOrValToString(c.value);
+                const mMatch = txt.match(/(\d+(?:\.\d+)?)\s*m\b/i);
+                const kmMatch = txt.match(/(\d+(?:\.\d+)?)\s*km\b/i);
+                const tqMatch = txt.match(/(\d+)\s*tq/i);
+                const rawNum = extractFloat(c.value) ?? bufferOrValToNumber(c.value);
+                if (kmMatch) {
+                  entry.distanceMeters = Math.round(Number(kmMatch[1]) * 1000);
+                } else if (mMatch) {
+                  entry.distanceMeters = Math.round(Number(mMatch[1]));
+                } else if (tqMatch) {
+                  entry.rttTimeQuanta = Number(tqMatch[1]);
+                } else if (rawNum > 0 && rawNum < 65535) {
+                  entry.rttTimeQuanta = Math.round(rawNum);
+                }
+              }
+            }
+          };
+          parseRttTable(rttRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuRttTable);
+          if (altRttRows.length > 0) parseRttTable(altRttRows, '1.3.6.1.4.1.37950.12.1.17');
 
           // Table: onuAuthInfo2Table (.12.1.25.1): .1=ponNo, .2=onuNo, .3=lineStatus, .4=macAddr, .17=distanceMeters
           for (const [rawIdx, group] of collectTableRows(status25Rows, VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25)) {
@@ -716,64 +829,90 @@ export class SnmpService {
             }
           }
 
-          // Table: onuOpmPowerTable (.12.2.1.14.1): .2=name, .3=rxPower, .4=txPower
-          for (const [rawIdx, group] of collectTableRows(opmPowerRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower)) {
-            let pon = group.ponHint;
-            let onu = group.onuHint;
-            for (const c of group.cols) {
-              const nm = bufferOrValToString(c.value);
-              const m = nm.match(/(\d+)[/:_](\d+)/);
-              if (c.col === 2 && m) {
-                pon = pon || m[1];
-                onu = onu || m[2];
-              }
-            }
-            const entry = ensure(`${pon || '1'}.${onu || rawIdx}`, true);
-            for (const c of group.cols) {
-              if (c.col === 2) {
+          // Table: onuOpmPowerTable (.12.2.1.14.1 & alt): .2=name, .3=rxPower, .4=txPower
+          const parseOpmPowerTable = (rows: Array<{ oid: string; value: any }>, baseOid: string) => {
+            for (const [rawIdx, group] of collectTableRows(rows, baseOid)) {
+              let pon = group.ponHint;
+              let onu = group.onuHint;
+              for (const c of group.cols) {
                 const nm = bufferOrValToString(c.value);
-                const mac = extractMacAddress(c.value);
-                if (mac) entry.macAddress = entry.macAddress || mac;
-                if (nm) entry.serialNumber = entry.serialNumber || nm;
-              } else if (c.col === 3) {
-                const dbm = parseOpticalDbm(c.value);
-                if (dbm !== null && dbm !== 0) {
-                  entry.rxPowerDbm = dbm;
-                  if (dbm <= -5 && dbm >= -40 && entry.status !== 'los' && entry.status !== 'dying_gasp') {
-                    entry.status = 'online';
-                  }
+                const m = nm.match(/(\d+)[/:_](\d+)/);
+                if (c.col === 2 && m) {
+                  pon = pon || m[1];
+                  onu = onu || m[2];
                 }
-              } else if (c.col === 4) {
-                const dbm = parseOpticalDbm(c.value);
-                if (dbm !== null && dbm !== 0) entry.txPowerDbm = dbm;
+              }
+              const entry = ensure(`${pon || '1'}.${onu || rawIdx}`, true);
+              for (const c of group.cols) {
+                if (c.col === 2) {
+                  const nm = bufferOrValToString(c.value);
+                  const mac = extractMacAddress(c.value);
+                  if (mac) entry.macAddress = entry.macAddress || mac;
+                  if (nm) entry.serialNumber = entry.serialNumber || nm;
+                } else if (c.col === 3) {
+                  const dbm = parseOpticalDbm(c.value);
+                  if (dbm !== null && dbm !== 0) {
+                    entry.rxPowerDbm = dbm;
+                    if (dbm <= -5 && dbm >= -40 && entry.status !== 'los' && entry.status !== 'dying_gasp') {
+                      entry.status = 'online';
+                    }
+                  }
+                } else if (c.col === 4) {
+                  const dbm = parseOpticalDbm(c.value);
+                  if (dbm !== null && dbm !== 0) entry.txPowerDbm = dbm;
+                }
               }
             }
-          }
+          };
+          parseOpmPowerTable(opmPowerRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower);
+          if (altOpmRows.length > 0) parseOpmPowerTable(altOpmRows, VENDOR_ENTERPRISE_OIDS.vsolEponOpmAlt);
 
-          // Table: opmDiagInfoTable (.12.2.1.8.1): .2=temp, .3=voltage, .4=txBias, .5=txPower, .6=rxPower, .7=rxPowerAlt
-          for (const [rawIdx, group] of collectTableRows(optRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics)) {
-            let pon = group.ponHint;
-            let onu = group.onuHint;
-            for (const c of group.cols) {
-              const n = bufferOrValToNumber(c.value);
-              if (c.col === 1 && !pon && n > 0 && n <= 16) pon = String(n);
-            }
-            const entry = ensure(`${pon || '1'}.${onu || rawIdx}`, true);
-            for (const c of group.cols) {
-              if (c.col === 2) {
-                const t = extractFloat(c.value);
+          // Table: opmDiagInfoTable (.12.2.1.8.1 & alt)
+          // Handles both firmware variants cleanly:
+          // - Variant A (has col 7): .3=temp, .4=volt, .5=bias, .6=txPower, .7=rxPower
+          // - Variant B (no col 7):  .2=temp, .3=volt, .4=bias, .5=txPower, .6=rxPower
+          const parseOpmDiagTable = (rows: Array<{ oid: string; value: any }>, baseOid: string) => {
+            for (const [rawIdx, group] of collectTableRows(rows, baseOid)) {
+              let pon = group.ponHint;
+              let onu = group.onuHint;
+              const colMap = new Map<number, any>();
+              for (const c of group.cols) {
+                colMap.set(c.col, c.value);
+                const n = bufferOrValToNumber(c.value);
+                if (c.col === 1 && !pon && n > 0 && n <= 16) pon = String(n);
+              }
+              const col2Str = colMap.has(2) ? bufferOrValToString(colMap.get(2)) : '';
+              const hasCol7 = colMap.has(7);
+              const isVariantA = hasCol7 || (/^\d+$/.test(col2Str) && Number(col2Str) >= 1 && Number(col2Str) <= 256);
+              if (isVariantA && !onu && /^\d+$/.test(col2Str)) {
+                onu = col2Str;
+              }
+
+              const entry = ensure(`${pon || '1'}.${onu || rawIdx}`, true);
+              const tempCol = isVariantA ? 3 : 2;
+              const voltCol = isVariantA ? 4 : 3;
+              const biasCol = isVariantA ? 5 : 4;
+              const txCol = isVariantA ? 6 : 5;
+              const rxCol = isVariantA ? 7 : 6;
+
+              if (colMap.has(tempCol)) {
+                const t = extractFloat(colMap.get(tempCol));
                 if (t !== null && t > -10 && t < 110) entry.opticalTempC = Number(t.toFixed(1));
-              } else if (c.col === 3) {
-                const v = extractFloat(c.value);
+              }
+              if (colMap.has(voltCol)) {
+                const v = extractFloat(colMap.get(voltCol));
                 if (v !== null && v > 0 && v < 15) entry.opticalVoltageV = Number(v.toFixed(2));
-              } else if (c.col === 4) {
-                const b = extractFloat(c.value);
+              }
+              if (colMap.has(biasCol)) {
+                const b = extractFloat(colMap.get(biasCol));
                 if (b !== null && b >= 0 && b < 200) entry.laserBiasMa = Number(b.toFixed(2));
-              } else if (c.col === 5) {
-                const dbm = parseOpticalDbm(c.value);
+              }
+              if (colMap.has(txCol)) {
+                const dbm = parseOpticalDbm(colMap.get(txCol));
                 if (dbm !== null && dbm !== 0) entry.txPowerDbm = dbm;
-              } else if (c.col === 6 || (c.col === 7 && entry.rxPowerDbm == null)) {
-                const dbm = parseOpticalDbm(c.value);
+              }
+              if (colMap.has(rxCol)) {
+                const dbm = parseOpticalDbm(colMap.get(rxCol));
                 if (dbm !== null && dbm !== 0) {
                   entry.rxPowerDbm = dbm;
                   if (dbm <= -5 && dbm >= -40 && entry.status !== 'los' && entry.status !== 'dying_gasp') {
@@ -782,22 +921,9 @@ export class SnmpService {
                 }
               }
             }
-          }
-
-          for (const r of legacyEponRows) {
-            const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.vsolEponRx.length + 1);
-            const segs = suffix.split('.').filter(Boolean);
-            const col = segs.length >= 2 ? Number(segs[1]) : 0;
-            const idxKey = segs.length >= 3 ? segs.slice(2).join('.') : suffix;
-            const entry = ensure(idxKey, true);
-            if (col === 5) {
-              const dbm = parseOpticalDbm(r.value);
-              if (dbm !== null && dbm !== 0) entry.txPowerDbm = entry.txPowerDbm ?? dbm;
-            } else if (col === 6 || col === 7 || col === 0) {
-              const dbm = parseOpticalDbm(r.value);
-              if (dbm !== null && dbm !== 0) entry.rxPowerDbm = entry.rxPowerDbm ?? dbm;
-            }
-          }
+          };
+          parseOpmDiagTable(optRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics);
+          if (altOptRows.length > 0) parseOpmDiagTable(altOptRows, VENDOR_ENTERPRISE_OIDS.vsolEponRx);
 
           // Parse NSCRTV-EPON-ONU-MIB (.17409.2.3.4) if present
           const decodeNscrtvIdx = (rawIdx: string) => {
@@ -985,7 +1111,9 @@ export class SnmpService {
             '1.3.6.1.4.1.37950.1.1.5.10.12',
             '1.3.6.1.4.1.37950.1.1.5.11',
             '1.3.6.1.4.1.37950.1.1.5.12.1.12',
+            '1.3.6.1.4.1.37950.1.1.5.12.1.17',
             '1.3.6.1.4.1.37950.1.1.5.12.1.25',
+            '1.3.6.1.4.1.37950.1.1.5.12.2.1.2',
             '1.3.6.1.4.1.37950.1.1.5.12.2.1.8',
             '1.3.6.1.4.1.37950.1.1.5.12.2.1.14',
             '1.3.6.1.4.1.37950.1.1.5.12.1',
@@ -1367,13 +1495,24 @@ export class SnmpService {
         const isEponHint =
           /epon|v1600d/i.test(sysDescr || '') ||
           interfaces.some((i) => /^epon/i.test(i.name || ''));
+        const ifIndexToPonOnu = new Map<string, { pon: string; onu: string }>();
+        for (const inf of interfaces) {
+          const m = (inf.name || '').match(/^(epon|gpon|xgpon)0?(\d+)[/:_]?onu0?(\d+)$/i);
+          if (m) {
+            ifIndexToPonOnu.set(String(inf.ifIndex), {
+              pon: `${m[1].toUpperCase()}0/${m[2]}`,
+              onu: String(parseInt(m[3], 10)),
+            });
+          }
+        }
         const vendorExtra = await this.pollVendorOpticalAndRanging(
           session,
           target,
           cpuPercent,
           memoryPercent,
           temperatureC,
-          isEponHint
+          isEponHint,
+          ifIndexToPonOnu
         );
         cpuPercent = vendorExtra.cpuPercent;
         memoryPercent = vendorExtra.memoryPercent;
