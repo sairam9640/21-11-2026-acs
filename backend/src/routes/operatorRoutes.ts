@@ -5438,94 +5438,6 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
       });
     }
 
-    // Real Ethernet Ports Status: Use unified hardware detection & hydrated WAN VLAN tagging
-    const workspaceLanCaps = detectDeviceHardwareLanPorts(device, rawParams);
-    const rawConnPrefixes = Array.from(
-      new Set(
-        rawKeys
-          .map((k) => {
-            const m = k.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+)\./i);
-            return m ? m[1] : null;
-          })
-          .filter((v): v is string => Boolean(v))
-      )
-    );
-    const baseWorkspaceWans =
-      d.wanProfiles && d.wanProfiles.length > 0
-        ? d.wanProfiles
-        : rawConnPrefixes.map((pref, i) => ({
-            _id: `raw_${i}`,
-            cpeObjectPath: `${pref}.`,
-            connectionType: pref.includes('WANPPPConnection') ? 'PPPoE' : 'IPoE_DHCP',
-          }));
-    const workspaceHydratedWans = baseWorkspaceWans.map((p: any, idx: number) =>
-      formatHydratedWanProfile(p, idx, {
-        device,
-        raw: rawParams,
-        customer: customerObj,
-        primaryWanRef: internetWan,
-        lanCaps: workspaceLanCaps,
-        fallbackUser: realWanUser || '',
-        fallbackPass: d.pppoePassword || customerObj?.wanConfig?.pppoePasswordEncrypted || customerObj?.wanConfig?.pppoePassword || '',
-        wan2LiveIp: realWanIp || '',
-      })
-    );
-    const portNums = Array.from({ length: workspaceLanCaps.lanPortCount }, (_, i) => i + 1);
-    const fmtByteCount = (rawVal: any): string => {
-      if (rawVal === undefined || rawVal === null || rawVal === '') return '—';
-      const num = Number(rawVal);
-      if (isNaN(num)) return String(rawVal);
-      if (num >= 1073741824) return `${(num / 1073741824).toFixed(2)} GB`;
-      if (num >= 1048576) return `${(num / 1048576).toFixed(1)} MB`;
-      if (num >= 1024) return `${(num / 1024).toFixed(1)} KB`;
-      return `${num} B`;
-    };
-
-    const ports = portNums.map((portNum) => {
-      const portName = `LAN${portNum}`;
-      const isGeByModel = workspaceLanCaps.is2PortModel ? portNum === 1 : true;
-      const bitRateVal = String(rawParams[rawKeys.find((k) => new RegExp(`(?:LANEthernetInterfaceConfig\\.${portNum}|Ethernet\\.Interface\\.${portNum})\\.MaxBitRate$`, 'i').test(k)) || ''] || '');
-      const isGe = bitRateVal ? bitRateVal.includes('1000') : isGeByModel;
-      const portLabel = workspaceLanCaps.is2PortModel ? (portNum === 1 ? 'LAN 1 (GE - 1000M)' : 'LAN 2 (FE - 100M)') : `LAN ${portNum}`;
-      const statusKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Status`) || k.includes(`Ethernet.Interface.${portNum}.Status`));
-      const statusVal = statusKey ? rawParams[statusKey] : (portNum === 1 ? 'UP' : 'DOWN');
-      const isUp = /^(?:up|connected|true|1)$/i.test(String(statusVal || '').trim());
-
-      // Match hydrated WAN profile bound to this port, or fall back to primary active non-TR069 WAN profile
-      const explicitBoundWan = workspaceHydratedWans.find((p: any) =>
-        !p.isProtected && Array.isArray(p.lanPortBindings) && p.lanPortBindings.includes(portName)
-      );
-      const primaryInternetWan = workspaceHydratedWans.find((p: any) => !p.isProtected && (p.serviceType?.includes('INTERNET') || p.connectionType === 'PPPoE'));
-      const boundWan = explicitBoundWan || primaryInternetWan;
-      const isTagged = Boolean(boundWan && boundWan.vlanEnabled && boundWan.vlanId);
-      const mode = isTagged
-        ? boundWan?.mode === 'Bridge'
-          ? 'Tagged (Bridge)'
-          : 'Tagged (WAN)'
-        : 'Untagged (Access)';
-      const vlanTag = isTagged ? `VLAN ${boundWan.vlanId}` : 'Untagged / Access';
-
-      const rxKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.BytesReceived`) || k.includes(`Ethernet.Interface.${portNum}.Stats.BytesReceived`));
-      const txKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.BytesSent`) || k.includes(`Ethernet.Interface.${portNum}.Stats.BytesSent`));
-      const errKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.PacketsErrorsReceived`) || k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.ErrorsReceived`));
-
-      return {
-        port: portLabel,
-        rawPort: `LAN ${portNum}`,
-        portType: isGe ? 'GE (1000 Mbps)' : 'FE (100 Mbps)',
-        status: isUp ? 'UP' : 'DOWN',
-        mode,
-        vlanTag,
-        isTagged,
-        speed: isUp ? (isGe ? '1000 Mbps' : '100 Mbps') : 'Auto',
-        duplex: isUp ? 'Full Duplex' : 'Auto',
-        rxBytes: fmtByteCount(rxKey ? rawParams[rxKey] : undefined),
-        txBytes: fmtByteCount(txKey ? rawParams[txKey] : undefined),
-        errors: Number(errKey ? rawParams[errKey] : 0),
-        link: isUp ? 'Active' : 'Disconnected',
-      };
-    });
-
     // Real CWMP Session Logs from MongoDB
     const serialAliases = [device.serialNumber, device.serialNumber.toLowerCase(), device.serialNumber.toUpperCase()];
     const realSessionLogs = await CwmpSessionLog.find({
@@ -5725,6 +5637,93 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
       : null;
 
     const mainWanVlan = internetWan?.vlanId ?? (device as any).wanVlan ?? customerObj?.wanConfig?.vlanId ?? null;
+
+    // Real Ethernet Ports Status & Hydrated WAN Profiles (computed after internetWan / realWanIp / realWanUser are initialized)
+    const workspaceLanCaps = detectDeviceHardwareLanPorts(device, rawParams);
+    const rawConnPrefixes = Array.from(
+      new Set(
+        rawKeys
+          .map((k) => {
+            const m = k.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+)\./i);
+            return m ? m[1] : null;
+          })
+          .filter((v): v is string => Boolean(v))
+      )
+    );
+    const baseWorkspaceWans =
+      d.wanProfiles && d.wanProfiles.length > 0
+        ? d.wanProfiles
+        : rawConnPrefixes.map((pref, i) => ({
+            _id: `raw_${i}`,
+            cpeObjectPath: `${pref}.`,
+            connectionType: pref.includes('WANPPPConnection') ? 'PPPoE' : 'IPoE_DHCP',
+          }));
+    const workspaceHydratedWans = baseWorkspaceWans.map((p: any, idx: number) =>
+      formatHydratedWanProfile(p, idx, {
+        device,
+        raw: rawParams,
+        customer: customerObj,
+        primaryWanRef: internetWan,
+        lanCaps: workspaceLanCaps,
+        fallbackUser: realWanUser || '',
+        fallbackPass: d.pppoePassword || customerObj?.wanConfig?.pppoePasswordEncrypted || customerObj?.wanConfig?.pppoePassword || '',
+        wan2LiveIp: realWanIp || '',
+      })
+    );
+    const portNums = Array.from({ length: workspaceLanCaps.lanPortCount }, (_, i) => i + 1);
+    const fmtByteCount = (rawVal: any): string => {
+      if (rawVal === undefined || rawVal === null || rawVal === '') return '—';
+      const num = Number(rawVal);
+      if (isNaN(num)) return String(rawVal);
+      if (num >= 1073741824) return `${(num / 1073741824).toFixed(2)} GB`;
+      if (num >= 1048576) return `${(num / 1048576).toFixed(1)} MB`;
+      if (num >= 1024) return `${(num / 1024).toFixed(1)} KB`;
+      return `${num} B`;
+    };
+
+    const ports = portNums.map((portNum) => {
+      const portName = `LAN${portNum}`;
+      const isGeByModel = workspaceLanCaps.is2PortModel ? portNum === 1 : true;
+      const bitRateVal = String(rawParams[rawKeys.find((k) => new RegExp(`(?:LANEthernetInterfaceConfig\\.${portNum}|Ethernet\\.Interface\\.${portNum})\\.MaxBitRate$`, 'i').test(k)) || ''] || '');
+      const isGe = bitRateVal ? bitRateVal.includes('1000') : isGeByModel;
+      const portLabel = workspaceLanCaps.is2PortModel ? (portNum === 1 ? 'LAN 1 (GE - 1000M)' : 'LAN 2 (FE - 100M)') : `LAN ${portNum}`;
+      const statusKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Status`) || k.includes(`Ethernet.Interface.${portNum}.Status`));
+      const statusVal = statusKey ? rawParams[statusKey] : (portNum === 1 ? 'UP' : 'DOWN');
+      const isUp = /^(?:up|connected|true|1)$/i.test(String(statusVal || '').trim());
+
+      const explicitBoundWan = workspaceHydratedWans.find((p: any) =>
+        !p.isProtected && Array.isArray(p.lanPortBindings) && p.lanPortBindings.includes(portName)
+      );
+      const primaryInternetWan = workspaceHydratedWans.find((p: any) => !p.isProtected && (p.serviceType?.includes('INTERNET') || p.connectionType === 'PPPoE'));
+      const boundWan = explicitBoundWan || primaryInternetWan;
+      const isTagged = Boolean(boundWan && boundWan.vlanEnabled && boundWan.vlanId);
+      const mode = isTagged
+        ? boundWan?.mode === 'Bridge'
+          ? 'Tagged (Bridge)'
+          : 'Tagged (WAN)'
+        : 'Untagged (Access)';
+      const vlanTag = isTagged ? `VLAN ${boundWan.vlanId}` : 'Untagged / Access';
+
+      const rxKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.BytesReceived`) || k.includes(`Ethernet.Interface.${portNum}.Stats.BytesReceived`));
+      const txKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.BytesSent`) || k.includes(`Ethernet.Interface.${portNum}.Stats.BytesSent`));
+      const errKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.PacketsErrorsReceived`) || k.includes(`Ethernet.Interface.${portNum}.Stats.ErrorsReceived`));
+
+      return {
+        port: portLabel,
+        rawPort: `LAN ${portNum}`,
+        portType: isGe ? 'GE (1000 Mbps)' : 'FE (100 Mbps)',
+        status: isUp ? 'UP' : 'DOWN',
+        mode,
+        vlanTag,
+        isTagged,
+        speed: isUp ? (isGe ? '1000 Mbps' : '100 Mbps') : 'Auto',
+        duplex: isUp ? 'Full Duplex' : 'Auto',
+        rxBytes: fmtByteCount(rxKey ? rawParams[rxKey] : undefined),
+        txBytes: fmtByteCount(txKey ? rawParams[txKey] : undefined),
+        errors: Number(errKey ? rawParams[errKey] : 0),
+        link: isUp ? 'Active' : 'Disconnected',
+      };
+    });
 
     // CWMP Session & Telemetry Schedule Tracking
     const periodicIntervalSec = Number(
