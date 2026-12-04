@@ -122,6 +122,7 @@ export const OnuFleetPage: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState(true);
   const [isPolling, setIsPolling] = useState(false);
+  const [liveStreamEnabled, setLiveStreamEnabled] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const loadTargets = useCallback(async () => {
@@ -172,6 +173,58 @@ export const OnuFleetPage: React.FC = () => {
       setIsLoading(false);
     }
   }, [selectedTargetId, loadFleet]);
+
+  // High-frequency live traffic auto-stream (4s) without manual page refresh
+  useEffect(() => {
+    if (!liveStreamEnabled || !selectedTargetId || targetDetail?.collectionMode !== 'DIRECT_POLL') return;
+    let active = true;
+    let inFlight = false;
+    const tick = async () => {
+      if (!active || inFlight || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+      inFlight = true;
+      try {
+        const res = await api.pollSnmpLiveTraffic(selectedTargetId);
+        if (active && res?.success && res?.target) {
+          if (res.target.portBreakdown) setPortBreakdown(res.target.portBreakdown);
+          const updatedIfs: any[] = res.target.interfaces || [];
+          const updatedOnus: any[] = res.target.onuOpticalSnapshot || [];
+          setPonPorts((prev) =>
+            prev.map((p) => {
+              const hit = updatedIfs.find((i) => i.ifIndex === p.ifIndex);
+              return hit ? { ...p, rxMbps: hit.rxMbps, txMbps: hit.txMbps, operStatus: hit.operStatus } : p;
+            })
+          );
+          setOnuFleet((prev) =>
+            prev.map((row) => {
+              const hit = updatedOnus.find(
+                (u) => u.ponPort?.toUpperCase() === row.ponPort.toUpperCase() && String(u.onuIndex) === String(row.onuIndex)
+              );
+              return hit
+                ? {
+                    ...row,
+                    rxMbps: hit.rxMbps ?? row.rxMbps,
+                    txMbps: hit.txMbps ?? row.txMbps,
+                    inOctets: hit.inOctets ?? row.inOctets,
+                    outOctets: hit.outOctets ?? row.outOctets,
+                  }
+                : row;
+            })
+          );
+        }
+      } catch {
+        // Resilient live stream
+      } finally {
+        inFlight = false;
+      }
+    };
+    const t0 = setTimeout(tick, 1500);
+    const interval = setInterval(tick, 4000);
+    return () => {
+      active = false;
+      clearTimeout(t0);
+      clearInterval(interval);
+    };
+  }, [liveStreamEnabled, selectedTargetId, targetDetail?.collectionMode]);
 
   const handlePollNow = async () => {
     if (!selectedTargetId) return;
@@ -288,6 +341,18 @@ export const OnuFleetPage: React.FC = () => {
               <span>Strictly Read-Only</span>
             </span>
           </Badge>
+          <button
+            type="button"
+            onClick={() => setLiveStreamEnabled((v) => !v)}
+            className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-bold border transition ${
+              liveStreamEnabled
+                ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#047857]'
+                : 'bg-white border-[#CBD5E1] text-[#64748B]'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${liveStreamEnabled ? 'bg-[#10B981] animate-pulse' : 'bg-[#94A3B8]'}`} />
+            <span>{liveStreamEnabled ? 'LIVE 4s' : 'Paused'}</span>
+          </button>
           {targets.length > 0 && (
             <select
               value={selectedTargetId}
@@ -768,19 +833,19 @@ export const OnuFleetPage: React.FC = () => {
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-xs">
-                            <div className="font-semibold text-[#0F172A]">
+                            <div>
                               {onu.distanceMeters ? (
-                                onu.distanceMeters >= 1000 ? (
-                                  `${onu.distanceMeters} m (${(onu.distanceMeters / 1000).toFixed(2)} km)`
-                                ) : (
-                                  `${onu.distanceMeters} m`
-                                )
+                                <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-[#ECFDF5] border border-[#6EE7B7] text-[#047857] text-sm font-extrabold">
+                                  {onu.distanceMeters >= 1000
+                                    ? `${onu.distanceMeters} m (${(onu.distanceMeters / 1000).toFixed(2)} km)`
+                                    : `${onu.distanceMeters} m`}
+                                </span>
                               ) : (
                                 <span className="text-[#94A3B8]">Unavailable</span>
                               )}
                             </div>
                             {onu.rttTimeQuanta ? (
-                              <div className="text-[11px] text-[#64748B]">RTT: {onu.rttTimeQuanta} TQ</div>
+                              <div className="text-[11px] font-semibold text-[#047857] mt-0.5">RTT: {onu.rttTimeQuanta} TQ</div>
                             ) : null}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-xs">

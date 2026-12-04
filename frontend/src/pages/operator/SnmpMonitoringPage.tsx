@@ -260,6 +260,8 @@ export const SnmpMonitoringPage: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState(true);
   const [isPolling, setIsPolling] = useState(false);
+  const [liveStreamEnabled, setLiveStreamEnabled] = useState(true);
+  const [lastLiveTickAt, setLastLiveTickAt] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -354,6 +356,56 @@ export const SnmpMonitoringPage: React.FC = () => {
     () => targets.find((t) => t._id === selectedTargetId) || targets[0] || null,
     [targets, selectedTargetId]
   );
+
+  // High-frequency auto-streaming loop (~4s) for dynamic Live Aggregate Traffic & G1/G2/G3/G4 Uplink flows without page refresh
+  useEffect(() => {
+    if (!liveStreamEnabled || !selectedTarget || selectedTarget.collectionMode !== 'DIRECT_POLL') return;
+    let active = true;
+    let inFlight = false;
+
+    const tick = async () => {
+      if (!active || inFlight || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
+        return;
+      }
+      inFlight = true;
+      try {
+        const res = await api.pollSnmpLiveTraffic(selectedTarget._id);
+        if (active && res?.success && res?.target) {
+          const updatedTarget: SnmpTargetItem = res.target;
+          setTargets((prevList) => {
+            const nextList = prevList.map((t) => (t._id === updatedTarget._id ? updatedTarget : t));
+            let aggRx = 0;
+            let aggTx = 0;
+            for (const item of nextList) {
+              for (const inf of item.interfaces || []) {
+                aggRx += inf.rxMbps || 0;
+                aggTx += inf.txMbps || 0;
+              }
+            }
+            setSummary((prevSum) => ({
+              ...prevSum,
+              totalRxMbps: Number(aggRx.toFixed(2)),
+              totalTxMbps: Number(aggTx.toFixed(2)),
+            }));
+            return nextList;
+          });
+          setLastLiveTickAt(new Date().toLocaleTimeString());
+        }
+      } catch {
+        // Keep streaming silently resilient across transient timeouts
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const initialTimer = setTimeout(tick, 1200);
+    const liveTimer = setInterval(tick, 4000);
+    return () => {
+      active = false;
+      clearTimeout(initialTimer);
+      clearInterval(liveTimer);
+    };
+  }, [liveStreamEnabled, selectedTarget?._id, selectedTarget?.collectionMode]);
 
   const groupedInterfaces = useMemo(() => {
     const list = selectedTarget?.interfaces || [];
@@ -664,24 +716,46 @@ export const SnmpMonitoringPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-2xs">
+          <div className="bg-white border border-[#A7F3D0] rounded-xl p-4 shadow-2xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-                Live Aggregate Traffic
-              </span>
+              <div className="flex items-center space-x-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+                  Live Aggregate Traffic
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLiveStreamEnabled((v) => !v)}
+                  className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
+                    liveStreamEnabled
+                      ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#047857]'
+                      : 'bg-[#F8FAFC] border-[#CBD5E1] text-[#64748B]'
+                  }`}
+                  title="Toggle automatic 4-second live interface traffic streaming"
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      liveStreamEnabled ? 'bg-[#10B981] animate-pulse' : 'bg-[#94A3B8]'
+                    }`}
+                  />
+                  <span>{liveStreamEnabled ? 'LIVE 4s' : 'PAUSED'}</span>
+                </button>
+              </div>
               <Activity className="w-4 h-4 text-[#10B981]" />
             </div>
-            <div className="mt-2 flex items-center space-x-3">
-              <span className="inline-flex items-center text-lg font-bold text-[#0F172A]">
+            <div className="mt-2 flex items-center space-x-3 font-mono tabular-nums">
+              <span className="inline-flex items-center text-xl font-extrabold text-[#047857]">
                 <ArrowDown className="w-4 h-4 text-[#10B981] mr-1" />
-                {summary.totalRxMbps.toFixed(1)} Mbps
+                {summary.totalRxMbps.toFixed(2)} Mbps
               </span>
-              <span className="inline-flex items-center text-lg font-bold text-[#0F172A]">
+              <span className="inline-flex items-center text-xl font-extrabold text-[#1D4ED8]">
                 <ArrowUp className="w-4 h-4 text-[#1677FF] mr-1" />
-                {summary.totalTxMbps.toFixed(1)} Mbps
+                {summary.totalTxMbps.toFixed(2)} Mbps
               </span>
             </div>
-            <div className="mt-1 text-xs text-[#64748B]">64-bit ifHCIn/OutOctets real-time rate</div>
+            <div className="mt-1 text-xs text-[#64748B] flex items-center justify-between">
+              <span>Auto-streaming ifHCIn/OutOctets</span>
+              {lastLiveTickAt && <span className="font-mono text-[10px] text-[#047857]">{lastLiveTickAt}</span>}
+            </div>
           </div>
 
           <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-2xs">
@@ -712,6 +786,96 @@ export const SnmpMonitoringPage: React.FC = () => {
             <div className="mt-1 text-xs text-[#64748B]">FAT Box / Splitter / PON customer localization</div>
           </div>
         </div>
+
+        {/* Prominent Live Uplink Data Flow Matrix (G1 / G2 / G3 / G4) */}
+        {selectedTarget && groupedInterfaces.uplink.length > 0 && (
+          <div className="bg-white border border-[#BFDBFE] rounded-xl p-4 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] animate-pulse" />
+                <h3 className="text-sm font-bold text-[#0F172A]">
+                  Live Uplink Data Flow — {selectedTarget.name} (G1–G4 Optical Uplinks)
+                </h3>
+              </div>
+              <span className="text-xs font-mono text-[#475569]">
+                Total Uplink: ↓{' '}
+                <strong className="text-[#047857]">
+                  {groupedInterfaces.uplink.reduce((s, i) => s + (i.rxMbps || 0), 0).toFixed(2)} Mbps
+                </strong>{' '}
+                / ↑{' '}
+                <strong className="text-[#1D4ED8]">
+                  {groupedInterfaces.uplink.reduce((s, i) => s + (i.txMbps || 0), 0).toFixed(2)} Mbps
+                </strong>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {groupedInterfaces.uplink.map((g) => {
+                const info = getPortMediaAndRole(g, selectedTarget.portRoleOverrides);
+                const shortLabel = g.name.replace(/^ge0\//i, 'G');
+                const active = g.operStatus === 'up' || (g.rxMbps || 0) > 0 || (g.txMbps || 0) > 0;
+                const utilPct = Math.min(
+                  100,
+                  Math.round((((g.rxMbps || 0) + (g.txMbps || 0)) / Math.max(100, g.speedMbps || 1000)) * 100)
+                );
+                return (
+                  <div
+                    key={g.ifIndex}
+                    className={`rounded-xl border p-3.5 transition ${
+                      active
+                        ? 'bg-gradient-to-br from-[#EFF6FF] to-white border-[#60A5FA] shadow-xs'
+                        : 'bg-[#F8FAFC] border-[#E2E8F0] opacity-80'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center space-x-2">
+                        <span className="px-2 py-0.5 rounded-md bg-[#1677FF] text-white font-mono text-xs font-bold">
+                          {shortLabel}
+                        </span>
+                        <span className="font-mono text-xs font-bold text-[#0F172A]">{g.name}</span>
+                      </div>
+                      <Badge variant={active ? 'success' : g.operStatus === 'down' ? 'danger' : 'neutral'} dot>
+                        {active ? 'DATA ON' : g.operStatus.toUpperCase()}
+                      </Badge>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-2 font-mono tabular-nums">
+                      <div>
+                        <div className="text-[10px] font-sans uppercase font-semibold text-[#64748B]">Download (Rx)</div>
+                        <div className="text-xl font-extrabold text-[#047857] leading-tight">
+                          ↓ {g.rxMbps.toFixed(2)}
+                        </div>
+                        <div className="text-[11px] font-semibold text-[#047857]">Mbps</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-sans uppercase font-semibold text-[#64748B]">Upload (Tx)</div>
+                        <div className="text-xl font-extrabold text-[#1D4ED8] leading-tight">
+                          ↑ {g.txMbps.toFixed(2)}
+                        </div>
+                        <div className="text-[11px] font-semibold text-[#1D4ED8]">Mbps</div>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 space-y-1">
+                      <div className="w-full h-1.5 bg-[#E2E8F0] rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            active ? 'bg-[#1677FF]' : 'bg-[#94A3B8]'
+                          }`}
+                          style={{ width: `${Math.max(active ? 4 : 0, utilPct)}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-[#64748B] font-mono">
+                        <span>{info.media === 'optical' ? 'Optical SFP' : 'Ethernet'} • {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`}</span>
+                        <span>{formatBytesShort(g.inOctets)} / {formatBytesShort(g.outOctets)}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Main Workspace Split */}
         {isLoading ? (
@@ -1507,9 +1671,9 @@ export const SnmpMonitoringPage: React.FC = () => {
                                           ? `${onu.txPowerDbm} dBm`
                                           : <span className="text-[#94A3B8]">Unavailable</span>}
                                       </td>
-                                      <td className="py-2.5 px-3 text-right font-mono text-xs font-semibold text-[#0F172A]">
+                                      <td className="py-2.5 px-3 text-right font-mono text-xs font-semibold">
                                         {distM ? (
-                                          <span>
+                                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#ECFDF5] border border-[#6EE7B7] text-[#047857] text-sm font-extrabold">
                                             {distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${distM} m`}
                                           </span>
                                         ) : (

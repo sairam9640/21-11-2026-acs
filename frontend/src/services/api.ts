@@ -1522,6 +1522,12 @@ class ApiService {
     });
   }
 
+  async pollSnmpLiveTraffic(id: string) {
+    return this.request(`/snmp/targets/${id}/live-traffic`, {
+      method: 'POST',
+    });
+  }
+
   async probeSnmpOid(id: string, oid = '1.3.6.1.4.1.37950', limit = 120) {
     return this.request(`/snmp/targets/${id}/oid-walk?oid=${encodeURIComponent(oid)}&limit=${limit}`);
   }

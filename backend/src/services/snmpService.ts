@@ -178,27 +178,34 @@ function parseOpticalDbm(val: any): number | null {
 
 function extractMacAddress(val: any): string | undefined {
   if (val === null || val === undefined) return undefined;
-  if (Buffer.isBuffer(val) && val.length === 6) {
+  if (Buffer.isBuffer(val) && (val.length === 6 || (val.length === 7 && val[6] === 0))) {
+    const slice = val.subarray(0, 6);
     const isZeroOrBroadcast =
-      val.every((b) => b === 0) || val.every((b) => b === 0xff);
+      slice.every((b) => b === 0) || slice.every((b) => b === 0xff);
     if (isZeroOrBroadcast) return undefined;
-    return Array.from(val)
+    return Array.from(slice)
       .map((b: number) => b.toString(16).padStart(2, '0'))
       .join(':')
       .toUpperCase();
   }
   const s = bufferOrValToString(val);
   if (!s) return undefined;
-  const colonOrDash = s.match(/([0-9a-f]{2}[:\-]){5}[0-9a-f]{2}/i);
-  if (colonOrDash) {
-    const mac = colonOrDash[0].replace(/-/g, ':').toUpperCase();
+  const sepMatch = s.match(/([0-9a-f]{2}[:\-\s]){5}[0-9a-f]{2}/i);
+  if (sepMatch) {
+    const mac = sepMatch[0].replace(/[\-\s]/g, ':').toUpperCase();
     if (mac !== '00:00:00:00:00:00' && mac !== 'FF:FF:FF:FF:FF:FF') return mac;
   }
   const ciscoDot = s.match(/\b([0-9a-f]{4})\.([0-9a-f]{4})\.([0-9a-f]{4})\b/i);
   if (ciscoDot) {
     const raw = `${ciscoDot[1]}${ciscoDot[2]}${ciscoDot[3]}`.toUpperCase();
     const mac = raw.match(/.{2}/g)?.join(':');
-    if (mac && mac !== '00:00:00:00:00:00') return mac;
+    if (mac && mac !== '00:00:00:00:00:00' && mac !== 'FF:FF:FF:FF:FF:FF') return mac;
+  }
+  const bareHex = s.match(/\b([0-9a-f]{12})\b/i);
+  if (bareHex) {
+    const raw = bareHex[1].toUpperCase();
+    const mac = raw.match(/.{2}/g)?.join(':');
+    if (mac && mac !== '00:00:00:00:00:00' && mac !== 'FF:FF:FF:FF:FF:FF') return mac;
   }
   return undefined;
 }
@@ -944,11 +951,9 @@ export class SnmpService {
             if (dot < 0) continue;
             const col = Number(suffix.slice(0, dot));
             const entry = ensure(decodeNscrtvIdx(suffix.slice(dot + 1)), true);
-            if (col === 6 && Buffer.isBuffer(r.value) && r.value.length === 6) {
-              entry.macAddress = Array.from(r.value)
-                .map((b: number) => b.toString(16).padStart(2, '0'))
-                .join(':')
-                .toUpperCase();
+            const mac = extractMacAddress(r.value);
+            if (mac && (col === 6 || !entry.macAddress)) {
+              entry.macAddress = entry.macAddress || mac;
             } else if (col === 7) {
               const st = bufferOrValToNumber(r.value);
               entry.status = st === 1 ? 'online' : st === 2 ? 'offline' : 'offline';
@@ -1814,6 +1819,16 @@ export class SnmpService {
     target.markModified('trafficHistory');
     await target.save();
 
+    await this.emitTenantEvent(target.tenantId, 'snmp:telemetry', {
+      targetId: String(target._id),
+      name: target.name,
+      status: target.status,
+      lastPolledAt: target.lastPolledAt,
+      totalRxMbps,
+      totalTxMbps,
+      portBreakdown: summarizeTargetPorts(target),
+    });
+
     // 4. Sync linked FiberTopology OLT & PONPort documents cleanly inside same tenant
     if (target.oltId) {
       const targetStatusStr = String(target.status);
@@ -2075,9 +2090,167 @@ export class SnmpService {
   }
 
   /**
+   * Lightweight Read-Only Live Interface Traffic Poll (takes ~250-400 ms).
+   * Walks ONLY interface operStatus + 32/64-bit octet counters to stream real-time Mbps without full ONU MIB walk.
+   */
+  static async pollTargetLiveTraffic(target: ISnmpTarget): Promise<{
+    success: boolean;
+    target: ISnmpTarget;
+    error?: string;
+  }> {
+    if (target.collectionMode !== 'DIRECT_POLL') {
+      return { success: true, target };
+    }
+    if (!target.interfaces || target.interfaces.length === 0) {
+      return this.pollTargetDirect(target);
+    }
+
+    const startedAt = Date.now();
+    const session = this.createReadOnlySession(target);
+    try {
+      const liveCols = [
+        { key: 'operCode', oid: `${MIB_OIDS.ifTable}.8` },
+        { key: 'inOctets32', oid: `${MIB_OIDS.ifTable}.10` },
+        { key: 'outOctets32', oid: `${MIB_OIDS.ifTable}.16` },
+        { key: 'hcInOctets', oid: `${MIB_OIDS.ifXTable}.6` },
+        { key: 'hcOutOctets', oid: `${MIB_OIDS.ifXTable}.10` },
+      ];
+
+      const colMap = new Map<number, any>();
+      const ensureRow = (idx: number) => {
+        if (!colMap.has(idx)) colMap.set(idx, {});
+        return colMap.get(idx);
+      };
+
+      const resArr = await Promise.all(
+        liveCols.map((c) => this.snmpSubtree(session, c.oid, 1200))
+      );
+      resArr.forEach((rows, bi) => {
+        const spec = liveCols[bi];
+        const prefixLen = spec.oid.length + 1;
+        for (const r of rows) {
+          const idx = parseInt(r.oid.slice(prefixLen), 10);
+          if (isNaN(idx)) continue;
+          ensureRow(idx)[spec.key] = bufferOrValToNumber(r.value);
+        }
+      });
+
+      const elapsedSec = target.lastPolledAt
+        ? Math.max(1.5, (Date.now() - new Date(target.lastPolledAt).getTime()) / 1000)
+        : 0;
+
+      const calcDelta = (curr: number, prevVal: number): number => {
+        if (curr >= prevVal) return curr - prevVal;
+        if (prevVal > 0 && prevVal < 0x1_0000_0000 && curr < 0x1_0000_0000) {
+          return 0x1_0000_0000 - prevVal + curr;
+        }
+        return 0;
+      };
+
+      const nextInterfaces: ISnmpInterfaceSnapshot[] = (target.interfaces || []).map((prev) => {
+        const cur = colMap.get(prev.ifIndex);
+        if (!cur) return prev;
+        const inOctets =
+          cur.hcInOctets && cur.hcInOctets > 0
+            ? cur.hcInOctets
+            : cur.inOctets32 ?? prev.inOctets ?? 0;
+        const outOctets =
+          cur.hcOutOctets && cur.hcOutOctets > 0
+            ? cur.hcOutOctets
+            : cur.outOctets32 ?? prev.outOctets ?? 0;
+        let rxMbps = prev.rxMbps || 0;
+        let txMbps = prev.txMbps || 0;
+        if (elapsedSec > 0 && cur && (inOctets !== prev.inOctets || outOctets !== prev.outOctets || elapsedSec >= 3)) {
+          const dIn = calcDelta(inOctets, prev.inOctets || 0);
+          const dOut = calcDelta(outOctets, prev.outOctets || 0);
+          rxMbps = Number((((dIn * 8) / elapsedSec) / 1_000_000).toFixed(2));
+          txMbps = Number((((dOut * 8) / elapsedSec) / 1_000_000).toFixed(2));
+        }
+        const operStatus: 'up' | 'down' | 'unknown' =
+          cur.operCode === 1 ? 'up' : cur.operCode === 2 ? 'down' : prev.operStatus;
+        return {
+          ...(typeof (prev as any).toObject === 'function' ? (prev as any).toObject() : prev),
+          operStatus,
+          inOctets,
+          outOctets,
+          rxMbps,
+          txMbps,
+        };
+      });
+
+      const ifaceByOnuKey = new Map<string, ISnmpInterfaceSnapshot>();
+      for (const inf of nextInterfaces) {
+        const m = (inf.name || '').match(/^(epon|gpon|xgpon)0?(\d+)[/:_]?onu0?(\d+)$/i);
+        if (m) {
+          ifaceByOnuKey.set(`${m[1].toUpperCase()}0/${m[2]}#${parseInt(m[3], 10)}`, inf);
+        }
+      }
+
+      const nextOnus = (target.onuOpticalSnapshot || []).map((onu) => {
+        const plain = typeof (onu as any).toObject === 'function' ? (onu as any).toObject() : onu;
+        const key = `${(plain.ponPort || 'PON-1').toUpperCase()}#${parseInt(String(plain.onuIndex || '0'), 10) || plain.onuIndex}`;
+        const vIf = ifaceByOnuKey.get(key);
+        if (!vIf) return plain;
+        return {
+          ...plain,
+          rxMbps: vIf.rxMbps ?? plain.rxMbps ?? 0,
+          txMbps: vIf.txMbps ?? plain.txMbps ?? 0,
+          inOctets: vIf.inOctets ?? plain.inOctets ?? 0,
+          outOctets: vIf.outOctets ?? plain.outOctets ?? 0,
+        };
+      });
+
+      const totalRxMbps = Number(nextInterfaces.reduce((acc, i) => acc + (i.rxMbps || 0), 0).toFixed(2));
+      const totalTxMbps = Number(nextInterfaces.reduce((acc, i) => acc + (i.txMbps || 0), 0).toFixed(2));
+      const portsUp = nextInterfaces.filter((i) => i.operStatus === 'up').length;
+      const portsDown = nextInterfaces.filter((i) => i.operStatus === 'down' && i.adminStatus !== 'down').length;
+
+      target.status = 'online';
+      target.lastPolledAt = new Date();
+      target.lastPollDurationMs = Date.now() - startedAt;
+      target.lastError = null;
+      target.interfaces = nextInterfaces;
+      if (nextOnus.length > 0) target.onuOpticalSnapshot = nextOnus;
+      const hist = Array.isArray(target.trafficHistory) ? [...target.trafficHistory] : [];
+      hist.push({
+        timestamp: new Date(),
+        totalRxMbps,
+        totalTxMbps,
+        cpuPercent: target.systemSummary?.cpuPercent ?? undefined,
+        temperatureC: target.systemSummary?.temperatureC ?? undefined,
+        portsUp,
+        portsDown,
+      });
+      target.trafficHistory = hist.slice(-48);
+      target.markModified('interfaces');
+      target.markModified('onuOpticalSnapshot');
+      target.markModified('trafficHistory');
+      await target.save();
+
+      await this.emitTenantEvent(target.tenantId, 'snmp:telemetry', {
+        targetId: String(target._id),
+        name: target.name,
+        status: target.status,
+        lastPolledAt: target.lastPolledAt,
+        totalRxMbps,
+        totalTxMbps,
+        portBreakdown: summarizeTargetPorts(target),
+      });
+
+      return { success: true, target };
+    } catch (err: any) {
+      return { success: false, target, error: err?.message || 'Live traffic poll failed' };
+    } finally {
+      try {
+        session.close();
+      } catch {}
+    }
+  }
+
+  /**
    * Starts periodic Read-Only polling across all tenants' DIRECT_POLL targets.
    */
-  static startBackgroundPoller(intervalMs = 60_000) {
+  static startBackgroundPoller(intervalMs = 15_000) {
     if (this.pollerTimer || process.env.NODE_ENV === 'test') return;
     this.pollerTimer = setInterval(async () => {
       if (this.isPollingCycle) return;
@@ -2089,7 +2262,7 @@ export class SnmpService {
         });
         const now = Date.now();
         for (const t of targets) {
-          const pollMs = Math.max(15_000, (t.pollIntervalSeconds || 60) * 1000);
+          const pollMs = Math.max(5_000, (t.pollIntervalSeconds || 15) * 1000);
           if (!t.lastPolledAt || now - new Date(t.lastPolledAt).getTime() >= pollMs) {
             await this.pollTargetDirect(t).catch(() => {});
           }

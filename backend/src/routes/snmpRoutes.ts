@@ -418,10 +418,38 @@ snmpRouter.post('/targets/:id/poll', async (req: AuthenticatedRequest, res: Resp
     res.json({
       success: result.success,
       error: result.error,
-      target: result.target.toJSON(),
+      target: {
+        ...result.target.toJSON(),
+        portBreakdown: summarizeTargetPorts(result.target),
+      },
     });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error?.message || 'SNMP poll failed' });
+  }
+});
+
+/**
+ * POST /api/v1/snmp/targets/:id/live-traffic
+ * High-frequency Read-Only interface byte counter poll (~250ms) for real-time dynamic UI streaming.
+ */
+snmpRouter.post('/targets/:id/live-traffic', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'SNMP target not found' });
+    }
+    const result = await SnmpService.pollTargetLiveTraffic(target);
+    res.json({
+      success: result.success,
+      error: result.error,
+      target: {
+        ...result.target.toJSON(),
+        portBreakdown: summarizeTargetPorts(result.target),
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error?.message || 'Live traffic poll failed' });
   }
 });
 

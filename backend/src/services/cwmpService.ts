@@ -724,14 +724,42 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       ]) ||
       CwmpXmlParser.extractTag(xml, 'HardwareVersion');
 
-    data.macAddress = this.getFirstParam(pMap, [
-      'InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.MACAddress',
-      'Device.Ethernet.Interface.1.MACAddress',
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress',
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress',
-      'Device.DeviceInfo.MACAddress',
-      'InternetGatewayDevice.DeviceInfo.MACAddress',
-    ]);
+    const extractValidDeviceMac = (): string | undefined => {
+      const explicitKeys = [
+        'InternetGatewayDevice.DeviceInfo.MACAddress',
+        'Device.DeviceInfo.MACAddress',
+        'InternetGatewayDevice.DeviceInfo.X_CT-COM_MACAddress',
+        'InternetGatewayDevice.DeviceInfo.X_HW_MACAddress',
+        'InternetGatewayDevice.DeviceInfo.X_ZTE-COM_MACAddress',
+        'InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.MACAddress',
+        'InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.2.MACAddress',
+        'InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.3.MACAddress',
+        'InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.4.MACAddress',
+        'Device.Ethernet.Interface.1.MACAddress',
+        'Device.Ethernet.Interface.2.MACAddress',
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress',
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.MACAddress',
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress',
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANIPConnection.1.MACAddress',
+        'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.BSSID',
+        'Device.WiFi.Radio.1.BSSID',
+      ];
+      const direct = this.getFirstParam(pMap, explicitKeys);
+      const isValidMac = (v?: string) => {
+        if (!v) return false;
+        const t = v.trim().toUpperCase();
+        return /^([0-9A-F]{2}[:\-]){5}[0-9A-F]{2}$/.test(t) && t !== '00:00:00:00:00:00' && t !== 'FF:FF:FF:FF:FF:FF';
+      };
+      if (isValidMac(direct)) return direct!.trim().toUpperCase().replace(/-/g, ':');
+      for (const [k, v] of pMap.entries()) {
+        if (/Hosts\.Host\.|AssociatedDevice\.|DHCP/i.test(k)) continue;
+        if (/(?:\.MACAddress|\.BSSID|X_.*MAC)$/i.test(k) && isValidMac(String(v))) {
+          return String(v).trim().toUpperCase().replace(/-/g, ':');
+        }
+      }
+      return undefined;
+    };
+    data.macAddress = extractValidDeviceMac();
 
     data.connectionRequestUrl =
       this.getFirstParam(pMap, ['Device.ManagementServer.ConnectionRequestURL', 'InternetGatewayDevice.ManagementServer.ConnectionRequestURL']) ||
@@ -5353,13 +5381,32 @@ ${stringElements}
     if (gpvHwVer && gpvHwVer.trim()) device.hardwareVersion = gpvHwVer.trim();
     const gpvSwVer = this.getFirstParam(pMap, ['InternetGatewayDevice.DeviceInfo.SoftwareVersion', 'Device.DeviceInfo.SoftwareVersion', 'InternetGatewayDevice.DeviceInfo.X_HW_SoftwareVersion']);
     if (gpvSwVer && gpvSwVer.trim()) device.softwareVersion = gpvSwVer.trim();
-    const gpvMac = this.getFirstParam(pMap, [
-      'InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.MACAddress',
-      'Device.Ethernet.Interface.1.MACAddress',
+    const macCandidates = [
       'InternetGatewayDevice.DeviceInfo.MACAddress',
       'Device.DeviceInfo.MACAddress',
-    ]);
-    if (gpvMac && gpvMac.trim() && gpvMac !== '00:00:00:00:00:00') device.macAddress = gpvMac.trim();
+      'InternetGatewayDevice.DeviceInfo.X_CT-COM_MACAddress',
+      'InternetGatewayDevice.DeviceInfo.X_HW_MACAddress',
+      'InternetGatewayDevice.DeviceInfo.X_ZTE-COM_MACAddress',
+      'InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.MACAddress',
+      'InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.2.MACAddress',
+      'Device.Ethernet.Interface.1.MACAddress',
+      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress',
+      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.MACAddress',
+      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress',
+      'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.BSSID',
+    ];
+    let gpvMac = this.getFirstParam(pMap, macCandidates);
+    if (!gpvMac || gpvMac === '00:00:00:00:00:00') {
+      for (const [k, v] of pMap.entries()) {
+        if (/Hosts\.Host\.|AssociatedDevice\.|DHCP/i.test(k)) continue;
+        const t = String(v || '').trim().toUpperCase();
+        if (/(?:\.MACAddress|\.BSSID|X_.*MAC)$/i.test(k) && /^([0-9A-F]{2}[:\-]){5}[0-9A-F]{2}$/.test(t) && t !== '00:00:00:00:00:00' && t !== 'FF:FF:FF:FF:FF:FF') {
+          gpvMac = t.replace(/-/g, ':');
+          break;
+        }
+      }
+    }
+    if (gpvMac && gpvMac.trim() && gpvMac !== '00:00:00:00:00:00') device.macAddress = gpvMac.trim().toUpperCase().replace(/-/g, ':');
     const rawUptime = this.getFirstParam(pMap, [
       'InternetGatewayDevice.DeviceInfo.UpTime',
       'Device.DeviceInfo.UpTime',

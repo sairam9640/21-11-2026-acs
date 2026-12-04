@@ -95,6 +95,27 @@ export const OperatorDashboard: React.FC = () => {
     fetchDashboard(false);
   }, [fetchDashboard]);
 
+  // Dynamic live auto-refresh (~5s) for OLT Uplink/Downlink traffic & metrics without manual Refresh
+  useEffect(() => {
+    const primarySnmpOlt = summary?.snmpOltSummary?.[0]?._id;
+    const timer = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        if (primarySnmpOlt) {
+          await api.pollSnmpLiveTraffic(primarySnmpOlt);
+        }
+        const dashRes = await api.getOperatorDashboard();
+        if (dashRes?.success) {
+          setSummary(dashRes.summary);
+          setLastUpdated(new Date());
+        }
+      } catch {
+        // Silent background live tick
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [summary?.snmpOltSummary?.[0]?._id]);
+
   const s = summary || {};
   const totalDevices = s.totalDevices ?? 0;
   const totalOnline = s.onlineDevices ?? 0;
@@ -765,27 +786,46 @@ export const OperatorDashboard: React.FC = () => {
             </div>
 
             {s.snmpOltSummary.map((olt: any) => (
-              <div key={olt._id} className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-[#F1F5F9]">
-                <div className="border border-[#BFDBFE] bg-[#EFF6FF]/40 rounded-xl p-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-[#1D4ED8] uppercase tracking-wider">
-                      {olt.name} • Uplinks ({olt.totals?.uplink?.up || 0}/{olt.totals?.uplink?.total || 0} Up)
+              <div key={olt._id} className="space-y-4 pt-2 border-t border-[#F1F5F9]">
+                {/* Large Prominent Individual Uplink Data Flow Cards (G1 / G2 / G3 / G4) */}
+                <div className="border border-[#BFDBFE] bg-[#EFF6FF]/40 rounded-xl p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center space-x-2 font-bold text-[#1D4ED8] uppercase tracking-wider">
+                      <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" />
+                      <span>{olt.name} • Live Optical Uplinks — G1–G4 ({olt.totals?.uplink?.up || 0}/{olt.totals?.uplink?.total || 0} Up)</span>
                     </span>
-                    <span className="font-mono font-semibold text-[#0F172A]">
-                      ↓ {olt.totals?.uplink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑ {olt.totals?.uplink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
+                    <span className="font-mono font-bold text-[#0F172A]">
+                      Aggregate Uplink: ↓ {olt.totals?.uplink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑ {olt.totals?.uplink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                     {(olt.uplinks || []).map((p: any) => {
                       const active = p.operStatus === 'up' || p.hasLiveTraffic;
+                      const shortLbl = String(p.name || '').replace(/^ge0\//i, 'G');
+                      const utilPct = Math.min(100, Math.round((((p.rxMbps || 0) + (p.txMbps || 0)) / Math.max(100, p.speedMbps || 1000)) * 100));
                       return (
-                        <div key={p.ifIndex} className={`p-2 rounded-lg border text-xs ${active ? 'bg-white border-[#60A5FA]' : 'bg-[#F8FAFC] border-[#E2E8F0]'}`}>
-                          <div className="flex items-center justify-between font-mono font-bold text-[#0F172A]">
-                            <span>{p.name}</span>
-                            <span className="text-[9px] uppercase text-[#1D4ED8]">{p.portMedia || 'optical'}</span>
+                        <div key={p.ifIndex} className={`p-3 rounded-xl border transition ${active ? 'bg-white border-[#60A5FA] shadow-2xs' : 'bg-[#F8FAFC] border-[#E2E8F0] opacity-80'}`}>
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center space-x-1.5">
+                              <span className="px-1.5 py-0.5 rounded bg-[#1677FF] text-white font-mono text-[11px] font-bold">{shortLbl}</span>
+                              <span className="font-mono font-bold text-xs text-[#0F172A]">{p.name}</span>
+                            </div>
+                            <span className="text-[10px] font-bold uppercase text-[#1D4ED8]">{p.portMedia || 'optical'}</span>
                           </div>
-                          <div className="font-mono text-[11px] text-[#334155] mt-0.5">
-                            ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
+                          <div className="mt-2 grid grid-cols-2 gap-2 font-mono tabular-nums">
+                            <div>
+                              <div className="text-[10px] font-sans text-[#64748B]">Rx Flow</div>
+                              <div className="text-lg font-extrabold text-[#047857]">↓{Number(p.rxMbps || 0).toFixed(2)}</div>
+                              <div className="text-[10px] font-semibold text-[#047857]">Mbps</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] font-sans text-[#64748B]">Tx Flow</div>
+                              <div className="text-lg font-extrabold text-[#1D4ED8]">↑{Number(p.txMbps || 0).toFixed(2)}</div>
+                              <div className="text-[10px] font-semibold text-[#1D4ED8]">Mbps</div>
+                            </div>
+                          </div>
+                          <div className="mt-2 w-full h-1 bg-[#E2E8F0] rounded-full overflow-hidden">
+                            <div className="h-full bg-[#1677FF] rounded-full transition-all duration-500" style={{ width: `${Math.max(active ? 5 : 0, utilPct)}%` }} />
                           </div>
                         </div>
                       );
