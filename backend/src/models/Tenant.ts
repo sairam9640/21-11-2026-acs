@@ -55,6 +55,7 @@ export interface ITenant extends Document {
     customerApp: boolean;
     whatsappAlerts: boolean;
     opticalDiagnostics: boolean;
+    snmpNms?: boolean;
   };
   opticalThresholds: {
     warningDbm: number; // e.g. -27.0
@@ -131,6 +132,7 @@ const TenantSchema = new Schema<ITenant>(
       customerApp: { type: Boolean, default: true },
       whatsappAlerts: { type: Boolean, default: true },
       opticalDiagnostics: { type: Boolean, default: true },
+      snmpNms: { type: Boolean, default: true },
     },
     opticalThresholds: {
       warningDbm: { type: Number, default: -27.0 },

@@ -28,6 +28,7 @@ import { DeviceDetail } from './pages/operator/DeviceDetail.js';
 import { WanConfigurationPage } from './pages/operator/WanConfigurationPage.js';
 import { FiberGIS } from './pages/operator/FiberGIS.js';
 import { AlertsAndIncidents } from './pages/operator/AlertsAndIncidents.js';
+import { SnmpMonitoringPage } from './pages/operator/SnmpMonitoringPage.js';
 import { AICommandCenter } from './pages/operator/AICommandCenter.js';
 import { ApprovalsWorkbench } from './pages/operator/ApprovalsWorkbench.js';
 import { InventoryManagement } from './pages/operator/InventoryManagement.js';
@@ -408,6 +409,14 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
                 <FiberGIS />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/snmp"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <SnmpMonitoringPage />
               </ProtectedRoute>
             }
           />

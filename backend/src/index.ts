@@ -26,6 +26,8 @@ import { TokenPayload } from './middleware/auth.js';
 import { cwmpRouter } from './routes/cwmpRoutes.js';
 import { firmwareRouter } from './routes/firmwareRoutes.js';
 import { CwmpService } from './services/cwmpService.js';
+import { snmpRouter } from './routes/snmpRoutes.js';
+import { SnmpService } from './services/snmpService.js';
 
 import fs from 'fs';
 import path from 'path';
@@ -242,6 +244,8 @@ app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/superadmin', superAdminRouter);
 app.use('/api/superadmin', superAdminRouter); // Direct & backward compatibility alias
 app.use('/api/v1/operator', operatorRouter);
+app.use('/api/v1/snmp', snmpRouter);
+app.use('/api/v1/operator/snmp', snmpRouter);
 app.use('/api/v1/technician', technicianRouter);
 app.use('/api/v1/customer', customerRouter);
 app.use('/api/speedtest', speedtestRouter);
@@ -531,6 +535,13 @@ export const startServer = async () => {
         WhatsAppService.initBaileysSocket().catch((err: any) => {
           console.warn('[WhatsAppService] Background Baileys socket spin-up:', err.message);
         });
+
+        // Initialize Strictly Read-Only SNMP & OLT/Switch NMS Module
+        SnmpService.registerRealtimeEmitter((slug, evt, data) => {
+          realtimeEvents.emitToTenant(slug, evt, data);
+        });
+        SnmpService.startBackgroundPoller(60_000);
+        SnmpService.startTrapReceiver();
         // Auto-restore saved operator tenant WhatsApp sessions
         WhatsAppService.initAllTenantSockets().catch((err: any) => {
           console.warn('[WhatsAppService] Background tenant sockets spin-up:', err.message);

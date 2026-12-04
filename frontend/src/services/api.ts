@@ -1472,6 +1472,64 @@ class ApiService {
       body: JSON.stringify({ firmwareId }),
     });
   }
+
+  // Strictly Read-Only SNMP & OLT/Switch NMS Endpoints
+  async getSnmpOlts() {
+    return this.request('/snmp/olts');
+  }
+
+  async getSnmpTargets() {
+    return this.request('/snmp/targets');
+  }
+
+  async createSnmpTarget(payload: any) {
+    return this.request('/snmp/targets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateSnmpTarget(id: string, payload: any) {
+    return this.request(`/snmp/targets/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteSnmpTarget(id: string) {
+    return this.request(`/snmp/targets/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async pollSnmpTarget(id: string) {
+    return this.request(`/snmp/targets/${id}/poll`, {
+      method: 'POST',
+    });
+  }
+
+  async getSnmpAgentScript(id: string) {
+    const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
+    return this.request(`/snmp/targets/${id}/agent-script?baseUrl=${encodeURIComponent(baseUrl)}`);
+  }
+
+  async getSnmpAlarms(params?: { acknowledged?: boolean; targetId?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.acknowledged !== undefined) qs.set('acknowledged', String(params.acknowledged));
+    if (params?.targetId) qs.set('targetId', params.targetId);
+    const query = qs.toString();
+    return this.request(`/snmp/alarms${query ? `?${query}` : ''}`);
+  }
+
+  async acknowledgeSnmpAlarm(alarmId: string) {
+    return this.request(`/snmp/alarms/${alarmId}/acknowledge`, {
+      method: 'POST',
+    });
+  }
+
+  async getSnmpFiberOutages() {
+    return this.request('/snmp/fiber-outages');
+  }
 }
 
 export const api = new ApiService();
