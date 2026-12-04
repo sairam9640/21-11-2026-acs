@@ -45,6 +45,14 @@ export const OperatorLogin: React.FC = () => {
   const [password, setPassword] = useState('');
   const [passwordSlug, setPasswordSlug] = useState('');
 
+  // Reset Password via OTP State
+  const [resetMode, setResetMode] = useState<'none' | 'request' | 'verify'>('none');
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetSlug, setResetSlug] = useState('');
+  const [resetOtp, setResetOtp] = useState('');
+  const [resetNewPwd, setResetNewPwd] = useState('');
+  const [resetSuccessMsg, setResetSuccessMsg] = useState<string | null>(null);
+
   // General State
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -143,6 +151,41 @@ export const OperatorLogin: React.FC = () => {
       navigate('/operator/dashboard');
     } else {
       setError(res.error || 'Invalid operator credentials. Please check your login details.');
+    }
+  };
+
+  const handleRequestResetOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError(null);
+    setResetSuccessMsg(null);
+    const res = await api.operatorForgotPassword(resetIdentifier, resetSlug || undefined);
+    setIsLoading(false);
+    if (res.success) {
+      if (res.tenantSlug) setResetSlug(res.tenantSlug);
+      setResetMode('verify');
+      setResetSuccessMsg(res.message || 'Reset OTP sent to your registered WhatsApp / Email.');
+    } else {
+      setError(res.error || 'Failed to dispatch reset OTP.');
+    }
+  };
+
+  const handleVerifyResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError(null);
+    const res = await api.operatorResetPassword(resetIdentifier, resetOtp, resetNewPwd, resetSlug || undefined);
+    setIsLoading(false);
+    if (res.success) {
+      setResetMode('none');
+      setPasswordIdentifier(resetIdentifier);
+      setPassword(resetNewPwd);
+      setPasswordSlug(resetSlug);
+      setResetOtp('');
+      setResetNewPwd('');
+      setResetSuccessMsg('పాస్‌వర్డ్ విజయవంతంగా రీసెట్ అయింది! ఇప్పుడు సైన్ ఇన్ చేయండి.');
+    } else {
+      setError(res.error || 'Invalid OTP or password reset failed.');
     }
   };
 
@@ -396,8 +439,13 @@ export const OperatorLogin: React.FC = () => {
             )}
 
             {/* METHOD 2: PASSWORD LOGIN */}
-            {activeMode === 'password' && allowPassword && (
+            {activeMode === 'password' && allowPassword && resetMode === 'none' && (
               <form onSubmit={handlePasswordLogin} className="space-y-4">
+                {resetSuccessMsg && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                    {resetSuccessMsg}
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     యూజర్‌నేమ్ లేదా ఈమెయిల్
@@ -461,8 +509,21 @@ export const OperatorLogin: React.FC = () => {
                   <span>సైన్ ఇన్ అవ్వండి (Sign In)</span>
                 </Button>
 
-                {/* Quick Autofill Helper Pill */}
-                <div className="pt-2 text-center">
+                {/* Quick Autofill + Reset Password via OTP */}
+                <div className="pt-2 flex flex-col items-center space-y-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetIdentifier(passwordIdentifier);
+                      setResetSlug(passwordSlug);
+                      setResetMode('request');
+                      setError(null);
+                      setResetSuccessMsg(null);
+                    }}
+                    className="text-xs font-bold text-blue-700 hover:underline"
+                  >
+                    పాస్‌వర్డ్ మర్చిపోయారా? OTP తో రీసెట్ చేయండి (Reset Password via OTP)
+                  </button>
                   <button
                     type="button"
                     onClick={handleQuickFillRudra}
@@ -472,6 +533,72 @@ export const OperatorLogin: React.FC = () => {
                     <span>రుద్ర టెనెంట్ ఆటో-ఫిల్ (Rudra Quick Fill)</span>
                   </button>
                 </div>
+              </form>
+            )}
+
+            {activeMode === 'password' && resetMode !== 'none' && (
+              <form
+                onSubmit={resetMode === 'request' ? handleRequestResetOtp : handleVerifyResetPassword}
+                className="space-y-4"
+              >
+                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 font-semibold">
+                  {resetMode === 'request'
+                    ? 'మీ మొబైల్ నంబర్ లేదా ఈమెయిల్ నమోదు చేయండి — WhatsApp / Email కు 6-అంకెల OTP వస్తుంది.'
+                    : resetSuccessMsg || 'మీకు వచ్చిన OTP మరియు కొత్త పాస్‌వర్డ్ ఎంటర్ చేయండి.'}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">మొబైల్ నంబర్ లేదా ఈమెయిల్</label>
+                  <input
+                    type="text"
+                    required
+                    value={resetIdentifier}
+                    onChange={(e) => setResetIdentifier(e.target.value)}
+                    placeholder="+919845... or operator@domain.com"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                {resetMode === 'verify' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">6-అంకెల OTP కోడ్</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={6}
+                        value={resetOtp}
+                        onChange={(e) => setResetOtp(e.target.value)}
+                        placeholder="••••••"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-center tracking-widest font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">కొత్త పాస్‌వర్డ్ (Min 8 chars)</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        value={resetNewPwd}
+                        onChange={(e) => setResetNewPwd(e.target.value)}
+                        placeholder="కొత్త పాస్‌వర్డ్"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <Button type="submit" isLoading={isLoading} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl">
+                  {resetMode === 'request' ? 'రీసెట్ OTP పంపండి' : 'OTP వెరిఫై చేసి పాస్‌వర్డ్ మార్చండి'}
+                </Button>
+
+                <button
+                  type="button"
+                  onClick={() => setResetMode('none')}
+                  className="w-full text-center text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  ← లాగిన్ కు వెనుకకు
+                </button>
               </form>
             )}
 

@@ -347,8 +347,202 @@ authRouter.get('/operator/policy', async (_req, res: Response) => {
 });
 
 /**
+ * Shared Operator OTP Lookup + Multi-Channel Dispatch Helper (WhatsApp + Email)
+ */
+async function dispatchOperatorOtp(inputVal: string, slug?: string) {
+  const isEmail = inputVal.includes('@');
+  const cleanPhoneDigits = inputVal.replace(/[^0-9]/g, '');
+  const last10Digits = cleanPhoneDigits.slice(-10);
+
+  let matchingUsers: any[] = [];
+  let matchingTenants: any[] = [];
+
+  if (isEmail) {
+    matchingUsers = await User.find({
+      email: inputVal.toLowerCase(),
+      status: { $ne: 'suspended' },
+    }).populate('tenantId');
+
+    matchingTenants = await Tenant.find({
+      'owner.email': inputVal.toLowerCase(),
+      status: { $ne: 'suspended' },
+    });
+  } else {
+    if (last10Digits.length < 10) {
+      return { statusCode: 400, payload: { success: false, error: 'Please enter a valid 10-digit mobile number or email.' } };
+    }
+
+    matchingUsers = await User.find({
+      phone: { $regex: new RegExp(last10Digits + '$') },
+      status: { $ne: 'suspended' },
+    }).populate('tenantId');
+
+    matchingTenants = await Tenant.find({
+      'owner.phone': { $regex: new RegExp(last10Digits + '$') },
+      status: { $ne: 'suspended' },
+    });
+  }
+
+  const isSuperAdmin = matchingUsers.some((u) => u.role === 'super_admin');
+  if (isSuperAdmin) {
+    matchingTenants = await Tenant.find({ status: { $ne: 'suspended' } });
+  }
+
+  for (const t of matchingTenants) {
+    const existingUser = matchingUsers.find((u) => u.tenantId && ((u.tenantId as any)._id || u.tenantId).toString() === t._id.toString());
+    if (!existingUser) {
+      let opUser = await User.findOne({ tenantId: t._id });
+      if (!opUser) {
+        try {
+          opUser = await User.create({
+            tenantId: t._id,
+            email: t.owner?.email || `admin@${t.slug}.local`,
+            phone: t.owner?.phone || (last10Digits ? `+91${last10Digits}` : '+919999999999'),
+            fullName: t.owner?.name || t.displayName || 'Operator Admin',
+            role: 'operator_admin',
+            permissions: ['CUSTOMER_ALL', 'DEVICE_ALL', 'GIS_ALL', 'AI_ALL', 'TECH_ALL'],
+            status: 'active',
+          });
+        } catch {
+          opUser = await User.findOne({ tenantId: t._id });
+        }
+      }
+      if (opUser) matchingUsers.push(opUser);
+    }
+  }
+
+  if (slug && slug !== 'default') {
+    matchingUsers = matchingUsers.filter((u) => {
+      const t = u.tenantId as any;
+      return t && t.slug && t.slug.toLowerCase() === slug.toLowerCase();
+    });
+  }
+
+  if (matchingUsers.length === 0 && matchingTenants.length === 0) {
+    return {
+      statusCode: 404,
+      payload: {
+        success: false,
+        error: `Identifier '${inputVal}' is not registered as an authorized operator in the database. Please verify the mobile/email or register in Super Admin > Tenants.`,
+      },
+    };
+  }
+
+  const tenantMap = new Map<string, any>();
+  for (const u of matchingUsers) {
+    if (u.tenantId && typeof u.tenantId === 'object' && (u.tenantId as any).slug) {
+      tenantMap.set((u.tenantId as any)._id.toString(), u.tenantId);
+    }
+  }
+  for (const t of matchingTenants) {
+    tenantMap.set(t._id.toString(), t);
+  }
+  const uniqueTenants = Array.from(tenantMap.values());
+
+  if (uniqueTenants.length > 1 && !slug) {
+    return {
+      statusCode: 200,
+      payload: {
+        success: true,
+        requireTenantSelection: true,
+        tenants: uniqueTenants.map((t: any) => ({
+          id: t._id,
+          name: t.name,
+          displayName: t.displayName || t.name,
+          slug: t.slug,
+        })),
+      },
+    };
+  }
+
+  let targetTenant: any = uniqueTenants.length === 1 ? uniqueTenants[0] : null;
+  if (!targetTenant) {
+    if (slug && slug !== 'default') {
+      targetTenant = await Tenant.findOne({ slug: slug.toLowerCase() });
+    }
+    if (!targetTenant) {
+      targetTenant = await Tenant.findOne({ status: { $ne: 'suspended' } });
+    }
+  }
+
+  if (targetTenant && targetTenant.status === 'suspended') {
+    return { statusCode: 403, payload: { success: false, error: `ISP Tenant '${targetTenant.displayName}' account is suspended.` } };
+  }
+
+  let operatorUser: any = null;
+  if (targetTenant) {
+    operatorUser = await User.findOne({
+      tenantId: targetTenant._id,
+      $or: [
+        { phone: { $regex: new RegExp(last10Digits + '$') } },
+        { email: isEmail ? inputVal.toLowerCase() : undefined },
+      ].filter(Boolean),
+    });
+    if (!operatorUser) operatorUser = await User.findOne({ tenantId: targetTenant._id, role: 'operator_admin' });
+    if (!operatorUser) operatorUser = await User.findOne({ tenantId: targetTenant._id });
+  }
+  if (!operatorUser && matchingUsers.length > 0) operatorUser = matchingUsers[0];
+
+  if (!operatorUser) {
+    return {
+      statusCode: 404,
+      payload: { success: false, error: `Could not locate an operator user account for '${inputVal}'.` },
+    };
+  }
+
+  const dynamicOtp = Math.floor(100000 + Math.random() * 900000).toString();
+  operatorUser.otpCode = dynamicOtp;
+  operatorUser.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  operatorUser.status = 'active';
+  await operatorUser.save();
+
+  console.log(`[Operator Auth] 🔑 Dynamic OTP for ${operatorUser.email || operatorUser.phone} (${operatorUser.fullName}): ${dynamicOtp}`);
+
+  const dispatchPhone = operatorUser.phone || (last10Digits ? `+91${last10Digits}` : '+919999999999');
+  let waDelivered = false;
+  let waMessageId: string | undefined;
+  try {
+    const waResult = await WhatsAppService.sendOtpMessage(
+      dispatchPhone,
+      dynamicOtp,
+      operatorUser.fullName,
+      targetTenant?.displayName || 'Primary ISP'
+    );
+    waDelivered = waResult.success;
+    waMessageId = waResult.messageId;
+  } catch (waErr: any) {
+    console.warn('[Operator Auth] WhatsApp dispatch warning:', waErr.message);
+  }
+
+  let emailDelivered = false;
+  if (operatorUser.email) {
+    try {
+      const emailResult = await EmailService.sendOtpEmail(operatorUser.email, dynamicOtp, operatorUser.fullName);
+      emailDelivered = emailResult.success;
+    } catch (emErr: any) {
+      console.warn('[Operator Auth] Email OTP dispatch warning:', emErr.message);
+    }
+  }
+
+  const maskedPhone = dispatchPhone.replace(/(\+\d{2})(\d{2})(\d+)(\d{2})/, '$1 $2******$4');
+  return {
+    statusCode: 200,
+    payload: {
+      success: true,
+      message: `OTP sent successfully to ${maskedPhone}${operatorUser.email ? ' and ' + operatorUser.email : ''}`,
+      destinationMasked: maskedPhone,
+      emailDelivered,
+      whatsappDelivered: waDelivered,
+      operatorName: operatorUser.fullName,
+      tenantName: targetTenant?.displayName || 'Primary ISP',
+      tenantSlug: targetTenant?.slug || 'default',
+      messageId: waMessageId,
+    },
+  };
+}
+
+/**
  * Operator WhatsApp OTP Login: Step 1 (Request WhatsApp OTP)
- * Flexible lookup across registered users and tenant owner phone numbers.
  */
 authRouter.post('/operator/request-otp', async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -360,224 +554,94 @@ authRouter.post('/operator/request-otp', async (req: AuthenticatedRequest, res: 
       });
     }
 
-    const { phone, slug } = req.body;
-    if (!phone) {
+    const { phone, email, slug } = req.body;
+    const inputVal = (phone || email || '').trim();
+    if (!inputVal) {
       return res.status(400).json({ success: false, error: 'Mobile phone number or email is required.' });
     }
 
-    const inputVal = phone.trim();
+    const result = await dispatchOperatorOtp(inputVal, slug);
+    return res.status(result.statusCode).json(result.payload);
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * Operator Forgot / Reset Password via OTP: Step 1 (Send Reset OTP)
+ */
+authRouter.post('/operator/forgot-password', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { phone, email, slug } = req.body;
+    const inputVal = (phone || email || '').trim();
+    if (!inputVal) {
+      return res.status(400).json({ success: false, error: 'Mobile phone number or email is required.' });
+    }
+    const result = await dispatchOperatorOtp(inputVal, slug);
+    return res.status(result.statusCode).json(result.payload);
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * Operator Reset Password via OTP: Step 2 (Verify OTP & Update Password)
+ */
+authRouter.post('/operator/reset-password', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { phone, email, slug, otp, newPassword } = req.body || {};
+    const inputVal = String(phone || email || '').trim();
+    if (!inputVal || !otp || !newPassword) {
+      return res.status(400).json({ success: false, error: 'Phone/email, 6-digit OTP, and new password are required.' });
+    }
+    if (String(newPassword).length < 8) {
+      return res.status(400).json({ success: false, error: 'New password must be at least 8 characters long.' });
+    }
+
     const isEmail = inputVal.includes('@');
-    const cleanPhoneDigits = inputVal.replace(/[^0-9]/g, '');
-    const last10Digits = cleanPhoneDigits.slice(-10);
+    const last10Digits = inputVal.replace(/[^0-9]/g, '').slice(-10);
+    const users = isEmail
+      ? await User.find({ email: inputVal.toLowerCase() }).populate('tenantId')
+      : await User.find({ phone: { $regex: new RegExp(last10Digits + '$') } }).populate('tenantId');
 
-    let matchingUsers: any[] = [];
-    let matchingTenants: any[] = [];
-
-    if (isEmail) {
-      matchingUsers = await User.find({
-        email: inputVal.toLowerCase(),
-        status: { $ne: 'suspended' },
-      }).populate('tenantId');
-
-      matchingTenants = await Tenant.find({
-        'owner.email': inputVal.toLowerCase(),
-        status: { $ne: 'suspended' },
-      });
-    } else {
-      if (last10Digits.length < 10) {
-        return res.status(400).json({ success: false, error: 'Please enter a valid 10-digit mobile number or email.' });
-      }
-
-      matchingUsers = await User.find({
-        phone: { $regex: new RegExp(last10Digits + '$') },
-        status: { $ne: 'suspended' },
-      }).populate('tenantId');
-
-      matchingTenants = await Tenant.find({
-        'owner.phone': { $regex: new RegExp(last10Digits + '$') },
-        status: { $ne: 'suspended' },
-      });
-    }
-
-    // Check if user is a Super Admin
-    const isSuperAdmin = matchingUsers.some((u) => u.role === 'super_admin');
-    if (isSuperAdmin) {
-      const allTenants = await Tenant.find({ status: { $ne: 'suspended' } });
-      matchingTenants = allTenants;
-    }
-
-    // Ensure matching operator user exists for each tenant
-    for (const t of matchingTenants) {
-      let existingUser = matchingUsers.find((u) => u.tenantId && ((u.tenantId as any)._id || u.tenantId).toString() === t._id.toString());
-      if (!existingUser) {
-        let opUser = await User.findOne({ tenantId: t._id });
-        if (!opUser) {
-          try {
-            opUser = await User.create({
-              tenantId: t._id,
-              email: t.owner?.email || `admin@${t.slug}.local`,
-              phone: t.owner?.phone || (last10Digits ? `+91${last10Digits}` : '+919999999999'),
-              fullName: t.owner?.name || t.displayName || 'Operator Admin',
-              role: 'operator_admin',
-              permissions: ['CUSTOMER_ALL', 'DEVICE_ALL', 'GIS_ALL', 'AI_ALL', 'TECH_ALL'],
-              status: 'active',
-            });
-          } catch {
-            opUser = await User.findOne({ tenantId: t._id });
-          }
-        }
-        if (opUser) matchingUsers.push(opUser);
-      }
-    }
-
-    // If slug is explicitly provided, filter by that slug
-    if (slug && slug !== 'default') {
-      matchingUsers = matchingUsers.filter((u) => {
-        const t = u.tenantId as any;
-        return t && t.slug && t.slug.toLowerCase() === slug.toLowerCase();
-      });
-    }
-
-    if (matchingUsers.length === 0 && matchingTenants.length === 0) {
-      return res.status(404).json({
-        success: false,
-        error: `Identifier '${inputVal}' is not registered as an authorized operator in the database. Please verify the mobile/email or register in Super Admin > Tenants.`,
-      });
-    }
-
-    // Collect unique tenants from matching users and matching tenants
-    const tenantMap = new Map<string, any>();
-
-    for (const u of matchingUsers) {
-      if (u.tenantId && typeof u.tenantId === 'object' && (u.tenantId as any).slug) {
-        tenantMap.set((u.tenantId as any)._id.toString(), u.tenantId);
-      }
-    }
-    for (const t of matchingTenants) {
-      tenantMap.set(t._id.toString(), t);
-    }
-
-    const uniqueTenants = Array.from(tenantMap.values());
-
-    // If multiple unique tenants exist and no specific slug provided, ask for tenant selection
-    if (uniqueTenants.length > 1 && !slug) {
-      return res.json({
-        success: true,
-        requireTenantSelection: true,
-        tenants: uniqueTenants.map((t: any) => ({
-          id: t._id,
-          name: t.name,
-          displayName: t.displayName || t.name,
-          slug: t.slug,
-        })),
-      });
-    }
-
-    // Determine target tenant
-    let targetTenant: any = uniqueTenants.length === 1 ? uniqueTenants[0] : null;
-    if (!targetTenant) {
-      if (slug && slug !== 'default') {
-        targetTenant = await Tenant.findOne({ slug: slug.toLowerCase() });
-      }
-      if (!targetTenant) {
-        targetTenant = await Tenant.findOne({ status: { $ne: 'suspended' } });
-      }
-    }
-
-    if (targetTenant && targetTenant.status === 'suspended') {
-      return res.status(403).json({ success: false, error: `ISP Tenant '${targetTenant.displayName}' account is suspended.` });
-    }
-
-    // Find or create operator user for targetTenant
     let operatorUser: any = null;
-    if (targetTenant) {
-      operatorUser = await User.findOne({
-        tenantId: targetTenant._id,
-        $or: [
-          { phone: { $regex: new RegExp(last10Digits + '$') } },
-          { email: isEmail ? inputVal.toLowerCase() : undefined }
-        ].filter(Boolean)
-      });
-      if (!operatorUser) {
-        operatorUser = await User.findOne({ tenantId: targetTenant._id, role: 'operator_admin' });
-      }
-      if (!operatorUser) {
-        operatorUser = await User.findOne({ tenantId: targetTenant._id });
-      }
+    if (slug && slug !== 'default') {
+      operatorUser = users.find((u: any) => u.tenantId?.slug?.toLowerCase() === String(slug).toLowerCase());
     }
-
-    if (!operatorUser && matchingUsers.length > 0) {
-      operatorUser = matchingUsers[0];
-    }
-
-    if (!operatorUser && targetTenant) {
-      operatorUser = await User.create({
-        tenantId: targetTenant._id,
-        email: targetTenant.owner?.email || `admin@${targetTenant.slug}.local`,
-        phone: targetTenant.owner?.phone || (last10Digits ? `+91${last10Digits}` : '+919999999999'),
-        fullName: targetTenant.owner?.name || targetTenant.displayName || 'Operator Admin',
-        role: 'operator_admin',
-        permissions: ['CUSTOMER_ALL', 'DEVICE_ALL', 'GIS_ALL', 'AI_ALL', 'TECH_ALL'],
-        status: 'active',
-      });
-    }
+    if (!operatorUser) operatorUser = users[0];
 
     if (!operatorUser) {
-      return res.status(404).json({
-        success: false,
-        error: `Could not find or create an operator user account for '${inputVal}'. Please contact Super Admin.`,
-      });
+      return res.status(404).json({ success: false, error: 'Operator account not found.' });
     }
 
-    // Generate dynamic 6-digit random OTP
-    const dynamicOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    operatorUser.otpCode = dynamicOtp;
-    operatorUser.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
-    operatorUser.status = 'active';
+    const cleanOtp = String(otp).trim();
+    if (!operatorUser.otpCode || operatorUser.otpCode !== cleanOtp) {
+      return res.status(401).json({ success: false, error: 'Invalid OTP code. Please check WhatsApp/Email and try again.' });
+    }
+    if (operatorUser.otpExpiresAt && new Date() > operatorUser.otpExpiresAt) {
+      return res.status(401).json({ success: false, error: 'OTP has expired. Please request a new reset OTP.' });
+    }
+
+    operatorUser.passwordHash = await bcrypt.hash(String(newPassword), 10);
+    operatorUser.otpCode = undefined;
+    operatorUser.otpExpiresAt = undefined;
+    operatorUser.updatedAt = new Date();
     await operatorUser.save();
 
-    console.log(`[Operator Auth] 🔑 Dynamic OTP for ${operatorUser.email || operatorUser.phone} (${operatorUser.fullName}): ${dynamicOtp}`);
-
-    // 1. Dispatch WhatsApp OTP via Baileys Multi-Device Engine
-    const dispatchPhone = operatorUser.phone || (last10Digits ? `+91${last10Digits}` : '+919999999999');
-    let waDelivered = false;
-    let waMessageId: string | undefined;
-    try {
-      const waResult = await WhatsAppService.sendOtpMessage(
-        dispatchPhone,
-        dynamicOtp,
-        operatorUser.fullName,
-        targetTenant?.displayName || 'Primary ISP'
-      );
-      waDelivered = waResult.success;
-      waMessageId = waResult.messageId;
-    } catch (waErr: any) {
-      console.warn('[Operator Auth] WhatsApp dispatch warning:', waErr.message);
-    }
-
-    // 2. Dispatch Email OTP fallback if email is available
-    let emailDelivered = false;
-    if (operatorUser.email) {
-      try {
-        const emailResult = await EmailService.sendOtpEmail(operatorUser.email, dynamicOtp, operatorUser.fullName);
-        emailDelivered = emailResult.success;
-      } catch (emErr: any) {
-        console.warn('[Operator Auth] Email OTP dispatch warning:', emErr.message);
-      }
-    }
-
-    const maskedPhone = dispatchPhone.replace(/(\+\d{2})(\d{2})(\d+)(\d{2})/, '$1 $2******$4');
+    await recordAuditLog({
+      tenantId: (operatorUser.tenantId as any)?._id || operatorUser.tenantId,
+      actorId: operatorUser._id.toString(),
+      actorEmail: operatorUser.email,
+      actorRole: operatorUser.role,
+      action: 'OPERATOR_PASSWORD_RESET',
+      targetResource: 'User',
+      targetId: operatorUser._id.toString(),
+      correlationId: req.correlationId || `op_pwd_reset_${Date.now()}`,
+    });
 
     return res.json({
       success: true,
-      message: `Login OTP sent successfully to ${maskedPhone}${operatorUser.email ? ' and ' + operatorUser.email : ''}`,
-      destinationMasked: maskedPhone,
-      emailDelivered,
-      whatsappDelivered: waDelivered,
-      operatorName: operatorUser.fullName,
-      tenantName: targetTenant?.displayName || 'Primary ISP',
-      tenantSlug: targetTenant?.slug || 'default',
-      messageId: waMessageId,
+      message: 'Password reset successfully. You can now sign in with your new password.',
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });

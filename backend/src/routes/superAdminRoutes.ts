@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { Types } from 'mongoose';
+import bcrypt from 'bcryptjs';
 import { Tenant } from '../models/Tenant.js';
 import { User } from '../models/User.js';
 import { Device } from '../models/Device.js';
@@ -928,7 +929,10 @@ superAdminRouter.get('/users', async (req: AuthenticatedRequest, res: Response) 
       ];
     }
 
-    const users = await User.find(query).populate('tenantId', 'name slug displayName').sort({ createdAt: -1 });
+    const users = await User.find(query)
+      .select('-passwordHash -otpCode')
+      .populate('tenantId', 'name slug displayName')
+      .sort({ createdAt: -1 });
     return res.json({ success: true, users });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -937,10 +941,13 @@ superAdminRouter.get('/users', async (req: AuthenticatedRequest, res: Response) 
 
 superAdminRouter.post('/users', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { fullName, email, phone, role, tenantId, status = 'active', permissions } = req.body;
+    const { fullName, email, phone, role, tenantId, status = 'active', permissions, password } = req.body;
 
     if (!fullName || !email || !phone || !role) {
       return res.status(400).json({ success: false, error: 'Full Name, Email, Phone, and Role are required.' });
+    }
+    if (password && String(password).length < 8) {
+      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
     }
 
     // Role-based tenant validation
@@ -962,6 +969,7 @@ superAdminRouter.post('/users', async (req: AuthenticatedRequest, res: Response)
       else defaultPermissions = ['CUSTOMER_PORTAL'];
     }
 
+    const passwordHash = password ? await bcrypt.hash(String(password), 10) : undefined;
     const newUser = await User.create({
       fullName: fullName.trim(),
       email: email.trim().toLowerCase(),
@@ -970,6 +978,7 @@ superAdminRouter.post('/users', async (req: AuthenticatedRequest, res: Response)
       tenantId: assignedTenantId || undefined,
       status,
       permissions: defaultPermissions,
+      ...(passwordHash ? { passwordHash } : {}),
     });
 
     await recordAuditLog({
@@ -998,11 +1007,14 @@ superAdminRouter.post('/users', async (req: AuthenticatedRequest, res: Response)
 
 superAdminRouter.put('/users/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { fullName, email, phone, role, tenantId, status, permissions } = req.body;
+    const { fullName, email, phone, role, tenantId, status, permissions, password } = req.body;
     const user = await User.findById(req.params.id);
 
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found.' });
+    }
+    if (password && String(password).length < 8) {
+      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
     }
 
     const beforeState = user.toObject();
@@ -1010,6 +1022,7 @@ superAdminRouter.put('/users/:id', async (req: AuthenticatedRequest, res: Respon
     if (fullName) user.fullName = fullName.trim();
     if (email) user.email = email.trim().toLowerCase();
     if (phone) user.phone = phone.trim();
+    if (password) user.passwordHash = await bcrypt.hash(String(password), 10);
     if (role) {
       user.role = role;
       if (role === 'super_admin') {
@@ -1046,6 +1059,114 @@ superAdminRouter.put('/users/:id', async (req: AuthenticatedRequest, res: Respon
       success: true,
       message: 'User updated successfully.',
       user: populatedUser,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+superAdminRouter.post('/users/:id/send-reset-otp', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const user = await User.findById(req.params.id).populate('tenantId', 'name displayName slug');
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found.' });
+    }
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    user.otpCode = otp;
+    user.otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    await user.save();
+
+    const tenantObj: any = user.tenantId;
+    const tenantDisplay = tenantObj?.displayName || tenantObj?.name || 'AI ISP OS';
+    let whatsappDelivered = false;
+    let emailDelivered = false;
+
+    if (user.phone) {
+      try {
+        const waRes = await WhatsAppService.sendOtpMessage(user.phone, otp, user.fullName, tenantDisplay);
+        whatsappDelivered = waRes.success;
+      } catch (e: any) {
+        console.warn('[Admin Reset OTP] WhatsApp warning:', e?.message);
+      }
+    }
+    if (user.email) {
+      try {
+        const emRes = await EmailService.sendOtpEmail(user.email, otp, user.fullName);
+        emailDelivered = emRes.success;
+      } catch (e: any) {
+        console.warn('[Admin Reset OTP] Email warning:', e?.message);
+      }
+    }
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'ADMIN_SENT_RESET_OTP',
+      targetResource: 'User',
+      targetId: user._id.toString(),
+      targetIdentifier: user.email,
+      afterState: { whatsappDelivered, emailDelivered },
+      correlationId: req.correlationId || `usr_reset_otp_${Date.now()}`,
+    });
+
+    const maskedPhone = (user.phone || '').replace(/(\+\d{2})(\d{2})(\d+)(\d{2})/, '$1 $2******$4');
+    return res.json({
+      success: true,
+      message: `Password reset OTP dispatched to ${user.fullName} (${maskedPhone || user.email}).`,
+      destinationMasked: maskedPhone || user.email,
+      whatsappDelivered,
+      emailDelivered,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+superAdminRouter.post('/users/:id/reset-password', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { newPassword, otp } = req.body || {};
+    if (!newPassword || String(newPassword).length < 8) {
+      return res.status(400).json({ success: false, error: 'New password must be at least 8 characters long.' });
+    }
+
+    const user = await User.findById(req.params.id);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found.' });
+    }
+
+    if (otp) {
+      const cleanOtp = String(otp).trim();
+      if (!user.otpCode || user.otpCode !== cleanOtp) {
+        return res.status(401).json({ success: false, error: 'Invalid OTP code.' });
+      }
+      if (user.otpExpiresAt && new Date() > user.otpExpiresAt) {
+        return res.status(401).json({ success: false, error: 'OTP has expired. Please send a new reset OTP.' });
+      }
+    }
+
+    user.passwordHash = await bcrypt.hash(String(newPassword), 10);
+    user.otpCode = undefined;
+    user.otpExpiresAt = undefined;
+    user.updatedAt = new Date();
+    await user.save();
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'ADMIN_RESET_USER_PASSWORD',
+      targetResource: 'User',
+      targetId: user._id.toString(),
+      targetIdentifier: user.email,
+      afterState: { otpVerified: Boolean(otp) },
+      correlationId: req.correlationId || `usr_pwd_reset_${Date.now()}`,
+    });
+
+    return res.json({
+      success: true,
+      message: `Password updated successfully for ${user.fullName}.`,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });

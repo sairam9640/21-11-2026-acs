@@ -185,6 +185,20 @@ class ApiService {
     });
   }
 
+  async operatorForgotPassword(phone: string, slug?: string) {
+    return this.request('/auth/operator/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ phone, slug: slug || undefined }),
+    });
+  }
+
+  async operatorResetPassword(phone: string, otp: string, newPassword: string, slug?: string) {
+    return this.request('/auth/operator/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ phone, otp, newPassword, slug: slug || undefined }),
+    });
+  }
+
   async technicianRequestOtp(phone: string, slug?: string) {
     return this.request('/auth/technician/request-otp', {
       method: 'POST',
@@ -523,6 +537,19 @@ class ApiService {
   async deleteSuperAdminUser(id: string) {
     return this.request(`/superadmin/users/${id}`, {
       method: 'DELETE',
+    });
+  }
+
+  async superAdminSendUserResetOtp(id: string) {
+    return this.request(`/superadmin/users/${id}/send-reset-otp`, {
+      method: 'POST',
+    });
+  }
+
+  async superAdminResetUserPassword(id: string, newPassword: string, otp?: string) {
+    return this.request(`/superadmin/users/${id}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ newPassword, ...(otp ? { otp } : {}) }),
     });
   }
 

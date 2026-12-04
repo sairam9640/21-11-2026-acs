@@ -43,13 +43,17 @@ export const UsersAndRoles: React.FC = () => {
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
-  const [roleFilter, setRoleFilter] = useState('super_admin');
+  const [roleFilter, setRoleFilter] = useState('operator_admin');
   const [statusFilter, setStatusFilter] = useState('all');
 
   // Modals
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isResetPwdModalOpen, setIsResetPwdModalOpen] = useState(false);
+  const [resetOtpCode, setResetOtpCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [otpToast, setOtpToast] = useState<string | null>(null);
 
   // Form State
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
@@ -64,6 +68,7 @@ export const UsersAndRoles: React.FC = () => {
     role: 'super_admin',
     tenantId: '',
     status: 'active',
+    password: '',
   });
 
   const { user: currentUser } = useAuth();
@@ -115,6 +120,7 @@ export const UsersAndRoles: React.FC = () => {
       role: 'operator_admin',
       tenantId: tenants[0]?._id || '',
       status: 'active',
+      password: '',
     });
     setIsCreateModalOpen(true);
   };
@@ -130,8 +136,54 @@ export const UsersAndRoles: React.FC = () => {
       role: u.role || 'operator_admin',
       tenantId: u.tenantId?._id || u.tenantId || '',
       status: u.status || 'active',
+      password: '',
     });
     setIsEditModalOpen(true);
+  };
+
+  const openResetPwdModal = (u: any) => {
+    setSelectedUser(u);
+    setFormError(null);
+    setFormSuccess(null);
+    setResetOtpCode('');
+    setResetNewPassword('');
+    setIsResetPwdModalOpen(true);
+  };
+
+  const handleSendResetOtp = async (u: any) => {
+    setModalLoading(true);
+    setFormError(null);
+    setFormSuccess(null);
+    setOtpToast(null);
+    const res = await api.superAdminSendUserResetOtp(u._id);
+    setModalLoading(false);
+    if (res.success) {
+      const msg = res.message || `Reset OTP sent to ${u.fullName}.`;
+      setOtpToast(msg);
+      setFormSuccess(msg);
+    } else {
+      setFormError(res.error || 'Failed to send reset OTP.');
+    }
+  };
+
+  const handleAdminResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedUser) return;
+    setModalLoading(true);
+    setFormError(null);
+    const res = await api.superAdminResetUserPassword(
+      selectedUser._id,
+      resetNewPassword,
+      resetOtpCode.trim() || undefined
+    );
+    setModalLoading(false);
+    if (res.success) {
+      setIsResetPwdModalOpen(false);
+      setOtpToast(res.message || `Password updated for ${selectedUser.fullName}.`);
+      fetchUsers();
+    } else {
+      setFormError(res.error || 'Failed to reset user password.');
+    }
   };
 
   const openDeleteModal = (u: any) => {
@@ -144,10 +196,11 @@ export const UsersAndRoles: React.FC = () => {
     setModalLoading(true);
     setFormError(null);
 
-    const payload = {
+    const payload: any = {
       ...formData,
       tenantId: formData.role === 'super_admin' ? undefined : formData.tenantId,
     };
+    if (!payload.password) delete payload.password;
 
     const res = await api.createSuperAdminUser(payload);
     setModalLoading(false);
@@ -166,10 +219,11 @@ export const UsersAndRoles: React.FC = () => {
     setModalLoading(true);
     setFormError(null);
 
-    const payload = {
+    const payload: any = {
       ...formData,
       tenantId: formData.role === 'super_admin' ? undefined : formData.tenantId,
     };
+    if (!payload.password) delete payload.password;
 
     const res = await api.updateSuperAdminUser(selectedUser._id, payload);
     setModalLoading(false);
@@ -269,6 +323,16 @@ export const UsersAndRoles: React.FC = () => {
             <span>Edit</span>
           </Button>
 
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => openResetPwdModal(u)}
+            className="text-xs px-2.5 py-1 h-8 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+          >
+            <KeyRound className="w-3.5 h-3.5 mr-1 text-emerald-600" />
+            <span>OTP / Reset Pwd</span>
+          </Button>
+
           {currentUser?.id !== u._id && (
             <button
               onClick={() => openDeleteModal(u)}
@@ -346,6 +410,17 @@ export const UsersAndRoles: React.FC = () => {
         </div>
 
         {/* Users Table */}
+        {otpToast && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between">
+            <span className="flex items-center space-x-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{otpToast}</span>
+            </span>
+            <button type="button" onClick={() => setOtpToast(null)} className="text-emerald-700 hover:underline">
+              Dismiss
+            </button>
+          </div>
+        )}
         <StateWrapper isLoading={isLoading} error={error} onRetry={fetchUsers}>
           <DataTable columns={columns} data={users} keyExtractor={(u) => u._id} />
         </StateWrapper>
@@ -447,6 +522,15 @@ export const UsersAndRoles: React.FC = () => {
               <option value="suspended">Suspended</option>
             </select>
           </div>
+
+          <Input
+            label="Initial Password (Optional — Min 8 chars)"
+            type="password"
+            placeholder="Leave blank for WhatsApp/Email OTP setup"
+            value={formData.password}
+            onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+            icon={Lock}
+          />
 
           <div className="pt-4 flex items-center justify-end space-x-3 border-t border-[#E2E8F0]">
             <Button
@@ -556,6 +640,15 @@ export const UsersAndRoles: React.FC = () => {
             </select>
           </div>
 
+          <Input
+            label="Set New Password (Optional — Min 8 chars)"
+            type="password"
+            placeholder="Leave blank to keep current password"
+            value={formData.password}
+            onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+            icon={Lock}
+          />
+
           <div className="pt-4 flex items-center justify-end space-x-3 border-t border-[#E2E8F0]">
             <Button
               type="button"
@@ -569,6 +662,73 @@ export const UsersAndRoles: React.FC = () => {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* OTP & PASSWORD RESET MODAL */}
+      <Modal
+        isOpen={isResetPwdModalOpen}
+        onClose={() => setIsResetPwdModalOpen(false)}
+        title="Operator OTP & Password Reset"
+        subtitle={`Send reset OTP to ${selectedUser?.fullName || 'operator'} (${selectedUser?.phone || selectedUser?.email || ''})`}
+        maxWidth="md"
+      >
+        <div className="space-y-4">
+          {formError && (
+            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs">
+              {formError}
+            </div>
+          )}
+          {formSuccess && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+              {formSuccess}
+            </div>
+          )}
+
+          <div className="p-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] space-y-2.5 text-xs">
+            <p className="font-bold text-[#0F172A]">Step 1: Send 6-digit OTP to Operator (WhatsApp + Email)</p>
+            <p className="text-[#475569]">
+              The operator can use this OTP either to log in directly via OTP or to set a new password from the login screen / below.
+            </p>
+            <Button
+              type="button"
+              variant="primary"
+              isLoading={modalLoading}
+              onClick={() => selectedUser && handleSendResetOtp(selectedUser)}
+              className="w-full"
+            >
+              <KeyRound className="w-4 h-4 mr-1.5" />
+              <span>Send 6-Digit Reset OTP to Operator</span>
+            </Button>
+          </div>
+
+          <form onSubmit={handleAdminResetPassword} className="space-y-3 border-t border-[#E2E8F0] pt-3">
+            <p className="text-xs font-bold text-[#0F172A]">Step 2 (Optional): Set / Reset Password from Admin Panel</p>
+            <Input
+              label="OTP Code (Leave blank to override directly as Super Admin)"
+              placeholder="Optional 6-digit OTP"
+              value={resetOtpCode}
+              onChange={(e) => setResetOtpCode(e.target.value)}
+              icon={KeyRound}
+            />
+            <Input
+              label="New Password (Min 8 characters)"
+              type="password"
+              required
+              placeholder="Enter new password"
+              value={resetNewPassword}
+              onChange={(e) => setResetNewPassword(e.target.value)}
+              icon={Lock}
+            />
+            <div className="flex items-center justify-end space-x-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setIsResetPwdModalOpen(false)}>
+                Close
+              </Button>
+              <Button type="submit" variant="primary" isLoading={modalLoading}>
+                Save New Password
+              </Button>
+            </div>
+          </form>
+        </div>
       </Modal>
 
       {/* DELETE CONFIRMATION MODAL */}
