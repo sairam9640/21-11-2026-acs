@@ -72,6 +72,10 @@ const MIB_OIDS = {
   ifTable: '1.3.6.1.2.1.2.2.1',
   ifXTable: '1.3.6.1.2.1.31.1.1.1',
   hrProcessorLoad: '1.3.6.1.2.1.25.3.3.1.2',
+  hrStorageDescr: '1.3.6.1.2.1.25.2.3.1.3',
+  hrStorageSize: '1.3.6.1.2.1.25.2.3.1.5',
+  hrStorageUsed: '1.3.6.1.2.1.25.2.3.1.6',
+  entitySensorValue: '1.3.6.1.2.1.99.1.1.1.4',
   mikrotikTemp: '1.3.6.1.4.1.14988.1.1.3.10.0',
   mikrotikVoltage: '1.3.6.1.4.1.14988.1.1.3.8.0',
 };
@@ -79,6 +83,7 @@ const MIB_OIDS = {
 // Verified Enterprise Read-Only Optical & Ranging MIBs (GET / SUBTREE only)
 const VENDOR_ENTERPRISE_OIDS = {
   // Syrotech / V-SOL / DBC / Netlink / Optilink (.37950)
+  v1600dSysInfo: '1.3.6.1.4.1.37950.1.1.5.1',
   vsolCpu: '1.3.6.1.4.1.37950.1.1.5.1.1',
   vsolTemp: '1.3.6.1.4.1.37950.1.1.12.1',
   // V1600D EPON MIB tree (.37950.1.1.5.12)
@@ -161,6 +166,8 @@ export function calculateOnuRangingMetrics(
     rttTimeQuanta,
     propagationDelayUs,
     expectedAttenuationDb,
+    rxMbps: raw.rxMbps ?? 0,
+    txMbps: raw.txMbps ?? 0,
   };
 }
 
@@ -202,6 +209,7 @@ export interface SnmpIngestPayload {
     cpuPercent?: number | null;
     memoryPercent?: number | null;
     temperatureC?: number | null;
+    extraMetrics?: Array<{ label: string; oid: string; value: string }>;
   };
   interfaces?: ISnmpInterfaceSnapshot[];
   onuOpticalSnapshot?: ISnmpOnuOpticalSnapshot[];
@@ -325,21 +333,26 @@ export class SnmpService {
   }
 
   /**
-   * Read-only Enterprise MIB Walk for OLT CPU/Temp + ONU Optical Power & Ranging Distance.
+   * Read-only Enterprise MIB Walk for OLT CPU/Temp/Memory + ONU Optical Power & Ranging Distance.
    */
   private static async pollVendorOpticalAndRanging(
     session: netSnmp.Session,
     target: ISnmpTarget,
     currentCpu: number | null,
+    currentMem: number | null,
     currentTemp: number | null,
     isEponHint = false
   ): Promise<{
     cpuPercent: number | null;
+    memoryPercent: number | null;
     temperatureC: number | null;
+    extraMetrics: Array<{ label: string; oid: string; value: string }>;
     onuSnapshots: ISnmpOnuOpticalSnapshot[];
   }> {
     let cpuPercent = currentCpu;
+    let memoryPercent = currentMem;
     let temperatureC = currentTemp;
+    const extraMetrics: Array<{ label: string; oid: string; value: string }> = [];
     const byKey = new Map<string, Partial<ISnmpOnuOpticalSnapshot>>();
     const ensure = (suffix: string, isEponStyle = false) => {
       const parts = suffix.split('.').filter(Boolean);
@@ -361,14 +374,35 @@ export class SnmpService {
       const vendor = String(target.vendor || '').toUpperCase();
 
       if (['SYROTECH', 'VSOL', 'DBC', 'NETLINK', 'OPTILINK'].includes(vendor)) {
-        const [cpuRows, tempRows] = await Promise.all([
-          cpuPercent == null ? this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolCpu, 16) : Promise.resolve([]),
+        const [sysInfoRows, tempRows] = await Promise.all([
+          this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dSysInfo, 60),
           temperatureC == null ? this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolTemp, 16) : Promise.resolve([]),
         ]);
 
-        if (cpuPercent == null && cpuRows.length > 0) {
-          const v = bufferOrValToNumber(cpuRows[0].value);
-          if (v >= 0 && v <= 100) cpuPercent = Math.round(v);
+        for (const row of sysInfoRows) {
+          const text = bufferOrValToString(row.value);
+          const num = bufferOrValToNumber(row.value);
+          const tail = row.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dSysInfo.length + 1);
+          if (text) {
+            extraMetrics.push({ label: `OLT Sys.${tail}`, oid: row.oid, value: text });
+          }
+          // Try extracting temperature / CPU / Memory from V1600D scalar indicators
+          if (cpuPercent == null && /cpu/i.test(text)) {
+            const m = text.match(/(\d+(?:\.\d+)?)\s*%/);
+            if (m) cpuPercent = Math.round(Number(m[1]));
+          }
+          if (memoryPercent == null && /mem|ram/i.test(text)) {
+            const m = text.match(/(\d+(?:\.\d+)?)\s*%/);
+            if (m) memoryPercent = Math.round(Number(m[1]));
+          }
+          if (temperatureC == null && (/temp|celsius|°c/i.test(text) || /^2[5-9]$|^[3-7]\d$/.test(text))) {
+            const m = text.match(/(\d+(?:\.\d+)?)/);
+            const val = m ? Number(m[1]) : num;
+            if (val >= 20 && val <= 95) temperatureC = Number(val.toFixed(1));
+          }
+          if (cpuPercent == null && tail === '1.0' && num >= 0 && num <= 100 && /^\d+$/.test(text)) {
+            cpuPercent = Math.round(num);
+          }
         }
         if (temperatureC == null && tempRows.length > 0) {
           const t = bufferOrValToNumber(tempRows[0].value);
@@ -523,7 +557,13 @@ export class SnmpService {
     }
 
     const onuSnapshots = Array.from(byKey.values()).map((o) => calculateOnuRangingMetrics(o));
-    return { cpuPercent, temperatureC, onuSnapshots };
+    return {
+      cpuPercent,
+      memoryPercent,
+      temperatureC,
+      extraMetrics: extraMetrics.slice(0, 24),
+      onuSnapshots,
+    };
   }
 
   /**
@@ -653,8 +693,14 @@ export class SnmpService {
       const upTicks = bufferOrValToNumber(sysMap[MIB_OIDS.sysUpTime]);
       const sysUpTimeSeconds = upTicks > 0 ? Math.floor(upTicks / 100) : target.systemSummary?.sysUpTimeSeconds;
 
-      // CPU load via HOST-RESOURCES-MIB (average across cores)
-      const cpuRows = await this.snmpSubtree(session, MIB_OIDS.hrProcessorLoad, 32);
+      // CPU, Memory & Hardware Sensors via HOST-RESOURCES-MIB & ENTITY-SENSOR-MIB
+      const [cpuRows, memDescrRows, memSizeRows, memUsedRows, sensorRows] = await Promise.all([
+        this.snmpSubtree(session, MIB_OIDS.hrProcessorLoad, 32),
+        this.snmpSubtree(session, MIB_OIDS.hrStorageDescr, 24),
+        this.snmpSubtree(session, MIB_OIDS.hrStorageSize, 24),
+        this.snmpSubtree(session, MIB_OIDS.hrStorageUsed, 24),
+        this.snmpSubtree(session, MIB_OIDS.entitySensorValue, 32),
+      ]);
       let cpuPercent: number | null = target.systemSummary?.cpuPercent ?? null;
       if (cpuRows.length > 0) {
         const vals = cpuRows.map((r) => bufferOrValToNumber(r.value)).filter((v) => v >= 0 && v <= 100);
@@ -663,10 +709,34 @@ export class SnmpService {
         }
       }
 
+      let memoryPercent: number | null = target.systemSummary?.memoryPercent ?? null;
+      if (memDescrRows.length > 0 && memSizeRows.length > 0 && memUsedRows.length > 0) {
+        const sizeByIdx = new Map(memSizeRows.map((r) => [r.oid.split('.').pop(), bufferOrValToNumber(r.value)]));
+        const usedByIdx = new Map(memUsedRows.map((r) => [r.oid.split('.').pop(), bufferOrValToNumber(r.value)]));
+        for (const r of memDescrRows) {
+          const d = bufferOrValToString(r.value);
+          if (/ram|physical memory|main memory/i.test(d)) {
+            const idx = r.oid.split('.').pop();
+            const sz = sizeByIdx.get(idx) || 0;
+            const us = usedByIdx.get(idx) || 0;
+            if (sz > 0) {
+              memoryPercent = Math.min(100, Math.round((us / sz) * 100));
+              break;
+            }
+          }
+        }
+      }
+
       let temperatureC: number | null = target.systemSummary?.temperatureC ?? null;
       if (target.vendor === 'MIKROTIK' && sysMap[MIB_OIDS.mikrotikTemp] !== undefined) {
         const rawT = bufferOrValToNumber(sysMap[MIB_OIDS.mikrotikTemp]);
         if (rawT > 0) temperatureC = rawT > 150 ? Number((rawT / 10).toFixed(1)) : rawT;
+      }
+      if (temperatureC == null && sensorRows.length > 0) {
+        const cand = sensorRows
+          .map((r) => bufferOrValToNumber(r.value))
+          .find((v) => v >= 20 && v <= 95);
+        if (cand !== undefined) temperatureC = Number(cand.toFixed(1));
       }
 
       // 2. Standard IF-MIB & IF-X-MIB Interface Table (query exact needed columns so large ONU tables never truncate)
@@ -783,6 +853,7 @@ export class SnmpService {
 
       // 3. Multi-Vendor Read-Only OLT Health + ONU Optical Power & Distance Ranging (best-effort)
       let onuOpticalSnapshot: ISnmpOnuOpticalSnapshot[] = [];
+      let extraMetrics: Array<{ label: string; oid: string; value: string }> = [];
       if (target.deviceRole === 'OLT') {
         const isEponHint =
           /epon|v1600d/i.test(sysDescr || '') ||
@@ -791,11 +862,14 @@ export class SnmpService {
           session,
           target,
           cpuPercent,
+          memoryPercent,
           temperatureC,
           isEponHint
         );
         cpuPercent = vendorExtra.cpuPercent;
+        memoryPercent = vendorExtra.memoryPercent;
         temperatureC = vendorExtra.temperatureC;
+        extraMetrics = vendorExtra.extraMetrics;
         onuOpticalSnapshot = vendorExtra.onuSnapshots;
       }
 
@@ -808,7 +882,9 @@ export class SnmpService {
             sysLocation,
             sysUpTimeSeconds,
             cpuPercent,
+            memoryPercent,
             temperatureC,
+            extraMetrics,
           },
           interfaces,
           ...(onuOpticalSnapshot.length > 0 ? { onuOpticalSnapshot } : {}),
@@ -951,6 +1027,8 @@ export class SnmpService {
           onuIndex,
           serialNumber: prevOnu?.serialNumber || inf.alias || inf.descr || inf.name,
           status: derivedStatus,
+          rxMbps: inf.rxMbps ?? prevOnu?.rxMbps ?? 0,
+          txMbps: inf.txMbps ?? prevOnu?.txMbps ?? 0,
         });
         onuSynthMap.set(key, merged);
 

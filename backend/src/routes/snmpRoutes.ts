@@ -8,6 +8,8 @@ import { SnmpTarget, SnmpTrapLog } from '../models/SnmpTarget.js';
 import { SnmpService } from '../services/snmpService.js';
 import { OLT } from '../models/FiberTopology.js';
 import { Tenant } from '../models/Tenant.js';
+import { Device } from '../models/Device.js';
+import { Customer } from '../models/Customer.js';
 
 export const snmpRouter = Router();
 
@@ -365,6 +367,165 @@ snmpRouter.get('/targets/:id/oid-walk', async (req: AuthenticatedRequest, res: R
     res.json(result);
   } catch (error: any) {
     res.status(500).json({ success: false, error: error?.message || 'OID probe failed' });
+  }
+});
+
+/**
+ * GET /api/v1/snmp/targets/:id/onu-fleet
+ * Returns dynamic PON Ports + ONU Fleet enriched with TR-069 Device & Customer Fiber GIS metadata (strictly Read-Only).
+ */
+snmpRouter.get('/targets/:id/onu-fleet', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'SNMP target not found' });
+    }
+
+    const interfaces = target.interfaces || [];
+    const rawOnus = target.onuOpticalSnapshot || [];
+
+    // Fetch tenant TR-069 Devices & Customers for Read-Only optical/customer correlation
+    const [devices, customers] = await Promise.all([
+      Device.find({ tenantId })
+        .select('_id serialNumber macAddress status opticalStatus currentRxPowerDbm currentTxPowerDbm ponPort oltName customerId')
+        .lean(),
+      Customer.find({ tenantId })
+        .select('_id fullName phone accountNumber address fiberTermination gpsCoordinates')
+        .lean(),
+    ]);
+
+    const custById = new Map<string, any>(customers.map((c: any) => [String(c._id), c]));
+    const normMac = (v?: string) => String(v || '').replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+
+    const devBySerial = new Map<string, any>();
+    const devByMac = new Map<string, any>();
+    for (const rawDev of devices) {
+      const dev = rawDev as any;
+      if (dev.serialNumber) devBySerial.set(String(dev.serialNumber).toUpperCase(), dev);
+      if (dev.macAddress) devByMac.set(normMac(dev.macAddress), dev);
+    }
+
+    const ponPorts = interfaces
+      .filter((i) => i.isPonPort && !/onu\d+|ont\d+/i.test(i.name || ''))
+      .map((i) => ({
+        ifIndex: i.ifIndex,
+        name: i.name,
+        descr: i.descr,
+        operStatus: i.operStatus,
+        speedMbps: i.speedMbps,
+        rxMbps: i.rxMbps,
+        txMbps: i.txMbps,
+        rxErrors: i.rxErrors,
+        txErrors: i.txErrors,
+        activeOnuCount: i.activeOnuCount ?? 0,
+        totalOnuCount: i.totalOnuCount ?? 0,
+      }))
+      .sort((a, b) => a.ifIndex - b.ifIndex);
+
+    const onuIfByKey = new Map<string, any>();
+    for (const inf of interfaces) {
+      const m = (inf.name || '').match(/^(epon|gpon|xgpon)0?(\d+)[/:_]?onu0?(\d+)$/i);
+      if (m) {
+        const key = `${m[1].toUpperCase()}0/${m[2]}#${parseInt(m[3], 10)}`;
+        onuIfByKey.set(key, inf);
+      }
+    }
+
+    const isEponTech =
+      /epon|v1600d/i.test(target.systemSummary?.sysDescr || '') ||
+      ponPorts.some((p) => /^epon/i.test(p.name));
+    const critThreshold = isEponTech ? -25.0 : -28.0;
+
+    const onuFleet = rawOnus
+      .map((o) => {
+        const key = `${(o.ponPort || 'PON-1').toUpperCase()}#${parseInt(String(o.onuIndex || '0'), 10) || o.onuIndex}`;
+        const vIf = onuIfByKey.get(key);
+        const snUpper = String(o.serialNumber || '').toUpperCase();
+        const macClean = normMac(o.macAddress);
+        const matchedDev = (macClean && devByMac.get(macClean)) || (snUpper && devBySerial.get(snUpper)) || null;
+        const matchedCust = matchedDev?.customerId ? custById.get(String(matchedDev.customerId)) : null;
+
+        const rxDbm = o.rxPowerDbm ?? matchedDev?.currentRxPowerDbm ?? null;
+        const txDbm = o.txPowerDbm ?? matchedDev?.currentTxPowerDbm ?? null;
+
+        let healthBucket: 'stable' | 'warning' | 'critical' | 'overpowered' | 'offline' = 'offline';
+        if (o.status !== 'online' && (!matchedDev || matchedDev.status !== 'online')) {
+          healthBucket = 'offline';
+        } else if (rxDbm !== null && rxDbm !== undefined) {
+          if (rxDbm >= -8.0) healthBucket = 'overpowered';
+          else if (rxDbm <= critThreshold) healthBucket = 'critical';
+          else if (rxDbm <= -23.0) healthBucket = 'warning';
+          else healthBucket = 'stable';
+        } else {
+          healthBucket = o.status === 'online' ? 'stable' : 'offline';
+        }
+
+        return {
+          ponPort: o.ponPort,
+          onuIndex: o.onuIndex,
+          serialNumber: o.serialNumber || matchedDev?.serialNumber || null,
+          macAddress: o.macAddress || matchedDev?.macAddress || null,
+          status: o.status,
+          healthBucket,
+          rxPowerDbm: rxDbm,
+          txPowerDbm: txDbm,
+          distanceMeters: o.distanceMeters ?? null,
+          rttTimeQuanta: o.rttTimeQuanta ?? null,
+          propagationDelayUs: o.propagationDelayUs ?? null,
+          expectedAttenuationDb: o.expectedAttenuationDb ?? null,
+          rxMbps: o.rxMbps ?? vIf?.rxMbps ?? 0,
+          txMbps: o.txMbps ?? vIf?.txMbps ?? 0,
+          tr069Linked: Boolean(matchedDev),
+          tr069DeviceId: matchedDev ? String(matchedDev._id) : null,
+          tr069Status: matchedDev?.status || null,
+          customerName: matchedCust?.fullName || null,
+          customerPhone: matchedCust?.phone || null,
+          accountNumber: matchedCust?.accountNumber || null,
+          fatBoxName: matchedCust?.fiberTermination?.fatBoxName || null,
+          splitterName: matchedCust?.fiberTermination?.splitterName || null,
+          fiberCoreColor: matchedCust?.fiberTermination?.coreColor || null,
+          gpsLat: matchedCust?.gpsCoordinates?.lat ?? null,
+          gpsLng: matchedCust?.gpsCoordinates?.lng ?? null,
+        };
+      })
+      .sort((a, b) => {
+        if (a.ponPort !== b.ponPort) return a.ponPort.localeCompare(b.ponPort);
+        return (Number(a.onuIndex) || 0) - (Number(b.onuIndex) || 0);
+      });
+
+    // Ensure PON port counts match enriched fleet accurately
+    for (const p of ponPorts) {
+      const ponOnus = onuFleet.filter((o) => o.ponPort.toUpperCase() === p.name.toUpperCase());
+      if (ponOnus.length > 0) {
+        p.totalOnuCount = ponOnus.length;
+        p.activeOnuCount = ponOnus.filter((o) => o.status === 'online' || o.tr069Status === 'online').length;
+      }
+    }
+
+    const fleetSummary = {
+      isEponTech,
+      critThreshold,
+      totalOnus: onuFleet.length,
+      onlineOnus: onuFleet.filter((o) => o.healthBucket !== 'offline').length,
+      offlineOnus: onuFleet.filter((o) => o.healthBucket === 'offline').length,
+      stableCount: onuFleet.filter((o) => o.healthBucket === 'stable').length,
+      warningCount: onuFleet.filter((o) => o.healthBucket === 'warning').length,
+      criticalCount: onuFleet.filter((o) => o.healthBucket === 'critical').length,
+      overpoweredCount: onuFleet.filter((o) => o.healthBucket === 'overpowered').length,
+      tr069LinkedCount: onuFleet.filter((o) => o.tr069Linked).length,
+      maxDistanceMeters: onuFleet.reduce((m, o) => Math.max(m, o.distanceMeters || 0), 0),
+    };
+
+    res.json({
+      success: true,
+      target: target.toJSON(),
+      ponPorts,
+      onuFleet,
+      fleetSummary,
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error?.message || 'Failed to build ONU fleet view' });
   }
 });
 

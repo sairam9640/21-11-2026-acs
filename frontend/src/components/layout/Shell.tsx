@@ -145,6 +145,7 @@ export const Shell: React.FC<ShellProps> = ({
         children: [
           { label: t('navOlt'), path: '/operator/network' },
           { label: 'SNMP & OLT Monitor', path: '/operator/snmp' },
+          { label: 'OLT PON & ONU Fleet', path: '/operator/onu-fleet' },
           { label: t('navGis'), path: '/operator/gis' },
           { label: t('navIncidents'), path: '/operator/incidents', matchPrefixes: ['/operator/incidents', '/operator/tickets'] },
         ],

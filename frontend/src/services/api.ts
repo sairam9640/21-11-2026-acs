@@ -1519,6 +1519,10 @@ class ApiService {
     return this.request(`/snmp/targets/${id}/oid-walk?oid=${encodeURIComponent(oid)}&limit=${limit}`);
   }
 
+  async getSnmpOnuFleet(id: string) {
+    return this.request(`/snmp/targets/${id}/onu-fleet`);
+  }
+
   async getSnmpAgentScript(id: string) {
     const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
     return this.request(`/snmp/targets/${id}/agent-script?baseUrl=${encodeURIComponent(baseUrl)}`);

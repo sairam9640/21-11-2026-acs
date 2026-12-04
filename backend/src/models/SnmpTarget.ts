@@ -60,6 +60,8 @@ export interface ISnmpOnuOpticalSnapshot {
   rttTimeQuanta?: number | null;
   propagationDelayUs?: number | null;
   expectedAttenuationDb?: number | null;
+  rxMbps?: number;
+  txMbps?: number;
 }
 
 export interface ISnmpTrafficSample {
@@ -108,6 +110,7 @@ export interface ISnmpTarget extends Document {
     cpuPercent?: number | null;
     memoryPercent?: number | null;
     temperatureC?: number | null;
+    extraMetrics?: Array<{ label: string; oid: string; value: string }>;
   };
   interfaces: ISnmpInterfaceSnapshot[];
   onuOpticalSnapshot: ISnmpOnuOpticalSnapshot[];
@@ -153,6 +156,8 @@ const SnmpOnuSchema = new Schema(
     rttTimeQuanta: { type: Number, default: null },
     propagationDelayUs: { type: Number, default: null },
     expectedAttenuationDb: { type: Number, default: null },
+    rxMbps: { type: Number, default: 0 },
+    txMbps: { type: Number, default: 0 },
   },
   { _id: false }
 );
@@ -223,6 +228,10 @@ const SnmpTargetSchema = new Schema<ISnmpTarget>(
       cpuPercent: { type: Number, default: null },
       memoryPercent: { type: Number, default: null },
       temperatureC: { type: Number, default: null },
+      extraMetrics: {
+        type: [{ _id: false, label: String, oid: String, value: String }],
+        default: [],
+      },
     },
     interfaces: { type: [SnmpInterfaceSchema], default: [] },
     onuOpticalSnapshot: { type: [SnmpOnuSchema], default: [] },
