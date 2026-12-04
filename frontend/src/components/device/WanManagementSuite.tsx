@@ -978,14 +978,18 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                             : 'PPPoE'}
                         </span>
                         <span className="bg-slate-100 text-[#334155] border border-slate-200 text-[10px] font-mono font-bold px-2 py-0.5 rounded tabular-nums">
-                          {prof.vlanMode === 'TAG' || (prof.vlanEnabled !== false && prof.vlanId > 0)
+                          {(prof.vlanMode === 'TAG' || prof.vlanEnabled) && prof.vlanId > 0
                             ? `VID ${prof.vlanId}`
                             : 'Untagged'}
                         </span>
                         <span className="bg-slate-900 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded">
                           {prof.bearerService || prof.serviceType || 'INTERNET'}
                         </span>
-                        {prof.status === 'Provisioning' || prof.status === 'Connecting' ? (
+                        {prof.enableWan === false ? (
+                          <span className="bg-slate-200 text-slate-700 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            Disabled
+                          </span>
+                        ) : prof.status === 'Provisioning' || prof.status === 'Connecting' ? (
                           <span className="bg-amber-100 text-amber-800 text-[9px] font-bold px-1.5 py-0.5 rounded">
                             {prof.status}
                           </span>
@@ -999,7 +1003,9 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
                     <span
                       className={`w-2.5 h-2.5 rounded-full shrink-0 mt-1 ${
-                        prof.status === 'Provisioning' || prof.status === 'Connecting'
+                        prof.enableWan === false
+                          ? 'bg-slate-300'
+                          : prof.status === 'Provisioning' || prof.status === 'Connecting'
                           ? 'bg-amber-500 animate-ping'
                           : isConnected
                           ? 'bg-emerald-500'

@@ -5573,11 +5573,17 @@ ${stringElements}
       }
 
       const dnsParts = connDns ? connDns.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
-      const normalizedStatus = /connected/i.test(connStatus) && !/dis/i.test(connStatus)
-        ? 'Connected'
-        : /dis/i.test(connStatus)
+      const normalizedStatus = !connEnable
         ? 'Disconnected'
-        : 'Connecting';
+        : /connected/i.test(connStatus) && !/dis/i.test(connStatus)
+        ? 'Connected'
+        : /dis|unconfigured|standby|down|dormant/i.test(connStatus)
+        ? 'Disconnected'
+        : (connIp && connIp !== '0.0.0.0') || isBridged || isTr069
+        ? 'Connected'
+        : /connecting|authenticating|pendingconnect/i.test(String(pMap.get(`${prefix}.ConnectionStatus`) || ''))
+        ? 'Connecting'
+        : 'Disconnected';
       discoveredWanProfiles.push({
         name: connName || fallbackName,
         enableWan: connEnable,

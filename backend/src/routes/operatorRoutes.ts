@@ -2933,15 +2933,6 @@ function formatHydratedWanProfile(
     ? 'Static'
     : 'IPoE_DHCP';
 
-  const liveStatusRaw = prefix ? raw[`${prefix}.ConnectionStatus`] : undefined;
-  const resolvedStatus: 'Connected' | 'Disconnected' | 'Connecting' | 'Provisioning' = liveStatusRaw
-    ? /connected/i.test(String(liveStatusRaw)) && !/dis/i.test(String(liveStatusRaw))
-      ? 'Connected'
-      : /dis/i.test(String(liveStatusRaw))
-      ? 'Disconnected'
-      : 'Connecting'
-    : p.status || (device.status === 'online' ? 'Connected' : 'Connecting');
-
   const resolvedIp = isManagement
     ? slotLiveIp && slotLiveIp !== '0.0.0.0'
       ? slotLiveIp
@@ -2950,6 +2941,31 @@ function formatHydratedWanProfile(
       p.ipAddress ||
       (isPrimaryProfile ? ctx.wan2LiveIp : null) ||
       null;
+
+  const isDisabledSlot = p.enableWan === false || raw[`${prefix}.Enable`] === '0' || raw[`${prefix}.Enable`] === false || String(raw[`${prefix}.Enable`] || '').toLowerCase() === 'false';
+  const liveStatusRaw = prefix ? raw[`${prefix}.ConnectionStatus`] : undefined;
+  const rawStStr = String(liveStatusRaw || '').trim();
+  const isDisconnectedRaw = /dis|unconfigured|standby|down|dormant/i.test(rawStStr);
+  const isConnectedRaw = /connected/i.test(rawStStr) && !/dis/i.test(rawStStr);
+  const resolvedStatus: 'Connected' | 'Disconnected' | 'Connecting' | 'Provisioning' = isDisabledSlot
+    ? 'Disconnected'
+    : liveStatusRaw
+    ? isConnectedRaw
+      ? 'Connected'
+      : isDisconnectedRaw
+      ? 'Disconnected'
+      : isLiveBridged && device.status === 'online'
+      ? 'Connected'
+      : 'Connecting'
+    : resolvedIp && resolvedIp !== '0.0.0.0'
+    ? 'Connected'
+    : (isLiveBridged || isManagement) && device.status === 'online'
+    ? 'Connected'
+    : p.status && p.status !== 'Connecting'
+    ? p.status
+    : device.status === 'online'
+    ? 'Disconnected'
+    : 'Disconnected';
 
   return {
     _id: p._id ? String(p._id) : String(idx),
