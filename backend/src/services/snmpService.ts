@@ -12,6 +12,44 @@
 
 import netSnmp from 'net-snmp';
 import { Types } from 'mongoose';
+
+// Node 18+/OpenSSL 3 disables legacy single-DES ('des-cbc') by default, causing ERR_OSSL_EVP_UNSUPPORTED
+// when talking SNMPv3 DES_PRIV to Syrotech/V-SOL/BDCOM OLTs. Since E_K(D_K(E_K(x))) === E_K(x),
+// des-ede3-cbc with [K, K, K] is bit-for-bit identical to single DES without requiring --openssl-legacy-provider.
+(function ensureDesOpenSsl3Compat() {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const nodeCrypto: any = require('crypto');
+    if (nodeCrypto.__acsDesPatched) return;
+    const origCipher = nodeCrypto.createCipheriv.bind(nodeCrypto);
+    const origDecipher = nodeCrypto.createDecipheriv.bind(nodeCrypto);
+    nodeCrypto.createCipheriv = (alg: string, key: any, iv: any, opts?: any) => {
+      if (alg === 'des-cbc') {
+        try {
+          return origCipher(alg, key, iv, opts);
+        } catch {
+          const k = Buffer.isBuffer(key) ? key : Buffer.from(key);
+          return origCipher('des-ede3-cbc', Buffer.concat([k, k, k]), iv, opts);
+        }
+      }
+      return origCipher(alg, key, iv, opts);
+    };
+    nodeCrypto.createDecipheriv = (alg: string, key: any, iv: any, opts?: any) => {
+      if (alg === 'des-cbc') {
+        try {
+          return origDecipher(alg, key, iv, opts);
+        } catch {
+          const k = Buffer.isBuffer(key) ? key : Buffer.from(key);
+          return origDecipher('des-ede3-cbc', Buffer.concat([k, k, k]), iv, opts);
+        }
+      }
+      return origDecipher(alg, key, iv, opts);
+    };
+    nodeCrypto.__acsDesPatched = true;
+  } catch {
+    // Non-fatal
+  }
+})();
 import {
   SnmpTarget,
   SnmpTrapLog,
@@ -1228,6 +1266,23 @@ export class SnmpService {
  *   npm install net-snmp
  *   node snmp-agent-${target._id}.js
  */
+// OpenSSL 3 DES_PRIV compatibility shim for Node 18+
+const nodeCrypto = require('crypto');
+const _origCipher = nodeCrypto.createCipheriv.bind(nodeCrypto);
+const _origDecipher = nodeCrypto.createDecipheriv.bind(nodeCrypto);
+nodeCrypto.createCipheriv = (alg, key, iv, opts) => {
+  if (alg === 'des-cbc') {
+    try { return _origCipher(alg, key, iv, opts); } catch { const k = Buffer.isBuffer(key) ? key : Buffer.from(key); return _origCipher('des-ede3-cbc', Buffer.concat([k, k, k]), iv, opts); }
+  }
+  return _origCipher(alg, key, iv, opts);
+};
+nodeCrypto.createDecipheriv = (alg, key, iv, opts) => {
+  if (alg === 'des-cbc') {
+    try { return _origDecipher(alg, key, iv, opts); } catch { const k = Buffer.isBuffer(key) ? key : Buffer.from(key); return _origDecipher('des-ede3-cbc', Buffer.concat([k, k, k]), iv, opts); }
+  }
+  return _origDecipher(alg, key, iv, opts);
+};
+
 const snmp = require('net-snmp');
 
 const TARGET_IP = ${JSON.stringify(target.ipAddress)};
