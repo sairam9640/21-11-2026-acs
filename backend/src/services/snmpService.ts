@@ -91,14 +91,17 @@ const VENDOR_ENTERPRISE_OIDS = {
   vsolTemp: '1.3.6.1.4.1.37950.1.1.12.1',
   // V1600D EPON MIB tree (.37950.1.1.5.12)
   v1600dOnuAuthEntry: '1.3.6.1.4.1.37950.1.1.5.12.1.1',
+  v1600dOnuAuthInfoTable: '1.3.6.1.4.1.37950.1.1.5.12.1.12',
   v1600dOnuStatus25: '1.3.6.1.4.1.37950.1.1.5.12.1.25',
   v1600dOnuOptics: '1.3.6.1.4.1.37950.1.1.5.12.2.1.8',
   v1600dOnuOpmPower: '1.3.6.1.4.1.37950.1.1.5.12.2.1.14',
-  // V1600G GPON MIB tree
+  // V1600G GPON MIB tree & alternate EPON root (.37950.12)
   vsolGponRx: '1.3.6.1.4.1.37950.101.108.1',
   vsolGponTx: '1.3.6.1.4.1.37950.101.108.2',
   vsolGponRunState: '1.3.6.1.4.1.37950.1.1.6.1.1',
+  vsolEponAuthAlt: '1.3.6.1.4.1.37950.12.1',
   vsolEponRx: '1.3.6.1.4.1.37950.12.2.1.8',
+  vsolEponOpmAlt: '1.3.6.1.4.1.37950.12.2.1.14',
   // NSCRTV / C-Data EPON MIB (.17409.2.3) used by Syrotech / C-Data OPM DIAG OLTs
   nscrtvDeviceRoot: '1.3.6.1.4.1.17409.2.3.1',
   nscrtvOnuInfoEntry: '1.3.6.1.4.1.17409.2.3.4.1.1',
@@ -121,11 +124,20 @@ const VENDOR_ENTERPRISE_OIDS = {
 const FIBER_VELOCITY_MPS = 204_200_000;
 const EPON_TQ_SECONDS = 16e-9;
 
-function parseOpticalDbm(val: any): number | null {
+function extractFloat(val: any): number | null {
   if (val === null || val === undefined) return null;
-  const s = bufferOrValToString(val).replace(/dBm/gi, '').trim();
-  const n = Number(s);
-  if (!Number.isFinite(n)) return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  const s = bufferOrValToString(val);
+  if (!s) return null;
+  const m = s.match(/(-?\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseOpticalDbm(val: any): number | null {
+  const n = extractFloat(val);
+  if (n === null || !Number.isFinite(n)) return null;
   if (n === 0) return 0;
   if (n >= -45 && n <= 10) return Number(n.toFixed(2));
   if (n >= -450 && n <= 100) return Number((n / 10).toFixed(2));
@@ -133,17 +145,159 @@ function parseOpticalDbm(val: any): number | null {
   return null;
 }
 
+function extractMacAddress(val: any): string | undefined {
+  if (val === null || val === undefined) return undefined;
+  if (Buffer.isBuffer(val) && val.length === 6) {
+    const isZeroOrBroadcast =
+      val.every((b) => b === 0) || val.every((b) => b === 0xff);
+    if (isZeroOrBroadcast) return undefined;
+    return Array.from(val)
+      .map((b: number) => b.toString(16).padStart(2, '0'))
+      .join(':')
+      .toUpperCase();
+  }
+  const s = bufferOrValToString(val);
+  if (!s) return undefined;
+  const colonOrDash = s.match(/([0-9a-f]{2}[:\-]){5}[0-9a-f]{2}/i);
+  if (colonOrDash) {
+    const mac = colonOrDash[0].replace(/-/g, ':').toUpperCase();
+    if (mac !== '00:00:00:00:00:00' && mac !== 'FF:FF:FF:FF:FF:FF') return mac;
+  }
+  const ciscoDot = s.match(/\b([0-9a-f]{4})\.([0-9a-f]{4})\.([0-9a-f]{4})\b/i);
+  if (ciscoDot) {
+    const raw = `${ciscoDot[1]}${ciscoDot[2]}${ciscoDot[3]}`.toUpperCase();
+    const mac = raw.match(/.{2}/g)?.join(':');
+    if (mac && mac !== '00:00:00:00:00:00') return mac;
+  }
+  return undefined;
+}
+
+export function classifyOltPort(
+  name: string,
+  alias?: string,
+  descr?: string,
+  overrides?: Record<string, 'uplink' | 'downlink'> | Map<string, 'uplink' | 'downlink'>
+): {
+  portMedia: 'optical' | 'ethernet' | 'pon' | 'onu' | 'vlan' | 'other';
+  portRole: 'uplink' | 'downlink' | 'pon' | 'onu' | 'vlan';
+  isPonPort: boolean;
+  isUplink: boolean;
+} {
+  const n = (name || '').trim();
+  const meta = `${n} ${alias || ''} ${descr || ''}`;
+
+  if (/onu\d+|ont\d+/i.test(n) || /onu\d+|ont\d+/i.test(descr || '')) {
+    return { portMedia: 'onu', portRole: 'onu', isPonPort: false, isUplink: false };
+  }
+  if (/^vlan|^default$|^br-|^loopback/i.test(n)) {
+    return { portMedia: 'vlan', portRole: 'vlan', isPonPort: false, isUplink: false };
+  }
+  if (/pon|epon|gpon|xgpon/i.test(n)) {
+    return { portMedia: 'pon', portRole: 'pon', isPonPort: true, isUplink: false };
+  }
+
+  let overrideRole: 'uplink' | 'downlink' | undefined;
+  if (overrides instanceof Map) {
+    overrideRole = overrides.get(n) || overrides.get(n.toUpperCase());
+  } else if (overrides && typeof overrides === 'object') {
+    overrideRole = overrides[n] || overrides[n.toUpperCase()];
+  }
+
+  // Syrotech / V1600D GE0/1..GE0/4 (Optical Uplinks SFP) vs GE0/5..GE0/8 (Ethernet RJ45 ports)
+  const geMatch = n.match(/^(?:ge|gi|gigabitethernet|g)\s*\d*\/?(\d+)$/i);
+  if (geMatch) {
+    const slotNum = parseInt(geMatch[1], 10);
+    const isSfpKeyword = /sfp|optical|xge|10g|fiber/i.test(meta);
+    const portMedia: 'optical' | 'ethernet' =
+      isSfpKeyword || (slotNum >= 1 && slotNum <= 4) ? 'optical' : 'ethernet';
+    let portRole: 'uplink' | 'downlink' =
+      overrideRole ||
+      (/downlink|lan|client/i.test(alias || '')
+        ? 'downlink'
+        : /uplink/i.test(alias || '')
+        ? 'uplink'
+        : portMedia === 'optical'
+        ? 'uplink'
+        : 'downlink');
+    return { portMedia, portRole, isPonPort: false, isUplink: portRole === 'uplink' };
+  }
+
+  const portMedia: 'optical' | 'ethernet' = /sfp|xg|10g|fiber/i.test(meta) ? 'optical' : 'ethernet';
+  const portRole: 'uplink' | 'downlink' =
+    overrideRole ||
+    (/uplink|sfp|xg|10g|ether1\b/i.test(meta) ? 'uplink' : 'downlink');
+  return { portMedia, portRole, isPonPort: false, isUplink: portRole === 'uplink' };
+}
+
+export function summarizeTargetPorts(target: any) {
+  const overrides = target?.portRoleOverrides || {};
+  const list: any[] = target?.interfaces || [];
+  const uplinks: any[] = [];
+  const downlinks: any[] = [];
+  const ponPorts: any[] = [];
+
+  for (const inf of list) {
+    const cls = classifyOltPort(inf.name, inf.alias, inf.descr, overrides);
+    const row = {
+      ifIndex: inf.ifIndex,
+      name: inf.name,
+      descr: inf.descr,
+      alias: inf.alias,
+      operStatus: inf.operStatus || 'unknown',
+      speedMbps: inf.speedMbps || 1000,
+      rxMbps: Number((inf.rxMbps || 0).toFixed(2)),
+      txMbps: Number((inf.txMbps || 0).toFixed(2)),
+      inOctets: inf.inOctets || 0,
+      outOctets: inf.outOctets || 0,
+      rxErrors: inf.rxErrors || 0,
+      txErrors: inf.txErrors || 0,
+      portMedia: inf.portMedia || cls.portMedia,
+      portRole: inf.portRole || cls.portRole,
+      hasLiveTraffic: (inf.rxMbps || 0) > 0 || (inf.txMbps || 0) > 0 || (inf.inOctets || 0) > 0 || (inf.outOctets || 0) > 0,
+      activeOnuCount: inf.activeOnuCount,
+      totalOnuCount: inf.totalOnuCount,
+    };
+    if (cls.portRole === 'uplink') uplinks.push(row);
+    else if (cls.portRole === 'downlink') downlinks.push(row);
+    else if (cls.portRole === 'pon') ponPorts.push(row);
+  }
+
+  const sumTraffic = (arr: any[]) => ({
+    total: arr.length,
+    up: arr.filter((p) => p.operStatus === 'up').length,
+    down: arr.filter((p) => p.operStatus === 'down').length,
+    activeWithData: arr.filter((p) => p.operStatus === 'up' || p.rxMbps > 0 || p.txMbps > 0).length,
+    rxMbps: Number(arr.reduce((s, p) => s + (p.rxMbps || 0), 0).toFixed(2)),
+    txMbps: Number(arr.reduce((s, p) => s + (p.txMbps || 0), 0).toFixed(2)),
+  });
+
+  return {
+    uplinks,
+    downlinks,
+    ponPorts,
+    totals: {
+      uplink: sumTraffic(uplinks),
+      downlink: sumTraffic(downlinks),
+      pon: sumTraffic(ponPorts),
+    },
+  };
+}
+
 export function calculateOnuRangingMetrics(
   raw: Partial<ISnmpOnuOpticalSnapshot>
 ): ISnmpOnuOpticalSnapshot {
   const status = raw.status || 'online';
   let rxPowerDbm = raw.rxPowerDbm ?? null;
+  let txPowerDbm = raw.txPowerDbm ?? null;
   let distanceMeters = raw.distanceMeters ?? null;
   const rttTimeQuanta = raw.rttTimeQuanta ?? null;
 
-  // Filter Syrotech/V-SOL GPON registry offline placeholders (0.00 dBm / 0m)
+  // Filter Syrotech/V-SOL offline placeholder values (0.00 dBm / 0m)
   if (status !== 'online' && rxPowerDbm === 0) {
     rxPowerDbm = null;
+  }
+  if (status !== 'online' && txPowerDbm === 0) {
+    txPowerDbm = null;
   }
   if (status !== 'online' && distanceMeters === 0) {
     distanceMeters = null;
@@ -169,7 +323,7 @@ export function calculateOnuRangingMetrics(
     serialNumber: raw.serialNumber,
     macAddress: raw.macAddress,
     rxPowerDbm,
-    txPowerDbm: raw.txPowerDbm ?? null,
+    txPowerDbm,
     opticalTempC: raw.opticalTempC ?? null,
     opticalVoltageV: raw.opticalVoltageV ?? null,
     laserBiasMa: raw.laserBiasMa ?? null,
@@ -180,6 +334,8 @@ export function calculateOnuRangingMetrics(
     expectedAttenuationDb,
     rxMbps: raw.rxMbps ?? 0,
     txMbps: raw.txMbps ?? 0,
+    inOctets: raw.inOctets ?? 0,
+    outOctets: raw.outOctets ?? 0,
   };
 }
 
@@ -436,102 +592,193 @@ export class SnmpService {
         }
 
         if (isEponHint) {
-          // 1) Try V1600D (.37950.1.1.5.12) AND NSCRTV-EPON-ONU-MIB (.17409.2.3.4)
-          const [authRows, status25Rows] = await Promise.all([
+          // 1) Walk V1600D (.37950.1.1.5.12), V-SOL OPM Power (.12.2.1.14 / .8), AND NSCRTV-EPON-ONU-MIB (.17409.2.3.4)
+          const [authModeRows, authInfoRows, status25Rows] = await Promise.all([
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthEntry, 300),
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25, 300),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthInfoTable, 400),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25, 400),
           ]);
           const [optRows, opmPowerRows, legacyEponRows] = await Promise.all([
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics, 300),
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower, 300),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics, 400),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower, 400),
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolEponRx, 200),
           ]);
           const [nscrtvInfoRows, nscrtvOptRows] = await Promise.all([
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuInfoEntry, 300),
-            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuOpticalEntry, 300),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuInfoEntry, 400),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuOpticalEntry, 400),
           ]);
 
-          for (const r of authRows) {
-            const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthEntry.length + 1);
-            const segs = suffix.split('.').filter(Boolean);
-            if (segs.length < 2) continue;
-            const col = Number(segs[1]);
-            const idxSuffix = segs.length >= 3 ? segs.slice(2).join('.') : segs[segs.length - 1];
-            const entry = ensure(idxSuffix, true);
-            if (Buffer.isBuffer(r.value) && r.value.length === 6) {
-              entry.macAddress = Array.from(r.value)
-                .map((b: number) => b.toString(16).padStart(2, '0'))
-                .join(':')
-                .toUpperCase();
-            } else {
-              const s = bufferOrValToString(r.value);
-              const macText = s.match(/([0-9a-f]{2}[:\-]){5}[0-9a-f]{2}/i);
-              if (macText) entry.macAddress = macText[0].replace(/-/g, ':').toUpperCase();
-              else if ((col === 2 || col === 3) && s && !/^\d+$/.test(s)) entry.serialNumber = s;
+          // Helper to group flat or [pon].[onu] indexed V1600D rows before assigning to byKey
+          const collectTableRows = (rows: Array<{ oid: string; value: any }>, baseOid: string) => {
+            const byRawIdx = new Map<string, { ponHint?: string; onuHint?: string; cols: Array<{ col: number; value: any }> }>();
+            for (const r of rows) {
+              const suffix = r.oid.slice(baseOid.length + 1);
+              const segs = suffix.split('.').filter(Boolean);
+              if (segs.length < 3) continue;
+              const col = Number(segs[1]);
+              const rawIdx = segs.slice(2).join('.');
+              if (!byRawIdx.has(rawIdx)) {
+                byRawIdx.set(rawIdx, {
+                  ...(segs.length >= 4 ? { ponHint: segs[2], onuHint: segs[3] } : {}),
+                  cols: [],
+                });
+              }
+              byRawIdx.get(rawIdx)!.cols.push({ col, value: r.value });
             }
-          }
+            return byRawIdx;
+          };
 
-          for (const r of status25Rows) {
-            const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25.length + 1);
-            const segs = suffix.split('.').filter(Boolean);
-            if (segs.length < 2) continue;
-            const col = Number(segs[1]);
-            const idxSuffix = segs.slice(Math.max(2, segs.length - 2)).join('.');
-            const code = bufferOrValToNumber(r.value);
-            const txt = bufferOrValToString(r.value).toLowerCase();
-            const entry = ensure(idxSuffix, true);
-            // Column .17 in V1600D .12.1.25.1 carries ONU ranging distance (meters)
-            if (col === 17 && code > 0 && code < 50000) {
-              entry.distanceMeters = code;
-            } else if (txt.includes('up') || txt.includes('online')) {
-              entry.status = 'online';
-            } else if (txt.includes('los')) {
-              entry.status = 'los';
-            } else if (txt.includes('dying') || txt.includes('pwr')) {
-              entry.status = 'dying_gasp';
-            } else if (txt.includes('down') || txt.includes('off')) {
-              entry.status = 'offline';
-            }
-          }
-
-          for (const r of opmPowerRows) {
-            const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower.length + 1);
-            const segs = suffix.split('.').filter(Boolean);
-            if (segs.length < 3) continue;
-            const col = Number(segs[1]);
-            const idxSuffix = segs.slice(2).join('.');
-            const entry = ensure(idxSuffix, true);
-            if (col === 2) {
-              const nm = bufferOrValToString(r.value);
-              if (nm) entry.serialNumber = entry.serialNumber || nm;
-            } else if (col === 3) {
-              const dbm = parseOpticalDbm(r.value);
-              if (dbm !== null) {
-                entry.rxPowerDbm = dbm;
-                if (dbm <= -5 && dbm >= -40 && entry.status !== 'los' && entry.status !== 'dying_gasp') {
-                  entry.status = 'online';
+          // Table: onuAuthInfoTable (.12.1.12.1): .2=ponNo, .3=llid/onuNo, .4=lineStatus, .5/.6=macAddr, .10=onuInterface
+          for (const [rawIdx, group] of collectTableRows(authInfoRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthInfoTable)) {
+            let pon = group.ponHint;
+            let onu = group.onuHint;
+            for (const c of group.cols) {
+              const txt = bufferOrValToString(c.value);
+              if (c.col === 2) {
+                const n = bufferOrValToNumber(c.value);
+                if (n > 0 && n <= 16) pon = pon || String(n);
+              } else if (c.col === 3) {
+                const n = bufferOrValToNumber(c.value);
+                if (n > 0 && n <= 256) onu = onu || String(n);
+              } else if (c.col === 10 || /epon\s*0?(\d+)[/:_](\d+)/i.test(txt)) {
+                const ifaceM = txt.match(/(\d+)[/:_](\d+)/);
+                if (ifaceM) {
+                  pon = ifaceM[1];
+                  onu = ifaceM[2];
                 }
               }
-            } else if (col === 4) {
-              const dbm = parseOpticalDbm(r.value);
-              if (dbm !== null) entry.txPowerDbm = dbm;
+            }
+            const entry = ensure(`${pon || '1'}.${onu || rawIdx}`, true);
+            for (const c of group.cols) {
+              const mac = extractMacAddress(c.value);
+              if (mac) entry.macAddress = entry.macAddress || mac;
+              const txt = bufferOrValToString(c.value).toLowerCase();
+              if (c.col === 4) {
+                if (txt.includes('up') || txt.includes('online')) entry.status = 'online';
+                else if (txt.includes('los')) entry.status = 'los';
+                else if (txt.includes('dying')) entry.status = 'dying_gasp';
+                else if (txt.includes('down') || txt.includes('off')) entry.status = 'offline';
+              } else if (c.col === 10 && txt && !entry.serialNumber && !/^epon/i.test(txt)) {
+                entry.serialNumber = bufferOrValToString(c.value);
+              }
             }
           }
 
-          for (const r of optRows) {
-            const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics.length + 1);
+          // Fallback MAC / serial capture from .12.1.1 if any
+          for (const r of authModeRows) {
+            const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthEntry.length + 1);
             const segs = suffix.split('.').filter(Boolean);
             if (segs.length < 3) continue;
             const col = Number(segs[1]);
             const idxSuffix = segs.slice(2).join('.');
-            const dbm = parseOpticalDbm(r.value);
-            if (dbm !== null) {
-              const entry = ensure(idxSuffix, true);
-              if (col === 6) entry.txPowerDbm = dbm;
-              else if (col === 7 || col === 8 || entry.rxPowerDbm == null) {
-                entry.rxPowerDbm = dbm;
-                if (dbm <= -5 && dbm >= -40 && entry.status !== 'los' && entry.status !== 'dying_gasp') {
-                  entry.status = 'online';
+            const entry = ensure(idxSuffix, true);
+            const mac = extractMacAddress(r.value);
+            if (mac) entry.macAddress = entry.macAddress || mac;
+            else {
+              const s = bufferOrValToString(r.value);
+              if ((col === 2 || col === 3) && s && !/^\d+$/.test(s)) entry.serialNumber = entry.serialNumber || s;
+            }
+          }
+
+          // Table: onuAuthInfo2Table (.12.1.25.1): .1=ponNo, .2=onuNo, .3=lineStatus, .4=macAddr, .17=distanceMeters
+          for (const [rawIdx, group] of collectTableRows(status25Rows, VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25)) {
+            let pon = group.ponHint;
+            let onu = group.onuHint;
+            for (const c of group.cols) {
+              const n = bufferOrValToNumber(c.value);
+              if (c.col === 1 && !pon && n > 0 && n <= 16) pon = String(n);
+              else if (c.col === 2 && !onu && n > 0 && n <= 256) onu = String(n);
+            }
+            const entry = ensure(`${pon || '1'}.${onu || rawIdx}`, true);
+            for (const c of group.cols) {
+              const code = bufferOrValToNumber(c.value);
+              const txt = bufferOrValToString(c.value).toLowerCase();
+              const mac = extractMacAddress(c.value);
+              if (mac && (c.col === 4 || c.col === 5 || c.col === 6 || !entry.macAddress)) {
+                entry.macAddress = entry.macAddress || mac;
+              }
+              if (c.col === 17 && code > 0 && code < 50000) {
+                entry.distanceMeters = code;
+              } else if (c.col === 3) {
+                if (txt.includes('up') || txt.includes('online')) entry.status = 'online';
+                else if (txt.includes('los')) entry.status = 'los';
+                else if (txt.includes('dying') || txt.includes('pwr')) entry.status = 'dying_gasp';
+                else if (txt.includes('down') || txt.includes('off')) entry.status = 'offline';
+              } else if (txt.includes('up') || txt.includes('online')) {
+                entry.status = 'online';
+              } else if (txt.includes('los')) {
+                entry.status = 'los';
+              } else if (txt.includes('dying') || txt.includes('pwr')) {
+                entry.status = 'dying_gasp';
+              } else if (txt.includes('down') || txt.includes('off')) {
+                entry.status = 'offline';
+              }
+            }
+          }
+
+          // Table: onuOpmPowerTable (.12.2.1.14.1): .2=name, .3=rxPower, .4=txPower
+          for (const [rawIdx, group] of collectTableRows(opmPowerRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower)) {
+            let pon = group.ponHint;
+            let onu = group.onuHint;
+            for (const c of group.cols) {
+              const nm = bufferOrValToString(c.value);
+              const m = nm.match(/(\d+)[/:_](\d+)/);
+              if (c.col === 2 && m) {
+                pon = pon || m[1];
+                onu = onu || m[2];
+              }
+            }
+            const entry = ensure(`${pon || '1'}.${onu || rawIdx}`, true);
+            for (const c of group.cols) {
+              if (c.col === 2) {
+                const nm = bufferOrValToString(c.value);
+                const mac = extractMacAddress(c.value);
+                if (mac) entry.macAddress = entry.macAddress || mac;
+                if (nm) entry.serialNumber = entry.serialNumber || nm;
+              } else if (c.col === 3) {
+                const dbm = parseOpticalDbm(c.value);
+                if (dbm !== null && dbm !== 0) {
+                  entry.rxPowerDbm = dbm;
+                  if (dbm <= -5 && dbm >= -40 && entry.status !== 'los' && entry.status !== 'dying_gasp') {
+                    entry.status = 'online';
+                  }
+                }
+              } else if (c.col === 4) {
+                const dbm = parseOpticalDbm(c.value);
+                if (dbm !== null && dbm !== 0) entry.txPowerDbm = dbm;
+              }
+            }
+          }
+
+          // Table: opmDiagInfoTable (.12.2.1.8.1): .2=temp, .3=voltage, .4=txBias, .5=txPower, .6=rxPower, .7=rxPowerAlt
+          for (const [rawIdx, group] of collectTableRows(optRows, VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics)) {
+            let pon = group.ponHint;
+            let onu = group.onuHint;
+            for (const c of group.cols) {
+              const n = bufferOrValToNumber(c.value);
+              if (c.col === 1 && !pon && n > 0 && n <= 16) pon = String(n);
+            }
+            const entry = ensure(`${pon || '1'}.${onu || rawIdx}`, true);
+            for (const c of group.cols) {
+              if (c.col === 2) {
+                const t = extractFloat(c.value);
+                if (t !== null && t > -10 && t < 110) entry.opticalTempC = Number(t.toFixed(1));
+              } else if (c.col === 3) {
+                const v = extractFloat(c.value);
+                if (v !== null && v > 0 && v < 15) entry.opticalVoltageV = Number(v.toFixed(2));
+              } else if (c.col === 4) {
+                const b = extractFloat(c.value);
+                if (b !== null && b >= 0 && b < 200) entry.laserBiasMa = Number(b.toFixed(2));
+              } else if (c.col === 5) {
+                const dbm = parseOpticalDbm(c.value);
+                if (dbm !== null && dbm !== 0) entry.txPowerDbm = dbm;
+              } else if (c.col === 6 || (c.col === 7 && entry.rxPowerDbm == null)) {
+                const dbm = parseOpticalDbm(c.value);
+                if (dbm !== null && dbm !== 0) {
+                  entry.rxPowerDbm = dbm;
+                  if (dbm <= -5 && dbm >= -40 && entry.status !== 'los' && entry.status !== 'dying_gasp') {
+                    entry.status = 'online';
+                  }
                 }
               }
             }
@@ -539,8 +786,17 @@ export class SnmpService {
 
           for (const r of legacyEponRows) {
             const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.vsolEponRx.length + 1);
-            const dbm = parseOpticalDbm(r.value);
-            if (dbm !== null) ensure(suffix, true).rxPowerDbm = dbm;
+            const segs = suffix.split('.').filter(Boolean);
+            const col = segs.length >= 2 ? Number(segs[1]) : 0;
+            const idxKey = segs.length >= 3 ? segs.slice(2).join('.') : suffix;
+            const entry = ensure(idxKey, true);
+            if (col === 5) {
+              const dbm = parseOpticalDbm(r.value);
+              if (dbm !== null && dbm !== 0) entry.txPowerDbm = entry.txPowerDbm ?? dbm;
+            } else if (col === 6 || col === 7 || col === 0) {
+              const dbm = parseOpticalDbm(r.value);
+              if (dbm !== null && dbm !== 0) entry.rxPowerDbm = entry.rxPowerDbm ?? dbm;
+            }
           }
 
           // Parse NSCRTV-EPON-ONU-MIB (.17409.2.3.4) if present
@@ -728,6 +984,10 @@ export class SnmpService {
             detectedEnterpriseRoot,
             '1.3.6.1.4.1.37950.1.1.5.10.12',
             '1.3.6.1.4.1.37950.1.1.5.11',
+            '1.3.6.1.4.1.37950.1.1.5.12.1.12',
+            '1.3.6.1.4.1.37950.1.1.5.12.1.25',
+            '1.3.6.1.4.1.37950.1.1.5.12.2.1.8',
+            '1.3.6.1.4.1.37950.1.1.5.12.2.1.14',
             '1.3.6.1.4.1.37950.1.1.5.12.1',
             '1.3.6.1.4.1.37950.1.1.5.12.2',
             '1.3.6.1.4.1.37950.1.1.5.13',
@@ -977,6 +1237,7 @@ export class SnmpService {
       const ifCols = [
         { key: 'descr', oid: `${MIB_OIDS.ifTable}.2` },
         { key: 'speedBps', oid: `${MIB_OIDS.ifTable}.5` },
+        { key: 'macRaw', oid: `${MIB_OIDS.ifTable}.6` },
         { key: 'adminCode', oid: `${MIB_OIDS.ifTable}.7` },
         { key: 'operCode', oid: `${MIB_OIDS.ifTable}.8` },
         { key: 'inOctets32', oid: `${MIB_OIDS.ifTable}.10` },
@@ -1009,7 +1270,10 @@ export class SnmpService {
             const ifIdx = parseInt(row.oid.slice(prefixLen), 10);
             if (isNaN(ifIdx)) continue;
             const entry = ensureIf(ifIdx);
-            if (colSpec.key === 'descr' || colSpec.key === 'ifName' || colSpec.key === 'alias') {
+            if (colSpec.key === 'macRaw') {
+              const mac = extractMacAddress(row.value);
+              if (mac) entry.macAddress = mac;
+            } else if (colSpec.key === 'descr' || colSpec.key === 'ifName' || colSpec.key === 'alias') {
               entry[colSpec.key] = bufferOrValToString(row.value);
             } else {
               entry[colSpec.key] = bufferOrValToNumber(row.value);
@@ -1027,19 +1291,29 @@ export class SnmpService {
         ? Math.max(5, (Date.now() - new Date(target.lastPolledAt).getTime()) / 1000)
         : 0;
 
+      const calcDelta = (curr: number, prevVal: number): number => {
+        if (curr >= prevVal) return curr - prevVal;
+        if (prevVal > 0 && prevVal < 0x1_0000_0000 && curr < 0x1_0000_0000) {
+          return 0x1_0000_0000 - prevVal + curr;
+        }
+        return 0;
+      };
+
       const interfaces: ISnmpInterfaceSnapshot[] = Array.from(ifDataMap.values())
         .filter((e) => e.ifName || e.descr)
         .map((e) => {
           const name = e.ifName || e.descr || `if-${e.ifIndex}`;
-          const inOctets = e.hcInOctets !== undefined ? e.hcInOctets : (e.inOctets32 ?? 0);
-          const outOctets = e.hcOutOctets !== undefined ? e.hcOutOctets : (e.outOctets32 ?? 0);
+          const inOctets =
+            e.hcInOctets && e.hcInOctets > 0 ? e.hcInOctets : e.inOctets32 ?? e.hcInOctets ?? 0;
+          const outOctets =
+            e.hcOutOctets && e.hcOutOctets > 0 ? e.hcOutOctets : e.outOctets32 ?? e.hcOutOctets ?? 0;
           const prev = prevByIdx.get(e.ifIndex);
 
           let rxMbps = 0;
           let txMbps = 0;
           if (prev && elapsedSec > 0) {
-            const dIn = inOctets >= prev.inOctets ? inOctets - prev.inOctets : 0;
-            const dOut = outOctets >= prev.outOctets ? outOctets - prev.outOctets : 0;
+            const dIn = calcDelta(inOctets, prev.inOctets || 0);
+            const dOut = calcDelta(outOctets, prev.outOctets || 0);
             rxMbps = Number((((dIn * 8) / elapsedSec) / 1_000_000).toFixed(2));
             txMbps = Number((((dOut * 8) / elapsedSec) / 1_000_000).toFixed(2));
           }
@@ -1056,15 +1330,14 @@ export class SnmpService {
           const operStatus: 'up' | 'down' | 'unknown' =
             e.operCode === 1 ? 'up' : e.operCode === 2 ? 'down' : 'unknown';
 
-          const isOnuVirtual = /onu\d+|ont\d+/i.test(`${name} ${e.descr || ''}`);
-          const isPonPort = !isOnuVirtual && /pon|epon|gpon|xgpon/i.test(`${name} ${e.descr || ''}`);
-          const isUplink = !isOnuVirtual && !isPonPort && /sfp|xg|10g|uplink|ge\d*\/0\/|ether1\b/i.test(`${name} ${e.alias || ''}`);
+          const cls = classifyOltPort(name, e.alias, e.descr, target.portRoleOverrides);
 
           return {
             ifIndex: e.ifIndex,
             name,
             descr: e.descr || undefined,
             alias: e.alias || undefined,
+            macAddress: e.macAddress,
             adminStatus,
             operStatus,
             speedMbps,
@@ -1074,8 +1347,10 @@ export class SnmpService {
             txErrors: e.txErrors || 0,
             inOctets,
             outOctets,
-            isPonPort,
-            isUplink,
+            isPonPort: cls.isPonPort,
+            isUplink: cls.isUplink,
+            portMedia: cls.portMedia,
+            portRole: cls.portRole,
             ponOpticalTxDbm: prev?.ponOpticalTxDbm ?? null,
             activeOnuCount: prev?.activeOnuCount,
             totalOnuCount: prev?.totalOnuCount,
@@ -1188,7 +1463,16 @@ export class SnmpService {
         rxMbps = Number((((dIn * 8) / elapsedSec) / 1_000_000).toFixed(2));
         txMbps = Number((((dOut * 8) / elapsedSec) / 1_000_000).toFixed(2));
       }
-      return { ...inf, rxMbps, txMbps };
+      const cls = classifyOltPort(inf.name, inf.alias, inf.descr, target.portRoleOverrides);
+      return {
+        ...inf,
+        rxMbps,
+        txMbps,
+        isPonPort: cls.isPonPort,
+        isUplink: cls.isUplink,
+        portMedia: inf.portMedia || cls.portMedia,
+        portRole: inf.portRole || cls.portRole,
+      };
     });
 
     // 1. Detect interface UP -> DOWN / DOWN -> UP transitions & generate real-time notifications
@@ -1263,17 +1547,24 @@ export class SnmpService {
           serialNumber:
             prevOnu?.serialNumber ||
             (inf.alias && inf.alias !== inf.name ? inf.alias : undefined),
+          macAddress: prevOnu?.macAddress || inf.macAddress,
           status: derivedStatus,
-          rxMbps: inf.rxMbps ?? prevOnu?.rxMbps ?? 0,
-          txMbps: inf.txMbps ?? prevOnu?.txMbps ?? 0,
+          rxMbps: inf.rxMbps || prevOnu?.rxMbps || 0,
+          txMbps: inf.txMbps || prevOnu?.txMbps || 0,
+          inOctets: inf.inOctets || prevOnu?.inOctets || 0,
+          outOctets: inf.outOctets || prevOnu?.outOctets || 0,
         });
         onuSynthMap.set(key, merged);
-
-        const c = ponCounts.get(ponPort.toUpperCase()) || { total: 0, active: 0 };
-        c.total += 1;
-        if (merged.status === 'online') c.active += 1;
-        ponCounts.set(ponPort.toUpperCase(), c);
       }
+    }
+
+    const nextOnus = Array.from(onuSynthMap.values());
+    for (const onu of nextOnus) {
+      const ponKey = onu.ponPort.toUpperCase();
+      const c = ponCounts.get(ponKey) || { total: 0, active: 0 };
+      c.total += 1;
+      if (onu.status === 'online') c.active += 1;
+      ponCounts.set(ponKey, c);
     }
 
     for (const inf of nextInterfaces) {
@@ -1285,8 +1576,6 @@ export class SnmpService {
         }
       }
     }
-
-    const nextOnus = Array.from(onuSynthMap.values());
     const normalizedIncomingOnus = nextOnus.length > 0 ? nextOnus : undefined;
     if (normalizedIncomingOnus && normalizedIncomingOnus.length > 0) {
       const losOnus = normalizedIncomingOnus.filter((o) => o.status === 'los');

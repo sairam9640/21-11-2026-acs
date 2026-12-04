@@ -1079,6 +1079,71 @@ export const Customer360: React.FC = () => {
                       </div>
                     </div>
                   )}
+
+                  {/* OLT SNMP PON, Fiber Distance, Uplink vs Downlink Context */}
+                  {data?.snmpOltContext && (
+                    <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase text-slate-600">
+                          OLT SNMP Context ({data.snmpOltContext.oltName})
+                        </span>
+                        <Badge variant="info" className="text-[10px]">
+                          {data.snmpOltContext.matchedOnu
+                            ? `${data.snmpOltContext.matchedOnu.ponPort} / ONU-${data.snmpOltContext.matchedOnu.onuIndex}`
+                            : data.snmpOltContext.vendor}
+                        </Badge>
+                      </div>
+                      {data.snmpOltContext.matchedOnu && (
+                        <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                          <div className="p-2 bg-slate-50 rounded-lg">
+                            <span className="text-[10px] text-slate-400 uppercase font-sans block">ONU MAC / Serial</span>
+                            <span className="font-bold text-slate-800">
+                              {data.snmpOltContext.matchedOnu.macAddress || data.snmpOltContext.matchedOnu.serialNumber || 'Unavailable'}
+                            </span>
+                          </div>
+                          <div className="p-2 bg-slate-50 rounded-lg">
+                            <span className="text-[10px] text-slate-400 uppercase font-sans block">Fiber Distance (OLT)</span>
+                            <span className="font-bold text-slate-800">
+                              {data.snmpOltContext.matchedOnu.distanceMeters
+                                ? `${data.snmpOltContext.matchedOnu.distanceMeters} m`
+                                : 'Unavailable'}
+                            </span>
+                          </div>
+                          <div className="p-2 bg-slate-50 rounded-lg">
+                            <span className="text-[10px] text-slate-400 uppercase font-sans block">OLT Rx / Tx</span>
+                            <span className="font-bold text-slate-800">
+                              {data.snmpOltContext.matchedOnu.rxPowerDbm != null ? `${data.snmpOltContext.matchedOnu.rxPowerDbm} dBm` : 'N/A'} /{' '}
+                              {data.snmpOltContext.matchedOnu.txPowerDbm != null ? `${data.snmpOltContext.matchedOnu.txPowerDbm} dBm` : 'N/A'}
+                            </span>
+                          </div>
+                          <div className="p-2 bg-slate-50 rounded-lg">
+                            <span className="text-[10px] text-slate-400 uppercase font-sans block">ONU Live Traffic</span>
+                            <span className="font-bold text-emerald-700">
+                              ↓{Number(data.snmpOltContext.matchedOnu.rxMbps || 0).toFixed(2)} / ↑{Number(data.snmpOltContext.matchedOnu.txMbps || 0).toFixed(2)} Mbps
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <div className="p-2 rounded-lg border border-blue-200 bg-blue-50/40">
+                          <div className="font-bold text-blue-700 uppercase">Optical Uplinks (G1–G4)</div>
+                          <div className="font-mono text-slate-700 mt-0.5">
+                            {data.snmpOltContext.totals?.uplink?.up || 0}/{data.snmpOltContext.totals?.uplink?.total || 0} Up • ↓
+                            {Number(data.snmpOltContext.totals?.uplink?.rxMbps || 0).toFixed(1)} ↑
+                            {Number(data.snmpOltContext.totals?.uplink?.txMbps || 0).toFixed(1)} Mbps
+                          </div>
+                        </div>
+                        <div className="p-2 rounded-lg border border-emerald-200 bg-emerald-50/40">
+                          <div className="font-bold text-emerald-700 uppercase">Ethernet Downlinks (G5–G8)</div>
+                          <div className="font-mono text-slate-700 mt-0.5">
+                            {data.snmpOltContext.totals?.downlink?.activeWithData || 0}/{data.snmpOltContext.totals?.downlink?.total || 0} Active • ↓
+                            {Number(data.snmpOltContext.totals?.downlink?.rxMbps || 0).toFixed(1)} ↑
+                            {Number(data.snmpOltContext.totals?.downlink?.txMbps || 0).toFixed(1)} Mbps
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </Card>
 
                 {/* PPPoE WAN Interface */}

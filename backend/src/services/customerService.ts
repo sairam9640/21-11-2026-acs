@@ -11,6 +11,8 @@ import { PaymentTransaction } from '../models/PaymentTransaction.js';
 import { FiberGisService } from './fiberGisService.js';
 import { DeviceManagementService } from './deviceManagementService.js';
 import { CwmpVendorProfiles } from './cwmpVendorProfiles.js';
+import { SnmpTarget } from '../models/SnmpTarget.js';
+import { summarizeTargetPorts } from './snmpService.js';
 
 export interface ICustomerAssignedAssets {
   ont: {
@@ -94,6 +96,7 @@ export interface ICustomer360View {
   messageHistory: any[];
   billingHistory: any[];
   operationalReports: ICustomerOperationalReports;
+  snmpOltContext?: any;
   aiDiagnosticBrief: {
     healthScore: number;
     connectionState: string;
@@ -364,6 +367,7 @@ export class CustomerService {
       messageLogs,
       warehouseItems,
       transactions,
+      snmpTargetsForTenant,
     ] = await Promise.all([
       FiberGisService.traceCustomerRoute(customer._id.toString()).catch(() => null),
       Ticket.find({ customerId: customer._id })
@@ -401,6 +405,7 @@ export class CustomerService {
         tenantId: customer.tenantId,
         $or: [{ customerId: customer._id }, { accountNumber: customer.accountNumber }],
       }).sort({ createdAt: -1 }),
+      SnmpTarget.find({ tenantId: customer.tenantId, enabled: true }).lean(),
     ]);
 
     // 1. Documents Aggregator with backward compatibility
@@ -792,6 +797,43 @@ export class CustomerService {
       messageHistory: messageLogs,
       billingHistory,
       operationalReports,
+      snmpOltContext: (() => {
+        const snmpList = (Array.isArray(snmpTargetsForTenant) ? snmpTargetsForTenant : []) as any[];
+        if (snmpList.length === 0) return null;
+        const normMac = (v?: string) => String(v || '').replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+        const devMac = normMac(device?.macAddress);
+        const devSer = String(device?.serialNumber || '').toUpperCase();
+
+        let matchedTarget: any = snmpList.find((t) => t.deviceRole === 'OLT') || snmpList[0];
+        let matchedOnu: any = null;
+        for (const t of snmpList) {
+          const hit = (t.onuOpticalSnapshot || []).find(
+            (o: any) =>
+              (devMac && normMac(o.macAddress) === devMac) ||
+              (devSer && String(o.serialNumber || '').toUpperCase() === devSer)
+          );
+          if (hit) {
+            matchedTarget = t;
+            matchedOnu = hit;
+            break;
+          }
+        }
+
+        const pb = summarizeTargetPorts(matchedTarget);
+        return {
+          oltId: String(matchedTarget._id),
+          oltName: matchedTarget.name,
+          oltIp: matchedTarget.ipAddress,
+          vendor: matchedTarget.vendor,
+          status: matchedTarget.status,
+          lastPolledAt: matchedTarget.lastPolledAt,
+          matchedOnu,
+          uplinks: pb.uplinks,
+          downlinks: pb.downlinks,
+          ponPorts: pb.ponPorts,
+          totals: pb.totals,
+        };
+      })(),
       aiDiagnosticBrief: {
         healthScore: Math.max(0, Math.min(100, healthScore)),
         connectionState: device?.status === 'online' ? 'Connected' : 'Disconnected',

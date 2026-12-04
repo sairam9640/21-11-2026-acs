@@ -735,6 +735,94 @@ export const OperatorDashboard: React.FC = () => {
             />
           </div>
         </div>
+
+        {/* ROW 5: OLT Uplink (Optical G1-G4) vs Downlink (Ethernet G5-G8) Live Matrix */}
+        {Array.isArray(s.snmpOltSummary) && s.snmpOltSummary.length > 0 && (
+          <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <Radio className="w-4 h-4 text-[#1677FF]" />
+                <h3 className="text-sm font-semibold text-[#0F172A]">
+                  OLT Uplink (Optical) vs Downlink (Ethernet) Live Ports
+                </h3>
+              </div>
+              <div className="flex items-center space-x-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => navigate('/operator/snmp')}
+                  className="font-semibold text-[#1677FF] hover:underline"
+                >
+                  Open SNMP Monitor &rarr;
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/operator/onu-fleet')}
+                  className="font-semibold text-[#047857] hover:underline"
+                >
+                  Open PON &amp; ONU Fleet &rarr;
+                </button>
+              </div>
+            </div>
+
+            {s.snmpOltSummary.map((olt: any) => (
+              <div key={olt._id} className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-[#F1F5F9]">
+                <div className="border border-[#BFDBFE] bg-[#EFF6FF]/40 rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#1D4ED8] uppercase tracking-wider">
+                      {olt.name} • Uplinks ({olt.totals?.uplink?.up || 0}/{olt.totals?.uplink?.total || 0} Up)
+                    </span>
+                    <span className="font-mono font-semibold text-[#0F172A]">
+                      ↓ {olt.totals?.uplink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑ {olt.totals?.uplink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(olt.uplinks || []).map((p: any) => {
+                      const active = p.operStatus === 'up' || p.hasLiveTraffic;
+                      return (
+                        <div key={p.ifIndex} className={`p-2 rounded-lg border text-xs ${active ? 'bg-white border-[#60A5FA]' : 'bg-[#F8FAFC] border-[#E2E8F0]'}`}>
+                          <div className="flex items-center justify-between font-mono font-bold text-[#0F172A]">
+                            <span>{p.name}</span>
+                            <span className="text-[9px] uppercase text-[#1D4ED8]">{p.portMedia || 'optical'}</span>
+                          </div>
+                          <div className="font-mono text-[11px] text-[#334155] mt-0.5">
+                            ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="border border-[#A7F3D0] bg-[#ECFDF5]/40 rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#047857] uppercase tracking-wider">
+                      {olt.name} • Ethernet / Downlinks ({olt.totals?.downlink?.activeWithData || 0}/{olt.totals?.downlink?.total || 0} Active)
+                    </span>
+                    <span className="font-mono font-semibold text-[#0F172A]">
+                      ↓ {olt.totals?.downlink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑ {olt.totals?.downlink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(olt.downlinks || []).map((p: any) => {
+                      const active = p.operStatus === 'up' || p.hasLiveTraffic;
+                      return (
+                        <div key={p.ifIndex} className={`p-2 rounded-lg border text-xs ${active ? 'bg-white border-[#34D399]' : 'bg-[#F8FAFC] border-[#E2E8F0]'}`}>
+                          <div className="flex items-center justify-between font-mono font-bold text-[#0F172A]">
+                            <span>{p.name}</span>
+                            <span className="text-[9px] uppercase text-[#047857]">{p.portMedia || 'ethernet'}</span>
+                          </div>
+                          <div className="font-mono text-[11px] text-[#334155] mt-0.5">
+                            ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* TR-069 / CWMP Endpoints & Credentials Modal */}

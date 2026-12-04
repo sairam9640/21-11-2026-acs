@@ -5,7 +5,7 @@ import { authenticateToken } from '../middleware/auth.js';
 import { requireTenant, AuthenticatedRequest } from '../middleware/tenantIsolation.js';
 import { requireRole } from '../middleware/rbac.js';
 import { SnmpTarget, SnmpTrapLog } from '../models/SnmpTarget.js';
-import { SnmpService } from '../services/snmpService.js';
+import { SnmpService, classifyOltPort, summarizeTargetPorts } from '../services/snmpService.js';
 import { OLT } from '../models/FiberTopology.js';
 import { Tenant } from '../models/Tenant.js';
 import { Device } from '../models/Device.js';
@@ -104,27 +104,50 @@ snmpRouter.get('/targets', async (req: AuthenticatedRequest, res: Response) => {
 
     let totalRxMbps = 0;
     let totalTxMbps = 0;
+    let uplinkRxMbps = 0;
+    let uplinkTxMbps = 0;
+    let downlinkRxMbps = 0;
+    let downlinkTxMbps = 0;
+    let uplinksUp = 0;
+    let downlinksUp = 0;
     let onlineTargets = 0;
     let offlineTargets = 0;
 
-    for (const t of targets) {
+    const enrichedTargets = targets.map((t) => {
       if (t.status === 'online') onlineTargets += 1;
       else if (t.status === 'offline') offlineTargets += 1;
       for (const inf of t.interfaces || []) {
         totalRxMbps += inf.rxMbps || 0;
         totalTxMbps += inf.txMbps || 0;
       }
-    }
+      const portBreakdown = summarizeTargetPorts(t);
+      uplinkRxMbps += portBreakdown.totals.uplink.rxMbps;
+      uplinkTxMbps += portBreakdown.totals.uplink.txMbps;
+      downlinkRxMbps += portBreakdown.totals.downlink.rxMbps;
+      downlinkTxMbps += portBreakdown.totals.downlink.txMbps;
+      uplinksUp += portBreakdown.totals.uplink.up;
+      downlinksUp += portBreakdown.totals.downlink.up;
+      return {
+        ...t.toJSON(),
+        portBreakdown,
+      };
+    });
 
     res.json({
       success: true,
-      targets: targets.map((t) => t.toJSON()),
+      targets: enrichedTargets,
       summary: {
         totalTargets: targets.length,
         onlineTargets,
         offlineTargets,
         totalRxMbps: Number(totalRxMbps.toFixed(2)),
         totalTxMbps: Number(totalTxMbps.toFixed(2)),
+        uplinkRxMbps: Number(uplinkRxMbps.toFixed(2)),
+        uplinkTxMbps: Number(uplinkTxMbps.toFixed(2)),
+        downlinkRxMbps: Number(downlinkRxMbps.toFixed(2)),
+        downlinkTxMbps: Number(downlinkTxMbps.toFixed(2)),
+        uplinksUp,
+        downlinksUp,
         activeAlarmsCount,
         strictReadOnly: true,
       },
@@ -291,6 +314,61 @@ snmpRouter.put(
       res.json({ success: true, target: target.toJSON() });
     } catch (error: any) {
       res.status(500).json({ success: false, error: error?.message || 'Failed to update SNMP target' });
+    }
+  }
+);
+
+/**
+ * PUT /api/v1/snmp/targets/:id/port-roles
+ * Stores Uplink / Downlink role tags per interface in ACS database only (zero SNMP writes).
+ */
+snmpRouter.put(
+  '/targets/:id/port-roles',
+  requireRole(WRITE_ROLES),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const tenantId = new Types.ObjectId(req.tenantId);
+      const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
+      if (!target) {
+        return res.status(404).json({ success: false, error: 'SNMP target not found' });
+      }
+      const incoming = req.body?.portRoleOverrides;
+      if (!incoming || typeof incoming !== 'object') {
+        return res.status(400).json({ success: false, error: 'portRoleOverrides object is required' });
+      }
+
+      const cleanOverrides: Record<string, 'uplink' | 'downlink'> = {
+        ...(target.portRoleOverrides || {}),
+      };
+      for (const [k, v] of Object.entries(incoming)) {
+        if (v === 'uplink' || v === 'downlink') {
+          cleanOverrides[String(k).trim()] = v;
+        }
+      }
+      target.portRoleOverrides = cleanOverrides;
+      target.markModified('portRoleOverrides');
+
+      target.interfaces = (target.interfaces || []).map((inf) => {
+        const cls = classifyOltPort(inf.name, inf.alias, inf.descr, cleanOverrides);
+        return {
+          ...inf,
+          isPonPort: cls.isPonPort,
+          isUplink: cls.isUplink,
+          portMedia: cls.portMedia,
+          portRole: cls.portRole,
+        };
+      });
+
+      await target.save();
+      res.json({
+        success: true,
+        target: {
+          ...target.toJSON(),
+          portBreakdown: summarizeTargetPorts(target),
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ success: false, error: error?.message || 'Failed to update port roles' });
     }
   }
 );
@@ -500,6 +578,8 @@ snmpRouter.get('/targets/:id/onu-fleet', async (req: AuthenticatedRequest, res: 
           expectedAttenuationDb: o.expectedAttenuationDb ?? null,
           rxMbps: o.rxMbps ?? vIf?.rxMbps ?? 0,
           txMbps: o.txMbps ?? vIf?.txMbps ?? 0,
+          inOctets: o.inOctets ?? vIf?.inOctets ?? 0,
+          outOctets: o.outOctets ?? vIf?.outOctets ?? 0,
           tr069Linked: Boolean(matchedDev),
           tr069DeviceId: matchedDev ? String(matchedDev._id) : null,
           tr069Status: matchedDev?.status || null,
@@ -541,9 +621,12 @@ snmpRouter.get('/targets/:id/onu-fleet', async (req: AuthenticatedRequest, res: 
       maxDistanceMeters: onuFleet.reduce((m, o) => Math.max(m, o.distanceMeters || 0), 0),
     };
 
+    const portBreakdown = summarizeTargetPorts(target);
+
     res.json({
       success: true,
       target: target.toJSON(),
+      portBreakdown,
       ponPorts,
       onuFleet,
       fleetSummary,

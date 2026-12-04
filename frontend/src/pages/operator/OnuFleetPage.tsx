@@ -59,6 +59,8 @@ interface EnrichedOnuRow {
   expectedAttenuationDb: number | null;
   rxMbps: number;
   txMbps: number;
+  inOctets?: number;
+  outOctets?: number;
   tr069Linked: boolean;
   tr069DeviceId: string | null;
   tr069Status: string | null;
@@ -70,6 +72,15 @@ interface EnrichedOnuRow {
   fiberCoreColor: string | null;
   gpsLat: number | null;
   gpsLng: number | null;
+}
+
+function formatBytesShort(bytes?: number): string {
+  const b = Number(bytes || 0);
+  if (!Number.isFinite(b) || b <= 0) return '0 B';
+  if (b < 1024) return `${b} B`;
+  if (b < 1_048_576) return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1_073_741_824) return `${(b / 1_048_576).toFixed(2)} MB`;
+  return `${(b / 1_073_741_824).toFixed(2)} GB`;
 }
 
 function formatUptime(seconds?: number): string {
@@ -86,6 +97,7 @@ export const OnuFleetPage: React.FC = () => {
   const [targets, setTargets] = useState<any[]>([]);
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');
   const [targetDetail, setTargetDetail] = useState<any>(null);
+  const [portBreakdown, setPortBreakdown] = useState<any>(null);
   const [ponPorts, setPonPorts] = useState<PonPortSummary[]>([]);
   const [onuFleet, setOnuFleet] = useState<EnrichedOnuRow[]>([]);
   const [fleetSummary, setFleetSummary] = useState({
@@ -136,6 +148,7 @@ export const OnuFleetPage: React.FC = () => {
     try {
       const res = await api.getSnmpOnuFleet(targetId);
       setTargetDetail(res?.target || null);
+      setPortBreakdown(res?.portBreakdown || null);
       setPonPorts(res?.ponPorts || []);
       setOnuFleet(res?.onuFleet || []);
       if (res?.fleetSummary) setFleetSummary(res.fleetSummary);
@@ -446,6 +459,83 @@ export const OnuFleetPage: React.FC = () => {
               )}
             </div>
 
+            {/* Separated Uplink vs Downlink / Ethernet Ports Strip */}
+            {portBreakdown && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-white border border-[#BFDBFE] rounded-xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
+                      Optical Uplinks (G1–G4 / Assigned Uplinks)
+                    </span>
+                    <span className="text-xs font-mono font-semibold text-[#1E293B]">
+                      ↓ {portBreakdown.totals?.uplink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑{' '}
+                      {portBreakdown.totals?.uplink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(portBreakdown.uplinks || []).map((p: any) => {
+                      const active = p.operStatus === 'up' || (p.rxMbps || 0) > 0 || (p.txMbps || 0) > 0;
+                      return (
+                        <div
+                          key={p.ifIndex}
+                          className={`p-2 rounded-lg border text-xs ${
+                            active ? 'bg-[#EFF6FF] border-[#93C5FD]' : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between font-mono font-bold text-[#0F172A]">
+                            <span>{p.name}</span>
+                            <span className="text-[10px] uppercase text-[#1D4ED8]">{p.portMedia}</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-[#334155] mt-1">
+                            ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
+                          </div>
+                          <div className="text-[10px] text-[#64748B] mt-0.5">
+                            {active ? 'ACTIVE / DATA ON' : p.operStatus.toUpperCase()}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="bg-white border border-[#A7F3D0] rounded-xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#047857]">
+                      Ethernet / Downlink Ports (G5–G8 / Aux)
+                    </span>
+                    <span className="text-xs font-mono font-semibold text-[#1E293B]">
+                      ↓ {portBreakdown.totals?.downlink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑{' '}
+                      {portBreakdown.totals?.downlink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(portBreakdown.downlinks || []).map((p: any) => {
+                      const active = p.operStatus === 'up' || (p.rxMbps || 0) > 0 || (p.txMbps || 0) > 0;
+                      return (
+                        <div
+                          key={p.ifIndex}
+                          className={`p-2 rounded-lg border text-xs ${
+                            active ? 'bg-[#ECFDF5] border-[#6EE7B7]' : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between font-mono font-bold text-[#0F172A]">
+                            <span>{p.name}</span>
+                            <span className="text-[10px] uppercase text-[#047857]">{p.portMedia}</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-[#334155] mt-1">
+                            ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
+                          </div>
+                          <div className="text-[10px] text-[#64748B] mt-0.5">
+                            {active ? 'DATA ON' : p.operStatus.toUpperCase()}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Dynamic PON Port Selector (PON 1 / PON 2 / PON 3 / PON 4 ...) */}
             <div className="space-y-2">
               <div className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
@@ -494,7 +584,7 @@ export const OnuFleetPage: React.FC = () => {
                           {p.activeOnuCount} / {p.totalOnuCount} ONUs
                         </span>
                         <span className="font-mono">
-                          ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)}M
+                          ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
                         </span>
                       </div>
                     </button>
@@ -610,11 +700,11 @@ export const OnuFleetPage: React.FC = () => {
                     <thead>
                       <tr className="border-b border-[#E2E8F0] text-left text-xs font-semibold text-[#64748B]">
                         <th className="py-2 pr-3">PON Port / ONU</th>
-                        <th className="py-2 px-3">Serial / MAC</th>
+                        <th className="py-2 px-3">MAC / Serial</th>
                         <th className="py-2 px-3">Status</th>
                         <th className="py-2 px-3 text-right">Rx / Tx (dBm)</th>
                         <th className="py-2 px-3 text-right">Distance &amp; Ranging</th>
-                        <th className="py-2 px-3 text-right">Live Traffic</th>
+                        <th className="py-2 px-3 text-right">Live Traffic (Mbps / Data)</th>
                         <th className="py-2 pl-3">Subscriber &amp; Fiber GIS</th>
                       </tr>
                     </thead>
@@ -627,8 +717,8 @@ export const OnuFleetPage: React.FC = () => {
                             </div>
                           </td>
                           <td className="py-2.5 px-3 font-mono text-xs text-[#334155]">
-                            <div>{onu.serialNumber || '—'}</div>
-                            {onu.macAddress && <div className="text-[#64748B]">{onu.macAddress}</div>}
+                            <div className="font-semibold text-[#0F172A]">{onu.macAddress || <span className="text-[#94A3B8]">Unavailable</span>}</div>
+                            {onu.serialNumber && <div className="text-[#64748B] text-[11px]">{onu.serialNumber}</div>}
                           </td>
                           <td className="py-2.5 px-3">
                             <Badge
@@ -696,12 +786,17 @@ export const OnuFleetPage: React.FC = () => {
                           <td className="py-2.5 px-3 text-right font-mono text-xs">
                             <div className="inline-flex items-center text-[#047857] font-semibold">
                               <ArrowDown className="w-3 h-3 mr-0.5" />
-                              {onu.rxMbps.toFixed(2)}M
+                              {onu.rxMbps.toFixed(2)} Mbps
                             </div>
                             <div className="inline-flex items-center text-[#1D4ED8] font-semibold ml-2">
                               <ArrowUp className="w-3 h-3 mr-0.5" />
-                              {onu.txMbps.toFixed(2)}M
+                              {onu.txMbps.toFixed(2)} Mbps
                             </div>
+                            {((onu.inOctets || 0) > 0 || (onu.outOctets || 0) > 0) && (
+                              <div className="text-[10px] text-[#64748B] mt-0.5">
+                                Total: {formatBytesShort(onu.inOctets)} / {formatBytesShort(onu.outOctets)}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 pl-3 text-xs">
                             <div className="flex flex-wrap items-center gap-1.5">

@@ -1503,6 +1503,13 @@ class ApiService {
     });
   }
 
+  async updateSnmpPortRoles(id: string, portRoleOverrides: Record<string, 'uplink' | 'downlink'>) {
+    return this.request(`/snmp/targets/${id}/port-roles`, {
+      method: 'PUT',
+      body: JSON.stringify({ portRoleOverrides }),
+    });
+  }
+
   async deleteSnmpTarget(id: string) {
     return this.request(`/snmp/targets/${id}`, {
       method: 'DELETE',

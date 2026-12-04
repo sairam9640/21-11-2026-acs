@@ -29,6 +29,8 @@ import {
 } from '../utils/deviceLiveness.js';
 import { triggerGenieAcsConnectionRequest } from '../services/connectionRequestService.js';
 import { PendingDeviceMapping } from '../models/PendingDeviceMapping.js';
+import { SnmpTarget } from '../models/SnmpTarget.js';
+import { summarizeTargetPorts } from '../services/snmpService.js';
 import { CustomerService } from '../services/customerService.js';
 import { DeviceManagementService } from '../services/deviceManagementService.js';
 import { FiberGisService } from '../services/fiberGisService.js';
@@ -386,6 +388,7 @@ operatorRouter.get('/dashboard/summary', async (req: AuthenticatedRequest, res: 
       oltsSummary,
       recentCwmpLogs,
       inventoryPreview,
+      snmpTargets,
     ] = await Promise.all([
       Customer.countDocuments({ tenantId }),
       Customer.countDocuments({ tenantId, status: 'active' }),
@@ -458,7 +461,25 @@ operatorRouter.get('/dashboard/summary', async (req: AuthenticatedRequest, res: 
         .limit(8)
         .populate('customerId', 'fullName accountNumber')
         .lean(),
+      SnmpTarget.find({ tenantId, enabled: true }).lean(),
     ]);
+
+    const snmpOltSummary = (snmpTargets as any[]).map((t) => {
+      const pb = summarizeTargetPorts(t);
+      const onus = t.onuOpticalSnapshot || [];
+      return {
+        _id: t._id,
+        name: t.name,
+        vendor: t.vendor,
+        ipAddress: t.ipAddress,
+        status: t.status,
+        cpuPercent: t.systemSummary?.cpuPercent ?? null,
+        temperatureC: t.systemSummary?.temperatureC ?? null,
+        onlineOnus: onus.filter((o: any) => o.status === 'online').length,
+        totalOnus: onus.length,
+        ...pb,
+      };
+    });
 
     const offlineDevices = Math.max(0, totalDevices - onlineDevices);
     const unassignedDevices = Math.max(0, totalDevices - assignedDevices);
@@ -578,6 +599,7 @@ operatorRouter.get('/dashboard/summary', async (req: AuthenticatedRequest, res: 
         })),
         recentAlerts: recentAlerts || [],
         oltsSummary: oltsSummary || [],
+        snmpOltSummary,
         cwmpTelemetrySeries,
         inventoryPreview: inventoryPreview || [],
         aiIncidentSummary:

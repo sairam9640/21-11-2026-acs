@@ -35,6 +35,7 @@ interface SnmpInterface {
   name: string;
   descr?: string;
   alias?: string;
+  macAddress?: string;
   adminStatus: 'up' | 'down' | 'testing';
   operStatus: 'up' | 'down' | 'unknown';
   speedMbps: number;
@@ -42,8 +43,12 @@ interface SnmpInterface {
   txMbps: number;
   rxErrors: number;
   txErrors: number;
+  inOctets?: number;
+  outOctets?: number;
   isPonPort?: boolean;
   isUplink?: boolean;
+  portMedia?: 'optical' | 'ethernet' | 'pon' | 'onu' | 'vlan' | 'other';
+  portRole?: 'uplink' | 'downlink' | 'pon' | 'onu' | 'vlan';
   ponOpticalTxDbm?: number | null;
   activeOnuCount?: number;
   totalOnuCount?: number;
@@ -56,11 +61,18 @@ interface SnmpOnuSnapshot {
   macAddress?: string;
   rxPowerDbm?: number | null;
   txPowerDbm?: number | null;
+  opticalTempC?: number | null;
+  opticalVoltageV?: number | null;
+  laserBiasMa?: number | null;
   status: 'online' | 'los' | 'dying_gasp' | 'offline';
   distanceMeters?: number | null;
   rttTimeQuanta?: number | null;
   propagationDelayUs?: number | null;
   expectedAttenuationDb?: number | null;
+  rxMbps?: number;
+  txMbps?: number;
+  inOctets?: number;
+  outOctets?: number;
 }
 
 interface SnmpTargetItem {
@@ -91,6 +103,8 @@ interface SnmpTargetItem {
     temperatureC?: number | null;
   };
   interfaces: SnmpInterface[];
+  portRoleOverrides?: Record<string, 'uplink' | 'downlink'>;
+  portBreakdown?: any;
   onuOpticalSnapshot: SnmpOnuSnapshot[];
   trafficHistory?: Array<{
     timestamp: string;
@@ -134,12 +148,75 @@ interface FiberOutageCluster {
   }>;
 }
 
-function classifyInterface(inf: SnmpInterface): 'onu' | 'pon' | 'vlan' | 'uplink' {
+function formatBytesShort(bytes?: number): string {
+  const b = Number(bytes || 0);
+  if (!Number.isFinite(b) || b <= 0) return '0 B';
+  if (b < 1024) return `${b} B`;
+  if (b < 1_048_576) return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1_073_741_824) return `${(b / 1_048_576).toFixed(2)} MB`;
+  return `${(b / 1_073_741_824).toFixed(2)} GB`;
+}
+
+function getPortMediaAndRole(
+  inf: SnmpInterface,
+  overrides?: Record<string, 'uplink' | 'downlink'>
+): {
+  category: 'onu' | 'pon' | 'vlan' | 'uplink' | 'downlink';
+  media: 'optical' | 'ethernet' | 'pon' | 'onu' | 'vlan';
+} {
   const n = (inf.name || '').trim();
-  if (/onu\d+|ont\d+/i.test(n)) return 'onu';
-  if (/^vlan|^default$|^br-|^loopback/i.test(n)) return 'vlan';
-  if (inf.isPonPort || /^(?:epon|gpon|xgpon)\d+\/\d+/i.test(n)) return 'pon';
-  return 'uplink';
+  const meta = `${n} ${inf.alias || ''} ${inf.descr || ''}`;
+  if (/onu\d+|ont\d+/i.test(n) || /onu\d+|ont\d+/i.test(inf.descr || '')) {
+    return { category: 'onu', media: 'onu' };
+  }
+  if (/^vlan|^default$|^br-|^loopback/i.test(n)) {
+    return { category: 'vlan', media: 'vlan' };
+  }
+  if (inf.isPonPort || /^(?:epon|gpon|xgpon)\d+\/\d+/i.test(n)) {
+    return { category: 'pon', media: 'pon' };
+  }
+
+  const override = overrides?.[n] || overrides?.[n.toUpperCase()];
+  const geMatch = n.match(/^(?:ge|gi|gigabitethernet|g)\s*\d*\/?(\d+)$/i);
+  if (geMatch) {
+    const slotNum = parseInt(geMatch[1], 10);
+    const media: 'optical' | 'ethernet' =
+      inf.portMedia === 'optical' || inf.portMedia === 'ethernet'
+        ? inf.portMedia
+        : /sfp|optical|xge|10g|fiber/i.test(meta) || (slotNum >= 1 && slotNum <= 4)
+        ? 'optical'
+        : 'ethernet';
+    const role: 'uplink' | 'downlink' =
+      override ||
+      (inf.portRole === 'uplink' || inf.portRole === 'downlink'
+        ? inf.portRole
+        : /downlink|lan|client/i.test(inf.alias || '')
+        ? 'downlink'
+        : /uplink/i.test(inf.alias || '')
+        ? 'uplink'
+        : media === 'optical'
+        ? 'uplink'
+        : 'downlink');
+    return { category: role, media };
+  }
+
+  const media: 'optical' | 'ethernet' =
+    inf.portMedia === 'optical' || /sfp|xg|10g|fiber/i.test(meta) ? 'optical' : 'ethernet';
+  const role: 'uplink' | 'downlink' =
+    override ||
+    (inf.portRole === 'uplink' || inf.portRole === 'downlink'
+      ? inf.portRole
+      : inf.isUplink || /uplink|sfp|xg|10g|ether1\b/i.test(meta)
+      ? 'uplink'
+      : 'downlink');
+  return { category: role, media };
+}
+
+function classifyInterface(
+  inf: SnmpInterface,
+  overrides?: Record<string, 'uplink' | 'downlink'>
+): 'onu' | 'pon' | 'vlan' | 'uplink' | 'downlink' {
+  return getPortMediaAndRole(inf, overrides).category;
 }
 
 function formatUptime(seconds?: number): string {
@@ -169,7 +246,7 @@ export const SnmpMonitoringPage: React.FC = () => {
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'chassis' | 'interfaces' | 'optical' | 'outages' | 'alarms'>('chassis');
   const [ifFilter, setIfFilter] = useState('');
-  const [ifCategory, setIfCategory] = useState<'all' | 'uplink' | 'pon' | 'onu' | 'vlan'>('all');
+  const [ifCategory, setIfCategory] = useState<'all' | 'uplink' | 'downlink' | 'active_data' | 'pon' | 'onu' | 'vlan'>('all');
   const [onlyUnacked, setOnlyUnacked] = useState(false);
 
   const [oidModal, setOidModal] = useState<{
@@ -280,20 +357,34 @@ export const SnmpMonitoringPage: React.FC = () => {
 
   const groupedInterfaces = useMemo(() => {
     const list = selectedTarget?.interfaces || [];
+    const overrides = selectedTarget?.portRoleOverrides;
+    const uplink = list.filter((i) => classifyInterface(i, overrides) === 'uplink');
+    const downlink = list.filter((i) => classifyInterface(i, overrides) === 'downlink');
+    const activeDataPorts = [...uplink, ...downlink].filter(
+      (i) => i.operStatus === 'up' || (i.rxMbps || 0) > 0 || (i.txMbps || 0) > 0
+    );
     return {
-      uplink: list.filter((i) => classifyInterface(i) === 'uplink'),
-      pon: list.filter((i) => classifyInterface(i) === 'pon'),
-      onu: list.filter((i) => classifyInterface(i) === 'onu'),
-      vlan: list.filter((i) => classifyInterface(i) === 'vlan'),
+      uplink,
+      downlink,
+      activeDataPorts,
+      pon: list.filter((i) => classifyInterface(i, overrides) === 'pon'),
+      onu: list.filter((i) => classifyInterface(i, overrides) === 'onu'),
+      vlan: list.filter((i) => classifyInterface(i, overrides) === 'vlan'),
     };
   }, [selectedTarget]);
 
   const filteredInterfaces = useMemo(() => {
     if (!selectedTarget) return [];
     const q = ifFilter.trim().toLowerCase();
+    const overrides = selectedTarget.portRoleOverrides;
     let list = [...(selectedTarget.interfaces || [])];
-    if (ifCategory !== 'all') {
-      list = list.filter((i) => classifyInterface(i) === ifCategory);
+    if (ifCategory === 'active_data') {
+      list = list.filter((i) => {
+        const c = classifyInterface(i, overrides);
+        return (c === 'uplink' || c === 'downlink') && (i.operStatus === 'up' || (i.rxMbps || 0) > 0 || (i.txMbps || 0) > 0);
+      });
+    } else if (ifCategory !== 'all') {
+      list = list.filter((i) => classifyInterface(i, overrides) === ifCategory);
     }
     list.sort((a, b) => {
       const trafficA = (a.rxMbps || 0) + (a.txMbps || 0);
@@ -309,6 +400,18 @@ export const SnmpMonitoringPage: React.FC = () => {
         (i.alias || '').toLowerCase().includes(q)
     );
   }, [selectedTarget, ifFilter, ifCategory]);
+
+  const handleTogglePortRole = async (portName: string, currentRole: 'uplink' | 'downlink') => {
+    if (!selectedTarget) return;
+    const nextRole = currentRole === 'uplink' ? 'downlink' : 'uplink';
+    try {
+      await api.updateSnmpPortRoles(selectedTarget._id, { [portName]: nextRole });
+      showToast(`Port ${portName} classified as ${nextRole.toUpperCase()} in ACS view (Read-Only SNMP).`);
+      await loadAll(true);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update port role');
+    }
+  };
 
   const visibleAlarms = useMemo(
     () => (onlyUnacked ? alarms.filter((a) => !a.acknowledged) : alarms),
@@ -924,36 +1027,136 @@ export const SnmpMonitoringPage: React.FC = () => {
                           )}
                         </div>
 
-                        {/* GE / SFP Uplink Ports */}
+                        {/* SECTION 1: Uplink Ports (Optical G1-G4 & Assigned Uplinks) */}
                         <div>
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2">
-                            Uplink / Gigabit Ethernet Ports ({groupedInterfaces.uplink.length})
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#38BDF8]">
+                              Uplink Ports — Optical SFP / Assigned Uplinks ({groupedInterfaces.uplink.length}) •{' '}
+                              {groupedInterfaces.uplink.filter((g) => g.operStatus === 'up' || (g.rxMbps + g.txMbps) > 0).length} Active
+                            </div>
+                            <div className="text-[11px] font-mono text-[#CBD5E1]">
+                              Total Uplink: ↓ {groupedInterfaces.uplink.reduce((s, i) => s + (i.rxMbps || 0), 0).toFixed(2)} Mbps • ↑{' '}
+                              {groupedInterfaces.uplink.reduce((s, i) => s + (i.txMbps || 0), 0).toFixed(2)} Mbps
+                            </div>
                           </div>
                           {groupedInterfaces.uplink.length === 0 ? (
-                            <div className="text-xs text-[#64748B] italic">No GE/Ethernet ports detected yet.</div>
+                            <div className="text-xs text-[#64748B] italic">No Uplink ports classified yet.</div>
                           ) : (
-                            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-2">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.uplink.map((g) => {
+                                const info = getPortMediaAndRole(g, selectedTarget.portRoleOverrides);
+                                const dataActive = g.operStatus === 'up' || (g.rxMbps || 0) > 0 || (g.txMbps || 0) > 0;
                                 const led =
                                   g.operStatus === 'up'
                                     ? 'bg-[#10B981] shadow-[0_0_6px_#10B981]'
                                     : g.operStatus === 'down'
                                     ? 'bg-[#EF4444]'
+                                    : (g.rxMbps + g.txMbps) > 0
+                                    ? 'bg-[#38BDF8]'
                                     : 'bg-[#64748B]';
                                 return (
                                   <div
                                     key={g.ifIndex}
-                                    className="bg-[#1E293B] border border-[#334155] rounded-lg p-2 text-center"
+                                    className={`rounded-lg p-2.5 border ${
+                                      dataActive
+                                        ? 'bg-[#0F2942] border-[#38BDF8]/60'
+                                        : 'bg-[#1E293B] border-[#334155]'
+                                    }`}
                                   >
                                     <div className="flex items-center justify-between">
-                                      <span className="font-mono text-[11px] font-bold text-white">{g.name}</span>
-                                      <span className={`w-2 h-2 rounded-full ${led}`} />
+                                      <span className="font-mono text-xs font-bold text-white">{g.name}</span>
+                                      <div className="flex items-center space-x-1.5">
+                                        <span className="px-1.5 py-0.5 rounded bg-[#1677FF]/20 text-[#93C5FD] text-[9px] font-semibold uppercase">
+                                          {info.media === 'optical' ? 'Optical' : 'Ethernet'}
+                                        </span>
+                                        <span className={`w-2 h-2 rounded-full ${led}`} />
+                                      </div>
                                     </div>
-                                    <div className="text-[10px] text-[#CBD5E1] mt-1">
-                                      {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`}
+                                    <div className="text-[11px] text-[#E2E8F0] mt-1 font-mono">
+                                      ↓ {g.rxMbps.toFixed(2)} / ↑ {g.txMbps.toFixed(2)} Mbps
                                     </div>
-                                    <div className="text-[10px] text-[#94A3B8] mt-0.5 font-mono">
-                                      {(g.rxMbps + g.txMbps).toFixed(1)}M
+                                    <div className="flex items-center justify-between text-[10px] text-[#94A3B8] mt-1">
+                                      <span>
+                                        {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`} •{' '}
+                                        {dataActive ? 'DATA ON' : g.operStatus.toUpperCase()}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleTogglePortRole(g.name, 'uplink')}
+                                        className="text-[#38BDF8] hover:underline"
+                                        title="Switch display classification to Downlink (ACS DB only)"
+                                      >
+                                        &rarr; Downlink
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* SECTION 2: Ethernet / Downlink Ports (G5-G8 Copper RJ45 & Assigned Downlinks) */}
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#34D399]">
+                              Downlink / Ethernet Ports — Copper G5–G8 &amp; Aux ({groupedInterfaces.downlink.length}) •{' '}
+                              {groupedInterfaces.downlink.filter((g) => g.operStatus === 'up' || (g.rxMbps + g.txMbps) > 0).length} Active with Data
+                            </div>
+                            <div className="text-[11px] font-mono text-[#CBD5E1]">
+                              Total Downlink: ↓ {groupedInterfaces.downlink.reduce((s, i) => s + (i.rxMbps || 0), 0).toFixed(2)} Mbps • ↑{' '}
+                              {groupedInterfaces.downlink.reduce((s, i) => s + (i.txMbps || 0), 0).toFixed(2)} Mbps
+                            </div>
+                          </div>
+                          {groupedInterfaces.downlink.length === 0 ? (
+                            <div className="text-xs text-[#64748B] italic">No Downlink Ethernet ports classified yet.</div>
+                          ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                              {groupedInterfaces.downlink.map((g) => {
+                                const info = getPortMediaAndRole(g, selectedTarget.portRoleOverrides);
+                                const dataActive = g.operStatus === 'up' || (g.rxMbps || 0) > 0 || (g.txMbps || 0) > 0;
+                                const led =
+                                  g.operStatus === 'up'
+                                    ? 'bg-[#10B981] shadow-[0_0_6px_#10B981]'
+                                    : g.operStatus === 'down'
+                                    ? 'bg-[#EF4444]'
+                                    : (g.rxMbps + g.txMbps) > 0
+                                    ? 'bg-[#34D399]'
+                                    : 'bg-[#64748B]';
+                                return (
+                                  <div
+                                    key={g.ifIndex}
+                                    className={`rounded-lg p-2.5 border ${
+                                      dataActive
+                                        ? 'bg-[#062E25] border-[#10B981]/60'
+                                        : 'bg-[#1E293B] border-[#334155]'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between">
+                                      <span className="font-mono text-xs font-bold text-white">{g.name}</span>
+                                      <div className="flex items-center space-x-1.5">
+                                        <span className="px-1.5 py-0.5 rounded bg-[#10B981]/20 text-[#6EE7B7] text-[9px] font-semibold uppercase">
+                                          {info.media === 'optical' ? 'Optical' : 'Ethernet'}
+                                        </span>
+                                        <span className={`w-2 h-2 rounded-full ${led}`} />
+                                      </div>
+                                    </div>
+                                    <div className="text-[11px] text-[#E2E8F0] mt-1 font-mono">
+                                      ↓ {g.rxMbps.toFixed(2)} / ↑ {g.txMbps.toFixed(2)} Mbps
+                                    </div>
+                                    <div className="flex items-center justify-between text-[10px] text-[#94A3B8] mt-1">
+                                      <span>
+                                        {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`} •{' '}
+                                        {dataActive ? 'DATA ON' : g.operStatus.toUpperCase()}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleTogglePortRole(g.name, 'downlink')}
+                                        className="text-[#6EE7B7] hover:underline"
+                                        title="Switch display classification to Uplink (ACS DB only)"
+                                      >
+                                        &rarr; Uplink
+                                      </button>
                                     </div>
                                   </div>
                                 );
@@ -1005,10 +1208,17 @@ export const SnmpMonitoringPage: React.FC = () => {
                               </div>
                             </div>
                             <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
-                              <div className="text-[#64748B]">GE Uplinks Up</div>
-                              <div className="text-base font-bold text-[#0F172A] mt-0.5">
-                                {groupedInterfaces.uplink.filter((i) => i.operStatus === 'up').length} /{' '}
+                              <div className="text-[#64748B]">Optical Uplinks Up</div>
+                              <div className="text-base font-bold text-[#1D4ED8] mt-0.5">
+                                {groupedInterfaces.uplink.filter((i) => i.operStatus === 'up' || (i.rxMbps + i.txMbps) > 0).length} /{' '}
                                 {groupedInterfaces.uplink.length}
+                              </div>
+                            </div>
+                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
+                              <div className="text-[#64748B]">Ethernet / Downlinks Active</div>
+                              <div className="text-base font-bold text-[#047857] mt-0.5">
+                                {groupedInterfaces.downlink.filter((i) => i.operStatus === 'up' || (i.rxMbps + i.txMbps) > 0).length} /{' '}
+                                {groupedInterfaces.downlink.length}
                               </div>
                             </div>
                             <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
@@ -1094,8 +1304,10 @@ export const SnmpMonitoringPage: React.FC = () => {
                           {(
                             [
                               ['all', `All (${selectedTarget?.interfaces?.length || 0})`],
+                              ['uplink', `Uplinks Optical/GE (${groupedInterfaces.uplink.length})`],
+                              ['downlink', `Downlinks Ethernet (${groupedInterfaces.downlink.length})`],
+                              ['active_data', `Active / Data ON (${groupedInterfaces.activeDataPorts.length})`],
                               ['pon', `PON Ports (${groupedInterfaces.pon.length})`],
-                              ['uplink', `GE / Uplinks (${groupedInterfaces.uplink.length})`],
                               ['onu', `ONUs (${groupedInterfaces.onu.length})`],
                               ['vlan', `VLANs (${groupedInterfaces.vlan.length})`],
                             ] as const
@@ -1153,17 +1365,32 @@ export const SnmpMonitoringPage: React.FC = () => {
                                   </td>
                                   <td className="py-2.5 px-3">
                                     {(() => {
-                                      const cat = classifyInterface(inf);
-                                      if (cat === 'pon') return <Badge variant="purple">PON Port</Badge>;
-                                      if (cat === 'onu') return <Badge variant="success">ONU Link</Badge>;
-                                      if (cat === 'vlan') return <Badge variant="warning">VLAN</Badge>;
-                                      return <Badge variant="info">GE / Uplink</Badge>;
+                                      const info = getPortMediaAndRole(inf, selectedTarget?.portRoleOverrides);
+                                      if (info.category === 'pon') return <Badge variant="purple">PON Port</Badge>;
+                                      if (info.category === 'onu') return <Badge variant="success">ONU Link</Badge>;
+                                      if (info.category === 'vlan') return <Badge variant="warning">VLAN</Badge>;
+                                      const isUpRole = info.category === 'uplink';
+                                      return (
+                                        <div className="flex items-center space-x-1.5">
+                                          <Badge variant={isUpRole ? 'info' : 'neutral'}>
+                                            {info.media === 'optical' ? 'Optical' : 'Ethernet'} {isUpRole ? 'Uplink' : 'Downlink'}
+                                          </Badge>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleTogglePortRole(inf.name, isUpRole ? 'uplink' : 'downlink')}
+                                            className="text-[10px] text-[#1677FF] hover:underline"
+                                            title="Toggle Uplink / Downlink"
+                                          >
+                                            Switch
+                                          </button>
+                                        </div>
+                                      );
                                     })()}
                                   </td>
                                   <td className="py-2.5 px-3">
                                     <Badge
                                       variant={
-                                        inf.operStatus === 'up'
+                                        inf.operStatus === 'up' || (inf.rxMbps + inf.txMbps) > 0
                                           ? 'success'
                                           : inf.operStatus === 'down'
                                           ? 'danger'
@@ -1171,15 +1398,19 @@ export const SnmpMonitoringPage: React.FC = () => {
                                       }
                                       dot
                                     >
-                                      {inf.operStatus.toUpperCase()}
+                                      {(inf.rxMbps + inf.txMbps) > 0 && inf.operStatus !== 'up'
+                                        ? 'DATA ACTIVE'
+                                        : inf.operStatus.toUpperCase()}
                                     </Badge>
                                   </td>
                                   <td className="py-2.5 px-3 text-xs text-[#475569]">{inf.speedMbps} Mbps</td>
-                                  <td className="py-2.5 px-3 text-right font-mono font-semibold text-[#047857]">
-                                    {inf.rxMbps.toFixed(2)} Mbps
+                                  <td className="py-2.5 px-3 text-right font-mono">
+                                    <div className="font-semibold text-[#047857]">{inf.rxMbps.toFixed(2)} Mbps</div>
+                                    <div className="text-[10px] text-[#64748B]">{formatBytesShort(inf.inOctets)}</div>
                                   </td>
-                                  <td className="py-2.5 px-3 text-right font-mono font-semibold text-[#1D4ED8]">
-                                    {inf.txMbps.toFixed(2)} Mbps
+                                  <td className="py-2.5 px-3 text-right font-mono">
+                                    <div className="font-semibold text-[#1D4ED8]">{inf.txMbps.toFixed(2)} Mbps</div>
+                                    <div className="text-[10px] text-[#64748B]">{formatBytesShort(inf.outOctets)}</div>
                                   </td>
                                   <td className="py-2.5 pl-3 text-right text-xs text-[#64748B]">
                                     {inf.rxErrors} / {inf.txErrors}
@@ -1223,13 +1454,13 @@ export const SnmpMonitoringPage: React.FC = () => {
                               <thead>
                                 <tr className="border-b border-[#E2E8F0] text-left text-xs font-semibold text-[#64748B]">
                                   <th className="py-2 pr-3">PON Port / Index</th>
-                                  <th className="py-2 px-3">Serial / MAC</th>
+                                  <th className="py-2 px-3">MAC / Serial</th>
                                   <th className="py-2 px-3">Status</th>
                                   <th className="py-2 px-3 text-right">Rx Power (dBm)</th>
                                   <th className="py-2 px-3 text-right">Tx Power (dBm)</th>
                                   <th className="py-2 px-3 text-right">Distance</th>
-                                  <th className="py-2 px-3 text-right">Prop. Delay / RTT</th>
-                                  <th className="py-2 pl-3 text-right">Est. Fiber Loss</th>
+                                  <th className="py-2 px-3 text-right">Live Traffic (Mbps / Data)</th>
+                                  <th className="py-2 pl-3 text-right">Delay / Loss</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-[#F1F5F9]">
@@ -1243,7 +1474,8 @@ export const SnmpMonitoringPage: React.FC = () => {
                                         {onu.ponPort} / ONU-{onu.onuIndex}
                                       </td>
                                       <td className="py-2.5 px-3 font-mono text-xs text-[#475569]">
-                                        {onu.serialNumber || onu.macAddress || '—'}
+                                        <div className="font-semibold text-[#0F172A]">{onu.macAddress || '—'}</div>
+                                        {onu.serialNumber && <div className="text-[11px] text-[#64748B]">{onu.serialNumber}</div>}
                                       </td>
                                       <td className="py-2.5 px-3">
                                         <Badge
@@ -1268,12 +1500,12 @@ export const SnmpMonitoringPage: React.FC = () => {
                                           powerBad ? 'text-[#B91C1C]' : 'text-[#047857]'
                                         }`}
                                       >
-                                        {rx !== null && rx !== undefined ? `${rx} dBm` : '—'}
+                                        {rx !== null && rx !== undefined ? `${rx} dBm` : <span className="text-[#94A3B8]">Unavailable</span>}
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono text-xs text-[#475569]">
                                         {onu.txPowerDbm !== null && onu.txPowerDbm !== undefined
                                           ? `${onu.txPowerDbm} dBm`
-                                          : '—'}
+                                          : <span className="text-[#94A3B8]">Unavailable</span>}
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono text-xs font-semibold text-[#0F172A]">
                                         {distM ? (
@@ -1281,16 +1513,27 @@ export const SnmpMonitoringPage: React.FC = () => {
                                             {distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${distM} m`}
                                           </span>
                                         ) : (
-                                          '—'
+                                          <span className="text-[#94A3B8]">Unavailable</span>
                                         )}
                                       </td>
-                                      <td className="py-2.5 px-3 text-right font-mono text-xs text-[#475569]">
-                                        {onu.propagationDelayUs
-                                          ? `${onu.propagationDelayUs} µs${onu.rttTimeQuanta ? ` (${onu.rttTimeQuanta} TQ)` : ''}`
-                                          : '—'}
+                                      <td className="py-2.5 px-3 text-right font-mono text-xs">
+                                        <div className="text-[#047857] font-semibold">↓ {(onu.rxMbps || 0).toFixed(2)} Mbps</div>
+                                        <div className="text-[#1D4ED8] font-semibold">↑ {(onu.txMbps || 0).toFixed(2)} Mbps</div>
+                                        {((onu.inOctets || 0) > 0 || (onu.outOctets || 0) > 0) && (
+                                          <div className="text-[10px] text-[#64748B]">
+                                            {formatBytesShort(onu.inOctets)} / {formatBytesShort(onu.outOctets)}
+                                          </div>
+                                        )}
                                       </td>
-                                      <td className="py-2.5 pl-3 text-right font-mono text-xs text-[#64748B]">
-                                        {onu.expectedAttenuationDb ? `~${onu.expectedAttenuationDb} dB` : '—'}
+                                      <td className="py-2.5 pl-3 text-right font-mono text-xs text-[#475569]">
+                                        <div>
+                                          {onu.propagationDelayUs
+                                            ? `${onu.propagationDelayUs} µs`
+                                            : '—'}
+                                        </div>
+                                        {onu.expectedAttenuationDb && (
+                                          <div className="text-[10px] text-[#64748B]">~{onu.expectedAttenuationDb} dB</div>
+                                        )}
                                       </td>
                                     </tr>
                                   );

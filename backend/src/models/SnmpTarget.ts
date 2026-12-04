@@ -43,6 +43,9 @@ export interface ISnmpInterfaceSnapshot {
   outOctets: number;
   isPonPort?: boolean;
   isUplink?: boolean;
+  portMedia?: 'optical' | 'ethernet' | 'pon' | 'onu' | 'vlan' | 'other';
+  portRole?: 'uplink' | 'downlink' | 'pon' | 'onu' | 'vlan';
+  macAddress?: string;
   ponOpticalTxDbm?: number | null;
   activeOnuCount?: number;
   totalOnuCount?: number;
@@ -65,6 +68,8 @@ export interface ISnmpOnuOpticalSnapshot {
   expectedAttenuationDb?: number | null;
   rxMbps?: number;
   txMbps?: number;
+  inOctets?: number;
+  outOctets?: number;
 }
 
 export interface ISnmpTrafficSample {
@@ -117,6 +122,7 @@ export interface ISnmpTarget extends Document {
     extraMetrics?: Array<{ label: string; oid: string; value: string }>;
   };
   interfaces: ISnmpInterfaceSnapshot[];
+  portRoleOverrides?: Record<string, 'uplink' | 'downlink'>;
   onuOpticalSnapshot: ISnmpOnuOpticalSnapshot[];
   trafficHistory: ISnmpTrafficSample[];
   createdAt: Date;
@@ -140,6 +146,9 @@ const SnmpInterfaceSchema = new Schema(
     outOctets: { type: Number, default: 0 },
     isPonPort: { type: Boolean, default: false },
     isUplink: { type: Boolean, default: false },
+    portMedia: { type: String, enum: ['optical', 'ethernet', 'pon', 'onu', 'vlan', 'other'] },
+    portRole: { type: String, enum: ['uplink', 'downlink', 'pon', 'onu', 'vlan'] },
+    macAddress: { type: String },
     ponOpticalTxDbm: { type: Number, default: null },
     activeOnuCount: { type: Number },
     totalOnuCount: { type: Number },
@@ -165,6 +174,8 @@ const SnmpOnuSchema = new Schema(
     expectedAttenuationDb: { type: Number, default: null },
     rxMbps: { type: Number, default: 0 },
     txMbps: { type: Number, default: 0 },
+    inOctets: { type: Number, default: 0 },
+    outOctets: { type: Number, default: 0 },
   },
   { _id: false }
 );
@@ -242,6 +253,7 @@ const SnmpTargetSchema = new Schema<ISnmpTarget>(
       },
     },
     interfaces: { type: [SnmpInterfaceSchema], default: [] },
+    portRoleOverrides: { type: Schema.Types.Mixed, default: {} },
     onuOpticalSnapshot: { type: [SnmpOnuSchema], default: [] },
     trafficHistory: { type: [SnmpTrafficSampleSchema], default: [] },
   },

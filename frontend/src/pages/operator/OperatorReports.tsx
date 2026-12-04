@@ -31,17 +31,26 @@ export const OperatorReports: React.FC = () => {
   }, [timeRange]);
 
   const exportCsv = () => {
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + "Metric,Value,Status\n"
-      + `Active Subscribers,${data?.metrics?.activeSubscribers || 0},Real Count\n`
-      + `Total ONT Fleet,${data?.metrics?.totalOnts || 0},Fleet Total\n`
-      + `Online ONT Fleet,${data?.metrics?.onlineOnts || 0},${data?.metrics?.onlineRatio || 0}%\n`
-      + `Optical Margin Alarms,${data?.metrics?.atRiskOnts || 0},Rx < -27 dBm\n`
-      + `SLA Resolved Incidents,${data?.reports?.support?.resolvedIncidents || 0},Real Operations\n`;
+    const olt = data?.reports?.oltTelemetry;
+    const csvLines = [
+      'Metric,Value,Status',
+      `Active Subscribers,${data?.metrics?.activeSubscribers || 0},Real Count`,
+      `Total ONT Fleet,${data?.metrics?.totalOnts || 0},Fleet Total`,
+      `Online ONT Fleet,${data?.metrics?.onlineOnts || 0},${data?.metrics?.onlineRatio || 0}%`,
+      `Optical Margin Alarms,${data?.metrics?.atRiskOnts || 0},Rx < -27 dBm`,
+      `SLA Resolved Incidents,${data?.reports?.support?.resolvedIncidents || 0},Real Operations`,
+      ...(olt
+        ? [
+            `OLT Uplink Traffic (Rx/Tx Mbps),${olt.totals?.uplinkRxMbps || 0} / ${olt.totals?.uplinkTxMbps || 0},${olt.totals?.uplinksUp || 0}/${olt.totals?.uplinksTotal || 0} Up`,
+            `OLT Downlink Ethernet Traffic (Rx/Tx Mbps),${olt.totals?.downlinkRxMbps || 0} / ${olt.totals?.downlinkTxMbps || 0},${olt.totals?.ethernetActiveWithData || 0}/${olt.totals?.downlinksTotal || 0} Active`,
+          ]
+        : []),
+    ];
+    const csvContent = 'data:text/csv;charset=utf-8,' + csvLines.join('\n');
     const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `noc_performance_report_${tenant?.slug || 'tenant'}.csv`);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `noc_performance_report_${tenant?.slug || 'tenant'}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -177,6 +186,99 @@ export const OperatorReports: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* OLT Uplink vs Downlink & Active Ethernet Ports Report */}
+          {data?.reports?.oltTelemetry && data.reports.oltTelemetry.totalOlts > 0 && (
+            <div className="bg-white border border-[#CBD5E1] rounded-2xl p-6 space-y-4 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#0F172A]">
+                  OLT Uplink (Optical) vs Downlink (Ethernet) Port Utilization Report
+                </h3>
+                <div className="text-xs font-mono text-[#475569]">
+                  {data.reports.oltTelemetry.onlineOlts}/{data.reports.oltTelemetry.totalOlts} OLTs Online •{' '}
+                  {data.reports.oltTelemetry.totals?.onlineOnus || 0}/{data.reports.oltTelemetry.totals?.totalOnus || 0} ONUs Online
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="border border-[#BFDBFE] rounded-xl p-4 space-y-2.5 bg-[#EFF6FF]/30">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#1D4ED8]">
+                    <span>UPLINK PORTS (G1–G4 Optical / Uplinks)</span>
+                    <span className="font-mono">
+                      ↓ {data.reports.oltTelemetry.totals?.uplinkRxMbps?.toFixed(2) ?? '0.00'} / ↑{' '}
+                      {data.reports.oltTelemetry.totals?.uplinkTxMbps?.toFixed(2) ?? '0.00'} Mbps
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-[#DBEAFE] text-left text-[#64748B]">
+                          <th className="py-1.5">Port</th>
+                          <th className="py-1.5">Media</th>
+                          <th className="py-1.5">State</th>
+                          <th className="py-1.5 text-right">Rx / Tx (Mbps)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFF6FF] font-mono">
+                        {(data.reports.oltTelemetry.uplinks || []).map((p: any, idx: number) => (
+                          <tr key={`${p.oltName}-${p.name}-${idx}`}>
+                            <td className="py-1.5 font-semibold text-[#0F172A]">{p.name}</td>
+                            <td className="py-1.5 uppercase text-[#1D4ED8]">{p.portMedia || 'optical'}</td>
+                            <td className="py-1.5">
+                              <Badge variant={p.operStatus === 'up' || p.hasLiveTraffic ? 'success' : 'neutral'}>
+                                {p.hasLiveTraffic ? 'ACTIVE' : String(p.operStatus || 'unknown').toUpperCase()}
+                              </Badge>
+                            </td>
+                            <td className="py-1.5 text-right">
+                              ↓{Number(p.rxMbps || 0).toFixed(2)} / ↑{Number(p.txMbps || 0).toFixed(2)} Mbps
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="border border-[#A7F3D0] rounded-xl p-4 space-y-2.5 bg-[#ECFDF5]/30">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#047857]">
+                    <span>DOWNLINK / ETHERNET PORTS (G5–G8 / Aux)</span>
+                    <span className="font-mono">
+                      ↓ {data.reports.oltTelemetry.totals?.downlinkRxMbps?.toFixed(2) ?? '0.00'} / ↑{' '}
+                      {data.reports.oltTelemetry.totals?.downlinkTxMbps?.toFixed(2) ?? '0.00'} Mbps
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-[#D1FAE5] text-left text-[#64748B]">
+                          <th className="py-1.5">Port</th>
+                          <th className="py-1.5">Media</th>
+                          <th className="py-1.5">State</th>
+                          <th className="py-1.5 text-right">Rx / Tx (Mbps)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#ECFDF5] font-mono">
+                        {(data.reports.oltTelemetry.downlinks || []).map((p: any, idx: number) => (
+                          <tr key={`${p.oltName}-${p.name}-${idx}`}>
+                            <td className="py-1.5 font-semibold text-[#0F172A]">{p.name}</td>
+                            <td className="py-1.5 uppercase text-[#047857]">{p.portMedia || 'ethernet'}</td>
+                            <td className="py-1.5">
+                              <Badge variant={p.operStatus === 'up' || p.hasLiveTraffic ? 'success' : 'neutral'}>
+                                {p.hasLiveTraffic ? 'DATA ON' : String(p.operStatus || 'unknown').toUpperCase()}
+                              </Badge>
+                            </td>
+                            <td className="py-1.5 text-right">
+                              ↓{Number(p.rxMbps || 0).toFixed(2)} / ↑{Number(p.txMbps || 0).toFixed(2)} Mbps
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </StateWrapper>
     </Shell>
