@@ -50,6 +50,9 @@ interface EnrichedOnuRow {
   healthBucket: 'stable' | 'warning' | 'critical' | 'overpowered' | 'offline';
   rxPowerDbm: number | null;
   txPowerDbm: number | null;
+  opticalTempC?: number | null;
+  opticalVoltageV?: number | null;
+  laserBiasMa?: number | null;
   distanceMeters: number | null;
   rttTimeQuanta: number | null;
   propagationDelayUs: number | null;
@@ -665,6 +668,13 @@ export const OnuFleetPage: React.FC = () => {
                             </div>
                             {onu.txPowerDbm !== null && (
                               <div className="text-[11px] text-[#64748B]">Tx: {onu.txPowerDbm} dBm</div>
+                            )}
+                            {(onu.opticalTempC != null || onu.opticalVoltageV != null || onu.laserBiasMa != null) && (
+                              <div className="text-[10px] text-[#64748B]">
+                                {onu.opticalTempC != null ? `${onu.opticalTempC}°C ` : ''}
+                                {onu.opticalVoltageV != null ? `${onu.opticalVoltageV}V ` : ''}
+                                {onu.laserBiasMa != null ? `${onu.laserBiasMa}mA` : ''}
+                              </div>
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-xs">

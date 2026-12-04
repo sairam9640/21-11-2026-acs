@@ -55,6 +55,9 @@ export interface ISnmpOnuOpticalSnapshot {
   macAddress?: string;
   rxPowerDbm?: number | null;
   txPowerDbm?: number | null;
+  opticalTempC?: number | null;
+  opticalVoltageV?: number | null;
+  laserBiasMa?: number | null;
   status: 'online' | 'los' | 'dying_gasp' | 'offline';
   distanceMeters?: number | null;
   rttTimeQuanta?: number | null;
@@ -152,6 +155,9 @@ const SnmpOnuSchema = new Schema(
     macAddress: { type: String },
     rxPowerDbm: { type: Number, default: null },
     txPowerDbm: { type: Number, default: null },
+    opticalTempC: { type: Number, default: null },
+    opticalVoltageV: { type: Number, default: null },
+    laserBiasMa: { type: Number, default: null },
     status: { type: String, enum: ['online', 'los', 'dying_gasp', 'offline'], default: 'online' },
     distanceMeters: { type: Number, default: null },
     rttTimeQuanta: { type: Number, default: null },

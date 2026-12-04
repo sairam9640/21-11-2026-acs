@@ -86,6 +86,8 @@ const VENDOR_ENTERPRISE_OIDS = {
   // Syrotech / V-SOL / DBC / Netlink / Optilink (.37950)
   v1600dSysInfo: '1.3.6.1.4.1.37950.1.1.5.1',
   vsolCpu: '1.3.6.1.4.1.37950.1.1.5.1.1',
+  vsolCpu10: '1.3.6.1.4.1.37950.1.1.5.10.12.3.0',
+  vsolTemp10: '1.3.6.1.4.1.37950.1.1.5.10.12.5.9.0',
   vsolTemp: '1.3.6.1.4.1.37950.1.1.12.1',
   // V1600D EPON MIB tree (.37950.1.1.5.12)
   v1600dOnuAuthEntry: '1.3.6.1.4.1.37950.1.1.5.12.1.1',
@@ -96,7 +98,12 @@ const VENDOR_ENTERPRISE_OIDS = {
   vsolGponTx: '1.3.6.1.4.1.37950.101.108.2',
   vsolGponRunState: '1.3.6.1.4.1.37950.1.1.6.1.1',
   vsolEponRx: '1.3.6.1.4.1.37950.12.2.1.8',
+  // NSCRTV / C-Data EPON MIB (.17409.2.3) used by Syrotech / C-Data OPM DIAG OLTs
+  nscrtvDeviceRoot: '1.3.6.1.4.1.17409.2.3.1',
+  nscrtvOnuInfoEntry: '1.3.6.1.4.1.17409.2.3.4.1.1',
+  nscrtvOnuOpticalEntry: '1.3.6.1.4.1.17409.2.3.4.2.1',
   // BDCOM / C-Data (.3320)
+  bdcomMemUsage: '1.3.6.1.4.1.3320.9.48.1',
   bdcomOnuStatus: '1.3.6.1.4.1.3320.101.11.1.1.6',
   bdcomOnuDistance: '1.3.6.1.4.1.3320.101.11.1.1.7',
   bdcomOnuRtt: '1.3.6.1.4.1.3320.101.11.1.1.8',
@@ -162,6 +169,9 @@ export function calculateOnuRangingMetrics(
     macAddress: raw.macAddress,
     rxPowerDbm,
     txPowerDbm: raw.txPowerDbm ?? null,
+    opticalTempC: raw.opticalTempC ?? null,
+    opticalVoltageV: raw.opticalVoltageV ?? null,
+    laserBiasMa: raw.laserBiasMa ?? null,
     status,
     distanceMeters,
     rttTimeQuanta,
@@ -376,19 +386,32 @@ export class SnmpService {
       const vendor = String(target.vendor || '').toUpperCase();
 
       if (['SYROTECH', 'VSOL', 'DBC', 'NETLINK', 'OPTILINK'].includes(vendor)) {
-        const [sysInfoRows, tempRows] = await Promise.all([
+        // Direct V1600D OLT Chassis CPU & Temperature scalars + sysInfo
+        const [v10Scalars, sysInfoRows, tempRows, nscrtvSysRows] = await Promise.all([
+          this.snmpGet(session, [VENDOR_ENTERPRISE_OIDS.vsolCpu10, VENDOR_ENTERPRISE_OIDS.vsolTemp10]).catch(() => ({} as Record<string, any>)),
           this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dSysInfo, 60),
           temperatureC == null ? this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolTemp, 16) : Promise.resolve([]),
+          this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvDeviceRoot, 40),
         ]);
 
-        for (const row of sysInfoRows) {
+        if (cpuPercent == null && v10Scalars[VENDOR_ENTERPRISE_OIDS.vsolCpu10] !== undefined) {
+          const v = bufferOrValToNumber(v10Scalars[VENDOR_ENTERPRISE_OIDS.vsolCpu10]);
+          if (v >= 0 && v <= 100) cpuPercent = Math.round(v);
+        }
+        if (temperatureC == null && v10Scalars[VENDOR_ENTERPRISE_OIDS.vsolTemp10] !== undefined) {
+          const rawT = bufferOrValToNumber(v10Scalars[VENDOR_ENTERPRISE_OIDS.vsolTemp10]);
+          const t = rawT > 150 ? rawT / 10 : rawT;
+          if (t >= 15 && t <= 110) temperatureC = Number(t.toFixed(1));
+        }
+
+        for (const row of [...sysInfoRows, ...nscrtvSysRows]) {
           const text = bufferOrValToString(row.value);
           const num = bufferOrValToNumber(row.value);
-          const tail = row.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dSysInfo.length + 1);
+          const isNscrtv = row.oid.startsWith(VENDOR_ENTERPRISE_OIDS.nscrtvDeviceRoot);
+          const tail = row.oid.slice((isNscrtv ? VENDOR_ENTERPRISE_OIDS.nscrtvDeviceRoot : VENDOR_ENTERPRISE_OIDS.v1600dSysInfo).length + 1);
           if (text) {
-            extraMetrics.push({ label: `OLT Sys.${tail}`, oid: row.oid, value: text });
+            extraMetrics.push({ label: isNscrtv ? `NSCRTV.${tail}` : `OLT Sys.${tail}`, oid: row.oid, value: text });
           }
-          // Try extracting temperature / CPU / Memory from V1600D scalar indicators
           if (cpuPercent == null && /cpu/i.test(text)) {
             const m = text.match(/(\d+(?:\.\d+)?)\s*%/);
             if (m) cpuPercent = Math.round(Number(m[1]));
@@ -412,7 +435,7 @@ export class SnmpService {
         }
 
         if (isEponHint) {
-          // Walk real V1600D EPON ONU tables in small batches to avoid UDP drop on NAT/Syrotech
+          // 1) Try V1600D (.37950.1.1.5.12) AND NSCRTV-EPON-ONU-MIB (.17409.2.3.4)
           const [authRows, status25Rows] = await Promise.all([
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthEntry, 300),
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25, 300),
@@ -420,6 +443,10 @@ export class SnmpService {
           const [optRows, legacyEponRows] = await Promise.all([
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics, 300),
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolEponRx, 200),
+          ]);
+          const [nscrtvInfoRows, nscrtvOptRows] = await Promise.all([
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuInfoEntry, 300),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.nscrtvOnuOpticalEntry, 300),
           ]);
 
           for (const r of authRows) {
@@ -482,6 +509,75 @@ export class SnmpService {
             const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.vsolEponRx.length + 1);
             const dbm = parseOpticalDbm(r.value);
             if (dbm !== null) ensure(suffix, true).rxPowerDbm = dbm;
+          }
+
+          // Parse NSCRTV-EPON-ONU-MIB (.17409.2.3.4) if present
+          const decodeNscrtvIdx = (rawIdx: string) => {
+            const parts = rawIdx.split('.').filter(Boolean);
+            if (parts.length >= 2) return parts.slice(-2).join('.');
+            const n = Number(parts[0]);
+            if (Number.isFinite(n) && n > 65535) {
+              const onuId = n & 0xff;
+              const ponRaw = (n >> 8) & 0xff;
+              return `${ponRaw}.${onuId}`;
+            }
+            return `1.${parts[0] || '1'}`;
+          };
+
+          for (const r of nscrtvInfoRows) {
+            const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.nscrtvOnuInfoEntry.length + 1);
+            const dot = suffix.indexOf('.');
+            if (dot < 0) continue;
+            const col = Number(suffix.slice(0, dot));
+            const entry = ensure(decodeNscrtvIdx(suffix.slice(dot + 1)), true);
+            if (col === 6 && Buffer.isBuffer(r.value) && r.value.length === 6) {
+              entry.macAddress = Array.from(r.value)
+                .map((b: number) => b.toString(16).padStart(2, '0'))
+                .join(':')
+                .toUpperCase();
+            } else if (col === 7) {
+              const st = bufferOrValToNumber(r.value);
+              entry.status = st === 1 ? 'online' : st === 2 ? 'offline' : 'offline';
+            }
+          }
+
+          for (const r of nscrtvOptRows) {
+            const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.nscrtvOnuOpticalEntry.length + 1);
+            const dot = suffix.indexOf('.');
+            if (dot < 0) continue;
+            const col = Number(suffix.slice(0, dot));
+            const entry = ensure(decodeNscrtvIdx(suffix.slice(dot + 1)), true);
+            const val = bufferOrValToNumber(r.value);
+            if (col === 4) {
+              const dbm = Number((val / 100).toFixed(2));
+              if (dbm >= -45 && dbm <= 10) {
+                entry.rxPowerDbm = dbm;
+                if (dbm <= -5 && dbm >= -40) entry.status = 'online';
+              }
+            } else if (col === 5) {
+              const dbm = Number((val / 100).toFixed(2));
+              if (dbm >= -20 && dbm <= 15) entry.txPowerDbm = dbm;
+            } else if (col === 6) {
+              entry.laserBiasMa = Number((val / 100).toFixed(2));
+            } else if (col === 7) {
+              entry.opticalVoltageV = Number((val / 100).toFixed(2));
+            } else if (col === 8) {
+              entry.opticalTempC = Number((val / 100).toFixed(1));
+            }
+          }
+
+          // Fallback to BDCOM .3320 tree if neither V1600D nor NSCRTV yielded ONU optical/distance rows
+          if (byKey.size === 0) {
+            const [stR, dR, rttR, rxR] = await Promise.all([
+              this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.bdcomOnuStatus, 250),
+              this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.bdcomOnuDistance, 250),
+              this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.bdcomOnuRtt, 250),
+              this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.bdcomOnuRx, 250),
+            ]);
+            for (const r of stR) ensure(r.oid.slice(VENDOR_ENTERPRISE_OIDS.bdcomOnuStatus.length + 1), true).status = bufferOrValToNumber(r.value) === 1 ? 'online' : 'offline';
+            for (const r of dR) ensure(r.oid.slice(VENDOR_ENTERPRISE_OIDS.bdcomOnuDistance.length + 1), true).distanceMeters = bufferOrValToNumber(r.value);
+            for (const r of rttR) ensure(r.oid.slice(VENDOR_ENTERPRISE_OIDS.bdcomOnuRtt.length + 1), true).rttTimeQuanta = bufferOrValToNumber(r.value);
+            for (const r of rxR) ensure(r.oid.slice(VENDOR_ENTERPRISE_OIDS.bdcomOnuRx.length + 1), true).rxPowerDbm = parseOpticalDbm(r.value);
           }
         } else {
           const [gponRxRows, gponTxRows, gponStateRows] = await Promise.all([
@@ -596,7 +692,7 @@ export class SnmpService {
 
       const enterpriseRoots = Array.from(
         new Set(
-          [detectedEnterpriseRoot, '1.3.6.1.4.1.37950', '1.3.6.1.4.1.17409'].filter(
+          [detectedEnterpriseRoot, '1.3.6.1.4.1.37950', '1.3.6.1.4.1.17409', '1.3.6.1.4.1.3320'].filter(
             Boolean
           ) as string[]
         )
