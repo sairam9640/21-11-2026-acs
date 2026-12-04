@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Signal, Activity, Info, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Signal, Activity, Info, AlertTriangle, CheckCircle2, ArrowUpRight, ArrowDownRight, Minus, ListOrdered, LineChart } from 'lucide-react';
 import { Badge } from '../ui/Badge.js';
 
 interface OpticalHistoryPoint {
   timestamp: string | Date;
   valueDbm: number;
-  txPowerDbm?: number;
-  temperatureC?: number;
+  txPowerDbm?: number | null;
+  biasCurrentMa?: number | null;
+  voltageV?: number | null;
+  temperatureC?: number | null;
 }
 
 interface GponOpticalChartPanelProps {
@@ -56,7 +58,7 @@ function classifyRxHealth(rx?: number | null): {
       badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     };
   }
-  if (v > -27.5 && v >= -27.0) {
+  if (v >= -27.0) {
     return {
       level: 'WARNING',
       badgeText: 'LOW / WARN',
@@ -187,32 +189,36 @@ const RangeTrackCard: React.FC<RangeTrackProps> = ({
         <span className="text-xs text-[#94A3B8] italic block">Not available</span>
       )}
 
-      {/* ITU-T G.984 Color-Zoned Track */}
-      <div className="space-y-1">
-        <div className="relative h-2.5 bg-rose-200/70 rounded-full overflow-hidden">
-          {warnWidthPct > 0 && (
+      {/* ITU-T G.984 Color-Zoned Track (only shown when sensor returns a value) */}
+      {hasValue ? (
+        <div className="space-y-1">
+          <div className="relative h-2.5 bg-rose-200/70 rounded-full overflow-hidden">
+            {warnWidthPct > 0 && (
+              <div
+                className="absolute top-0 bottom-0 bg-amber-300/80"
+                style={{ left: `${warnStartPct}%`, width: `${warnWidthPct}%` }}
+              />
+            )}
             <div
-              className="absolute top-0 bottom-0 bg-amber-300/80"
-              style={{ left: `${warnStartPct}%`, width: `${warnWidthPct}%` }}
+              className="absolute top-0 bottom-0 bg-emerald-400/75"
+              style={{ left: `${optStartPct}%`, width: `${optWidthPct}%` }}
             />
-          )}
-          <div
-            className="absolute top-0 bottom-0 bg-emerald-400/75"
-            style={{ left: `${optStartPct}%`, width: `${optWidthPct}%` }}
-          />
-          {hasValue && (
             <div
               className={`absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-white shadow ${dotColor}`}
               style={{ left: `calc(${pct}% - 6px)` }}
             />
-          )}
+          </div>
+          <div className="flex justify-between text-[9px] font-mono text-[#64748B] tabular-nums">
+            <span>{min}{unit}</span>
+            <span className="font-semibold text-[#334155]">Normal: {specLabel}</span>
+            <span>{max}{unit}</span>
+          </div>
         </div>
-        <div className="flex justify-between text-[9px] font-mono text-[#64748B] tabular-nums">
-          <span>{min}{unit}</span>
-          <span className="font-semibold text-[#334155]">Best: {specLabel}</span>
-          <span>{max}{unit}</span>
+      ) : (
+        <div className="pt-1 text-[10px] font-mono text-[#64748B]">
+          Normal spec: <span className="font-semibold text-[#334155]">{specLabel} {unit}</span>
         </div>
-      </div>
+      )}
     </div>
   );
 };
@@ -239,11 +245,12 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
   onChangeFilter,
 }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<'changes' | 'all' | 'graphs'>('changes');
 
   const rxHealth = useMemo(() => classifyRxHealth(rxPowerDbm), [rxPowerDbm]);
   const txHealth = useMemo(() => classifyTxHealth(txPowerDbm), [txPowerDbm]);
 
-  const { filteredPoints, usingFallbackHistory } = useMemo(() => {
+  const { windowSamples, filteredPoints, usingFallbackHistory } = useMemo(() => {
     const valid = [...(history || [])]
       .filter((p) => p && Number.isFinite(Number(p.valueDbm)) && p.timestamp)
       .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
@@ -254,6 +261,8 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
         timestamp: lastUpdated || new Date(),
         valueDbm: Number(rxPowerDbm),
         txPowerDbm: txPowerDbm !== null && txPowerDbm !== undefined ? Number(txPowerDbm) : undefined,
+        biasCurrentMa: biasCurrentMa !== null && biasCurrentMa !== undefined ? Number(biasCurrentMa) : undefined,
+        voltageV: opticalVoltageV !== null && opticalVoltageV !== undefined ? Number(opticalVoltageV) : undefined,
         temperatureC: temperatureC !== null && temperatureC !== undefined ? Number(temperatureC) : undefined,
       });
     }
@@ -262,35 +271,144 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
     const inWindow = valid.filter((p) => new Date(p.timestamp).getTime() >= cutoff);
 
     if (inWindow.length > 0) {
-      return { filteredPoints: inWindow.slice(-30), usingFallbackHistory: false };
+      return {
+        windowSamples: inWindow,
+        filteredPoints: inWindow.slice(-30),
+        usingFallbackHistory: false,
+      };
     }
-    return { filteredPoints: valid.slice(-30), usingFallbackHistory: valid.length > 0 };
-  }, [history, historyFilter, rxPowerDbm, txPowerDbm, temperatureC, lastUpdated]);
+    return {
+      windowSamples: valid,
+      filteredPoints: valid.slice(-30),
+      usingFallbackHistory: valid.length > 0,
+    };
+  }, [history, historyFilter, rxPowerDbm, txPowerDbm, biasCurrentMa, opticalVoltageV, temperatureC, lastUpdated]);
+
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  const { changeRows, allRows } = useMemo(() => {
+    const rows: Array<{
+      id: string;
+      dateStr: string;
+      timeStr: string;
+      rx: number;
+      tx: number | null;
+      bias: number | null;
+      volt: number | null;
+      temp: number | null;
+      rxDelta: number | null;
+      txDelta: number | null;
+      voltDelta: number | null;
+      biasDelta: number | null;
+      isBaseline: boolean;
+      isLatest: boolean;
+      hasChange: boolean;
+      changeNote: string;
+    }> = [];
+
+    let prev: { rx: number; tx: number | null; bias: number | null; volt: number | null } | null = null;
+
+    windowSamples.forEach((p, idx) => {
+      const rx = round2(Number(p.valueDbm));
+      const tx = p.txPowerDbm != null && Number.isFinite(Number(p.txPowerDbm)) ? round2(Number(p.txPowerDbm)) : null;
+      const bias =
+        p.biasCurrentMa != null && Number.isFinite(Number(p.biasCurrentMa))
+          ? round2(Number(p.biasCurrentMa))
+          : idx === windowSamples.length - 1 && biasCurrentMa != null && Number.isFinite(Number(biasCurrentMa))
+          ? round2(Number(biasCurrentMa))
+          : null;
+      const volt =
+        p.voltageV != null && Number.isFinite(Number(p.voltageV))
+          ? round2(Number(p.voltageV))
+          : idx === windowSamples.length - 1 && opticalVoltageV != null && Number.isFinite(Number(opticalVoltageV))
+          ? round2(Number(opticalVoltageV))
+          : null;
+      const temp = p.temperatureC != null && Number.isFinite(Number(p.temperatureC)) ? round2(Number(p.temperatureC)) : null;
+
+      const rxDelta = prev ? round2(rx - prev.rx) : null;
+      const txDelta = prev && tx !== null && prev.tx !== null ? round2(tx - prev.tx) : null;
+      const biasDelta = prev && bias !== null && prev.bias !== null ? round2(bias - prev.bias) : null;
+      const voltDelta = prev && volt !== null && prev.volt !== null ? round2(volt - prev.volt) : null;
+
+      const rxChanged = rxDelta !== null && Math.abs(rxDelta) >= 0.05;
+      const txChanged = txDelta !== null && Math.abs(txDelta) >= 0.05;
+      const biasChanged = biasDelta !== null && Math.abs(biasDelta) >= 0.5;
+      const voltChanged = voltDelta !== null && Math.abs(voltDelta) >= 0.05;
+      const isBaseline = idx === 0;
+      const isLatest = idx === windowSamples.length - 1;
+      const hasChange = rxChanged || txChanged || biasChanged || voltChanged;
+
+      const notes: string[] = [];
+      if (isBaseline) notes.push('Starting reading');
+      if (rxChanged && rxDelta !== null) {
+        notes.push(rxDelta > 0 ? `RX Up +${rxDelta} dBm` : `RX Down ${rxDelta} dBm`);
+      }
+      if (txChanged && txDelta !== null) {
+        notes.push(txDelta > 0 ? `TX Up +${txDelta} dBm` : `TX Down ${txDelta} dBm`);
+      }
+      if (voltChanged && voltDelta !== null) {
+        notes.push(voltDelta > 0 ? `Volt +${voltDelta}V` : `Volt ${voltDelta}V`);
+      }
+      if (biasChanged && biasDelta !== null) {
+        notes.push(biasDelta > 0 ? `Bias +${biasDelta}mA` : `Bias ${biasDelta}mA`);
+      }
+      if (!isBaseline && !hasChange) {
+        notes.push(isLatest ? 'Latest reading (No change)' : 'Stable (No change)');
+      }
+
+      const dt = new Date(p.timestamp);
+      const dateStr = dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      const timeStr = dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+      rows.push({
+        id: `${dt.getTime()}-${idx}`,
+        dateStr,
+        timeStr,
+        rx,
+        tx,
+        bias,
+        volt,
+        temp,
+        rxDelta,
+        txDelta,
+        voltDelta,
+        biasDelta,
+        isBaseline,
+        isLatest,
+        hasChange,
+        changeNote: notes.join(' • '),
+      });
+
+      if (isBaseline || hasChange) {
+        prev = { rx, tx, bias, volt };
+      }
+    });
+
+    const chronological = rows;
+    const onlyChangesNewestFirst = [...chronological]
+      .filter((r) => r.isBaseline || r.hasChange || r.isLatest)
+      .reverse();
+    const allNewestFirst = [...chronological].reverse();
+
+    return { changeRows: onlyChangesNewestFirst, allRows: allNewestFirst };
+  }, [windowSamples, biasCurrentMa, opticalVoltageV]);
 
   const rxLayout = useMemo(() => {
-    const W = 720;
-    const H = 165;
-    const padL = 54;
-    const padR = 20;
-    const padT = 14;
-    const padB = 24;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-
     const rxMin = -32;
     const rxMax = -8;
-    const mapY = (val: number) => {
+    const mapYPct = (val: number) => {
       const clamped = Math.max(rxMin, Math.min(rxMax, val));
-      return padT + plotH - ((clamped - rxMin) / (rxMax - rxMin)) * plotH;
+      return ((rxMax - clamped) / (rxMax - rxMin)) * 100;
     };
 
-    const yTop = mapY(-8);
-    const yWarnStart = mapY(-24.5);
-    const yCritStart = mapY(-27);
-    const yBot = mapY(-32);
+    const yTopPct = mapYPct(-8);
+    const yWarnStartPct = mapYPct(-24.5);
+    const yCritStartPct = mapYPct(-27);
+    const yBotPct = mapYPct(-32);
 
     const pts = filteredPoints.map((p, idx) => {
-      const x = filteredPoints.length === 1 ? padL + plotW / 2 : padL + (idx / (filteredPoints.length - 1)) * plotW;
+      // Keep 2%..98% horizontal padding inside full-width plot so edge dots aren't clipped
+      const xPct = filteredPoints.length === 1 ? 50 : 2 + (idx / (filteredPoints.length - 1)) * 96;
       const rx = Number(p.valueDbm);
       const tx = p.txPowerDbm != null && Number.isFinite(Number(p.txPowerDbm)) ? Number(p.txPowerDbm) : null;
       const dt = new Date(p.timestamp);
@@ -301,8 +419,8 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
             dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
           : dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
       return {
-        x,
-        rxY: mapY(rx),
+        xPct,
+        rxYPct: mapYPct(rx),
         rx,
         tx,
         temp: p.temperatureC ?? null,
@@ -310,43 +428,34 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
       };
     });
 
-    const rxLine = pts.map((p) => `${p.x},${p.rxY}`).join(' ');
-    return { W, H, padL, padR, padT, padB, plotW, plotH, pts, rxLine, yTop, yWarnStart, yCritStart, yBot, mapY };
+    const rxLine = pts.map((p) => `${(p.xPct * 10).toFixed(1)},${p.rxYPct.toFixed(2)}`).join(' ');
+    return { pts, rxLine, yTopPct, yWarnStartPct, yCritStartPct, yBotPct, mapYPct };
   }, [filteredPoints, historyFilter]);
 
   const txLayout = useMemo(() => {
-    const W = 720;
-    const H = 104;
-    const padL = 54;
-    const padR = 20;
-    const padT = 12;
-    const padB = 22;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-
     const txMin = -2;
     const txMax = 7;
-    const mapY = (val: number) => {
+    const mapYPct = (val: number) => {
       const clamped = Math.max(txMin, Math.min(txMax, val));
-      return padT + plotH - ((clamped - txMin) / (txMax - txMin)) * plotH;
+      return ((txMax - clamped) / (txMax - txMin)) * 100;
     };
 
-    const yOptTop = mapY(5.0);
-    const yOptBot = mapY(0.5);
+    const yOptTopPct = mapYPct(5.0);
+    const yOptBotPct = mapYPct(0.5);
 
     const pts = filteredPoints.map((p, idx) => {
-      const x = filteredPoints.length === 1 ? padL + plotW / 2 : padL + (idx / (filteredPoints.length - 1)) * plotW;
+      const xPct = filteredPoints.length === 1 ? 50 : 2 + (idx / (filteredPoints.length - 1)) * 96;
       const tx = p.txPowerDbm != null && Number.isFinite(Number(p.txPowerDbm)) ? Number(p.txPowerDbm) : null;
       return {
-        x,
-        txY: tx !== null ? mapY(tx) : null,
+        xPct,
+        txYPct: tx !== null ? mapYPct(tx) : null,
         tx,
       };
     });
 
-    const validTxPts = pts.filter((p) => p.txY !== null);
-    const txLine = validTxPts.map((p) => `${p.x},${p.txY}`).join(' ');
-    return { W, H, padL, padR, padT, padB, plotW, plotH, pts, txLine, yOptTop, yOptBot, mapY };
+    const validTxPts = pts.filter((p) => p.txYPct !== null);
+    const txLine = validTxPts.map((p) => `${(p.xPct * 10).toFixed(1)},${p.txYPct!.toFixed(2)}`).join(' ');
+    return { pts, txLine, yOptTopPct, yOptBotPct, mapYPct };
   }, [filteredPoints]);
 
   const activePoint =
@@ -481,228 +590,521 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
         />
       </div>
 
-      {/* Separated RX & TX Color-Zoned Optical Timeline Charts */}
+      {/* Line-by-Line Change Log + Full-Width Signal Graphs */}
       <div className="pt-1 space-y-3">
         <div className="flex flex-wrap justify-between items-center gap-2">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-[#0F172A] flex items-center space-x-1.5">
               <Activity className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>Optical Power History (RX Receive &amp; TX Laser)</span>
+              <span>Optical Power Readings Log</span>
+            </span>
+            <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+              {changeRows.length} change events / {allRows.length} polls
             </span>
             {usingFallbackHistory && (
               <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
-                No samples in last {historyFilter}; showing latest {filteredPoints.length} recorded
+                No samples in last {historyFilter}; showing latest {allRows.length}
               </span>
             )}
           </div>
 
-          <div className="flex space-x-1">
-            {(['1h', '6h', '24h', '7d', '30d'] as const).map((tf) => (
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Simple Mode Selector: Line-by-Line Changes vs All Readings vs Graphs */}
+            <div className="flex bg-[#F1F5F9] p-0.5 rounded-lg border border-[#E2E8F0]">
               <button
-                key={tf}
                 type="button"
-                onClick={() => onChangeFilter(tf)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-mono transition ${
-                  historyFilter === tf
-                    ? 'bg-[#0F172A] text-white font-bold'
-                    : 'bg-[#F1F5F9] text-[#64748B] hover:text-[#0F172A]'
+                onClick={() => setViewMode('changes')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center space-x-1 transition ${
+                  viewMode === 'changes' ? 'bg-white text-[#0F172A] shadow-sm' : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
-                {tf}
+                <ListOrdered className="w-3 h-3" />
+                <span>Changes Only</span>
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setViewMode('all')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition ${
+                  viewMode === 'all' ? 'bg-white text-[#0F172A] shadow-sm' : 'text-[#64748B] hover:text-[#0F172A]'
+                }`}
+              >
+                All ({allRows.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('graphs')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center space-x-1 transition ${
+                  viewMode === 'graphs' ? 'bg-white text-[#0F172A] shadow-sm' : 'text-[#64748B] hover:text-[#0F172A]'
+                }`}
+              >
+                <LineChart className="w-3 h-3" />
+                <span>Graphs</span>
+              </button>
+            </div>
+
+            <div className="flex space-x-1">
+              {(['1h', '6h', '24h', '7d', '30d'] as const).map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => onChangeFilter(tf)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-mono transition ${
+                    historyFilter === tf
+                      ? 'bg-[#0F172A] text-white font-bold'
+                      : 'bg-[#F1F5F9] text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {rxLayout.pts.length > 0 ? (
-          <div className="p-3.5 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] space-y-3">
-            {/* CHART 1: RX Receive Optical Power with Optimal / Warning / Critical Bands */}
+        {allRows.length === 0 ? (
+          <div className="p-6 bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#94A3B8]">
+            No historical optical samples stored yet. Samples automatically accumulate on Periodic Inform / Live Poll.
+          </div>
+        ) : viewMode !== 'graphs' ? (
+          <div className="bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] overflow-hidden">
+            <div className="px-4 py-2 bg-white border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#475569]">
+              <span>
+                {viewMode === 'changes'
+                  ? 'Showing line-by-line log only when RX, TX, Voltage, or Bias goes UP or DOWN (newest first).'
+                  : 'Showing every recorded optical reading line-by-line (newest first).'}
+              </span>
+              <span className="font-mono text-[10px] text-[#64748B]">
+                RX Best: -8..-24.5 dBm • TX Best: +0.5..+5.0 dBm
+              </span>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="sticky top-0 bg-slate-100 text-[10px] uppercase tracking-wider text-slate-600 border-b border-[#E2E8F0]">
+                  <tr>
+                    <th className="py-2 px-3 font-bold">Date &amp; Time</th>
+                    <th className="py-2 px-3 font-bold">RX Power (Receive)</th>
+                    <th className="py-2 px-3 font-bold">TX Power (Upload)</th>
+                    <th className="py-2 px-3 font-bold">Volt / Bias / Temp</th>
+                    <th className="py-2 px-3 font-bold">Up / Down Change</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0] bg-white">
+                  {(viewMode === 'changes' ? changeRows : allRows).map((row) => {
+                    const rowRx = classifyRxHealth(row.rx);
+                    const rowTx = classifyTxHealth(row.tx);
+                    const rxDeltaSignificant = row.rxDelta !== null && Math.abs(row.rxDelta) >= 0.05;
+                    const txDeltaSignificant = row.txDelta !== null && Math.abs(row.txDelta) >= 0.05;
+
+                    return (
+                      <tr
+                        key={row.id}
+                        className={
+                          row.isLatest
+                            ? 'bg-emerald-50/40'
+                            : row.hasChange
+                            ? 'bg-amber-50/20 hover:bg-slate-50'
+                            : 'hover:bg-slate-50'
+                        }
+                      >
+                        <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                          <div className="font-semibold text-[#0F172A] text-[11px]">{row.timeStr}</div>
+                          <div className="text-[10px] text-[#64748B] flex items-center gap-1.5">
+                            <span>{row.dateStr}</span>
+                            {row.isLatest && (
+                              <span className="px-1 py-0 rounded bg-[#0F172A] text-white text-[9px] font-bold">
+                                LATEST
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                            <span className="font-bold text-[#0F172A] text-xs">{row.rx} dBm</span>
+                            <span className={`text-[9px] px-1.5 py-0.5 rounded border font-bold ${rowRx.badgeClass}`}>
+                              {rowRx.badgeText}
+                            </span>
+                            {rxDeltaSignificant && row.rxDelta !== null && (
+                              <span
+                                className={`inline-flex items-center text-[10px] font-bold px-1 py-0.5 rounded ${
+                                  row.rxDelta > 0
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {row.rxDelta > 0 ? (
+                                  <ArrowUpRight className="w-3 h-3 mr-0.5" />
+                                ) : (
+                                  <ArrowDownRight className="w-3 h-3 mr-0.5" />
+                                )}
+                                {row.rxDelta > 0 ? `+${row.rxDelta}` : row.rxDelta}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {row.tx !== null ? (
+                            <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                              <span className="font-bold text-blue-700 text-xs">
+                                {row.tx > 0 ? `+${row.tx}` : row.tx} dBm
+                              </span>
+                              <span className={`text-[9px] px-1.5 py-0.5 rounded border font-bold ${rowTx.badgeClass}`}>
+                                {rowTx.badgeText}
+                              </span>
+                              {txDeltaSignificant && row.txDelta !== null && (
+                                <span
+                                  className={`inline-flex items-center text-[10px] font-bold px-1 py-0.5 rounded ${
+                                    row.txDelta > 0
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {row.txDelta > 0 ? `+${row.txDelta}` : row.txDelta}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[#94A3B8]">—</span>
+                          )}
+                        </td>
+
+                        <td className="py-2.5 px-3 font-mono text-[11px] text-[#334155] whitespace-nowrap">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span>Volt: {row.volt !== null ? `${row.volt}V` : '—'}</span>
+                            <span className="text-[#CBD5E1]">|</span>
+                            <span>Bias: {row.bias !== null ? `${row.bias}mA` : '—'}</span>
+                            <span className="text-[#CBD5E1]">|</span>
+                            <span>Temp: {row.temp !== null ? `${row.temp}°C` : '—'}</span>
+                          </div>
+                        </td>
+
+                        <td className="py-2.5 px-3 text-[11px]">
+                          {row.hasChange ? (
+                            <span className="font-semibold text-[#0F172A]">{row.changeNote}</span>
+                          ) : (
+                            <span className="text-[#64748B] inline-flex items-center gap-1">
+                              <Minus className="w-3 h-3 text-slate-400" />
+                              {row.changeNote}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <div className="p-4 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] space-y-4">
+            {/* CHART 1: Full-Width RX Receive Optical Power with Optimal / Warning / Critical Bands */}
             <div>
-              <div className="flex items-center justify-between text-[11px] mb-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] mb-2">
                 <span className="font-bold text-[#0F172A]">1. RX Receive Level (dBm) — Fiber Light from OLT</span>
                 <span className="font-mono text-[#64748B]">Optimal: -8 to -24.5 dBm • Warn: -24.5 to -27 • Crit: &lt;-27 dBm</span>
               </div>
-              <svg viewBox={`0 0 ${rxLayout.W} ${rxLayout.H}`} className="w-full h-40 overflow-visible select-none">
-                {/* Color-coded Health Zones */}
-                <rect
-                  x={rxLayout.padL}
-                  y={rxLayout.yTop}
-                  width={rxLayout.plotW}
-                  height={Math.max(0, rxLayout.yWarnStart - rxLayout.yTop)}
-                  fill="#10B981"
-                  fillOpacity="0.09"
-                />
-                <rect
-                  x={rxLayout.padL}
-                  y={rxLayout.yWarnStart}
-                  width={rxLayout.plotW}
-                  height={Math.max(0, rxLayout.yCritStart - rxLayout.yWarnStart)}
-                  fill="#F59E0B"
-                  fillOpacity="0.14"
-                />
-                <rect
-                  x={rxLayout.padL}
-                  y={rxLayout.yCritStart}
-                  width={rxLayout.plotW}
-                  height={Math.max(0, rxLayout.yBot - rxLayout.yCritStart)}
-                  fill="#F43F5E"
-                  fillOpacity="0.13"
-                />
 
-                {/* Horizontal Guide Lines */}
-                {[-8, -14, -20, -24.5, -27, -30].map((tick) => {
-                  const y = rxLayout.mapY(tick);
-                  const isCritLimit = tick === -27;
-                  const isWarnLimit = tick === -24.5;
-                  return (
-                    <g key={tick}>
-                      <line
-                        x1={rxLayout.padL}
-                        y1={y}
-                        x2={rxLayout.W - rxLayout.padR}
-                        y2={y}
-                        stroke={isCritLimit ? '#E11D48' : isWarnLimit ? '#D97706' : '#CBD5E1'}
-                        strokeDasharray={isCritLimit || isWarnLimit ? '5 3' : '3 3'}
-                        strokeWidth={isCritLimit ? '1.3' : '1'}
-                      />
-                      <text
-                        x={rxLayout.padL - 6}
-                        y={y + 3}
-                        textAnchor="end"
-                        className={`text-[9px] font-mono ${
-                          isCritLimit ? 'fill-rose-700 font-bold' : isWarnLimit ? 'fill-amber-700 font-bold' : 'fill-slate-600'
+              <div className="flex items-stretch">
+                {/* Crisp Non-Stretched Y-Axis Labels */}
+                <div className="w-16 shrink-0 relative h-44 select-none mr-1">
+                  {[-8, -14, -20, -24.5, -27, -31].map((tick) => {
+                    const topPct = rxLayout.mapYPct(tick);
+                    const isCritLimit = tick === -27;
+                    const isWarnLimit = tick === -24.5;
+                    return (
+                      <span
+                        key={tick}
+                        style={{ top: `${topPct}%` }}
+                        className={`absolute right-1 -translate-y-1/2 text-[10px] font-mono tabular-nums whitespace-nowrap ${
+                          isCritLimit ? 'text-rose-700 font-bold' : isWarnLimit ? 'text-amber-700 font-bold' : 'text-slate-600'
                         }`}
                       >
                         {tick} dBm
-                      </text>
-                    </g>
-                  );
-                })}
+                      </span>
+                    );
+                  })}
+                </div>
 
-                {/* Zone Labels on Right Edge */}
-                <text x={rxLayout.W - rxLayout.padR - 4} y={rxLayout.yTop + 13} textAnchor="end" className="fill-emerald-700 text-[9px] font-bold">
-                  OPTIMAL (-8 to -24.5)
-                </text>
-                <text x={rxLayout.W - rxLayout.padR - 4} y={rxLayout.yCritStart - 3} textAnchor="end" className="fill-amber-700 text-[8.5px] font-bold">
-                  LOW / WARN (-24.5 to -27)
-                </text>
-                <text x={rxLayout.W - rxLayout.padR - 4} y={rxLayout.yBot - 4} textAnchor="end" className="fill-rose-700 text-[8.5px] font-bold">
-                  CRITICAL (&lt; -27 dBm)
-                </text>
-
-                {/* RX Trend Polyline */}
-                {rxLayout.pts.length > 1 && (
-                  <polyline fill="none" stroke="#059669" strokeWidth="2.4" strokeLinejoin="round" points={rxLayout.rxLine} />
-                )}
-
-                {/* Hover Crosshair */}
-                {hoverIdx !== null && rxLayout.pts[hoverIdx] && (
-                  <line
-                    x1={rxLayout.pts[hoverIdx].x}
-                    y1={rxLayout.padT}
-                    x2={rxLayout.pts[hoverIdx].x}
-                    y2={rxLayout.padT + rxLayout.plotH}
-                    stroke="#0F172A"
-                    strokeOpacity="0.25"
-                    strokeDasharray="2 2"
-                  />
-                )}
-
-                {/* Interactive RX Points */}
-                {rxLayout.pts.map((p, i) => {
-                  const ptColor = p.rx >= -24.5 ? '#059669' : p.rx >= -27 ? '#D97706' : '#E11D48';
-                  return (
-                    <g
-                      key={i}
-                      onMouseEnter={() => setHoverIdx(i)}
-                      onMouseLeave={() => setHoverIdx(null)}
-                      className="cursor-pointer"
+                {/* Full-Width Responsive RX Plot Area */}
+                <div className="flex-1 min-w-0">
+                  <div className="relative h-44 w-full rounded-lg overflow-hidden border border-slate-200/80 bg-white">
+                    <svg
+                      viewBox="0 0 1000 100"
+                      preserveAspectRatio="none"
+                      className="absolute inset-0 w-full h-full pointer-events-none"
                     >
-                      <circle cx={p.x} cy={p.rxY} r={hoverIdx === i ? 6 : 4} fill={ptColor} stroke="#FFFFFF" strokeWidth="1.6" />
-                      {(i === 0 || i === rxLayout.pts.length - 1 || i % Math.max(1, Math.floor(rxLayout.pts.length / 5)) === 0) && (
-                        <text x={p.x} y={rxLayout.H - 5} textAnchor="middle" className="fill-slate-500 text-[9px] font-mono">
-                          {p.time}
-                        </text>
+                      <rect
+                        x="0"
+                        y={rxLayout.yTopPct}
+                        width="1000"
+                        height={Math.max(0, rxLayout.yWarnStartPct - rxLayout.yTopPct)}
+                        fill="#10B981"
+                        fillOpacity="0.10"
+                      />
+                      <rect
+                        x="0"
+                        y={rxLayout.yWarnStartPct}
+                        width="1000"
+                        height={Math.max(0, rxLayout.yCritStartPct - rxLayout.yWarnStartPct)}
+                        fill="#F59E0B"
+                        fillOpacity="0.16"
+                      />
+                      <rect
+                        x="0"
+                        y={rxLayout.yCritStartPct}
+                        width="1000"
+                        height={Math.max(0, rxLayout.yBotPct - rxLayout.yCritStartPct)}
+                        fill="#F43F5E"
+                        fillOpacity="0.14"
+                      />
+
+                      {[-8, -14, -20, -24.5, -27, -31].map((tick) => {
+                        const y = rxLayout.mapYPct(tick);
+                        const isCritLimit = tick === -27;
+                        const isWarnLimit = tick === -24.5;
+                        return (
+                          <line
+                            key={tick}
+                            x1="0"
+                            y1={y}
+                            x2="1000"
+                            y2={y}
+                            vectorEffect="non-scaling-stroke"
+                            stroke={isCritLimit ? '#E11D48' : isWarnLimit ? '#D97706' : '#E2E8F0'}
+                            strokeDasharray={isCritLimit || isWarnLimit ? '5 4' : '3 3'}
+                            strokeWidth={isCritLimit || isWarnLimit ? '1.3' : '1'}
+                          />
+                        );
+                      })}
+
+                      {hoverIdx !== null && rxLayout.pts[hoverIdx] && (
+                        <line
+                          x1={rxLayout.pts[hoverIdx].xPct * 10}
+                          y1="0"
+                          x2={rxLayout.pts[hoverIdx].xPct * 10}
+                          y2="100"
+                          vectorEffect="non-scaling-stroke"
+                          stroke="#0F172A"
+                          strokeOpacity="0.3"
+                          strokeDasharray="3 3"
+                          strokeWidth="1.2"
+                        />
                       )}
-                    </g>
-                  );
-                })}
-              </svg>
+
+                      {rxLayout.pts.length > 1 && (
+                        <polyline
+                          fill="none"
+                          stroke="#059669"
+                          strokeWidth="2.4"
+                          strokeLinejoin="round"
+                          vectorEffect="non-scaling-stroke"
+                          points={rxLayout.rxLine}
+                        />
+                      )}
+                    </svg>
+
+                    {/* Zone Labels */}
+                    <span
+                      style={{ top: '6%' }}
+                      className="absolute right-2 px-1.5 py-0.5 rounded bg-emerald-50/90 text-emerald-700 text-[9px] font-bold pointer-events-none"
+                    >
+                      OPTIMAL (-8 to -24.5)
+                    </span>
+                    <span
+                      style={{ top: `${(rxLayout.yWarnStartPct + rxLayout.yCritStartPct) / 2}%` }}
+                      className="absolute right-2 -translate-y-1/2 px-1.5 rounded bg-amber-50/90 text-amber-800 text-[9px] font-bold pointer-events-none"
+                    >
+                      LOW / WARN (-24.5 to -27)
+                    </span>
+                    <span
+                      style={{ bottom: '4%' }}
+                      className="absolute right-2 px-1.5 py-0.5 rounded bg-rose-50/90 text-rose-700 text-[9px] font-bold pointer-events-none"
+                    >
+                      CRITICAL (&lt; -27 dBm)
+                    </span>
+
+                    {/* Crisp Circular Data Markers + Wide Hover Targets */}
+                    {rxLayout.pts.map((p, i) => {
+                      const ptColor = p.rx >= -24.5 ? 'bg-[#059669]' : p.rx >= -27 ? 'bg-[#D97706]' : 'bg-[#E11D48]';
+                      const isHovered = hoverIdx === i;
+                      const halfSlice = rxLayout.pts.length > 1 ? 96 / (rxLayout.pts.length - 1) / 2 : 50;
+                      return (
+                        <React.Fragment key={i}>
+                          <div
+                            onMouseEnter={() => setHoverIdx(i)}
+                            onMouseLeave={() => setHoverIdx(null)}
+                            style={{
+                              left: `${Math.max(0, p.xPct - halfSlice)}%`,
+                              width: `${Math.min(100, halfSlice * 2)}%`,
+                            }}
+                            className="absolute inset-y-0 z-10 cursor-pointer"
+                          />
+                          <div
+                            style={{ left: `${p.xPct}%`, top: `${p.rxYPct}%` }}
+                            className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-sm pointer-events-none transition-transform ${ptColor} ${
+                              isHovered ? 'w-3.5 h-3.5 scale-110 ring-2 ring-emerald-300' : 'w-2.5 h-2.5'
+                            }`}
+                          />
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+
+                  {/* X-Axis Timestamps */}
+                  <div className="relative h-5 mt-1 select-none">
+                    {rxLayout.pts.map((p, i) => {
+                      const show =
+                        i === 0 ||
+                        i === rxLayout.pts.length - 1 ||
+                        i % Math.max(1, Math.floor(rxLayout.pts.length / 5)) === 0;
+                      if (!show) return null;
+                      const alignClass =
+                        i === 0 ? 'translate-x-0' : i === rxLayout.pts.length - 1 ? '-translate-x-full' : '-translate-x-1/2';
+                      return (
+                        <span
+                          key={i}
+                          style={{ left: `${p.xPct}%` }}
+                          className={`absolute top-0 ${alignClass} text-[10px] font-mono text-slate-500 whitespace-nowrap`}
+                        >
+                          {p.time}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </div>
 
-            {/* CHART 2: Dedicated TX Laser Power Track */}
-            <div className="pt-2 border-t border-[#E2E8F0]">
-              <div className="flex items-center justify-between text-[11px] mb-1">
+            {/* CHART 2: Full-Width TX Laser Power Track */}
+            <div className="pt-3 border-t border-[#E2E8F0]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] mb-2">
                 <span className="font-bold text-[#0F172A]">2. TX Transmit Laser (dBm) — ONT Upload to OLT</span>
                 <span className="font-mono text-[#64748B]">Normal Spec: +0.5 to +5.0 dBm</span>
               </div>
-              <svg viewBox={`0 0 ${txLayout.W} ${txLayout.H}`} className="w-full h-24 overflow-visible select-none">
-                <rect
-                  x={txLayout.padL}
-                  y={txLayout.yOptTop}
-                  width={txLayout.plotW}
-                  height={Math.max(0, txLayout.yOptBot - txLayout.yOptTop)}
-                  fill="#2563EB"
-                  fillOpacity="0.09"
-                />
 
-                {[5, 2, 0.5, -1].map((tick) => {
-                  const y = txLayout.mapY(tick);
-                  return (
-                    <g key={tick}>
+              <div className="flex items-stretch">
+                {/* Crisp Non-Stretched TX Y-Axis Labels */}
+                <div className="w-16 shrink-0 relative h-28 select-none mr-1">
+                  {[6, 4, 2, 0.5, -1.5].map((tick) => {
+                    const topPct = txLayout.mapYPct(tick);
+                    return (
+                      <span
+                        key={tick}
+                        style={{ top: `${topPct}%` }}
+                        className="absolute right-1 -translate-y-1/2 text-[10px] font-mono tabular-nums text-blue-700 whitespace-nowrap"
+                      >
+                        {tick > 0 ? `+${tick}` : tick} dBm
+                      </span>
+                    );
+                  })}
+                </div>
+
+                {/* Full-Width Responsive TX Plot Area */}
+                <div className="flex-1 min-w-0">
+                  <div className="relative h-28 w-full rounded-lg overflow-hidden border border-slate-200/80 bg-white">
+                    <svg
+                      viewBox="0 0 1000 100"
+                      preserveAspectRatio="none"
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    >
+                      <rect
+                        x="0"
+                        y={txLayout.yOptTopPct}
+                        width="1000"
+                        height={Math.max(0, txLayout.yOptBotPct - txLayout.yOptTopPct)}
+                        fill="#2563EB"
+                        fillOpacity="0.10"
+                      />
+
+                      {[6, 4, 2, 0.5, -1.5].map((tick) => {
+                        const y = txLayout.mapYPct(tick);
+                        return (
+                          <line
+                            key={tick}
+                            x1="0"
+                            y1={y}
+                            x2="1000"
+                            y2={y}
+                            vectorEffect="non-scaling-stroke"
+                            stroke={tick === 0.5 ? '#93C5FD' : '#E2E8F0'}
+                            strokeDasharray="3 3"
+                            strokeWidth="1"
+                          />
+                        );
+                      })}
+
                       <line
-                        x1={txLayout.padL}
-                        y1={y}
-                        x2={txLayout.W - txLayout.padR}
-                        y2={y}
-                        stroke={tick === 0.5 || tick === 5 ? '#93C5FD' : '#CBD5E1'}
-                        strokeDasharray="3 3"
+                        x1="0"
+                        y1={txLayout.yOptTopPct}
+                        x2="1000"
+                        y2={txLayout.yOptTopPct}
+                        vectorEffect="non-scaling-stroke"
+                        stroke="#93C5FD"
+                        strokeDasharray="4 3"
                         strokeWidth="1"
                       />
-                      <text x={txLayout.padL - 6} y={y + 3} textAnchor="end" className="fill-blue-700 text-[9px] font-mono">
-                        {tick > 0 ? `+${tick}` : tick} dBm
-                      </text>
-                    </g>
-                  );
-                })}
 
-                <text x={txLayout.W - txLayout.padR - 4} y={txLayout.yOptTop + 12} textAnchor="end" className="fill-blue-700 text-[8.5px] font-bold">
-                  NORMAL TX (+0.5 to +5.0 dBm)
-                </text>
+                      {hoverIdx !== null && txLayout.pts[hoverIdx] && (
+                        <line
+                          x1={txLayout.pts[hoverIdx].xPct * 10}
+                          y1="0"
+                          x2={txLayout.pts[hoverIdx].xPct * 10}
+                          y2="100"
+                          vectorEffect="non-scaling-stroke"
+                          stroke="#0F172A"
+                          strokeOpacity="0.3"
+                          strokeDasharray="3 3"
+                          strokeWidth="1.2"
+                        />
+                      )}
 
-                {txLayout.txLine && txLayout.txLine.includes(' ') && (
-                  <polyline fill="none" stroke="#2563EB" strokeWidth="2.2" points={txLayout.txLine} />
-                )}
+                      {txLayout.txLine && txLayout.txLine.includes(' ') && (
+                        <polyline
+                          fill="none"
+                          stroke="#2563EB"
+                          strokeWidth="2.2"
+                          vectorEffect="non-scaling-stroke"
+                          points={txLayout.txLine}
+                        />
+                      )}
+                    </svg>
 
-                {hoverIdx !== null && txLayout.pts[hoverIdx] && (
-                  <line
-                    x1={txLayout.pts[hoverIdx].x}
-                    y1={txLayout.padT}
-                    x2={txLayout.pts[hoverIdx].x}
-                    y2={txLayout.padT + txLayout.plotH}
-                    stroke="#0F172A"
-                    strokeOpacity="0.25"
-                    strokeDasharray="2 2"
-                  />
-                )}
+                    <span
+                      style={{ top: `${txLayout.yOptTopPct + 4}%` }}
+                      className="absolute right-2 px-1.5 py-0.5 rounded bg-blue-50/90 text-blue-700 text-[9px] font-bold pointer-events-none"
+                    >
+                      NORMAL TX (+0.5 to +5.0 dBm)
+                    </span>
 
-                {txLayout.pts.map((p, i) =>
-                  p.txY !== null ? (
-                    <circle
-                      key={i}
-                      cx={p.x}
-                      cy={p.txY}
-                      r={hoverIdx === i ? 5.5 : 3.5}
-                      fill="#2563EB"
-                      stroke="#FFFFFF"
-                      strokeWidth="1.5"
-                      onMouseEnter={() => setHoverIdx(i)}
-                      onMouseLeave={() => setHoverIdx(null)}
-                      className="cursor-pointer"
-                    />
-                  ) : null
-                )}
-              </svg>
+                    {txLayout.pts.map((p, i) => {
+                      if (p.txYPct === null) return null;
+                      const isHovered = hoverIdx === i;
+                      const halfSlice = txLayout.pts.length > 1 ? 96 / (txLayout.pts.length - 1) / 2 : 50;
+                      return (
+                        <React.Fragment key={i}>
+                          <div
+                            onMouseEnter={() => setHoverIdx(i)}
+                            onMouseLeave={() => setHoverIdx(null)}
+                            style={{
+                              left: `${Math.max(0, p.xPct - halfSlice)}%`,
+                              width: `${Math.min(100, halfSlice * 2)}%`,
+                            }}
+                            className="absolute inset-y-0 z-10 cursor-pointer"
+                          />
+                          <div
+                            style={{ left: `${p.xPct}%`, top: `${p.txYPct}%` }}
+                            className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#2563EB] shadow-sm pointer-events-none transition-transform ${
+                              isHovered ? 'w-3.5 h-3.5 scale-110 ring-2 ring-blue-300' : 'w-2.5 h-2.5'
+                            }`}
+                          />
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Active Sample Readout w/ Status Pills */}
@@ -736,10 +1138,6 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                 </div>
               </div>
             )}
-          </div>
-        ) : (
-          <div className="p-6 bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1] text-center text-xs text-[#94A3B8]">
-            No historical optical samples stored yet. Samples automatically accumulate on Periodic Inform / Live Poll.
           </div>
         )}
       </div>
