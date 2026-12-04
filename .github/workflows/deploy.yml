@@ -34,12 +34,17 @@ jobs:
           ssh -i ~/.ssh/deploy_key \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=30 \
+            -o TCPKeepAlive=yes \
             "$VPS_USER@$VPS_HOST" '
               set -eu
               cd /root/21-11-2026-acs
 
               echo "Fetching latest GitHub code..."
-              git fetch origin main
+              pkill -x "git-remote-http" || true
+              rm -f .git/index.lock .git/FETCH_HEAD.lock || true
+              git -4 -c http.version=HTTP/1.1 -c http.postBuffer=524288000 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch origin main || git -4 -c http.version=HTTP/1.1 fetch origin main
 
               if ! git diff --quiet || ! git diff --cached --quiet; then
                 echo "ERROR: Local tracked changes detected."
