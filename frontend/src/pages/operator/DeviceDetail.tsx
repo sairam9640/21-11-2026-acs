@@ -2474,7 +2474,13 @@ export const DeviceDetail: React.FC = () => {
                                 </span>
                               </td>
                               <td className="py-2.5 px-3 font-mono text-[#334155]">
-                                {prof.vlanId ? `VLAN ${prof.vlanId}` : 'Untagged'} • {prof.natEnabled !== false ? 'NAT' : 'No NAT'}
+                                {prof.vlanEnabled && prof.vlanId ? (
+                                  <span className="text-purple-700 font-bold">TAG VLAN {prof.vlanId}</span>
+                                ) : prof.vlanId ? (
+                                  <span className="text-purple-700 font-bold">VLAN {prof.vlanId}</span>
+                                ) : (
+                                  <span>Untagged</span>
+                                )} • {prof.natEnabled !== false ? 'NAT' : 'No NAT'}
                               </td>
                               <td className="py-2.5 px-3 font-mono text-[11px]">
                                 <div className="text-[#2563EB] font-bold">{prof.ipAddress || 'Unassigned'}</div>
@@ -3917,7 +3923,7 @@ export const DeviceDetail: React.FC = () => {
                 </div>
 
                 {workspace.ports && workspace.ports.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
+                  <div className={`grid grid-cols-1 sm:grid-cols-2 ${workspace.ports.length <= 2 ? 'md:grid-cols-2' : 'md:grid-cols-4'} gap-3.5`}>
                     {workspace.ports.map((pt: any, idx: number) => (
                       <div key={idx} className="p-4 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] space-y-2.5 shadow-xs">
                         <div className="flex justify-between items-center">

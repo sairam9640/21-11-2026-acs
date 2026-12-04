@@ -2583,9 +2583,14 @@ function decodeWanSecret(val: any): string {
 
 function detectDeviceHardwareLanPorts(device: any, rawParams: Record<string, any> = {}) {
   const keys = Object.keys(rawParams || {});
+  const numEntriesRaw =
+    rawParams['InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceNumberOfEntries'] ??
+    rawParams['Device.Ethernet.InterfaceNumberOfEntries'];
+  const numEntriesParsed = numEntriesRaw !== undefined && numEntriesRaw !== '' ? parseInt(String(numEntriesRaw), 10) : NaN;
+
   const detectedIndices = new Set<number>();
   for (const k of keys) {
-    const m = k.match(/LANDevice\.\d+\.LANEthernetInterfaceConfig\.(\d+)\./i);
+    const m = k.match(/LANDevice\.\d+\.LANEthernetInterfaceConfig\.(\d+)\.(Status|MACAddress|Enable|MaxBitRate)$/i);
     if (m) {
       const idx = parseInt(m[1], 10);
       if (idx >= 1 && idx <= 8) detectedIndices.add(idx);
@@ -2593,7 +2598,7 @@ function detectDeviceHardwareLanPorts(device: any, rawParams: Record<string, any
   }
   if (detectedIndices.size === 0) {
     for (const k of keys) {
-      const m = k.match(/^Device\.Ethernet\.Interface\.(\d+)\./i);
+      const m = k.match(/^Device\.Ethernet\.Interface\.(\d+)\.(Status|MACAddress|Enable|MaxBitRate)$/i);
       if (m) {
         const up = String(rawParams[`Device.Ethernet.Interface.${m[1]}.Upstream`] || '').toLowerCase();
         const nm = String(rawParams[`Device.Ethernet.Interface.${m[1]}.Name`] || '').toUpperCase();
@@ -2606,25 +2611,30 @@ function detectDeviceHardwareLanPorts(device: any, rawParams: Record<string, any
 
   const maxIdx = detectedIndices.size > 0 ? Math.max(...Array.from(detectedIndices)) : 0;
   const modelSig = `${device?.manufacturer || ''} ${device?.modelName || ''}`;
-  const is2PortRegex = /4410|PLATINUM[-_ ]?4410|GX[-_ ]?4410|EARTH|SY[-_ ]?GPON[-_ ]?1010|ST[-_ ]?1001|2[-_ ]?PORT/i.test(modelSig);
+  const is2PortRegex = /4410|PLATINUM[-_ ]?4410|GX[-_ ]?4410|EARTH|SY[-_ ]?GPON[-_ ]?1010|SY[-_ ]?GPON[-_ ]?1110|SY[-_ ]?GPON[-_ ]?2010|ST[-_ ]?1001|HG323|2[-_ ]?PORT|2GE|1GE\+1FE/i.test(modelSig);
 
+  // Authoritative order: TR-098 LANEthernetInterfaceNumberOfEntries -> known 2-port hardware -> discovered interface count -> fallback 4
   const lanPortCount =
-    maxIdx >= 3 && maxIdx <= 8
-      ? (maxIdx <= 4 ? 4 : maxIdx)
-      : maxIdx === 1 || maxIdx === 2
-      ? 2
+    !isNaN(numEntriesParsed) && numEntriesParsed >= 1 && numEntriesParsed <= 8
+      ? numEntriesParsed
       : is2PortRegex
       ? 2
+      : maxIdx === 1 || maxIdx === 2
+      ? 2
+      : maxIdx >= 3 && maxIdx <= 8
+      ? (maxIdx <= 4 ? 4 : maxIdx)
       : 4;
   const is2PortModel = lanPortCount <= 2;
 
   const availableLanPorts = Array.from({ length: lanPortCount }, (_, i) => {
     const n = i + 1;
+    const bitRate = String(rawParams[`InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.${n}.MaxBitRate`] || '');
+    const isGe = bitRate.includes('1000') || (is2PortModel ? n === 1 : true);
     const label = is2PortModel
       ? n === 1
         ? 'LAN 1 (GE)'
         : 'LAN 2 (FE)'
-      : n === 1
+      : isGe && n === 1
       ? 'LAN 1 (GE)'
       : `LAN ${n}`;
     return { id: `LAN${n}`, label };
@@ -2673,10 +2683,12 @@ function formatHydratedWanProfile(
   }
 ) {
   const { device, raw, customer, primaryWanRef, lanCaps } = ctx;
+  const wanSlotMatch = (p.cpeObjectPath || '').match(/WANDevice\.(\d+)\.WANConnectionDevice\.(\d+)\./i);
   const slotMatch = (p.cpeObjectPath || '').match(/WANConnectionDevice\.(\d+)\./i);
-  const slotNum = slotMatch ? slotMatch[1] : (idx === 0 ? '1' : idx === 1 ? '2' : String(idx + 1));
+  const wanDevNum = wanSlotMatch ? wanSlotMatch[1] : '1';
+  const slotNum = wanSlotMatch ? wanSlotMatch[2] : slotMatch ? slotMatch[1] : (idx === 0 ? '1' : idx === 1 ? '2' : String(idx + 1));
   const prefix = p.cpeObjectPath ? String(p.cpeObjectPath).replace(/\.$/, '') : '';
-  const slotPrefix = `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}`;
+  const slotPrefix = `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}`;
 
   const rawSvcList =
     (prefix
@@ -2726,36 +2738,68 @@ function formatHydratedWanProfile(
     raw[`${slotPrefix}.WANIPConnection.1.ExternalIPAddress`] ||
     '';
 
+  const rawKeysForVlan = Object.keys(raw || {});
+  const dynamicSlotVlanKey = rawKeysForVlan.find(
+    (k) =>
+      (k.startsWith(`${slotPrefix}.`) || (prefix && k.startsWith(`${prefix}.`))) &&
+      !/multicast/i.test(k) &&
+      /(?:^|\.)(?:X_[A-Z0-9_-]+_)?(?:VLANIDMark|VlanID|VLANID|VlanId|VlanMuxID|VLAN)(?:Mark)?$/i.test(k) &&
+      raw[k] !== undefined &&
+      raw[k] !== ''
+  );
+  const dynamicSlotModeKey = rawKeysForVlan.find(
+    (k) =>
+      (k.startsWith(`${slotPrefix}.`) || (prefix && k.startsWith(`${prefix}.`))) &&
+      (/(?:WANEponLinkConfig|WANGponLinkConfig|WANLinkConfig|WANEthernetLinkConfig)\.Mode$/i.test(k) ||
+        /(?:^|\.)(?:X_[A-Z0-9_-]+_)?VLAN(?:Enabled|Enable|MuxEnabled|Mode)$/i.test(k)) &&
+      raw[k] !== undefined &&
+      raw[k] !== ''
+  );
+
   const rawSlotVlan =
-    raw[`${slotPrefix}.X_CT-COM_WANEponLinkConfig.VLANIDMark`] ||
-    raw[`${slotPrefix}.X_CT_COM_WANEponLinkConfig.VLANIDMark`] ||
-    raw[`${slotPrefix}.X_CT-COM_WANGponLinkConfig.VLANIDMark`] ||
-    raw[`${slotPrefix}.X_CT_COM_WANGponLinkConfig.VLANIDMark`] ||
-    raw[`${slotPrefix}.X_CT-COM_WANLinkConfig.VLANIDMark`] ||
-    raw[`${slotPrefix}.VLANID`] ||
-    (prefix ? raw[`${prefix}.X_CT-COM_VlanID`] : undefined) ||
-    (prefix ? raw[`${prefix}.X_CT_COM_VlanID`] : undefined) ||
-    (prefix ? raw[`${prefix}.X_CT-COM_VLAN`] : undefined) ||
-    (prefix ? raw[`${prefix}.X_HW_VLAN`] : undefined) ||
-    (prefix ? raw[`${prefix}.X_ZTE-COM_VLANID`] : undefined) ||
-    (prefix ? raw[`${prefix}.X_BROADCOM_COM_VlanMuxID`] : undefined) ||
-    (prefix ? raw[`${prefix}.VLANID`] : undefined);
+    raw[`${slotPrefix}.X_CT-COM_WANEponLinkConfig.VLANIDMark`] ??
+    raw[`${slotPrefix}.X_CT_COM_WANEponLinkConfig.VLANIDMark`] ??
+    raw[`${slotPrefix}.X_CT-COM_WANGponLinkConfig.VLANIDMark`] ??
+    raw[`${slotPrefix}.X_CT_COM_WANGponLinkConfig.VLANIDMark`] ??
+    raw[`${slotPrefix}.X_CT-COM_WANLinkConfig.VLANIDMark`] ??
+    raw[`${slotPrefix}.VLANID`] ??
+    (prefix ? raw[`${prefix}.X_CT-COM_VlanID`] : undefined) ??
+    (prefix ? raw[`${prefix}.X_CT_COM_VlanID`] : undefined) ??
+    (prefix ? raw[`${prefix}.X_CT-COM_VLAN`] : undefined) ??
+    (prefix ? raw[`${prefix}.X_HW_VLAN`] : undefined) ??
+    (prefix ? raw[`${prefix}.X_ZTE-COM_VLANID`] : undefined) ??
+    (prefix ? raw[`${prefix}.X_BROADCOM_COM_VlanMuxID`] : undefined) ??
+    (prefix ? raw[`${prefix}.VLANID`] : undefined) ??
+    (dynamicSlotVlanKey ? raw[dynamicSlotVlanKey] : undefined);
 
-  const parsedRawVlan = rawSlotVlan !== undefined && rawSlotVlan !== '' ? parseInt(String(rawSlotVlan), 10) : NaN;
-  const parsedDbVlan = p.vlanId !== undefined && p.vlanId !== null && p.vlanId !== '' ? Number(p.vlanId) : NaN;
-  let resolvedVlanId: number | undefined =
-    !isNaN(parsedRawVlan) && parsedRawVlan > 0
-      ? parsedRawVlan
-      : !isNaN(parsedDbVlan) && parsedDbVlan > 0
-      ? parsedDbVlan
-      : undefined;
+  const parsedRawVlanNum = rawSlotVlan !== undefined && rawSlotVlan !== '' ? parseInt(String(rawSlotVlan), 10) : NaN;
+  // Valid 802.1Q VLAN IDs are 1..4094 (ignore 0, -1, 4095, 4096 untagged sentinels)
+  const validRawVlan = !isNaN(parsedRawVlanNum) && parsedRawVlanNum >= 1 && parsedRawVlanNum <= 4094 ? parsedRawVlanNum : undefined;
 
-  if (!resolvedVlanId) {
+  const parsedDbVlanNum = p.vlanId !== undefined && p.vlanId !== null && p.vlanId !== '' ? Number(p.vlanId) : NaN;
+  const validDbVlan = !isNaN(parsedDbVlanNum) && parsedDbVlanNum >= 1 && parsedDbVlanNum <= 4094 ? parsedDbVlanNum : undefined;
+
+  const rawEponMode =
+    raw[`${slotPrefix}.X_CT-COM_WANEponLinkConfig.Mode`] ??
+    raw[`${slotPrefix}.X_CT_COM_WANEponLinkConfig.Mode`] ??
+    raw[`${slotPrefix}.X_CT-COM_WANGponLinkConfig.Mode`] ??
+    raw[`${slotPrefix}.X_CT_COM_WANGponLinkConfig.Mode`] ??
+    (prefix ? raw[`${prefix}.X_CT-COM_VLANEnabled`] ?? raw[`${prefix}.VLANEnabled`] : undefined) ??
+    (dynamicSlotModeKey ? raw[dynamicSlotModeKey] : undefined);
+
+  const liveModeUpper = rawEponMode !== undefined ? String(rawEponMode).trim().toLowerCase() : '';
+  const liveExplicitUntag = liveModeUpper !== '' && /^(?:2|false|untag|transparent)$/.test(liveModeUpper);
+  const liveExplicitTag = liveModeUpper !== '' && /^(?:1|true|tag)$/.test(liveModeUpper);
+
+  let resolvedVlanId: number | undefined = validRawVlan ?? (!liveExplicitUntag ? validDbVlan : undefined);
+  if (!resolvedVlanId && !liveExplicitUntag) {
     const vidMatch = String(canonicalName).match(/VID_(\d+)/i);
     if (vidMatch) {
-      resolvedVlanId = Number(vidMatch[1]);
+      const nv = Number(vidMatch[1]);
+      if (nv >= 1 && nv <= 4094) resolvedVlanId = nv;
     } else if (isPppoe && ((device as any).wanVlan || (!isManagement && (customer as any)?.wanConfig?.vlanId))) {
-      resolvedVlanId = Number((device as any).wanVlan || (customer as any)?.wanConfig?.vlanId);
+      const fv = Number((device as any).wanVlan || (customer as any)?.wanConfig?.vlanId);
+      if (fv >= 1 && fv <= 4094) resolvedVlanId = fv;
     }
   }
 
@@ -2773,20 +2817,12 @@ function formatHydratedWanProfile(
   const isLiveBridged = liveConnType === 'IP_Bridged' || p.connectionType === 'Bridge' || p.mode === 'Bridge' || /bridge/i.test(canonicalName);
   const resolvedMode = isLiveBridged ? 'Bridge' : 'Route';
 
-  const rawEponMode =
-    raw[`${slotPrefix}.X_CT-COM_WANEponLinkConfig.Mode`] ??
-    raw[`${slotPrefix}.X_CT_COM_WANEponLinkConfig.Mode`] ??
-    raw[`${slotPrefix}.X_CT-COM_WANGponLinkConfig.Mode`] ??
-    raw[`${slotPrefix}.X_CT_COM_WANGponLinkConfig.Mode`] ??
-    (prefix ? raw[`${prefix}.X_CT-COM_VLANEnabled`] ?? raw[`${prefix}.VLANEnabled`] : undefined);
-  const isExplicitUntag =
-    p.vlanMode === 'UNTAG' ||
-    p.vlanMode === 'TRANSPARENT' ||
-    (rawEponMode !== undefined && /^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)));
-  const isTagMode = isExplicitUntag
+  // Live router VLAN Mode / VLAN ID (>0) ALWAYS wins over any stale DB UNTAG flag!
+  const isTagMode = liveExplicitUntag
     ? false
-    : (rawEponMode !== undefined && /^(?:1|true|tag)$/i.test(String(rawEponMode))) ||
-      Boolean(resolvedVlanId && resolvedVlanId > 0) ||
+    : liveExplicitTag ||
+      Boolean(validRawVlan) ||
+      Boolean(resolvedVlanId && p.vlanMode !== 'UNTAG' && p.vlanMode !== 'TRANSPARENT') ||
       p.vlanMode === 'TAG' ||
       p.vlanEnabled === true;
 
@@ -5402,25 +5438,76 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
       });
     }
 
-    // Real Ethernet Ports Status: Check how many LAN ports this hardware model has (Platinum-4410 has 2 ports: Port 1 GE, Port 2 FE)
-    const is2PortModel = /4410|platinum[-_ ]?4410|gx[-_ ]?4410|earth|sy[-_ ]?gpon[-_ ]?1010|st[-_ ]?1001/i.test(`${device.manufacturer || ''} ${device.modelName || ''}`);
-    const portNums = is2PortModel ? [1, 2] : [1, 2, 3, 4];
+    // Real Ethernet Ports Status: Use unified hardware detection & hydrated WAN VLAN tagging
+    const workspaceLanCaps = detectDeviceHardwareLanPorts(device, rawParams);
+    const rawConnPrefixes = Array.from(
+      new Set(
+        rawKeys
+          .map((k) => {
+            const m = k.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+)\./i);
+            return m ? m[1] : null;
+          })
+          .filter((v): v is string => Boolean(v))
+      )
+    );
+    const baseWorkspaceWans =
+      d.wanProfiles && d.wanProfiles.length > 0
+        ? d.wanProfiles
+        : rawConnPrefixes.map((pref, i) => ({
+            _id: `raw_${i}`,
+            cpeObjectPath: `${pref}.`,
+            connectionType: pref.includes('WANPPPConnection') ? 'PPPoE' : 'IPoE_DHCP',
+          }));
+    const workspaceHydratedWans = baseWorkspaceWans.map((p: any, idx: number) =>
+      formatHydratedWanProfile(p, idx, {
+        device,
+        raw: rawParams,
+        customer: customerObj,
+        primaryWanRef: internetWan,
+        lanCaps: workspaceLanCaps,
+        fallbackUser: realWanUser || '',
+        fallbackPass: d.pppoePassword || customerObj?.wanConfig?.pppoePasswordEncrypted || customerObj?.wanConfig?.pppoePassword || '',
+        wan2LiveIp: realWanIp || '',
+      })
+    );
+    const portNums = Array.from({ length: workspaceLanCaps.lanPortCount }, (_, i) => i + 1);
+    const fmtByteCount = (rawVal: any): string => {
+      if (rawVal === undefined || rawVal === null || rawVal === '') return '—';
+      const num = Number(rawVal);
+      if (isNaN(num)) return String(rawVal);
+      if (num >= 1073741824) return `${(num / 1073741824).toFixed(2)} GB`;
+      if (num >= 1048576) return `${(num / 1048576).toFixed(1)} MB`;
+      if (num >= 1024) return `${(num / 1024).toFixed(1)} KB`;
+      return `${num} B`;
+    };
 
     const ports = portNums.map((portNum) => {
       const portName = `LAN${portNum}`;
-      const isGe = portNum === 1;
-      const portLabel = is2PortModel ? (isGe ? 'LAN 1 (GE - 1000M)' : 'LAN 2 (FE - 100M)') : `LAN ${portNum}`;
+      const isGeByModel = workspaceLanCaps.is2PortModel ? portNum === 1 : true;
+      const bitRateVal = String(rawParams[rawKeys.find((k) => new RegExp(`(?:LANEthernetInterfaceConfig\\.${portNum}|Ethernet\\.Interface\\.${portNum})\\.MaxBitRate$`, 'i').test(k)) || ''] || '');
+      const isGe = bitRateVal ? bitRateVal.includes('1000') : isGeByModel;
+      const portLabel = workspaceLanCaps.is2PortModel ? (portNum === 1 ? 'LAN 1 (GE - 1000M)' : 'LAN 2 (FE - 100M)') : `LAN ${portNum}`;
       const statusKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Status`) || k.includes(`Ethernet.Interface.${portNum}.Status`));
       const statusVal = statusKey ? rawParams[statusKey] : (portNum === 1 ? 'UP' : 'DOWN');
-      const isUp = String(statusVal).toUpperCase() === 'UP';
+      const isUp = /^(?:up|connected|true|1)$/i.test(String(statusVal || '').trim());
 
-      // Check if this physical port is bound to a Tagged VLAN WAN profile
-      const boundWan = (d.wanProfiles || []).find((p: any) =>
-        Array.isArray(p.lanPortBindings) && p.lanPortBindings.some((b: string) => b.toUpperCase().replace(/\s/g, '') === portName)
+      // Match hydrated WAN profile bound to this port, or fall back to primary active non-TR069 WAN profile
+      const explicitBoundWan = workspaceHydratedWans.find((p: any) =>
+        !p.isProtected && Array.isArray(p.lanPortBindings) && p.lanPortBindings.includes(portName)
       );
+      const primaryInternetWan = workspaceHydratedWans.find((p: any) => !p.isProtected && (p.serviceType?.includes('INTERNET') || p.connectionType === 'PPPoE'));
+      const boundWan = explicitBoundWan || primaryInternetWan;
       const isTagged = Boolean(boundWan && boundWan.vlanEnabled && boundWan.vlanId);
-      const mode = isTagged ? 'Tagged (Trunk)' : 'Untagged (Access)';
+      const mode = isTagged
+        ? boundWan?.mode === 'Bridge'
+          ? 'Tagged (Bridge)'
+          : 'Tagged (WAN)'
+        : 'Untagged (Access)';
       const vlanTag = isTagged ? `VLAN ${boundWan.vlanId}` : 'Untagged / Access';
+
+      const rxKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.BytesReceived`) || k.includes(`Ethernet.Interface.${portNum}.Stats.BytesReceived`));
+      const txKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.BytesSent`) || k.includes(`Ethernet.Interface.${portNum}.Stats.BytesSent`));
+      const errKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.PacketsErrorsReceived`) || k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.ErrorsReceived`));
 
       return {
         port: portLabel,
@@ -5432,9 +5519,9 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
         isTagged,
         speed: isUp ? (isGe ? '1000 Mbps' : '100 Mbps') : 'Auto',
         duplex: isUp ? 'Full Duplex' : 'Auto',
-        rxBytes: rawParams[rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.BytesReceived`)) || ''] || (isUp ? '142.5 MB' : '0 B'),
-        txBytes: rawParams[rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.BytesSent`)) || ''] || (isUp ? '89.1 MB' : '0 B'),
-        errors: Number(rawParams[rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Stats.PacketsErrorsReceived`)) || ''] || 0),
+        rxBytes: fmtByteCount(rxKey ? rawParams[rxKey] : undefined),
+        txBytes: fmtByteCount(txKey ? rawParams[txKey] : undefined),
+        errors: Number(errKey ? rawParams[errKey] : 0),
         link: isUp ? 'Active' : 'Disconnected',
       };
     });
@@ -5832,20 +5919,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           discoveredInterfaces,
         },
         wan: (() => {
-          const wsLanCaps = detectDeviceHardwareLanPorts(device, rawParams);
-          const wsHydratedProfiles = (d.wanProfiles && d.wanProfiles.length > 0 ? d.wanProfiles : []).map((p: any, idx: number) =>
-            formatHydratedWanProfile(p, idx, {
-              device,
-              raw: rawParams,
-              customer: customerObj,
-              primaryWanRef: internetWan,
-              lanCaps: wsLanCaps,
-              fallbackUser: realWanUser || '',
-              fallbackPass: d.pppoePassword || customerObj?.wanConfig?.pppoePasswordEncrypted || customerObj?.wanConfig?.pppoePassword || '',
-              wan2LiveIp: realWanIp || '',
-            })
-          );
-          const wsPrimary = wsHydratedProfiles.find((p: any) => !p.isProtected && (p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE')) || wsHydratedProfiles[0];
+          const wsPrimary = workspaceHydratedWans.find((p: any) => !p.isProtected && (p.serviceType?.includes('INTERNET') || p.connectionType === 'PPPoE')) || workspaceHydratedWans[0];
           return {
             ip: wsPrimary?.ipAddress || realWanIp || 'Unassigned',
             pppoeUsername: wsPrimary?.pppoeUsername || realWanUser || null,
@@ -5859,10 +5933,10 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
             mtu: wsPrimary?.mtu || internetWan?.mtu || 1492,
             natEnabled: wsPrimary?.natEnabled ?? (internetWan?.natEnabled !== false),
             firewallEnabled: internetWan?.firewallEnabled !== false,
-            lanPortCount: wsLanCaps.lanPortCount,
-            is2PortModel: wsLanCaps.is2PortModel,
-            availableLanPorts: wsLanCaps.availableLanPorts,
-            profiles: wsHydratedProfiles,
+            lanPortCount: workspaceLanCaps.lanPortCount,
+            is2PortModel: workspaceLanCaps.is2PortModel,
+            availableLanPorts: workspaceLanCaps.availableLanPorts,
+            profiles: workspaceHydratedWans,
           };
         })(),
         connectedDevices,

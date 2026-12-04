@@ -5449,8 +5449,11 @@ ${stringElements}
       const connMtuRaw = pMap.get(`${prefix}.MaxMTUSize`) || pMap.get(`${prefix}.CurrentMTUSize`);
       const connStatus = pMap.get(`${prefix}.ConnectionStatus`) || (connIp && connIp !== '0.0.0.0' ? 'Connected' : 'Connecting');
       const connEnable = pMap.get(`${prefix}.Enable`) !== '0' && pMap.get(`${prefix}.Enable`) !== 'false';
+      const wanSlotMatch = prefix.match(/WANDevice\.(\d+)\.WANConnectionDevice\.(\d+)\./i);
       const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i);
-      const slotNum = slotMatch ? slotMatch[1] : '1';
+      const wanDevNum = wanSlotMatch ? wanSlotMatch[1] : '1';
+      const slotNum = wanSlotMatch ? wanSlotMatch[2] : (slotMatch ? slotMatch[1] : '1');
+      const slotBase = `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}`;
 
       // Resolve VLAN ID from live pMap, rawParameters, or slot link config (supports X_CT-COM_ and X_CT_COM_)
       let connVlan: number | null = null;
@@ -5462,7 +5465,7 @@ ${stringElements}
         }
         return undefined;
       };
-      const vlanRaw = getSlotOrConn([
+      let vlanRaw = getSlotOrConn([
         `${prefix}.X_CT-COM_VlanID`,
         `${prefix}.X_CT_COM_VlanID`,
         `${prefix}.X_CT-COM_VLAN`,
@@ -5472,28 +5475,44 @@ ${stringElements}
         `${prefix}.X_BROADCOM_COM_VlanMuxID`,
         `${prefix}.X_TPLINK_VlanID`,
         `${prefix}.VLANID`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.VLANIDMark`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.VLANIDMark`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANLinkConfig.VLANIDMark`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`,
+        `${slotBase}.X_CT-COM_WANEponLinkConfig.VLANIDMark`,
+        `${slotBase}.X_CT_COM_WANEponLinkConfig.VLANIDMark`,
+        `${slotBase}.X_CT-COM_WANGponLinkConfig.VLANIDMark`,
+        `${slotBase}.X_CT_COM_WANGponLinkConfig.VLANIDMark`,
+        `${slotBase}.X_CT-COM_WANLinkConfig.VLANIDMark`,
+        `${slotBase}.X_CT_COM_WANLinkConfig.VLANIDMark`,
+        `${slotBase}.VLANID`,
       ]);
-      if (vlanRaw) {
+      if (vlanRaw === undefined) {
+        const dynamicKey = [...pMapKeys, ...Object.keys(rawMap)].find(
+          (k) =>
+            (k.startsWith(`${slotBase}.`) || k.startsWith(`${prefix}.`)) &&
+            !/multicast/i.test(k) &&
+            /(?:^|\.)(?:X_[A-Z0-9_-]+_)?(?:VLANIDMark|VlanID|VLANID|VlanId|VlanMuxID|VLAN)(?:Mark)?$/i.test(k) &&
+            (pMap.get(k) ?? rawMap[k]) !== undefined &&
+            (pMap.get(k) ?? rawMap[k]) !== ''
+        );
+        if (dynamicKey) vlanRaw = pMap.get(dynamicKey) ?? rawMap[dynamicKey];
+      }
+      if (vlanRaw !== undefined && vlanRaw !== '') {
         const v = parseInt(String(vlanRaw), 10);
-        if (!isNaN(v) && v > 0) connVlan = v;
+        if (!isNaN(v) && v >= 1 && v <= 4094) connVlan = v;
       }
       if (!connVlan && connName) {
         const m = connName.match(/VID_(\d+)/i);
-        if (m) connVlan = parseInt(m[1], 10);
+        if (m) {
+          const nv = parseInt(m[1], 10);
+          if (!isNaN(nv) && nv >= 1 && nv <= 4094) connVlan = nv;
+        }
       }
       const existingProfile = (device.wanProfiles || []).find((p: any) => p.cpeObjectPath === `${prefix}.` || p.name === connName);
       if (!connVlan && existingProfile?.vlanId) {
-        connVlan = Number(existingProfile.vlanId);
+        const ev = Number(existingProfile.vlanId);
+        if (!isNaN(ev) && ev >= 1 && ev <= 4094) connVlan = ev;
       }
       if (!connVlan && isPpp && (device as any).wanVlan) {
-        connVlan = (device as any).wanVlan;
+        const dv = Number((device as any).wanVlan);
+        if (!isNaN(dv) && dv >= 1 && dv <= 4094) connVlan = dv;
       }
 
       // Resolve mode (Bridge vs Route) and VLAN mode (TAG vs UNTAG)
@@ -5503,10 +5522,10 @@ ${stringElements}
       const resolvedConnectionType = isPpp ? 'PPPoE' : isBridged ? 'Bridge' : (/static/i.test(connAddressing) ? 'Static' : 'IPoE_DHCP');
 
       const rawEponMode = getSlotOrConn([
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`,
-        `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`,
+        `${slotBase}.X_CT-COM_WANEponLinkConfig.Mode`,
+        `${slotBase}.X_CT_COM_WANEponLinkConfig.Mode`,
+        `${slotBase}.X_CT-COM_WANGponLinkConfig.Mode`,
+        `${slotBase}.X_CT_COM_WANGponLinkConfig.Mode`,
         `${prefix}.X_CT-COM_VLANEnabled`,
         `${prefix}.VLANEnabled`,
       ]);
@@ -5515,8 +5534,8 @@ ${stringElements}
         (/^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)) || (String(rawEponMode) === '0' && !connVlan));
       const isVlanTagMode = explicitUntag
         ? false
-        : (rawEponMode !== undefined && (String(rawEponMode) === '1' || String(rawEponMode).toLowerCase() === 'true' || /^tag$/i.test(String(rawEponMode)))) ||
-          Boolean(connVlan && connVlan > 0) ||
+        : (rawEponMode !== undefined && (/^(?:1|true|tag)$/i.test(String(rawEponMode)))) ||
+          Boolean(connVlan && connVlan >= 1 && connVlan <= 4094) ||
           existingProfile?.vlanMode === 'TAG';
 
       // Resolve service type cleanly (never misclassify compound TR069,INTERNET or OTHER/IPTV)
@@ -5645,9 +5664,19 @@ ${stringElements}
             if (incoming.subnetMask) existing.subnetMask = incoming.subnetMask;
             if (incoming.pppoeUsername) existing.pppoeUsername = incoming.pppoeUsername;
             if (incoming.pppoePasswordEncrypted) existing.pppoePasswordEncrypted = incoming.pppoePasswordEncrypted;
-            if (incoming.vlanId) existing.vlanId = incoming.vlanId;
-            if (incoming.vlanMode) existing.vlanMode = incoming.vlanMode;
-            if (incoming.vlanEnabled !== undefined) existing.vlanEnabled = incoming.vlanEnabled;
+            if (incoming.vlanId && incoming.vlanMode === 'TAG') {
+              existing.vlanId = incoming.vlanId;
+              existing.vlanMode = 'TAG';
+              existing.vlanEnabled = true;
+            } else if (incoming.vlanMode === 'UNTAG') {
+              existing.vlanMode = 'UNTAG';
+              existing.vlanEnabled = false;
+              existing.vlanId = undefined;
+            } else {
+              if (incoming.vlanId) existing.vlanId = incoming.vlanId;
+              if (incoming.vlanMode) existing.vlanMode = incoming.vlanMode;
+              if (incoming.vlanEnabled !== undefined) existing.vlanEnabled = incoming.vlanEnabled;
+            }
             if (incoming.mode) existing.mode = incoming.mode;
             if (incoming.ipAssignment) existing.ipAssignment = incoming.ipAssignment;
             if (incoming.natEnabled !== undefined) existing.natEnabled = incoming.natEnabled;
