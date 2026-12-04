@@ -177,6 +177,7 @@ export const SnmpMonitoringPage: React.FC = () => {
     oid: string;
     loading: boolean;
     rows: Array<{ oid: string; text: string; num: number }>;
+    discoveryJson?: any;
     error?: string;
   }>({ open: false, oid: '1.3.6.1.4.1.37950.1.1.5.12', loading: false, rows: [] });
 
@@ -426,7 +427,7 @@ export const SnmpMonitoringPage: React.FC = () => {
   const handleProbeOid = async (customOid?: string) => {
     if (!selectedTarget) return;
     const oidToWalk = customOid || oidModal.oid || '1.3.6.1.4.1.37950.1.1.5.12';
-    setOidModal((prev) => ({ ...prev, open: true, oid: oidToWalk, loading: true, error: undefined }));
+    setOidModal((prev) => ({ ...prev, open: true, oid: oidToWalk, loading: true, error: undefined, discoveryJson: undefined }));
     try {
       const res = await api.probeSnmpOid(selectedTarget._id, oidToWalk, 120);
       setOidModal((prev) => ({
@@ -443,6 +444,39 @@ export const SnmpMonitoringPage: React.FC = () => {
         loading: false,
         rows: [],
         error: err?.message || 'OID probe failed',
+      }));
+    }
+  };
+
+  const handleFullDiscovery = async () => {
+    if (!selectedTarget) return;
+    setOidModal((prev) => ({
+      ...prev,
+      open: true,
+      loading: true,
+      error: undefined,
+      discoveryJson: undefined,
+      rows: [],
+    }));
+    try {
+      const res = await api.discoverSnmpOlt(selectedTarget._id);
+      const flatRows: Array<{ oid: string; text: string; num: number }> = [];
+      for (const list of Object.values(res?.enterpriseWalks || {})) {
+        for (const r of list as any[]) flatRows.push(r);
+      }
+      setOidModal((prev) => ({
+        ...prev,
+        open: true,
+        loading: false,
+        discoveryJson: res,
+        rows: flatRows.slice(0, 250),
+      }));
+    } catch (err: any) {
+      setOidModal((prev) => ({
+        ...prev,
+        open: true,
+        loading: false,
+        error: err?.message || 'Complete OLT discovery failed',
       }));
     }
   };
@@ -1772,13 +1806,17 @@ add chain=dstnat action=dst-nat protocol=udp dst-port=${mikrotikCfg.externalUdpP
             <Button variant="primary" isLoading={oidModal.loading} onClick={() => handleProbeOid()}>
               Walk OID Subtree
             </Button>
+            <Button variant="success" isLoading={oidModal.loading} onClick={handleFullDiscovery}>
+              Run Full OLT Discovery
+            </Button>
           </div>
           <div className="flex flex-wrap gap-1.5 text-xs">
             {[
-              ['Syrotech/VSOL EPON ONU Mgmt', '1.3.6.1.4.1.37950.1.1.5.12'],
-              ['Syrotech/VSOL Root', '1.3.6.1.4.1.37950'],
+              ['VSOL/Syrotech ONU', '1.3.6.1.4.1.37950.1.1.5.12'],
+              ['VSOL/Syrotech Root', '1.3.6.1.4.1.37950'],
+              ['NSComm/CT-EPON', '1.3.6.1.4.1.17409'],
               ['IEEE EPON MIB', '1.3.6.1.2.1.155'],
-              ['IF-MIB OperStatus', '1.3.6.1.2.1.2.2.1.8'],
+              ['Bridge MACs', '1.3.6.1.2.1.17.7.1.2.2'],
             ].map(([lbl, oid]) => (
               <button
                 key={oid}
@@ -1790,6 +1828,63 @@ add chain=dstnat action=dst-nat protocol=udp dst-port=${mikrotikCfg.externalUdpP
               </button>
             ))}
           </div>
+
+          {oidModal.discoveryJson && (
+            <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl p-3 text-xs text-[#047857] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div>
+                    <strong>sysObjectID:</strong>{' '}
+                    <span className="font-mono">{oidModal.discoveryJson.system?.sysObjectID || 'N/A'}</span>
+                    {' | '}
+                    <strong>Enterprise Root:</strong>{' '}
+                    <span className="font-mono">{oidModal.discoveryJson.system?.detectedEnterpriseRoot || 'N/A'}</span>
+                  </div>
+                  <div className="mt-0.5">
+                    <strong>sysDescr:</strong> {oidModal.discoveryJson.system?.sysDescr || 'N/A'}
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={Copy}
+                    onClick={() => {
+                      navigator.clipboard.writeText(JSON.stringify(oidModal.discoveryJson, null, 2));
+                      showToast('Complete OLT SNMP discovery JSON copied to clipboard.');
+                    }}
+                  >
+                    Copy JSON
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={Download}
+                    onClick={() => {
+                      const blob = new Blob([JSON.stringify(oidModal.discoveryJson, null, 2)], {
+                        type: 'application/json;charset=utf-8',
+                      });
+                      const u = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = u;
+                      a.download = `olt-discovery-${selectedTarget?.name || 'olt'}.json`;
+                      a.click();
+                      URL.revokeObjectURL(u);
+                    }}
+                  >
+                    Download Discovery JSON
+                  </Button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(oidModal.discoveryJson.tablePrefixes || {}).map(([p, cnt]: any) => (
+                  <span key={p} className="bg-white px-2 py-0.5 rounded border border-[#A7F3D0] font-mono text-[11px]">
+                    {p} ({cnt})
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           {oidModal.error && (
             <div className="p-2.5 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">

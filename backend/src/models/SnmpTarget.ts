@@ -105,6 +105,7 @@ export interface ISnmpTarget extends Document {
   systemSummary: {
     sysName?: string;
     sysDescr?: string;
+    sysObjectID?: string;
     sysLocation?: string;
     sysUpTimeSeconds?: number;
     cpuPercent?: number | null;
@@ -223,6 +224,7 @@ const SnmpTargetSchema = new Schema<ISnmpTarget>(
     systemSummary: {
       sysName: { type: String },
       sysDescr: { type: String },
+      sysObjectID: { type: String },
       sysLocation: { type: String },
       sysUpTimeSeconds: { type: Number },
       cpuPercent: { type: Number, default: null },

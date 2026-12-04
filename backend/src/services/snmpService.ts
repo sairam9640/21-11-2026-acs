@@ -66,6 +66,7 @@ import { Tenant } from '../models/Tenant.js';
 
 const MIB_OIDS = {
   sysDescr: '1.3.6.1.2.1.1.1.0',
+  sysObjectID: '1.3.6.1.2.1.1.2.0',
   sysUpTime: '1.3.6.1.2.1.1.3.0',
   sysName: '1.3.6.1.2.1.1.5.0',
   sysLocation: '1.3.6.1.2.1.1.6.0',
@@ -204,6 +205,7 @@ export interface SnmpIngestPayload {
   systemSummary?: {
     sysName?: string;
     sysDescr?: string;
+    sysObjectID?: string;
     sysLocation?: string;
     sysUpTimeSeconds?: number;
     cpuPercent?: number | null;
@@ -567,6 +569,100 @@ export class SnmpService {
   }
 
   /**
+   * Complete Read-Only Phase-2 OLT Discovery Dump:
+   * Fetches sysDescr, sysObjectID, enterprise OID walk, DOT3-EPON MIB, and Bridge MAC tables.
+   */
+  static async discoverOltComplete(target: ISnmpTarget) {
+    const startedAt = Date.now();
+    const session = this.createReadOnlySession(target);
+    try {
+      const sysMap = await this.snmpGet(session, [
+        MIB_OIDS.sysDescr,
+        MIB_OIDS.sysObjectID,
+        MIB_OIDS.sysName,
+        MIB_OIDS.sysLocation,
+        MIB_OIDS.sysUpTime,
+      ]);
+
+      const sysDescr = bufferOrValToString(sysMap[MIB_OIDS.sysDescr]);
+      const sysObjectID = bufferOrValToString(sysMap[MIB_OIDS.sysObjectID]);
+      const sysName = bufferOrValToString(sysMap[MIB_OIDS.sysName]) || target.name;
+      const sysLocation = bufferOrValToString(sysMap[MIB_OIDS.sysLocation]);
+      const sysUpTimeSeconds = Math.floor(bufferOrValToNumber(sysMap[MIB_OIDS.sysUpTime]) / 100);
+
+      // Extract actual enterprise root (e.g. 1.3.6.1.4.1.<entId>)
+      const entMatch = sysObjectID.replace(/^\.+/, '').match(/^(1\.3\.6\.1\.4\.1\.\d+)/);
+      const detectedEnterpriseRoot = entMatch ? entMatch[1] : null;
+
+      const enterpriseRoots = Array.from(
+        new Set(
+          [detectedEnterpriseRoot, '1.3.6.1.4.1.37950', '1.3.6.1.4.1.17409'].filter(
+            Boolean
+          ) as string[]
+        )
+      );
+
+      const enterpriseWalks: Record<string, Array<{ oid: string; text: string; hex?: string; num: number }>> = {};
+      for (const root of enterpriseRoots) {
+        const rows = await this.snmpSubtree(session, root, 600);
+        if (rows.length > 0) {
+          enterpriseWalks[root] = rows.map((r) => ({
+            oid: r.oid,
+            text: bufferOrValToString(r.value),
+            ...(Buffer.isBuffer(r.value) ? { hex: r.value.toString('hex') } : {}),
+            num: bufferOrValToNumber(r.value),
+          }));
+        }
+      }
+
+      const [dot3EponRows, dot1dMacRows, dot1qMacRows] = await Promise.all([
+        this.snmpSubtree(session, '1.3.6.1.2.1.155', 200),
+        this.snmpSubtree(session, '1.3.6.1.2.1.17.4.3', 200),
+        this.snmpSubtree(session, '1.3.6.1.2.1.17.7.1.2.2', 200),
+      ]);
+
+      const formatRows = (rows: Array<{ oid: string; value: any }>) =>
+        rows.map((r) => ({
+          oid: r.oid,
+          text: bufferOrValToString(r.value),
+          ...(Buffer.isBuffer(r.value) ? { hex: r.value.toString('hex') } : {}),
+          num: bufferOrValToNumber(r.value),
+        }));
+
+      const tablePrefixes: Record<string, number> = {};
+      for (const list of Object.values(enterpriseWalks)) {
+        for (const row of list) {
+          const prefix = row.oid.split('.').slice(0, 11).join('.');
+          tablePrefixes[prefix] = (tablePrefixes[prefix] || 0) + 1;
+        }
+      }
+
+      return {
+        success: true,
+        discoveredAt: new Date().toISOString(),
+        durationMs: Date.now() - startedAt,
+        target: { id: target._id, name: target.name, ipAddress: target.ipAddress, snmpPort: target.snmpPort, vendor: target.vendor },
+        system: { sysDescr, sysObjectID, sysName, sysLocation, sysUpTimeSeconds, detectedEnterpriseRoot },
+        tablePrefixes,
+        enterpriseWalks,
+        dot3EponMib: formatRows(dot3EponRows),
+        bridgeMacTables: {
+          dot1dTpFdb: formatRows(dot1dMacRows),
+          dot1qTpFdb: formatRows(dot1qMacRows),
+        },
+        interfacesCount: target.interfaces?.length || 0,
+        interfacesSample: (target.interfaces || []).slice(0, 30),
+      };
+    } finally {
+      try {
+        session.close();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  /**
    * Safe Read-Only OID subtree probe (used by MIB Inspector to inspect vendor enterprise OIDs live).
    */
   static async probeOidSubtree(
@@ -680,6 +776,7 @@ export class SnmpService {
       // 1. Basic System Identity & Health (MIB-II)
       const scalarOids = [
         MIB_OIDS.sysDescr,
+        MIB_OIDS.sysObjectID,
         MIB_OIDS.sysUpTime,
         MIB_OIDS.sysName,
         MIB_OIDS.sysLocation,
@@ -688,6 +785,7 @@ export class SnmpService {
       const sysMap = await this.snmpGet(session, scalarOids);
 
       const sysDescr = bufferOrValToString(sysMap[MIB_OIDS.sysDescr]);
+      const sysObjectID = bufferOrValToString(sysMap[MIB_OIDS.sysObjectID]);
       const sysName = bufferOrValToString(sysMap[MIB_OIDS.sysName]) || target.name;
       const sysLocation = bufferOrValToString(sysMap[MIB_OIDS.sysLocation]);
       const upTicks = bufferOrValToNumber(sysMap[MIB_OIDS.sysUpTime]);
@@ -879,6 +977,7 @@ export class SnmpService {
           systemSummary: {
             sysName,
             sysDescr,
+            sysObjectID,
             sysLocation,
             sysUpTimeSeconds,
             cpuPercent,
@@ -1025,7 +1124,9 @@ export class SnmpService {
           ...(prevOnu || {}),
           ponPort,
           onuIndex,
-          serialNumber: prevOnu?.serialNumber || inf.alias || inf.descr || inf.name,
+          serialNumber:
+            prevOnu?.serialNumber ||
+            (inf.alias && inf.alias !== inf.name ? inf.alias : undefined),
           status: derivedStatus,
           rxMbps: inf.rxMbps ?? prevOnu?.rxMbps ?? 0,
           txMbps: inf.txMbps ?? prevOnu?.txMbps ?? 0,

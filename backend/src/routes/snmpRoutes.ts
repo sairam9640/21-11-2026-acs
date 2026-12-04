@@ -371,6 +371,27 @@ snmpRouter.get('/targets/:id/oid-walk', async (req: AuthenticatedRequest, res: R
 });
 
 /**
+ * GET /api/v1/snmp/targets/:id/discover
+ * Phase-2 Complete OLT SNMP Discovery Dump (sysDescr, sysObjectID, Enterprise MIBs, MAC & EPON tables).
+ */
+snmpRouter.get('/targets/:id/discover', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'SNMP target not found' });
+    }
+    if (target.collectionMode === 'LOCAL_AGENT') {
+      return res.status(400).json({ success: false, error: 'Complete discovery requires DIRECT_POLL mode.' });
+    }
+    const result = await SnmpService.discoverOltComplete(target);
+    res.json(result);
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error?.message || 'Complete OLT discovery failed' });
+  }
+});
+
+/**
  * GET /api/v1/snmp/targets/:id/onu-fleet
  * Returns dynamic PON Ports + ONU Fleet enriched with TR-069 Device & Customer Fiber GIS metadata (strictly Read-Only).
  */

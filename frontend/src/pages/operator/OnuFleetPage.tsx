@@ -661,7 +661,7 @@ export const OnuFleetPage: React.FC = () => {
                                   : 'text-[#047857]'
                               }`}
                             >
-                              {onu.rxPowerDbm !== null ? `${onu.rxPowerDbm} dBm` : '—'}
+                              {onu.rxPowerDbm !== null ? `${onu.rxPowerDbm} dBm` : <span className="text-[#94A3B8]">Unavailable</span>}
                             </div>
                             {onu.txPowerDbm !== null && (
                               <div className="text-[11px] text-[#64748B]">Tx: {onu.txPowerDbm} dBm</div>
@@ -669,17 +669,19 @@ export const OnuFleetPage: React.FC = () => {
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-xs">
                             <div className="font-semibold text-[#0F172A]">
-                              {onu.distanceMeters
-                                ? onu.distanceMeters >= 1000
-                                  ? `${(onu.distanceMeters / 1000).toFixed(2)} km`
-                                  : `${onu.distanceMeters} m`
-                                : '—'}
+                              {onu.distanceMeters ? (
+                                onu.distanceMeters >= 1000 ? (
+                                  `${onu.distanceMeters} m (${(onu.distanceMeters / 1000).toFixed(2)} km)`
+                                ) : (
+                                  `${onu.distanceMeters} m`
+                                )
+                              ) : (
+                                <span className="text-[#94A3B8]">Unavailable</span>
+                              )}
                             </div>
-                            {onu.propagationDelayUs && (
-                              <div className="text-[11px] text-[#64748B]">
-                                {onu.propagationDelayUs} µs • ~{onu.expectedAttenuationDb} dB
-                              </div>
-                            )}
+                            {onu.rttTimeQuanta ? (
+                              <div className="text-[11px] text-[#64748B]">RTT: {onu.rttTimeQuanta} TQ</div>
+                            ) : null}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-xs">
                             <div className="inline-flex items-center text-[#047857] font-semibold">
