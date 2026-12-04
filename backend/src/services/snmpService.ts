@@ -93,6 +93,7 @@ const VENDOR_ENTERPRISE_OIDS = {
   v1600dOnuAuthEntry: '1.3.6.1.4.1.37950.1.1.5.12.1.1',
   v1600dOnuStatus25: '1.3.6.1.4.1.37950.1.1.5.12.1.25',
   v1600dOnuOptics: '1.3.6.1.4.1.37950.1.1.5.12.2.1.8',
+  v1600dOnuOpmPower: '1.3.6.1.4.1.37950.1.1.5.12.2.1.14',
   // V1600G GPON MIB tree
   vsolGponRx: '1.3.6.1.4.1.37950.101.108.1',
   vsolGponTx: '1.3.6.1.4.1.37950.101.108.2',
@@ -440,8 +441,9 @@ export class SnmpService {
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthEntry, 300),
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25, 300),
           ]);
-          const [optRows, legacyEponRows] = await Promise.all([
+          const [optRows, opmPowerRows, legacyEponRows] = await Promise.all([
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuOptics, 300),
+            this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower, 300),
             this.snmpSubtree(session, VENDOR_ENTERPRISE_OIDS.vsolEponRx, 200),
           ]);
           const [nscrtvInfoRows, nscrtvOptRows] = await Promise.all([
@@ -452,18 +454,20 @@ export class SnmpService {
           for (const r of authRows) {
             const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dOnuAuthEntry.length + 1);
             const segs = suffix.split('.').filter(Boolean);
-            if (segs.length < 3) continue;
+            if (segs.length < 2) continue;
             const col = Number(segs[1]);
-            const idxSuffix = segs.slice(2).join('.');
+            const idxSuffix = segs.length >= 3 ? segs.slice(2).join('.') : segs[segs.length - 1];
             const entry = ensure(idxSuffix, true);
             if (Buffer.isBuffer(r.value) && r.value.length === 6) {
               entry.macAddress = Array.from(r.value)
                 .map((b: number) => b.toString(16).padStart(2, '0'))
                 .join(':')
                 .toUpperCase();
-            } else if (col === 2 || col === 3) {
+            } else {
               const s = bufferOrValToString(r.value);
-              if (s && !/^\d+$/.test(s)) entry.serialNumber = s;
+              const macText = s.match(/([0-9a-f]{2}[:\-]){5}[0-9a-f]{2}/i);
+              if (macText) entry.macAddress = macText[0].replace(/-/g, ':').toUpperCase();
+              else if ((col === 2 || col === 3) && s && !/^\d+$/.test(s)) entry.serialNumber = s;
             }
           }
 
@@ -471,18 +475,46 @@ export class SnmpService {
             const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dOnuStatus25.length + 1);
             const segs = suffix.split('.').filter(Boolean);
             if (segs.length < 2) continue;
-            const idxSuffix = segs.slice(Math.max(1, segs.length - 2)).join('.');
+            const col = Number(segs[1]);
+            const idxSuffix = segs.slice(Math.max(2, segs.length - 2)).join('.');
             const code = bufferOrValToNumber(r.value);
             const txt = bufferOrValToString(r.value).toLowerCase();
             const entry = ensure(idxSuffix, true);
-            if (txt.includes('up') || txt.includes('online') || code === 1 || code === 3) {
+            // Column .17 in V1600D .12.1.25.1 carries ONU ranging distance (meters)
+            if (col === 17 && code > 0 && code < 50000) {
+              entry.distanceMeters = code;
+            } else if (txt.includes('up') || txt.includes('online')) {
               entry.status = 'online';
-            } else if (txt.includes('los') || code === 4) {
+            } else if (txt.includes('los')) {
               entry.status = 'los';
-            } else if (txt.includes('dying') || txt.includes('pwr') || code === 6) {
+            } else if (txt.includes('dying') || txt.includes('pwr')) {
               entry.status = 'dying_gasp';
-            } else if (code === 2 || txt.includes('down') || txt.includes('off')) {
+            } else if (txt.includes('down') || txt.includes('off')) {
               entry.status = 'offline';
+            }
+          }
+
+          for (const r of opmPowerRows) {
+            const suffix = r.oid.slice(VENDOR_ENTERPRISE_OIDS.v1600dOnuOpmPower.length + 1);
+            const segs = suffix.split('.').filter(Boolean);
+            if (segs.length < 3) continue;
+            const col = Number(segs[1]);
+            const idxSuffix = segs.slice(2).join('.');
+            const entry = ensure(idxSuffix, true);
+            if (col === 2) {
+              const nm = bufferOrValToString(r.value);
+              if (nm) entry.serialNumber = entry.serialNumber || nm;
+            } else if (col === 3) {
+              const dbm = parseOpticalDbm(r.value);
+              if (dbm !== null) {
+                entry.rxPowerDbm = dbm;
+                if (dbm <= -5 && dbm >= -40 && entry.status !== 'los' && entry.status !== 'dying_gasp') {
+                  entry.status = 'online';
+                }
+              }
+            } else if (col === 4) {
+              const dbm = parseOpticalDbm(r.value);
+              if (dbm !== null) entry.txPowerDbm = dbm;
             }
           }
 
@@ -692,15 +724,23 @@ export class SnmpService {
 
       const enterpriseRoots = Array.from(
         new Set(
-          [detectedEnterpriseRoot, '1.3.6.1.4.1.37950', '1.3.6.1.4.1.17409', '1.3.6.1.4.1.3320'].filter(
-            Boolean
-          ) as string[]
+          [
+            detectedEnterpriseRoot,
+            '1.3.6.1.4.1.37950.1.1.5.10.12',
+            '1.3.6.1.4.1.37950.1.1.5.11',
+            '1.3.6.1.4.1.37950.1.1.5.12.1',
+            '1.3.6.1.4.1.37950.1.1.5.12.2',
+            '1.3.6.1.4.1.37950.1.1.5.13',
+            '1.3.6.1.4.1.37950.12',
+            '1.3.6.1.4.1.17409.2.3.4',
+            '1.3.6.1.4.1.3320.101',
+          ].filter(Boolean) as string[]
         )
       );
 
       const enterpriseWalks: Record<string, Array<{ oid: string; text: string; hex?: string; num: number }>> = {};
       for (const root of enterpriseRoots) {
-        const rows = await this.snmpSubtree(session, root, 1500);
+        const rows = await this.snmpSubtree(session, root, 300);
         if (rows.length > 0) {
           enterpriseWalks[root] = rows.map((r) => ({
             oid: r.oid,
