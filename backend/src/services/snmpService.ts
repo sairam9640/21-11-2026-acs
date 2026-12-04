@@ -329,10 +329,10 @@ export class SnmpService {
               }
               if (rows.length >= maxRows) {
                 finish();
-                return false;
+                return true; // net-snmp convention: return true to STOP walking
               }
             }
-            return true;
+            return false; // net-snmp convention: return false to CONTINUE walking
           },
           () => {
             finish();
@@ -700,7 +700,7 @@ export class SnmpService {
 
       const enterpriseWalks: Record<string, Array<{ oid: string; text: string; hex?: string; num: number }>> = {};
       for (const root of enterpriseRoots) {
-        const rows = await this.snmpSubtree(session, root, 600);
+        const rows = await this.snmpSubtree(session, root, 1500);
         if (rows.length > 0) {
           enterpriseWalks[root] = rows.map((r) => ({
             oid: r.oid,
@@ -1778,9 +1778,9 @@ function subtree(session, oid, max = 1200) {
     session.subtree(oid, 10, (vbs) => {
       for (const vb of vbs || []) {
         if (!snmp.isVarbindError(vb)) out.push({ oid: vb.oid, value: vb.value });
-        if (out.length >= max) { resolve(out); return false; }
+        if (out.length >= max) { resolve(out); return true; }
       }
-      return true;
+      return false;
     }, () => resolve(out));
   });
 }
