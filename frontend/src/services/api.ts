@@ -1515,6 +1515,10 @@ class ApiService {
     });
   }
 
+  async probeSnmpOid(id: string, oid = '1.3.6.1.4.1.37950', limit = 120) {
+    return this.request(`/snmp/targets/${id}/oid-walk?oid=${encodeURIComponent(oid)}&limit=${limit}`);
+  }
+
   async getSnmpAgentScript(id: string) {
     const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
     return this.request(`/snmp/targets/${id}/agent-script?baseUrl=${encodeURIComponent(baseUrl)}`);

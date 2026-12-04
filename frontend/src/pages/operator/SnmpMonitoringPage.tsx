@@ -92,6 +92,15 @@ interface SnmpTargetItem {
   };
   interfaces: SnmpInterface[];
   onuOpticalSnapshot: SnmpOnuSnapshot[];
+  trafficHistory?: Array<{
+    timestamp: string;
+    totalRxMbps: number;
+    totalTxMbps: number;
+    cpuPercent?: number;
+    temperatureC?: number;
+    portsUp: number;
+    portsDown: number;
+  }>;
 }
 
 interface SnmpAlarmItem {
@@ -125,6 +134,14 @@ interface FiberOutageCluster {
   }>;
 }
 
+function classifyInterface(inf: SnmpInterface): 'onu' | 'pon' | 'vlan' | 'uplink' {
+  const n = (inf.name || '').trim();
+  if (/onu\d+|ont\d+/i.test(n)) return 'onu';
+  if (/^vlan|^default$|^br-|^loopback/i.test(n)) return 'vlan';
+  if (inf.isPonPort || /^(?:epon|gpon|xgpon)\d+\/\d+/i.test(n)) return 'pon';
+  return 'uplink';
+}
+
 function formatUptime(seconds?: number): string {
   if (!seconds || seconds <= 0) return '—';
   const d = Math.floor(seconds / 86400);
@@ -150,9 +167,18 @@ export const SnmpMonitoringPage: React.FC = () => {
   const [olts, setOlts] = useState<any[]>([]);
 
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<'interfaces' | 'optical' | 'outages' | 'alarms'>('interfaces');
+  const [activeTab, setActiveTab] = useState<'chassis' | 'interfaces' | 'optical' | 'outages' | 'alarms'>('chassis');
   const [ifFilter, setIfFilter] = useState('');
+  const [ifCategory, setIfCategory] = useState<'all' | 'uplink' | 'pon' | 'onu' | 'vlan'>('all');
   const [onlyUnacked, setOnlyUnacked] = useState(false);
+
+  const [oidModal, setOidModal] = useState<{
+    open: boolean;
+    oid: string;
+    loading: boolean;
+    rows: Array<{ oid: string; text: string; num: number }>;
+    error?: string;
+  }>({ open: false, oid: '1.3.6.1.4.1.37950.1.1.5.12', loading: false, rows: [] });
 
   const [isLoading, setIsLoading] = useState(true);
   const [isPolling, setIsPolling] = useState(false);
@@ -251,10 +277,23 @@ export const SnmpMonitoringPage: React.FC = () => {
     [targets, selectedTargetId]
   );
 
+  const groupedInterfaces = useMemo(() => {
+    const list = selectedTarget?.interfaces || [];
+    return {
+      uplink: list.filter((i) => classifyInterface(i) === 'uplink'),
+      pon: list.filter((i) => classifyInterface(i) === 'pon'),
+      onu: list.filter((i) => classifyInterface(i) === 'onu'),
+      vlan: list.filter((i) => classifyInterface(i) === 'vlan'),
+    };
+  }, [selectedTarget]);
+
   const filteredInterfaces = useMemo(() => {
     if (!selectedTarget) return [];
     const q = ifFilter.trim().toLowerCase();
-    const list = [...(selectedTarget.interfaces || [])];
+    let list = [...(selectedTarget.interfaces || [])];
+    if (ifCategory !== 'all') {
+      list = list.filter((i) => classifyInterface(i) === ifCategory);
+    }
     list.sort((a, b) => {
       const trafficA = (a.rxMbps || 0) + (a.txMbps || 0);
       const trafficB = (b.rxMbps || 0) + (b.txMbps || 0);
@@ -268,7 +307,7 @@ export const SnmpMonitoringPage: React.FC = () => {
         (i.descr || '').toLowerCase().includes(q) ||
         (i.alias || '').toLowerCase().includes(q)
     );
-  }, [selectedTarget, ifFilter]);
+  }, [selectedTarget, ifFilter, ifCategory]);
 
   const visibleAlarms = useMemo(
     () => (onlyUnacked ? alarms.filter((a) => !a.acknowledged) : alarms),
@@ -381,6 +420,30 @@ export const SnmpMonitoringPage: React.FC = () => {
       });
     } finally {
       setIsTesting(false);
+    }
+  };
+
+  const handleProbeOid = async (customOid?: string) => {
+    if (!selectedTarget) return;
+    const oidToWalk = customOid || oidModal.oid || '1.3.6.1.4.1.37950.1.1.5.12';
+    setOidModal((prev) => ({ ...prev, open: true, oid: oidToWalk, loading: true, error: undefined }));
+    try {
+      const res = await api.probeSnmpOid(selectedTarget._id, oidToWalk, 120);
+      setOidModal((prev) => ({
+        ...prev,
+        open: true,
+        oid: oidToWalk,
+        loading: false,
+        rows: res?.rows || [],
+      }));
+    } catch (err: any) {
+      setOidModal((prev) => ({
+        ...prev,
+        open: true,
+        loading: false,
+        rows: [],
+        error: err?.message || 'OID probe failed',
+      }));
     }
   };
 
@@ -622,6 +685,16 @@ export const SnmpMonitoringPage: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {selectedTarget.collectionMode === 'DIRECT_POLL' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          icon={Radio}
+                          onClick={() => handleProbeOid('1.3.6.1.4.1.37950.1.1.5.12')}
+                        >
+                          MIB Inspector
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="outline"
@@ -708,6 +781,12 @@ export const SnmpMonitoringPage: React.FC = () => {
                   onChange={(id) => setActiveTab(id as any)}
                   tabs={[
                     {
+                      id: 'chassis',
+                      label: 'OLT Chassis & Overview',
+                      count: (groupedInterfaces.uplink.length || 0) + (groupedInterfaces.pon.length || 0),
+                      icon: Server,
+                    },
+                    {
                       id: 'interfaces',
                       label: 'Port Traffic & Interfaces',
                       count: selectedTarget?.interfaces?.length || 0,
@@ -715,7 +794,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                     },
                     {
                       id: 'optical',
-                      label: 'ONU Optical Power',
+                      label: 'ONUs & Optical Ranging',
                       count: selectedTarget?.onuOpticalSnapshot?.length || 0,
                       icon: Radio,
                     },
@@ -735,20 +814,278 @@ export const SnmpMonitoringPage: React.FC = () => {
                 />
 
                 <div className="p-4">
+                  {/* TAB 0: Dedicated Managed OLT Chassis & Live Overview */}
+                  {activeTab === 'chassis' && selectedTarget && (
+                    <div className="space-y-4">
+                      {/* Dark Hardware Front-Panel Chassis Strip */}
+                      <div className="bg-[#0F172A] text-white rounded-xl p-4 space-y-4 border border-[#1E293B]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs uppercase tracking-wider text-[#94A3B8] font-semibold">
+                              Virtual OLT Front Panel • {selectedTarget.vendor} ({selectedTarget.ipAddress})
+                            </div>
+                            <div className="text-xs text-[#CBD5E1] mt-0.5">
+                              {selectedTarget.systemSummary?.sysName || selectedTarget.name}
+                            </div>
+                          </div>
+                          <div className="flex items-center space-x-3 text-xs">
+                            <span className="inline-flex items-center space-x-1">
+                              <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                              <span>UP</span>
+                            </span>
+                            <span className="inline-flex items-center space-x-1">
+                              <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+                              <span>DOWN</span>
+                            </span>
+                            <span className="inline-flex items-center space-x-1">
+                              <span className="w-2 h-2 rounded-full bg-[#64748B]" />
+                              <span>UNKNOWN</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* PON Ports Matrix (EPON / GPON) */}
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2">
+                            PON SFP Slots ({groupedInterfaces.pon.length})
+                          </div>
+                          {groupedInterfaces.pon.length === 0 ? (
+                            <div className="text-xs text-[#64748B] italic">No PON ports detected yet.</div>
+                          ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                              {groupedInterfaces.pon.map((p) => {
+                                const led =
+                                  p.operStatus === 'up'
+                                    ? 'bg-[#10B981] shadow-[0_0_8px_#10B981]'
+                                    : p.operStatus === 'down'
+                                    ? 'bg-[#EF4444]'
+                                    : 'bg-[#64748B]';
+                                return (
+                                  <button
+                                    key={p.ifIndex}
+                                    onClick={() => {
+                                      setIfFilter(p.name.replace('/', ''));
+                                      setIfCategory('onu');
+                                      setActiveTab('interfaces');
+                                    }}
+                                    className="text-left bg-[#1E293B] hover:bg-[#334155] border border-[#334155] rounded-lg p-2.5 transition"
+                                  >
+                                    <div className="flex items-center justify-between">
+                                      <span className="font-mono text-xs font-bold text-white">{p.name}</span>
+                                      <span className={`w-2.5 h-2.5 rounded-full ${led}`} />
+                                    </div>
+                                    <div className="mt-1.5 text-[11px] text-[#94A3B8] flex justify-between">
+                                      <span>↓ {p.rxMbps.toFixed(1)}M</span>
+                                      <span>↑ {p.txMbps.toFixed(1)}M</span>
+                                    </div>
+                                    <div className="mt-1 text-[10px] text-[#38BDF8] font-medium">
+                                      {p.totalOnuCount !== undefined
+                                        ? `ONUs: ${p.activeOnuCount ?? 0}/${p.totalOnuCount} Up`
+                                        : p.operStatus.toUpperCase()}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* GE / SFP Uplink Ports */}
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2">
+                            Uplink / Gigabit Ethernet Ports ({groupedInterfaces.uplink.length})
+                          </div>
+                          {groupedInterfaces.uplink.length === 0 ? (
+                            <div className="text-xs text-[#64748B] italic">No GE/Ethernet ports detected yet.</div>
+                          ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-2">
+                              {groupedInterfaces.uplink.map((g) => {
+                                const led =
+                                  g.operStatus === 'up'
+                                    ? 'bg-[#10B981] shadow-[0_0_6px_#10B981]'
+                                    : g.operStatus === 'down'
+                                    ? 'bg-[#EF4444]'
+                                    : 'bg-[#64748B]';
+                                return (
+                                  <div
+                                    key={g.ifIndex}
+                                    className="bg-[#1E293B] border border-[#334155] rounded-lg p-2 text-center"
+                                  >
+                                    <div className="flex items-center justify-between">
+                                      <span className="font-mono text-[11px] font-bold text-white">{g.name}</span>
+                                      <span className={`w-2 h-2 rounded-full ${led}`} />
+                                    </div>
+                                    <div className="text-[10px] text-[#CBD5E1] mt-1">
+                                      {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`}
+                                    </div>
+                                    <div className="text-[10px] text-[#94A3B8] mt-0.5 font-mono">
+                                      {(g.rxMbps + g.txMbps).toFixed(1)}M
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* VLAN / Management Sub-Interfaces */}
+                        {groupedInterfaces.vlan.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#1E293B]">
+                            <span className="text-[11px] font-semibold uppercase text-[#94A3B8]">VLANs:</span>
+                            {groupedInterfaces.vlan.map((v) => (
+                              <span
+                                key={v.ifIndex}
+                                className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-[#1E293B] border border-[#334155] text-xs font-mono"
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    v.operStatus === 'up'
+                                      ? 'bg-[#10B981]'
+                                      : v.operStatus === 'down'
+                                      ? 'bg-[#EF4444]'
+                                      : 'bg-[#64748B]'
+                                  }`}
+                                />
+                                <span>{v.name}</span>
+                                <span className="text-[#94A3B8]">
+                                  ({v.rxMbps.toFixed(1)}/{v.txMbps.toFixed(1)}M)
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Inventory Breakdown + Live Traffic History Bars */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="border border-[#E2E8F0] rounded-xl p-4 space-y-3">
+                          <div className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+                            OLT Logical Interface Summary
+                          </div>
+                          <div className="grid grid-cols-2 gap-2.5 text-xs">
+                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
+                              <div className="text-[#64748B]">PON Ports Up</div>
+                              <div className="text-base font-bold text-[#0F172A] mt-0.5">
+                                {groupedInterfaces.pon.filter((i) => i.operStatus === 'up').length} /{' '}
+                                {groupedInterfaces.pon.length}
+                              </div>
+                            </div>
+                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
+                              <div className="text-[#64748B]">GE Uplinks Up</div>
+                              <div className="text-base font-bold text-[#0F172A] mt-0.5">
+                                {groupedInterfaces.uplink.filter((i) => i.operStatus === 'up').length} /{' '}
+                                {groupedInterfaces.uplink.length}
+                              </div>
+                            </div>
+                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
+                              <div className="text-[#64748B]">ONUs Detected</div>
+                              <div className="text-base font-bold text-[#047857] mt-0.5">
+                                {(selectedTarget.onuOpticalSnapshot || []).filter((o) => o.status === 'online').length}{' '}
+                                / {Math.max(groupedInterfaces.onu.length, (selectedTarget.onuOpticalSnapshot || []).length)}{' '}
+                                Online
+                              </div>
+                            </div>
+                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
+                              <div className="text-[#64748B]">Poll Latency</div>
+                              <div className="text-base font-bold text-[#1D4ED8] mt-0.5">
+                                {selectedTarget.lastPollDurationMs ? `${selectedTarget.lastPollDurationMs} ms` : '—'}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="border border-[#E2E8F0] rounded-xl p-4 space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold uppercase tracking-wider text-[#64748B]">
+                              Live Throughput History
+                            </span>
+                            <span className="text-[#64748B]">
+                              {(selectedTarget.trafficHistory || []).length} samples
+                            </span>
+                          </div>
+                          {(selectedTarget.trafficHistory || []).length === 0 ? (
+                            <div className="py-8 text-center text-xs text-[#64748B]">
+                              Traffic history populates automatically across poll cycles.
+                            </div>
+                          ) : (
+                            <div className="h-28 flex items-end space-x-1.5 pt-2">
+                              {(() => {
+                                const samples = (selectedTarget.trafficHistory || []).slice(-20);
+                                const peak = Math.max(
+                                  1,
+                                  ...samples.map((s) => Math.max(s.totalRxMbps || 0, s.totalTxMbps || 0))
+                                );
+                                return samples.map((s, idx) => {
+                                  const rxPct = Math.max(6, Math.round(((s.totalRxMbps || 0) / peak) * 100));
+                                  const txPct = Math.max(6, Math.round(((s.totalTxMbps || 0) / peak) * 100));
+                                  return (
+                                    <div
+                                      key={idx}
+                                      className="flex-1 flex items-end space-x-0.5 h-full"
+                                      title={`${new Date(s.timestamp).toLocaleTimeString()} — ↓${s.totalRxMbps} / ↑${s.totalTxMbps} Mbps`}
+                                    >
+                                      <div
+                                        className="flex-1 bg-[#10B981] rounded-t-xs"
+                                        style={{ height: `${rxPct}%` }}
+                                      />
+                                      <div
+                                        className="flex-1 bg-[#1677FF] rounded-t-xs"
+                                        style={{ height: `${txPct}%` }}
+                                      />
+                                    </div>
+                                  );
+                                });
+                              })()}
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                            <span>Green: Download (Rx) • Blue: Upload (Tx)</span>
+                            <button
+                              onClick={() => setActiveTab('optical')}
+                              className="text-[#1677FF] font-semibold hover:underline"
+                            >
+                              View ONU Matrix &rarr;
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* TAB 1: Port Traffic & Interfaces */}
                   {activeTab === 'interfaces' && (
                     <div className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="w-64">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(
+                            [
+                              ['all', `All (${selectedTarget?.interfaces?.length || 0})`],
+                              ['pon', `PON Ports (${groupedInterfaces.pon.length})`],
+                              ['uplink', `GE / Uplinks (${groupedInterfaces.uplink.length})`],
+                              ['onu', `ONUs (${groupedInterfaces.onu.length})`],
+                              ['vlan', `VLANs (${groupedInterfaces.vlan.length})`],
+                            ] as const
+                          ).map(([cat, lbl]) => (
+                            <button
+                              key={cat}
+                              onClick={() => setIfCategory(cat)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
+                                ifCategory === cat
+                                  ? 'bg-[#EFF6FF] border-[#1677FF] text-[#1677FF]'
+                                  : 'bg-white border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="w-60">
                           <Input
-                            placeholder="Filter interface (e.g. pon, sfp, ether)..."
+                            placeholder="Filter interface (e.g. GE0, EPON, ONU)..."
                             value={ifFilter}
                             onChange={(e) => setIfFilter(e.target.value)}
                           />
                         </div>
-                        <span className="text-xs text-[#64748B]">
-                          Sorted by highest live traffic • 64-bit IF-MIB counters
-                        </span>
                       </div>
 
                       {filteredInterfaces.length === 0 ? (
@@ -781,16 +1118,25 @@ export const SnmpMonitoringPage: React.FC = () => {
                                     )}
                                   </td>
                                   <td className="py-2.5 px-3">
-                                    {inf.isPonPort ? (
-                                      <Badge variant="purple">PON Port</Badge>
-                                    ) : inf.isUplink ? (
-                                      <Badge variant="info">Uplink</Badge>
-                                    ) : (
-                                      <Badge variant="neutral">Ethernet</Badge>
-                                    )}
+                                    {(() => {
+                                      const cat = classifyInterface(inf);
+                                      if (cat === 'pon') return <Badge variant="purple">PON Port</Badge>;
+                                      if (cat === 'onu') return <Badge variant="success">ONU Link</Badge>;
+                                      if (cat === 'vlan') return <Badge variant="warning">VLAN</Badge>;
+                                      return <Badge variant="info">GE / Uplink</Badge>;
+                                    })()}
                                   </td>
                                   <td className="py-2.5 px-3">
-                                    <Badge variant={inf.operStatus === 'up' ? 'success' : 'danger'} dot>
+                                    <Badge
+                                      variant={
+                                        inf.operStatus === 'up'
+                                          ? 'success'
+                                          : inf.operStatus === 'down'
+                                          ? 'danger'
+                                          : 'neutral'
+                                      }
+                                      dot
+                                    >
                                       {inf.operStatus.toUpperCase()}
                                     </Badge>
                                   </td>
@@ -1402,6 +1748,68 @@ add chain=dstnat action=dst-nat protocol=udp dst-port=${mikrotikCfg.externalUdpP
             >
               Copy RouterOS Commands
             </Button>
+          </div>
+        </div>
+      </Modal>
+      {/* Read-Only MIB / OID Subtree Probe Modal */}
+      <Modal
+        isOpen={oidModal.open}
+        onClose={() => setOidModal((p) => ({ ...p, open: false }))}
+        title={`Read-Only SNMP MIB Inspector (${selectedTarget?.name || 'OLT'})`}
+        subtitle="Walk any SNMP subtree (Read-Only GETNEXT/BULK) to inspect raw vendor OIDs."
+        maxWidth="2xl"
+      >
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex-1 min-w-[240px]">
+              <Input
+                label="Base Enterprise / MIB OID"
+                value={oidModal.oid}
+                onChange={(e) => setOidModal((p) => ({ ...p, oid: e.target.value }))}
+                placeholder="e.g. 1.3.6.1.4.1.37950.1.1.5.12"
+              />
+            </div>
+            <Button variant="primary" isLoading={oidModal.loading} onClick={() => handleProbeOid()}>
+              Walk OID Subtree
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-xs">
+            {[
+              ['Syrotech/VSOL EPON ONU Mgmt', '1.3.6.1.4.1.37950.1.1.5.12'],
+              ['Syrotech/VSOL Root', '1.3.6.1.4.1.37950'],
+              ['IEEE EPON MIB', '1.3.6.1.2.1.155'],
+              ['IF-MIB OperStatus', '1.3.6.1.2.1.2.2.1.8'],
+            ].map(([lbl, oid]) => (
+              <button
+                key={oid}
+                type="button"
+                onClick={() => handleProbeOid(oid)}
+                className="px-2 py-1 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-[#EFF6FF] text-[#334155]"
+              >
+                {lbl} ({oid})
+              </button>
+            ))}
+          </div>
+
+          {oidModal.error && (
+            <div className="p-2.5 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+              {oidModal.error}
+            </div>
+          )}
+
+          <div className="bg-[#0F172A] text-[#E2E8F0] rounded-xl p-3 max-h-72 overflow-y-auto font-mono text-xs space-y-1">
+            {oidModal.loading ? (
+              <div className="text-[#94A3B8]">Walking {oidModal.oid} (Read-Only)...</div>
+            ) : oidModal.rows.length === 0 ? (
+              <div className="text-[#94A3B8]">No OID rows returned for {oidModal.oid}.</div>
+            ) : (
+              oidModal.rows.map((r, i) => (
+                <div key={i} className="flex justify-between gap-3 border-b border-[#1E293B] pb-0.5">
+                  <span className="text-[#38BDF8] break-all">{r.oid}</span>
+                  <span className="text-[#A7F3D0] shrink-0">{r.text || r.num}</span>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </Modal>

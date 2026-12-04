@@ -346,6 +346,29 @@ snmpRouter.post('/targets/:id/poll', async (req: AuthenticatedRequest, res: Resp
 });
 
 /**
+ * GET /api/v1/snmp/targets/:id/oid-walk?oid=1.3.6.1.4.1.37950
+ * Strictly Read-Only live MIB/OID subtree probe for inspecting OLT vendor tables.
+ */
+snmpRouter.get('/targets/:id/oid-walk', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'SNMP target not found' });
+    }
+    if (target.collectionMode === 'LOCAL_AGENT') {
+      return res.status(400).json({ success: false, error: 'Direct OID walk requires DIRECT_POLL mode.' });
+    }
+    const oid = String(req.query.oid || '1.3.6.1.4.1.37950').trim();
+    const maxRows = Math.min(200, Math.max(10, Number(req.query.limit || 120)));
+    const result = await SnmpService.probeOidSubtree(target, oid, maxRows);
+    res.json(result);
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error?.message || 'OID probe failed' });
+  }
+});
+
+/**
  * GET /api/v1/snmp/targets/:id/agent-script
  * Generates a customized Read-Only Local Network Collector script (.js) for Private-IP OLTs behind NAT.
  */

@@ -445,6 +445,37 @@ export class SnmpService {
   }
 
   /**
+   * Safe Read-Only OID subtree probe (used by MIB Inspector to inspect vendor enterprise OIDs live).
+   */
+  static async probeOidSubtree(
+    target: ISnmpTarget,
+    baseOid = '1.3.6.1.4.1.37950',
+    maxRows = 120
+  ): Promise<{ success: boolean; baseOid: string; count: number; rows: Array<{ oid: string; text: string; num: number }> }> {
+    const cleanOid = String(baseOid || '1.3.6.1.4.1.37950').replace(/[^0-9.]/g, '').replace(/^\.+|\.+$/g, '') || '1.3.6.1.4.1.37950';
+    const session = this.createReadOnlySession(target);
+    try {
+      const raw = await this.snmpSubtree(session, cleanOid, Math.min(200, Math.max(10, maxRows)));
+      return {
+        success: true,
+        baseOid: cleanOid,
+        count: raw.length,
+        rows: raw.map((r) => ({
+          oid: r.oid,
+          text: bufferOrValToString(r.value),
+          num: bufferOrValToNumber(r.value),
+        })),
+      };
+    } finally {
+      try {
+        session.close();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  /**
    * Fast Read-Only SNMP connectivity diagnostic for Add/Test UI flow.
    */
   static async testTargetConnection(input: {
@@ -791,13 +822,59 @@ export class SnmpService {
       }
     }
 
-    // 2. Detect ONU Optical Drops (Power Cut Dying-Gasp vs Fiber Cut LOS) & Compute Distance Ranging Metrics
-    const normalizedIncomingOnus = Array.isArray(payload.onuOpticalSnapshot)
-      ? payload.onuOpticalSnapshot.map((o) => calculateOnuRangingMetrics(o))
-      : undefined;
-    const nextOnus =
-      normalizedIncomingOnus ??
-      (target.onuOpticalSnapshot || []).map((o) => calculateOnuRangingMetrics(o));
+    // 2. Detect ONU Optical Drops & Auto-Synthesize EPON/GPON Logical ONU Interfaces (e.g. EPON01ONU1 -> EPON0/1 ONU-1)
+    const onuSynthMap = new Map<string, ISnmpOnuOpticalSnapshot>();
+    const existingList = Array.isArray(payload.onuOpticalSnapshot)
+      ? payload.onuOpticalSnapshot
+      : target.onuOpticalSnapshot || [];
+    for (const o of existingList) {
+      const norm = calculateOnuRangingMetrics(o);
+      onuSynthMap.set(`${norm.ponPort.toUpperCase()}#${norm.onuIndex}`, norm);
+    }
+
+    const ponCounts = new Map<string, { total: number; active: number }>();
+    for (const inf of nextInterfaces) {
+      const m = inf.name.match(/^(epon|gpon|xgpon)0?(\d+)[/:_]?onu0?(\d+)$/i);
+      if (m) {
+        const prefix = m[1].toUpperCase();
+        const ponPort = `${prefix}0/${m[2]}`;
+        const onuIndex = String(parseInt(m[3], 10));
+        const key = `${ponPort.toUpperCase()}#${onuIndex}`;
+        const prevOnu = onuSynthMap.get(key);
+        const derivedStatus: ISnmpOnuOpticalSnapshot['status'] =
+          prevOnu && (prevOnu.status === 'los' || prevOnu.status === 'dying_gasp')
+            ? prevOnu.status
+            : inf.operStatus === 'up'
+            ? 'online'
+            : 'offline';
+        const merged = calculateOnuRangingMetrics({
+          ...(prevOnu || {}),
+          ponPort,
+          onuIndex,
+          serialNumber: prevOnu?.serialNumber || inf.alias || inf.descr || inf.name,
+          status: derivedStatus,
+        });
+        onuSynthMap.set(key, merged);
+
+        const c = ponCounts.get(ponPort.toUpperCase()) || { total: 0, active: 0 };
+        c.total += 1;
+        if (merged.status === 'online') c.active += 1;
+        ponCounts.set(ponPort.toUpperCase(), c);
+      }
+    }
+
+    for (const inf of nextInterfaces) {
+      if (inf.isPonPort) {
+        const c = ponCounts.get(inf.name.toUpperCase());
+        if (c) {
+          inf.totalOnuCount = c.total;
+          inf.activeOnuCount = c.active;
+        }
+      }
+    }
+
+    const nextOnus = Array.from(onuSynthMap.values());
+    const normalizedIncomingOnus = nextOnus.length > 0 ? nextOnus : undefined;
     if (normalizedIncomingOnus && normalizedIncomingOnus.length > 0) {
       const losOnus = normalizedIncomingOnus.filter((o) => o.status === 'los');
       const dyingGaspOnus = normalizedIncomingOnus.filter((o) => o.status === 'dying_gasp');
@@ -876,7 +953,7 @@ export class SnmpService {
     if (nextInterfaces.length > 0) {
       target.interfaces = nextInterfaces;
     }
-    if (Array.isArray(payload.onuOpticalSnapshot)) {
+    if (nextOnus.length > 0) {
       target.onuOpticalSnapshot = nextOnus;
     }
 
