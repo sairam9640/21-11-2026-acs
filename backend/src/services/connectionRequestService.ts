@@ -114,9 +114,10 @@ async function sendDirectConnectionRequest(
   const path = urlObj.pathname + (urlObj.search || '');
   const port = urlObj.port ? parseInt(urlObj.port, 10) : (urlObj.protocol === 'https:' ? 443 : 80);
 
-  // Fallback to URL-embedded credentials or standard CPE credentials
-  const user = username || decodeURIComponent(urlObj.username) || 'cpe';
-  const pass = password || decodeURIComponent(urlObj.password) || 'cpe_password';
+  // Use explicit ConnectionRequest credentials or URL-embedded credentials (never guess hardcoded default secrets unless explicitly allowed)
+  const allowLegacyFallback = process.env.ALLOW_DEFAULT_CPE_CR_FALLBACK === 'true';
+  const user = username || decodeURIComponent(urlObj.username) || (allowLegacyFallback ? 'cpe' : '');
+  const pass = password || decodeURIComponent(urlObj.password) || (allowLegacyFallback ? 'cpe_password' : '');
 
   // Step 1: Initial unauthenticated probe (CPE usually replies 401 with WWW-Authenticate)
   const initialResult = await new Promise<{ statusCode?: number; authHeader?: string }>((resolve) => {
@@ -257,7 +258,10 @@ export async function sendUdpConnectionRequest(
  * Trigger on-demand TR-069 Connection Request via internal GenieACS NBI (port 7557),
  * direct RFC 2617 Digest Authenticated TCP ConnectionRequestURL, or Annex G STUN/UDP fallback.
  */
-export async function triggerGenieAcsConnectionRequest(serialNumber: string): Promise<boolean> {
+export async function triggerGenieAcsConnectionRequest(
+  serialNumber: string,
+  tenantId?: string | any
+): Promise<boolean> {
   if (!serialNumber) return false;
 
   // 1. Try GenieACS NBI (port 7557) first if local cluster has GenieACS sidecar active
@@ -311,6 +315,7 @@ export async function triggerGenieAcsConnectionRequest(serialNumber: string): Pr
   // 2. Direct RFC 2617 Digest Authenticated Connection Request to physical ONT
   try {
     const dev = await Device.findOne({
+      ...(tenantId ? { tenantId } : {}),
       $or: [
         { serialNumber },
         { serialNumber: serialNumber.toLowerCase() },
@@ -345,8 +350,10 @@ export async function triggerGenieAcsConnectionRequest(serialNumber: string): Pr
 
     addPair(savedUser, savedPass);
     addPair(tenantCreds.connectionRequestUsername, tenantCreds.connectionRequestPassword);
-    addPair(savedUser || tenantCreds.connectionRequestUsername, 'cpe_password');
-    addPair('cpe', 'cpe_password');
+    if (process.env.ALLOW_DEFAULT_CPE_CR_FALLBACK === 'true') {
+      addPair(savedUser || tenantCreds.connectionRequestUsername, 'cpe_password');
+      addPair('cpe', 'cpe_password');
+    }
     if (dev?.cwmpUsername && dev?.cwmpPassword) addPair(dev.cwmpUsername, dev.cwmpPassword);
     addPair(tenantCreds.acsUsername, tenantCreds.acsPassword);
 

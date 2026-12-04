@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import crypto from 'crypto';
 import mongoose, { Types } from 'mongoose';
 import { Tenant } from '../src/models/Tenant.js';
 import { Customer } from '../src/models/Customer.js';
@@ -175,11 +176,28 @@ describe('AI ACS OS — Enterprise Architecture & ISP Operations Platform Tests'
       },
     };
 
+    // Ensure unsigned webhook is strictly rejected with 401
+    await expect(
+      PaymentGatewayService.handleWebhook({
+        gateway: 'RAZORPAY',
+        tenantSlug: testTenant.slug,
+        rawBody: mockWebhookBody,
+        headers: {},
+      })
+    ).rejects.toThrow('Missing Razorpay webhook signature header');
+
+    const rawPayloadStr = JSON.stringify(mockWebhookBody);
+    const validSignature = crypto
+      .createHmac('sha256', 'whsec_apex_rzp_99')
+      .update(rawPayloadStr)
+      .digest('hex');
+
     const webhookResult = await PaymentGatewayService.handleWebhook({
       gateway: 'RAZORPAY',
       tenantSlug: testTenant.slug,
       rawBody: mockWebhookBody,
-      headers: {},
+      rawBodyString: rawPayloadStr,
+      headers: { 'x-razorpay-signature': validSignature },
     });
 
     expect(webhookResult.success).toBe(true);
@@ -193,7 +211,8 @@ describe('AI ACS OS — Enterprise Architecture & ISP Operations Platform Tests'
       gateway: 'RAZORPAY',
       tenantSlug: testTenant.slug,
       rawBody: mockWebhookBody,
-      headers: {},
+      rawBodyString: rawPayloadStr,
+      headers: { 'x-razorpay-signature': validSignature },
     });
     expect(secondWebhookResult.success).toBe(true);
     expect(secondWebhookResult.message).toContain('Idempotent OK');

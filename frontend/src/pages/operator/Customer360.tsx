@@ -77,6 +77,7 @@ export const Customer360: React.FC = () => {
 
   const [isRenewModalOpen, setIsRenewModalOpen] = useState(false);
   const [renewForm, setRenewForm] = useState({ validityDays: 30, paymentAmount: 699, paymentMode: 'CASH', paymentReference: '' });
+  const [isGeneratingInvoice, setIsGeneratingInvoice] = useState(false);
 
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
   const [whatsAppForm, setWhatsAppForm] = useState({ eventType: 'PAYMENT_RECEIVED', message: '' });
@@ -317,6 +318,27 @@ export const Customer360: React.FC = () => {
       fetch360Data();
     } catch (err: any) {
       alert('Error renewing plan: ' + err.message);
+    }
+  };
+
+  const handleGenerateInvoice = async () => {
+    if (!id) return;
+    setIsGeneratingInvoice(true);
+    try {
+      const res: any = await api.generateInvoice({ customerId: id });
+      if (res?.success) {
+        setFeedback({
+          type: 'success',
+          message: `Tax invoice ${res.invoice?.invoiceNumber || ''} generated successfully!`,
+        });
+        fetch360Data();
+      } else {
+        setFeedback({ type: 'error', message: res?.error || 'Failed to generate invoice' });
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Error generating invoice' });
+    } finally {
+      setIsGeneratingInvoice(false);
     }
   };
 
@@ -1661,15 +1683,26 @@ export const Customer360: React.FC = () => {
           {/* TAB 9: BILLING & INVOICES */}
           {activeTab === 'billing' && (
             <Card className="overflow-hidden border border-slate-200 bg-white rounded-2xl shadow-xs">
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm">Tax Invoices & Payment Ledger</h3>
                   <p className="text-xs text-slate-500 mt-0.5">Official GST receipts and subscription payments</p>
                 </div>
-                <Button size="sm" onClick={() => setIsRenewModalOpen(true)} className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
-                  <CreditCard className="w-3.5 h-3.5 mr-1" />
-                  Record Payment
-                </Button>
+                <div className="flex items-center space-x-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    isLoading={isGeneratingInvoice}
+                    onClick={handleGenerateInvoice}
+                    className="text-xs font-bold"
+                  >
+                    Generate Invoice
+                  </Button>
+                  <Button size="sm" onClick={() => setIsRenewModalOpen(true)} className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
+                    <CreditCard className="w-3.5 h-3.5 mr-1" />
+                    Record Payment
+                  </Button>
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -1691,31 +1724,60 @@ export const Customer360: React.FC = () => {
                         <td colSpan={7} className="py-6 text-center text-slate-400 italic">No payment invoices recorded.</td>
                       </tr>
                     ) : (
-                      data.billingHistory.map((b: any, idx: number) => (
-                        <tr key={idx} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">{b.referenceNumber}</td>
-                          <td className="py-3 px-4 font-semibold text-slate-800">{b.description}</td>
-                          <td className="py-3 px-4 font-mono font-black text-emerald-700">₹{b.amount}</td>
-                          <td className="py-3 px-4 text-slate-600 font-mono">{b.paymentMode}</td>
-                          <td className="py-3 px-4">
-                            <Badge variant="success">Paid</Badge>
-                          </td>
-                          <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
-                            {new Date(b.date).toLocaleDateString()}
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <a
-                              href={`/api/v1/operator/billing/invoices/${b.referenceNumber}/download?token=${localStorage.getItem('token') || ''}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center text-xs font-bold text-sky-700 hover:underline"
-                            >
-                              <Download className="w-3 h-3 mr-1" />
-                              Print
-                            </a>
-                          </td>
-                        </tr>
-                      ))
+                      data.billingHistory.map((b: any, idx: number) => {
+                        const isPaid = /paid|success|settled/i.test(String(b.status || ''));
+                        const invoiceTarget = b.invoiceId || b.referenceNumber;
+                        return (
+                          <tr key={idx} className="hover:bg-slate-50">
+                            <td className="py-3 px-4 font-mono font-bold text-slate-900">{b.invoiceNumber || b.referenceNumber}</td>
+                            <td className="py-3 px-4 font-semibold text-slate-800">{b.description}</td>
+                            <td className="py-3 px-4 font-mono font-black text-emerald-700">₹{b.amount}</td>
+                            <td className="py-3 px-4 text-slate-600 font-mono">{b.paymentMode}</td>
+                            <td className="py-3 px-4">
+                              <Badge variant={isPaid ? 'success' : 'warning'}>{b.invoiceStatus || b.status || 'PAID'}</Badge>
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
+                              {new Date(b.date).toLocaleDateString()}
+                            </td>
+                            <td className="py-3 px-4 text-right space-x-2">
+                              {!isPaid && b.invoiceId && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await api.settleInvoice(b.invoiceId, { paymentMethod: 'CASH', amountPaid: b.amount });
+                                      setFeedback({ type: 'success', message: `Invoice ${b.invoiceNumber || b.invoiceId} marked PAID.` });
+                                      fetch360Data();
+                                    } catch (err: any) {
+                                      alert(err?.message || 'Failed to mark invoice paid');
+                                    }
+                                  }}
+                                  className="inline-flex items-center text-xs font-bold text-emerald-700 hover:underline cursor-pointer"
+                                >
+                                  Mark Paid
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await api.openInvoiceReceipt(
+                                      `/api/v1/operator/billing/invoices/${encodeURIComponent(invoiceTarget)}/download`,
+                                      b.invoiceNumber || b.referenceNumber
+                                    );
+                                  } catch (err: any) {
+                                    alert(err?.message || 'Unable to download invoice');
+                                  }
+                                }}
+                                className="inline-flex items-center text-xs font-bold text-sky-700 hover:underline cursor-pointer"
+                              >
+                                <Download className="w-3 h-3 mr-1" />
+                                Print / Download
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

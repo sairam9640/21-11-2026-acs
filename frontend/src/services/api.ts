@@ -953,6 +953,54 @@ class ApiService {
     return this.request(`/operator/billing/invoices/customer/${customerId}`);
   }
 
+  /**
+   * Fetch and open/download an HTML tax invoice using Authorization header (never puts JWT in URL)
+   */
+  async openInvoiceReceipt(receiptPath: string, invoiceLabel?: string) {
+    const token = this.getToken();
+    if (!token) {
+      throw new Error('Authentication token required. Please sign in.');
+    }
+    const cleanPath = receiptPath.startsWith('/api/v1')
+      ? `${API_BASE}${receiptPath.slice('/api/v1'.length)}`
+      : receiptPath.startsWith('/')
+      ? `${API_BASE}${receiptPath}`
+      : `${API_BASE}/${receiptPath}`;
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+    };
+    const slug = this.getTenantSlug();
+    if (slug) headers['X-Tenant-Slug'] = slug;
+
+    const res = await fetch(cleanPath, { method: 'GET', headers });
+    if (!res.ok) {
+      let errMsg = `Failed to download invoice (${res.status})`;
+      try {
+        const parsed = await res.json();
+        if (parsed?.error) errMsg = parsed.error;
+      } catch {
+        const text = await res.text().catch(() => '');
+        if (text) errMsg = text;
+      }
+      throw new Error(errMsg);
+    }
+
+    const html = await res.text();
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const blobUrl = URL.createObjectURL(blob);
+    const popup = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    if (!popup) {
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `${(invoiceLabel || 'invoice').replace(/[^a-zA-Z0-9_-]/g, '_')}.html`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+  }
+
   // Plan Management & Expiring Subscriptions
   async getPlanCatalog(params?: { sortBy?: string; status?: string; search?: string }) {
     const q = new URLSearchParams();

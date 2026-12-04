@@ -49,7 +49,7 @@ export class WebhookService {
       if (sigBuf.length !== expBuf.length) return false;
       return crypto.timingSafeEqual(sigBuf, expBuf);
     } catch {
-      return signature === expectedSignature;
+      return false;
     }
   }
 

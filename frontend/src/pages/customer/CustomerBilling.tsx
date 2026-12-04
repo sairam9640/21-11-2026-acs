@@ -137,7 +137,7 @@ export const CustomerBilling: React.FC = () => {
 
               <div className="flex items-center space-x-3">
                 <div className="text-right">
-                  <span className="text-3xl font-black font-mono text-emerald-400">₹{plan?.price || 699}</span>
+                  <span className="text-3xl font-black font-mono text-emerald-400">₹{plan?.monthlyFee || plan?.price || 699}</span>
                   <span className="text-xs text-slate-400 block">/month</span>
                 </div>
                 <Button
@@ -178,31 +178,42 @@ export const CustomerBilling: React.FC = () => {
                       </td>
                     </tr>
                   ) : (
-                    invoices.map((inv: any) => (
-                      <tr key={inv.invoiceId} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 font-mono font-bold text-slate-900">{inv.invoiceId}</td>
-                        <td className="py-3 px-4 font-semibold text-slate-800">{inv.planName}</td>
-                        <td className="py-3 px-4 font-mono font-black text-emerald-700">₹{inv.amount}</td>
-                        <td className="py-3 px-4 text-slate-600 font-mono">{inv.paymentMode}</td>
-                        <td className="py-3 px-4">
-                          <Badge variant="success">Paid</Badge>
-                        </td>
-                        <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
-                          {new Date(inv.date).toLocaleDateString()}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <a
-                            href={`${inv.receiptUrl}?token=${localStorage.getItem('token') || ''}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center text-xs font-bold text-sky-700 hover:underline"
-                          >
-                            <Download className="w-3.5 h-3.5 mr-1" />
-                            Print Receipt
-                          </a>
-                        </td>
-                      </tr>
-                    ))
+                    invoices.map((inv: any) => {
+                      const isPaid = /paid|success|settled/i.test(String(inv.status || ''));
+                      return (
+                        <tr key={inv.invoiceId || inv.transactionId} className="hover:bg-slate-50">
+                          <td className="py-3 px-4 font-mono font-bold text-slate-900">{inv.invoiceId}</td>
+                          <td className="py-3 px-4 font-semibold text-slate-800">{inv.planName}</td>
+                          <td className="py-3 px-4 font-mono font-black text-emerald-700">₹{inv.amount}</td>
+                          <td className="py-3 px-4 text-slate-600 font-mono">{inv.paymentMode}</td>
+                          <td className="py-3 px-4">
+                            <Badge variant={isPaid ? 'success' : 'warning'}>{inv.status || 'PAID'}</Badge>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
+                            {new Date(inv.date).toLocaleDateString()}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await api.openInvoiceReceipt(
+                                    inv.receiptUrl || `/api/v1/customer/invoices/${inv.rawInvoiceId || inv.transactionId || inv.invoiceId}/download`,
+                                    inv.invoiceId
+                                  );
+                                } catch (err: any) {
+                                  alert(err?.message || 'Unable to download invoice');
+                                }
+                              }}
+                              className="inline-flex items-center text-xs font-bold text-sky-700 hover:underline cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5 mr-1" />
+                              Print / Download
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

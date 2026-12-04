@@ -8397,125 +8397,82 @@ operatorRouter.get('/billing/invoices/:id/download', async (req: AuthenticatedRe
     if (!txn) {
       invDoc = await Invoice.findOne({
         tenantId,
-        $or: [{ invoiceId: id }, { invoiceNumber: id }, { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined }],
+        $or: [
+          { invoiceId: id },
+          { invoiceNumber: id },
+          { 'paymentDetails.transactionReference': id },
+          { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined },
+        ],
       });
     }
 
-    if (!txn && !invDoc) return res.status(404).send('Invoice not found');
+    if (!txn && !invDoc) {
+      // Fallback for synthetic renewal/activation references (REC-<acc>-01, ACT-<acc>, paymentReference)
+      const accMatch = id.match(/^(?:REC|ACT)-(.+?)(?:-01)?$/);
+      const fallbackCust = await Customer.findOne({
+        tenantId,
+        $or: [
+          { 'servicePlan.paymentReference': id },
+          ...(accMatch ? [{ accountNumber: accMatch[1] }] : []),
+        ],
+      }).lean();
+
+      if (!fallbackCust) {
+        return res.status(404).json({ success: false, error: 'Invoice not found' });
+      }
+
+      const fallbackHtml = BillingEngineService.renderInvoiceHtml({
+        invoiceId: id,
+        invoiceDate: new Date(
+          fallbackCust.servicePlan?.lastPaymentDate || fallbackCust.servicePlan?.startDate || fallbackCust.createdAt || Date.now()
+        ).toLocaleDateString(),
+        status: String(fallbackCust.servicePlan?.billingStatus || 'PAID').toUpperCase(),
+        customerName: fallbackCust.fullName,
+        accountNumber: fallbackCust.accountNumber,
+        phone: fallbackCust.phone || 'N/A',
+        address: [fallbackCust.address?.street, fallbackCust.address?.city].filter(Boolean).join(', '),
+        gateway: 'ACS Billing Engine',
+        paymentMode: fallbackCust.servicePlan?.paymentReference ? 'ONLINE / UPI' : 'OPERATOR_DESK',
+        planName: fallbackCust.servicePlan?.name || 'Fiber Broadband Service',
+        amount: Number(
+          fallbackCust.servicePlan?.lastPaymentAmount ||
+            fallbackCust.servicePlan?.price ||
+            fallbackCust.servicePlan?.monthlyFee ||
+            699
+        ),
+      });
+      res.setHeader('Content-Type', 'text/html');
+      return res.send(fallbackHtml);
+    }
 
     const customerId = txn ? txn.customerId : invDoc?.customerId;
     const customer = customerId ? await Customer.findById(customerId) : null;
 
-    const invoiceId = txn ? txn.transactionId : (invDoc?.invoiceNumber || invDoc?.invoiceId || id);
-    const invoiceDate = txn ? new Date(txn.createdAt).toLocaleDateString() : (invDoc?.issuedAt ? new Date(invDoc.issuedAt).toLocaleDateString() : new Date().toLocaleDateString());
-    const amount = txn ? txn.amount : (invDoc?.totalPayable ?? 0);
-    const status = txn ? txn.status : (invDoc?.status || 'PAID');
-    const paymentMode = txn ? txn.paymentMode : 'OPERATOR_DESK';
-    const gateway = txn ? txn.gateway : 'ACS Billing Engine';
-    const planName = txn?.metadata?.planName || invDoc?.lineItems?.[0]?.description || customer?.servicePlan?.name || 'Fiber Broadband Service';
-
-    const invoiceHtml = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <title>Invoice - ${invoiceId}</title>
-        <style>
-          @page { size: A4 portrait; margin: 15mm; }
-          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; padding: 40px; color: #1e293b; max-width: 800px; margin: auto; background: #fff; }
-          .header { display: flex; justify-content: space-between; border-bottom: 2px solid #0284c7; padding-bottom: 20px; }
-          .badge { background: #dcfce7; color: #166534; padding: 4px 12px; border-radius: 9999px; font-weight: bold; font-size: 12px; text-transform: uppercase; }
-          .section { margin-top: 30px; }
-          table { width: 100%; border-collapse: collapse; margin-top: 15px; }
-          th, td { padding: 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }
-          th { background: #f8fafc; font-size: 12px; text-transform: uppercase; color: #64748b; }
-          .total-row { font-weight: bold; font-size: 16px; color: #0f172a; }
-          .footer { margin-top: 40px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #f1f5f9; padding-top: 15px; }
-          .no-print { position: fixed; top: 16px; right: 16px; display: flex; gap: 8px; z-index: 1000; }
-          .print-btn { background: #0284c7; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 14px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
-          .print-btn:hover { background: #0369a1; }
-          @media print {
-            .no-print { display: none !important; }
-            body { padding: 0 !important; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="no-print">
-          <button class="print-btn" onclick="window.print()">🖨️ Print / Save as PDF</button>
-        </div>
-
-        <div class="header">
-          <div>
-            <h1 style="margin:0; color:#0284c7; font-size:24px;">AI ACS OS — ISP BROADBAND INVOICE</h1>
-            <p style="margin:4px 0 0; color:#64748b; font-size:12px;">Tax Invoice & Official Payment Receipt</p>
-          </div>
-          <div style="text-align:right;">
-            <span class="badge">${status}</span>
-            <p style="margin:8px 0 0; font-family:monospace; font-size:13px; font-weight:bold;">${invoiceId}</p>
-            <p style="margin:2px 0 0; font-size:11px; color:#64748b;">Date: ${invoiceDate}</p>
-          </div>
-        </div>
-
-        <div class="section" style="display:flex; justify-content:space-between;">
-          <div>
-            <span style="font-size:11px; text-transform:uppercase; color:#64748b; font-weight:bold;">Billed To</span>
-            <h3 style="margin:4px 0 0; font-size:16px;">${customer?.fullName || txn?.customerName || 'Subscriber'}</h3>
-            <p style="margin:2px 0; font-size:12px; color:#475569;">Account #: <strong>${customer?.accountNumber || txn?.accountNumber || 'N/A'}</strong></p>
-            <p style="margin:2px 0; font-size:12px; color:#475569;">Mobile: ${customer?.phone || txn?.customerPhone || 'N/A'}</p>
-            <p style="margin:2px 0; font-size:12px; color:#475569;">${customer?.address?.street || ''}, ${customer?.address?.city || ''}</p>
-          </div>
-          <div style="text-align:right;">
-            <span style="font-size:11px; text-transform:uppercase; color:#64748b; font-weight:bold;">Payment Details</span>
-            <p style="margin:4px 0 0; font-size:12px;">Gateway: <strong>${gateway}</strong></p>
-            <p style="margin:2px 0; font-size:12px;">Mode: <strong>${paymentMode}</strong></p>
-            <p style="margin:2px 0; font-size:12px;">Status: <strong>${status}</strong></p>
-          </div>
-        </div>
-
-        <div class="section">
-          <table>
-            <thead>
-              <tr>
-                <th>Description</th>
-                <th>Validity</th>
-                <th>Rate</th>
-                <th>Amount (INR)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>${planName}</strong><br><span style="font-size:11px; color:#64748b;">High-speed optical fiber broadband</span></td>
-                <td>30 Days</td>
-                <td>₹${amount}</td>
-                <td>₹${amount}</td>
-              </tr>
-              <tr class="total-row">
-                <td colspan="3" style="text-align:right;">Grand Total:</td>
-                <td style="color:#166534;">₹${amount}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="footer">
-          <p>This is a computer-generated tax receipt and requires no physical signature.</p>
-          <p>Powered by AI ACS OS — Telecom-grade Fiber Operations Platform</p>
-        </div>
-
-        <script>
-          window.addEventListener('DOMContentLoaded', () => {
-            setTimeout(() => { window.print(); }, 400);
-          });
-        </script>
-      </body>
-      </html>
-    `;
+    const invoiceHtml = BillingEngineService.renderInvoiceHtml({
+      invoiceId: txn ? txn.transactionId : (invDoc?.invoiceNumber || invDoc?.invoiceId || id),
+      invoiceDate: txn
+        ? new Date(txn.createdAt).toLocaleDateString()
+        : invDoc?.issuedAt
+        ? new Date(invDoc.issuedAt).toLocaleDateString()
+        : new Date().toLocaleDateString(),
+      status: txn ? txn.status : invDoc?.status || 'PAID',
+      customerName: customer?.fullName || txn?.customerName || 'Subscriber',
+      accountNumber: customer?.accountNumber || txn?.accountNumber || invDoc?.accountNumber || 'N/A',
+      phone: customer?.phone || txn?.customerPhone || 'N/A',
+      address: [customer?.address?.street, customer?.address?.city].filter(Boolean).join(', '),
+      gateway: txn ? txn.gateway : 'ACS Billing Engine',
+      paymentMode: txn ? txn.paymentMode || 'ONLINE' : invDoc?.paymentDetails?.paymentMethod || 'OPERATOR_DESK',
+      planName: txn?.metadata?.planName || invDoc?.lineItems?.[0]?.description || customer?.servicePlan?.name || 'Fiber Broadband Service',
+      subtotal: invDoc?.subtotal,
+      taxAmount: invDoc?.taxAmount,
+      taxRatePercent: invDoc?.taxRatePercent,
+      amount: txn ? txn.amount : invDoc?.totalPayable ?? 0,
+    });
 
     res.setHeader('Content-Type', 'text/html');
     return res.send(invoiceHtml);
   } catch (error: any) {
-    return res.status(500).send('Error generating invoice');
+    return res.status(500).json({ success: false, error: 'Error generating invoice' });
   }
 });
 

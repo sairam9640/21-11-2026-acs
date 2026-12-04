@@ -493,7 +493,10 @@ export class CustomerService {
       warehouseItems,
     };
 
-    // 3. Build Comprehensive Billing History
+    // 3. Build Comprehensive Billing History (Transactions + Generated Invoices)
+    const { Invoice } = await import('../models/Invoice.js');
+    const invoiceDocs = await Invoice.find({ tenantId: customer.tenantId, customerId: customer._id }).sort({ createdAt: -1 }).lean();
+
     const billingHistory: any[] = [];
     if (transactions.length > 0) {
       for (const txn of transactions) {
@@ -504,7 +507,28 @@ export class CustomerService {
           status: txn.status === 'SUCCESS' || txn.status === 'SETTLED' ? 'paid' : txn.status.toLowerCase(),
           paymentMode: `${txn.gateway} (${txn.paymentMode || 'Online'})`,
           referenceNumber: txn.transactionId,
-          receiptUrl: `/api/v1/customer/invoices/${txn.transactionId}/download`,
+          receiptUrl: `/api/v1/operator/billing/invoices/${txn.transactionId}/download`,
+        });
+      }
+    }
+
+    for (const inv of invoiceDocs) {
+      const ref = inv.paymentDetails?.transactionReference;
+      const alreadyListed = billingHistory.some(
+        (b) => b.referenceNumber === inv.invoiceId || b.referenceNumber === inv.invoiceNumber || (ref && b.referenceNumber === ref)
+      );
+      if (!alreadyListed) {
+        billingHistory.push({
+          date: inv.issuedAt || inv.createdAt,
+          description: inv.lineItems?.[0]?.description || `Invoice ${inv.invoiceNumber}`,
+          amount: inv.totalPayable,
+          status: inv.status === 'PAID' ? 'paid' : String(inv.status || 'ISSUED').toLowerCase(),
+          invoiceStatus: inv.status,
+          invoiceId: inv.invoiceId,
+          invoiceNumber: inv.invoiceNumber,
+          paymentMode: inv.paymentDetails?.paymentMethod || 'INVOICE',
+          referenceNumber: inv.invoiceId || inv.invoiceNumber,
+          receiptUrl: `/api/v1/operator/billing/invoices/${inv.invoiceId}/download`,
         });
       }
     }

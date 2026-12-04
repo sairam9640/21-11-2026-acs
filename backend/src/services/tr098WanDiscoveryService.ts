@@ -84,20 +84,24 @@ export function discoverLiveTr098WanTree(
   const paramMap = normalizeParameterMap(rawOrDiscovered);
   const slots = new Map<number, IWanConnectionDeviceSlot>();
 
-  // Regex patterns for TR-098 WAN hierarchy
-  const slotRegex = /InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.(\d+)\./;
-  const pppRegex = /InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.(\d+)\.WANPPPConnection\.(\d+)\.(.*)/;
-  const ipRegex = /InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.(\d+)\.WANIPConnection\.(\d+)\.(.*)/;
-  const vlanRegex = /InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.(\d+)\.X_CT-COM_WANEponLinkConfig\.(.*)/;
+  // Regex patterns for TR-098 WAN hierarchy (supports multi-WANDevice indices e.g. WANDevice.1, WANDevice.2)
+  const slotRegex = /InternetGatewayDevice\.WANDevice\.(\d+)\.WANConnectionDevice\.(\d+)\./;
+  const pppRegex = /InternetGatewayDevice\.WANDevice\.(\d+)\.WANConnectionDevice\.(\d+)\.WANPPPConnection\.(\d+)\.(.*)/;
+  const ipRegex = /InternetGatewayDevice\.WANDevice\.(\d+)\.WANConnectionDevice\.(\d+)\.WANIPConnection\.(\d+)\.(.*)/;
+  const vlanRegex = /InternetGatewayDevice\.WANDevice\.(\d+)\.WANConnectionDevice\.(\d+)\.X_CT-COM_WANEponLinkConfig\.(.*)/;
 
-  // First pass: identify all WANConnectionDevice slots
+  const slotKeyFor = (wanDevNum: number, slotNum: number) => (wanDevNum === 1 ? slotNum : wanDevNum * 1000 + slotNum);
+
+  // First pass: identify all WANConnectionDevice slots across every WANDevice
   for (const [path, info] of paramMap.entries()) {
     const slotMatch = path.match(slotRegex);
     if (slotMatch) {
-      const slotNum = parseInt(slotMatch[1], 10);
-      if (!slots.has(slotNum)) {
-        const slotBasePath = `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.`;
-        slots.set(slotNum, {
+      const wanDevNum = parseInt(slotMatch[1], 10);
+      const slotNum = parseInt(slotMatch[2], 10);
+      const mapKey = slotKeyFor(wanDevNum, slotNum);
+      if (!slots.has(mapKey)) {
+        const slotBasePath = `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.`;
+        slots.set(mapKey, {
           slot: slotNum,
           basePath: slotBasePath,
           writable: info.writable !== false,
@@ -114,28 +118,30 @@ export function discoverLiveTr098WanTree(
     // Check WANPPPConnection
     const pppMatch = path.match(pppRegex);
     if (pppMatch) {
-      const slotNum = parseInt(pppMatch[1], 10);
-      const instNum = parseInt(pppMatch[2], 10);
-      const prop = pppMatch[3];
+      const wanDevNum = parseInt(pppMatch[1], 10);
+      const slotNum = parseInt(pppMatch[2], 10);
+      const instNum = parseInt(pppMatch[3], 10);
+      const prop = pppMatch[4];
+      const mapKey = slotKeyFor(wanDevNum, slotNum);
 
-      let slotObj = slots.get(slotNum);
+      let slotObj = slots.get(mapKey);
       if (!slotObj) {
         slotObj = {
           slot: slotNum,
-          basePath: `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.`,
+          basePath: `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.`,
           writable: true,
           isManagementSlot: false,
           pppConnections: [],
           ipConnections: [],
         };
-        slots.set(slotNum, slotObj);
+        slots.set(mapKey, slotObj);
       }
 
       let pppConn = slotObj.pppConnections.find((c) => c.instance === instNum);
       if (!pppConn) {
         pppConn = {
           instance: instNum,
-          basePath: `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.${instNum}`,
+          basePath: `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.WANPPPConnection.${instNum}`,
           type: 'PPP',
           writable: info.writable !== false,
           parameters: new Map(),
@@ -154,28 +160,30 @@ export function discoverLiveTr098WanTree(
     // Check WANIPConnection
     const ipMatch = path.match(ipRegex);
     if (ipMatch) {
-      const slotNum = parseInt(ipMatch[1], 10);
-      const instNum = parseInt(ipMatch[2], 10);
-      const prop = ipMatch[3];
+      const wanDevNum = parseInt(ipMatch[1], 10);
+      const slotNum = parseInt(ipMatch[2], 10);
+      const instNum = parseInt(ipMatch[3], 10);
+      const prop = ipMatch[4];
+      const mapKey = slotKeyFor(wanDevNum, slotNum);
 
-      let slotObj = slots.get(slotNum);
+      let slotObj = slots.get(mapKey);
       if (!slotObj) {
         slotObj = {
           slot: slotNum,
-          basePath: `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.`,
+          basePath: `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.`,
           writable: true,
           isManagementSlot: false,
           pppConnections: [],
           ipConnections: [],
         };
-        slots.set(slotNum, slotObj);
+        slots.set(mapKey, slotObj);
       }
 
       let ipConn = slotObj.ipConnections.find((c) => c.instance === instNum);
       if (!ipConn) {
         ipConn = {
           instance: instNum,
-          basePath: `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANIPConnection.${instNum}`,
+          basePath: `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.WANIPConnection.${instNum}`,
           type: 'IP',
           writable: info.writable !== false,
           parameters: new Map(),
@@ -194,11 +202,12 @@ export function discoverLiveTr098WanTree(
     // Check VLAN Link Config
     const vlanMatch = path.match(vlanRegex);
     if (vlanMatch) {
-      const slotNum = parseInt(vlanMatch[1], 10);
-      const slotObj = slots.get(slotNum);
+      const wanDevNum = parseInt(vlanMatch[1], 10);
+      const slotNum = parseInt(vlanMatch[2], 10);
+      const slotObj = slots.get(slotKeyFor(wanDevNum, slotNum));
       if (slotObj) {
-        slotObj.vlanConfigPath = `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.`;
-        if (vlanMatch[2] === 'VLANIDMark') {
+        slotObj.vlanConfigPath = `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.`;
+        if (vlanMatch[3] === 'VLANIDMark') {
           slotObj.vlanConfigWritable = info.writable !== false;
         }
       }
@@ -207,7 +216,7 @@ export function discoverLiveTr098WanTree(
 
   // Third pass: Identify pure Management Slot (never mark compound TR069,INTERNET/VOICE/IPTV slots as protected management-only)
   let mgmtSlot: number | undefined;
-  for (const [slotNum, slotObj] of slots.entries()) {
+  for (const [, slotObj] of slots.entries()) {
     const isMgmt = slotObj.ipConnections.some((ip) => {
       const sList = String(ip.parameters.get('X_CT-COM_ServiceList')?.value || ip.parameters.get('ServiceList')?.value || '').toUpperCase();
       const name = String(ip.name || '').toUpperCase();
@@ -217,7 +226,7 @@ export function discoverLiveTr098WanTree(
 
     if (isMgmt) {
       slotObj.isManagementSlot = true;
-      mgmtSlot = slotNum;
+      mgmtSlot = slotObj.slot;
       break;
     }
   }
@@ -234,13 +243,13 @@ export function discoverLiveTr098WanTree(
   const availableCustomerPppSlots: number[] = [];
   const availableCustomerIpSlots: number[] = [];
 
-  for (const [slotNum, slotObj] of slots.entries()) {
+  for (const [, slotObj] of slots.entries()) {
     if (!slotObj.isManagementSlot) {
       if (slotObj.pppConnections.length > 0) {
-        availableCustomerPppSlots.push(slotNum);
+        availableCustomerPppSlots.push(slotObj.slot);
       }
       if (slotObj.ipConnections.length > 0) {
-        availableCustomerIpSlots.push(slotNum);
+        availableCustomerIpSlots.push(slotObj.slot);
       }
     }
   }
@@ -580,9 +589,10 @@ export async function buildDynamicTr098WanParams(
   const isUntagExplicit = profile.vlanMode === 'UNTAG' || profile.vlanMode === 'TRANSPARENT' || profile.vlanEnabled === false;
   const hasVlanTag = !isUntagExplicit && Boolean(profile.vlanId && Number(profile.vlanId) > 0);
   if (hasVlanTag || isUntagExplicit) {
-    const slotMatch = basePath.match(/WANConnectionDevice\.(\d+)\./i);
-    const slotNum = slotMatch ? slotMatch[1] : '1';
-    const slotPrefix = `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.`;
+    const wanDevMatch = basePath.match(/WANDevice\.(\d+)\.WANConnectionDevice\.(\d+)\./i);
+    const wanDevNum = wanDevMatch ? wanDevMatch[1] : '1';
+    const slotNum = wanDevMatch ? wanDevMatch[2] : '1';
+    const slotPrefix = `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.`;
 
     const rawKeys = Object.keys(rawParams || {});
     const vlanIdNum = hasVlanTag ? Number(profile.vlanId) : 0;

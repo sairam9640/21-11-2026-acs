@@ -410,4 +410,159 @@ describe('Security Audit Hardening & Regression Suite', () => {
       await Device.deleteOne({ _id: dev._id });
     }
   });
+
+  it('9. DeviceCommand schema accepts all TR-069 v1.3 actions without ValidationError', async () => {
+    const dev = await Device.create({
+      tenantId: tenantA._id,
+      serialNumber: `V13-ENUM-${Date.now()}`,
+      macAddress: 'AA:CC:DD:EE:FF:01',
+      status: 'online',
+    });
+
+    try {
+      for (const action of ['GetAllQueuedTransfers', 'ScheduleDownload', 'CancelTransfer', 'ChangeDUState'] as const) {
+        const cmd = await DeviceCommand.create({
+          tenantId: tenantA._id,
+          deviceId: dev._id,
+          action,
+          status: 'queued',
+          parameters: {},
+          requestedBy: { userId: techWithPass._id.toString(), role: 'operator_admin', email: 'alpha@sec.local' },
+          correlationId: `v13_${action}_${Date.now()}`,
+        });
+        expect(cmd.action).toBe(action);
+      }
+    } finally {
+      await DeviceCommand.deleteMany({ deviceId: dev._id });
+      await Device.deleteOne({ _id: dev._id });
+    }
+  });
+
+  it('10. Cross-tenant DeviceManagementService command queueing fails & customer IDOR ?customerId is blocked', async () => {
+    const { generateToken } = await import('../src/middleware/auth.js');
+    const devB = await Device.create({
+      tenantId: tenantB._id,
+      serialNumber: `CROSS-T-${Date.now()}`,
+      macAddress: 'BB:CC:DD:EE:FF:02',
+      status: 'online',
+    });
+    const custA1 = await Customer.create({
+      tenantId: tenantA._id,
+      accountNumber: `ACC-IDOR-1-${Date.now()}`,
+      serviceId: `SRV-IDOR-1-${Date.now()}`,
+      fullName: 'Alice Owner',
+      phone: '+919911001101',
+      email: `alice_${Date.now()}@sec.local`,
+      status: 'active',
+    });
+    const custA2 = await Customer.create({
+      tenantId: tenantA._id,
+      accountNumber: `ACC-IDOR-2-${Date.now()}`,
+      serviceId: `SRV-IDOR-2-${Date.now()}`,
+      fullName: 'Bob Victim',
+      phone: '+919911001102',
+      email: `bob_${Date.now()}@sec.local`,
+      status: 'active',
+      wanConfig: { pppoeUsername: 'bob_secret_user', pppoePasswordEncrypted: 'BobTopSecret!' },
+    });
+    const aliceUser = await User.create({
+      tenantId: tenantA._id,
+      fullName: 'Alice Owner',
+      email: custA1.email,
+      phone: '+919911001103',
+      passwordHash: await bcrypt.hash('TestPass123!', 4),
+      role: 'customer',
+      customerId: custA1._id,
+      status: 'active',
+    });
+
+    try {
+      await expect(
+        DeviceManagementService.queueAndExecuteCommand({
+          tenantId: tenantA._id,
+          deviceId: devB._id,
+          action: 'GET_PARAMETERS',
+          parameters: {},
+          user: { id: techWithPass._id.toString(), role: 'operator_admin', email: 'alpha@sec.local' },
+          correlationId: 'cross_tenant_block',
+        })
+      ).rejects.toThrow();
+
+      const aliceToken = generateToken({
+        userId: aliceUser._id.toString(),
+        email: aliceUser.email,
+        role: 'customer',
+        tenantId: tenantA._id.toString(),
+        permissions: ['read:own_profile'],
+      });
+
+      const homeRes = await request(app)
+        .get(`/api/v1/customer/home?customerId=${custA2._id.toString()}`)
+        .set('Authorization', `Bearer ${aliceToken}`);
+      expect(homeRes.status).toBe(200);
+      expect(homeRes.body.customer.id).toBe(custA1._id.toString());
+      expect(homeRes.body.wan.pppoeUsername).not.toBe('bob_secret_user');
+    } finally {
+      await User.deleteOne({ _id: aliceUser._id });
+      await Customer.deleteMany({ _id: { $in: [custA1._id, custA2._id] } });
+      await Device.deleteOne({ _id: devB._id });
+    }
+  });
+
+  it('11. Invoice generation & Bearer-authenticated download work and reject unauthenticated downloads', async () => {
+    const { BillingEngineService } = await import('../src/services/billingEngineService.js');
+    const { Invoice } = await import('../src/models/Invoice.js');
+    const { generateToken } = await import('../src/middleware/auth.js');
+
+    const opUser = await User.create({
+      tenantId: tenantA._id,
+      fullName: 'Op Billing Admin',
+      email: `opbill_${Date.now()}@sec.local`,
+      phone: '+919922003345',
+      passwordHash: await bcrypt.hash('TestPass123!', 4),
+      role: 'operator_admin',
+      status: 'active',
+    });
+    const cust = await Customer.create({
+      tenantId: tenantA._id,
+      accountNumber: `ACC-INV-${Date.now()}`,
+      serviceId: `SRV-INV-${Date.now()}`,
+      fullName: 'Invoice Subscriber',
+      phone: '+919922003344',
+      status: 'active',
+      servicePlan: { name: 'Fiber 200M', monthlyFee: 999, price: 999, downloadSpeedMbps: 200 },
+    });
+
+    try {
+      const opToken = generateToken({
+        userId: opUser._id.toString(),
+        email: opUser.email,
+        role: 'operator_admin',
+        tenantId: tenantA._id.toString(),
+        permissions: ['*'],
+      });
+
+      const genRes = await request(app)
+        .post('/api/v1/operator/billing/invoices/generate')
+        .set('Authorization', `Bearer ${opToken}`)
+        .send({ customerId: cust._id.toString(), taxRatePercent: 18 });
+      expect(genRes.status).toBe(200);
+      expect(genRes.body.success).toBe(true);
+      const invId = genRes.body.invoice.invoiceId;
+
+      const unauthDl = await request(app).get(`/api/v1/operator/billing/invoices/${invId}/download`);
+      expect(unauthDl.status).toBe(401);
+
+      const authDl = await request(app)
+        .get(`/api/v1/operator/billing/invoices/${invId}/download`)
+        .set('Authorization', `Bearer ${opToken}`);
+      expect(authDl.status).toBe(200);
+      expect(authDl.text).toContain('AI ACS OS — ISP BROADBAND INVOICE');
+      expect(authDl.text).toContain('Invoice Subscriber');
+    } finally {
+      await Invoice.deleteMany({ customerId: cust._id });
+      await Customer.deleteOne({ _id: cust._id });
+      await User.deleteOne({ _id: opUser._id });
+    }
+  });
 });

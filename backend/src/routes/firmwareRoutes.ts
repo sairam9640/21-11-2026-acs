@@ -192,7 +192,7 @@ firmwareRouter.post(
       const result = await FirmwareService.queueFirmwareUpgrade(
         deviceId,
         firmwareId,
-        user._id,
+        user.id,
         baseUrl
       );
 
@@ -238,9 +238,10 @@ firmwareRouter.post(
       }
 
       // Query online devices for this tenant and model that are not yet on target version
+      const escapedModel = String(firmware.modelName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const devices = await Device.find({
         tenantId,
-        modelName: new RegExp(firmware.modelName, 'i'),
+        modelName: new RegExp(escapedModel, 'i'),
         status: 'online',
         softwareVersion: { $ne: firmware.targetVersion },
         opticalStatus: { $ne: 'loss_of_signal' },
@@ -257,7 +258,7 @@ firmwareRouter.post(
         const queueRes = await FirmwareService.queueFirmwareUpgrade(
           dev._id,
           firmware._id,
-          user._id,
+          user.id,
           baseUrl
         );
 

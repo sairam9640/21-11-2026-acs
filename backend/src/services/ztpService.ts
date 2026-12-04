@@ -60,11 +60,21 @@ export class ZtpService {
       });
 
       if (!existingCmd) {
+        let decodedPass = customer.wanConfig?.pppoePasswordEncrypted || '';
+        if (decodedPass && /^[A-Za-z0-9+/=]{4,}$/.test(decodedPass) && decodedPass.length % 4 === 0) {
+          try {
+            const candidate = Buffer.from(decodedPass, 'base64').toString('utf8');
+            if (candidate && /^[\x20-\x7E]+$/.test(candidate) && Buffer.from(candidate, 'utf8').toString('base64').replace(/=+$/, '') === decodedPass.replace(/=+$/, '')) {
+              decodedPass = candidate;
+            }
+          } catch {}
+        }
+
         const wanProfile = {
           name: 'WAN_Internet',
           connectionType: customer.wanConfig?.connectionType || 'PPPoE',
           pppoeUsername: customer.wanConfig?.pppoeUsername || '',
-          pppoePassword: customer.wanConfig?.pppoePasswordEncrypted || '',
+          pppoePassword: decodedPass,
           vlanEnabled: Boolean(customer.wanConfig?.vlanId),
           vlanId: customer.wanConfig?.vlanId || 100,
           enableWan: true,

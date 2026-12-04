@@ -1,5 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
-import { CwmpVendorProfiles } from './cwmpVendorProfiles.js';
+import { CwmpVendorProfiles, CpeVendor } from './cwmpVendorProfiles.js';
 
 /**
  * Robust TR-069 / SOAP Universal XML Parser & Telemetry Normalizer
@@ -345,15 +345,23 @@ export class CwmpXmlParser {
    * Normalizes Optical RX power to standard float dBm (e.g. -21.45 dBm)
    * Delegates to unified CwmpVendorProfiles scaling logic (0.1 µW, 0.01 dBm, direct float).
    */
-  static normalizeOpticalRxPower(raw: string | number | undefined, paramPath = ''): number | undefined {
-    return CwmpVendorProfiles.normalizeOpticalRx('CHINA_TELECOM', paramPath, raw)?.normalizedValue;
+  static normalizeOpticalRxPower(
+    raw: string | number | undefined,
+    paramPath = '',
+    vendor: CpeVendor = 'GENERIC_TR098'
+  ): number | undefined {
+    return CwmpVendorProfiles.normalizeOpticalRx(vendor, paramPath, raw)?.normalizedValue;
   }
 
   /**
    * Normalizes Optical TX power to standard float dBm (typically +1.0 to +4.0 dBm)
    */
-  static normalizeOpticalTxPower(raw: string | number | undefined, paramPath = ''): number | undefined {
-    return CwmpVendorProfiles.normalizeOpticalTx('CHINA_TELECOM', paramPath, raw)?.normalizedValue;
+  static normalizeOpticalTxPower(
+    raw: string | number | undefined,
+    paramPath = '',
+    vendor: CpeVendor = 'GENERIC_TR098'
+  ): number | undefined {
+    return CwmpVendorProfiles.normalizeOpticalTx(vendor, paramPath, raw)?.normalizedValue;
   }
 
   /**

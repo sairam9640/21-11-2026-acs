@@ -471,7 +471,10 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
     await CwmpService.handleParameterValuesResponse(spvResponseXml, '192.168.1.100', 'sess_async_1', 'rudra.ciniplay.in', 'rudra', 'conn_async_1');
 
     expect(updateManySpy).toHaveBeenCalledWith(
-      expect.objectContaining({ deviceId: mockDeviceId, status: { $in: ['sent', 'sending', 'queued', 'pending'] } }),
+      expect.objectContaining({
+        deviceId: mockDeviceId,
+        status: { $in: ['sent', 'sending'] },
+      }),
       expect.objectContaining({ $set: expect.objectContaining({ status: 'success' }) })
     );
   });

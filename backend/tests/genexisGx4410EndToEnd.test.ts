@@ -178,6 +178,9 @@ describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test S
     ]);
     expect(spvXml).toContain('Genexis_4410_Office');
 
+    // Mark command as actively dispatched (sending) when CPE receives SPV
+    await DeviceCommand.updateOne({ _id: wifiCmd._id }, { $set: { status: 'sending', cwmpRequestId: '3' } });
+
     // Simulate CPE returning SetParameterValuesResponse (Status 0 = Applied)
     const spvResXml = agent.generateSpvResponse();
     const handleSpvRes = await CwmpService.handleParameterValuesResponse(spvResXml, '192.168.1.1', activeSessionId, undefined, 'genexis_test_tenant');

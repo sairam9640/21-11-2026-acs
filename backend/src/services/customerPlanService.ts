@@ -299,6 +299,44 @@ export class CustomerPlanService {
 
     await customer.save();
 
+    // Persist a downloadable Invoice record for this renewal
+    try {
+      const { Invoice } = await import('../models/Invoice.js');
+      const refId = customer.servicePlan.paymentReference || `REN_${Date.now()}`;
+      await Invoice.create({
+        invoiceId: refId,
+        invoiceNumber: refId,
+        tenantId: tId,
+        customerId: cId,
+        accountNumber: customer.accountNumber,
+        billingPeriod: { start: new Date(), end: newEndDate },
+        lineItems: [
+          {
+            description: `Plan Renewal: ${customer.servicePlan.name}`,
+            quantity: 1,
+            unitPrice: price,
+            total: price,
+          },
+        ],
+        subtotal: price,
+        discountAmount: 0,
+        taxRatePercent: 0,
+        taxAmount: 0,
+        totalPayable: price,
+        status: 'PAID',
+        issuedAt: new Date(),
+        dueDate: new Date(),
+        paidAt: new Date(),
+        paymentDetails: {
+          paymentMethod: params.paymentMode || 'CASH',
+          transactionReference: refId,
+          amountPaid: price,
+        },
+      });
+    } catch (invErr: any) {
+      console.warn(`[CustomerPlanService] Failed to persist renewal invoice: ${invErr.message}`);
+    }
+
     const remainingDays = this.calculateRemainingDays(newEndDate);
     const expiryDateStr = newEndDate.toISOString().split('T')[0];
 

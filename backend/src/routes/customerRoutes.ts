@@ -20,16 +20,26 @@ customerRouter.use(authenticateToken);
 customerRouter.use(requireTenant);
 customerRouter.use(requireRole(['customer', 'operator_admin']));
 
+const escapeRegex = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /**
  * Resolves the authenticated subscriber's Customer document with 100% precision:
  * 1. Checks customerId / accountNumber directly on req.user
  * 2. Matches via User document (customerId, accountNumber, phone)
  * 3. Matches via email or 10-digit mobile phone
- * 4. Falls back to matching by User ID
+ * 4. Operator/Admin NOC preview override (?customerId= only permitted for operator/admin roles)
+ * 5. Direct _id match
  */
 async function getAuthenticatedCustomer(req: AuthenticatedRequest) {
   if (!req.user) return null;
   const tenantFilter = req.tenantId ? { tenantId: new Types.ObjectId(req.tenantId) } : {};
+  const isOperatorPreview = ['operator_admin', 'noc_operator', 'super_admin'].includes(req.user.role || '');
+
+  // Operator NOC preview override takes priority ONLY for privileged operator/admin roles
+  if (isOperatorPreview && req.query?.customerId && typeof req.query.customerId === 'string' && Types.ObjectId.isValid(req.query.customerId)) {
+    const cust = await Customer.findOne({ _id: req.query.customerId, ...tenantFilter });
+    if (cust) return cust;
+  }
 
   // 1. Direct customerId on req.user if set
   if ((req.user as any).customerId) {
@@ -40,7 +50,7 @@ async function getAuthenticatedCustomer(req: AuthenticatedRequest) {
   // 2. Direct accountNumber on req.user if set
   if ((req.user as any).accountNumber) {
     const cust = await Customer.findOne({
-      accountNumber: new RegExp(`^${(req.user as any).accountNumber}$`, 'i'),
+      accountNumber: new RegExp(`^${escapeRegex(String((req.user as any).accountNumber))}$`, 'i'),
       ...tenantFilter,
     });
     if (cust) return cust;
@@ -55,7 +65,7 @@ async function getAuthenticatedCustomer(req: AuthenticatedRequest) {
     }
     if (userDoc.accountNumber) {
       const cust = await Customer.findOne({
-        accountNumber: new RegExp(`^${userDoc.accountNumber}$`, 'i'),
+        accountNumber: new RegExp(`^${escapeRegex(String(userDoc.accountNumber))}$`, 'i'),
         ...tenantFilter,
       });
       if (cust) return cust;
@@ -64,7 +74,7 @@ async function getAuthenticatedCustomer(req: AuthenticatedRequest) {
       const cleanDigits = userDoc.phone.replace(/[^0-9]/g, '').slice(-10);
       if (cleanDigits) {
         const cust = await Customer.findOne({
-          phone: new RegExp(cleanDigits + '$'),
+          phone: new RegExp(`${escapeRegex(cleanDigits)}$`),
           ...tenantFilter,
         });
         if (cust) return cust;
@@ -79,19 +89,13 @@ async function getAuthenticatedCustomer(req: AuthenticatedRequest) {
       ...tenantFilter,
       $or: [
         { email: req.user.email.toLowerCase() },
-        ...(cleanDigits ? [{ phone: new RegExp(cleanDigits + '$') }] : []),
+        ...(cleanDigits ? [{ phone: new RegExp(`${escapeRegex(cleanDigits)}$`) }] : []),
       ],
     });
     if (cust) return cust;
   }
 
-  // 5. Query param override for operator NOC preview
-  if (req.query?.customerId && typeof req.query.customerId === 'string') {
-    const cust = await Customer.findOne({ _id: req.query.customerId, ...tenantFilter });
-    if (cust) return cust;
-  }
-
-  // 6. Direct _id match
+  // 5. Direct _id match
   return await Customer.findOne({ _id: req.user.id, ...tenantFilter });
 }
 
@@ -444,9 +448,9 @@ customerRouter.post('/wifi', async (req: AuthenticatedRequest, res: Response) =>
     });
 
     // Dispatched connection request to push immediately
-    triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
+    triggerGenieAcsConnectionRequest(device.serialNumber, req.tenantId).catch(() => {});
 
-    return res.json({ success: result?.verified ?? true, result, message: 'Wi-Fi configuration queued and pushed to router via TR-069.' });
+    return res.json({ success: true, result, message: 'Wi-Fi configuration queued and pushed to router via TR-069.' });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
   }
@@ -469,9 +473,14 @@ customerRouter.post('/wifi/force-sync', async (req: AuthenticatedRequest, res: R
     }
     if (!device) return res.status(404).json({ success: false, error: 'No router assigned' });
 
-    await triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
+    // Trigger Connection Request without blocking HTTP request for worst-case timeout cascades
+    const initiated = await Promise.race([
+      triggerGenieAcsConnectionRequest(device.serialNumber, req.tenantId).catch(() => false),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000)),
+    ]);
     return res.json({
       success: true,
+      dispatchedImmediately: initiated,
       message: 'Instant TR-069 Connection Request dispatched to router. Sync will occur within 3-10 seconds.',
     });
   } catch (error: any) {
@@ -726,11 +735,19 @@ customerRouter.get('/device/parameters', async (req: AuthenticatedRequest, res: 
     const rawParams = devAny.rawParameters || {};
     const rawKeys = Object.keys(rawParams).sort();
 
-    const parameterList = rawKeys.map((path) => ({
-      path,
-      value: rawParams[path] !== undefined && rawParams[path] !== null ? String(rawParams[path]) : '',
-      type: typeof rawParams[path] === 'number' ? 'unsignedInt' : typeof rawParams[path] === 'boolean' ? 'boolean' : 'string',
-    }));
+    const parameterList = rawKeys.map((path) => {
+      const isSecretKey = /(password|presharedkey|keypassphrase|secret|pppoepassword)/i.test(path);
+      return {
+        path,
+        value: isSecretKey
+          ? '••••••••'
+          : rawParams[path] !== undefined && rawParams[path] !== null
+          ? String(rawParams[path])
+          : '',
+        type: typeof rawParams[path] === 'number' ? 'unsignedInt' : typeof rawParams[path] === 'boolean' ? 'boolean' : 'string',
+        isMasked: isSecretKey,
+      };
+    });
 
     const liveClients = extractLiveConnectedClients(devAny);
 
@@ -749,8 +766,8 @@ customerRouter.get('/device/parameters', async (req: AuthenticatedRequest, res: 
         opticalRxPower: devAny.currentRxPowerDbm ?? devAny.opticalRxPower,
         opticalTxPower: devAny.currentTxPowerDbm ?? devAny.opticalTxPower,
         opticalStatus: devAny.opticalStatus,
-        wifi24: devAny.wifi24,
-        wifi5g: devAny.wifi5g,
+        wifi24: devAny.wifi24 ? { ...devAny.wifi24, password: devAny.wifi24.password ? '••••••••' : undefined } : undefined,
+        wifi5g: devAny.wifi5g ? { ...devAny.wifi5g, password: devAny.wifi5g.password ? '••••••••' : undefined } : undefined,
         connectedClients: liveClients,
       },
       parameters: parameterList,
@@ -858,44 +875,45 @@ customerRouter.post('/pay/initiate', async (req: AuthenticatedRequest, res: Resp
  */
 customerRouter.post('/pay/confirm-instant', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { transactionId, amount, planName, validityDays = 30 } = req.body;
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_INSTANT_PAY !== 'true') {
+      return res.status(403).json({
+        success: false,
+        error: 'Self-confirmed instant recharge is disabled in production. Complete payment via a verified gateway checkout.',
+      });
+    }
+
+    const { transactionId, planName, validityDays = 30 } = req.body;
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
 
     const { PaymentTransaction } = await import('../models/PaymentTransaction.js');
     const { Invoice } = await import('../models/Invoice.js');
+    const { BillingEngineService } = await import('../services/billingEngineService.js');
 
-    const txnId = transactionId || `TXN_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
-    const payAmount = Number(amount || customer.servicePlan?.price || 699);
+    if (!transactionId || typeof transactionId !== 'string') {
+      return res.status(400).json({ success: false, error: 'A valid initiated transactionId is required.' });
+    }
 
-    let txn = await PaymentTransaction.findOne({ transactionId: txnId });
+    const txn = await PaymentTransaction.findOne({
+      tenantId: customer.tenantId,
+      customerId: customer._id,
+      transactionId: transactionId.trim(),
+    });
     if (!txn) {
-      txn = await PaymentTransaction.create({
-        tenantId: customer.tenantId,
-        customerId: customer._id,
-        transactionId: txnId,
-        orderId: `ORD_${Date.now()}`,
-        amount: payAmount,
-        currency: 'INR',
-        gateway: 'UPI_INSTANT',
-        paymentMode: 'UPI_INSTANT',
-        status: 'SUCCESS',
-        customerName: customer.fullName,
-        accountNumber: customer.accountNumber,
-        customerPhone: customer.phone,
-        metadata: {
-          planName: planName || customer.servicePlan?.name || 'Broadband Package',
-          validityDays,
-        },
-      });
-    } else {
+      return res.status(404).json({ success: false, error: 'Initiated payment transaction not found for your account.' });
+    }
+
+    // Use server-side authoritative transaction amount & cycle days
+    const payAmount = Number(txn.amount || customer.servicePlan?.monthlyFee || customer.servicePlan?.price || 699);
+    const cycleDays = Math.min(365, Math.max(1, Number(txn.metadata?.validityDays || validityDays || 30)));
+    if (txn.status !== 'SUCCESS') {
       txn.status = 'SUCCESS';
       await txn.save();
     }
 
     // Extend customer validity
     const currentEnd = customer.servicePlan?.renewalDate ? new Date(customer.servicePlan.renewalDate) : new Date();
-    const newEnd = new Date(Math.max(Date.now(), currentEnd.getTime()) + Number(validityDays) * 86400000);
+    const newEnd = new Date(Math.max(Date.now(), currentEnd.getTime()) + cycleDays * 86400000);
     if (!customer.servicePlan) {
       customer.servicePlan = {
         name: planName || 'Broadband Package',
@@ -919,25 +937,46 @@ customerRouter.post('/pay/confirm-instant', async (req: AuthenticatedRequest, re
     customer.status = 'active';
     await customer.save();
 
-    // Generate official tax invoice
-    const invNumber = `INV-${Date.now().toString().slice(-6)}`;
-    await Invoice.create({
-      tenantId: customer.tenantId,
-      customerId: customer._id,
-      invoiceNumber: invNumber,
-      invoiceId: invNumber,
-      issuedAt: new Date(),
-      dueDate: new Date(Date.now() + 7 * 86400000),
-      totalPayable: payAmount,
-      totalPaid: payAmount,
-      status: 'PAID',
-      lineItems: [
-        {
-          description: planName || customer.servicePlan?.name || 'Fiber Broadband Package (30 Days)',
-          amount: payAmount,
+    // Generate official tax invoice with all required schema fields
+    const invNumber = `INV-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
+    const resolvedPlanName = txn.metadata?.planName || planName || customer.servicePlan?.name || `Fiber Broadband Package (${cycleDays} Days)`;
+    await Invoice.findOneAndUpdate(
+      { tenantId: customer.tenantId, 'paymentDetails.transactionReference': txn.transactionId },
+      {
+        $setOnInsert: {
+          tenantId: customer.tenantId,
+          customerId: customer._id,
+          accountNumber: customer.accountNumber,
+          invoiceNumber: invNumber,
+          invoiceId: invNumber,
+          billingPeriod: { start: new Date(), end: newEnd },
+          issuedAt: new Date(),
+          dueDate: new Date(Date.now() + 7 * 86400000),
+          paidAt: new Date(),
+          subtotal: payAmount,
+          discountAmount: 0,
+          taxRatePercent: 0,
+          taxAmount: 0,
+          totalPayable: payAmount,
+          status: 'PAID',
+          lineItems: [
+            {
+              description: resolvedPlanName,
+              quantity: 1,
+              unitPrice: payAmount,
+              total: payAmount,
+            },
+          ],
+          paymentDetails: {
+            paymentMethod: txn.paymentMode || 'UPI_INSTANT',
+            transactionReference: txn.transactionId,
+            amountPaid: payAmount,
+          },
         },
-      ],
-    }).catch(() => {});
+      },
+      { upsert: true, new: true }
+    );
+    void BillingEngineService;
 
     return res.json({
       success: true,
@@ -957,21 +996,53 @@ customerRouter.get('/invoices', async (req: AuthenticatedRequest, res: Response)
     if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
 
     const { PaymentTransaction } = await import('../models/PaymentTransaction.js');
-    const transactions = await PaymentTransaction.find({
-      tenantId: customer.tenantId,
-      customerId: customer._id,
-    }).sort({ createdAt: -1 });
+    const { Invoice } = await import('../models/Invoice.js');
 
-    const invoices = transactions.map((t) => ({
-      invoiceId: `INV-${t.transactionId}`,
-      transactionId: t.transactionId,
-      date: t.createdAt,
-      planName: t.metadata?.planName || 'Fiber Broadband Package',
-      amount: t.amount,
-      paymentMode: t.paymentMode || t.gateway,
-      status: t.status,
-      receiptUrl: `/api/v1/customer/invoices/${t.transactionId}/download`,
-    }));
+    const [transactions, invoiceDocs] = await Promise.all([
+      PaymentTransaction.find({
+        tenantId: customer.tenantId,
+        customerId: customer._id,
+      }).sort({ createdAt: -1 }).lean(),
+      Invoice.find({
+        tenantId: customer.tenantId,
+        customerId: customer._id,
+      }).sort({ createdAt: -1 }).lean(),
+    ]);
+
+    const seenRefs = new Set<string>();
+    const invoices: any[] = [];
+
+    for (const inv of invoiceDocs) {
+      const ref = inv.paymentDetails?.transactionReference || '';
+      if (ref) seenRefs.add(ref);
+      invoices.push({
+        invoiceId: inv.invoiceNumber || inv.invoiceId,
+        rawInvoiceId: inv.invoiceId,
+        transactionId: ref || inv.invoiceId,
+        date: inv.issuedAt || inv.createdAt,
+        planName: inv.lineItems?.[0]?.description || customer.servicePlan?.name || 'Fiber Broadband Package',
+        amount: inv.totalPayable,
+        paymentMode: inv.paymentDetails?.paymentMethod || 'INVOICE',
+        status: inv.status,
+        receiptUrl: `/api/v1/customer/invoices/${inv.invoiceId}/download`,
+      });
+    }
+
+    for (const t of transactions) {
+      if (seenRefs.has(t.transactionId)) continue;
+      invoices.push({
+        invoiceId: `INV-${t.transactionId}`,
+        transactionId: t.transactionId,
+        date: t.createdAt,
+        planName: t.metadata?.planName || 'Fiber Broadband Package',
+        amount: t.amount,
+        paymentMode: t.paymentMode || t.gateway,
+        status: t.status,
+        receiptUrl: `/api/v1/customer/invoices/${t.transactionId}/download`,
+      });
+    }
+
+    invoices.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
     return res.json({ success: true, invoices });
   } catch (error: any) {
@@ -984,6 +1055,10 @@ customerRouter.get('/invoices/:id/download', async (req: AuthenticatedRequest, r
     const { id } = req.params;
     const { PaymentTransaction } = await import('../models/PaymentTransaction.js');
     const { Invoice } = await import('../models/Invoice.js');
+    const { BillingEngineService } = await import('../services/billingEngineService.js');
+
+    const authCustomer = await getAuthenticatedCustomer(req);
+    const isOperatorViewer = ['operator_admin', 'noc_operator', 'super_admin'].includes(req.user?.role || '');
 
     let txn = await PaymentTransaction.findOne({
       tenantId: new Types.ObjectId(req.tenantId),
@@ -994,126 +1069,71 @@ customerRouter.get('/invoices/:id/download', async (req: AuthenticatedRequest, r
     if (!txn) {
       invDoc = await Invoice.findOne({
         tenantId: new Types.ObjectId(req.tenantId),
-        $or: [{ invoiceId: id }, { invoiceNumber: id }, { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined }],
+        $or: [
+          { invoiceId: id },
+          { invoiceNumber: id },
+          { 'paymentDetails.transactionReference': id },
+          { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined },
+        ],
       });
     }
 
-    if (!txn && !invDoc) return res.status(404).send('Invoice not found');
+    if (!txn && !invDoc) {
+      const custMatch = authCustomer &&
+        (authCustomer.servicePlan?.paymentReference === id ||
+          id === `REC-${authCustomer.accountNumber}-01` ||
+          id === `ACT-${authCustomer.accountNumber}`);
+      if (!custMatch || !authCustomer) {
+        return res.status(404).json({ success: false, error: 'Invoice not found' });
+      }
+      const html = BillingEngineService.renderInvoiceHtml({
+        invoiceId: id,
+        invoiceDate: new Date(authCustomer.servicePlan?.lastPaymentDate || authCustomer.createdAt || Date.now()).toLocaleDateString(),
+        status: (authCustomer.servicePlan?.billingStatus || 'PAID').toUpperCase(),
+        customerName: authCustomer.fullName,
+        accountNumber: authCustomer.accountNumber,
+        phone: authCustomer.phone || 'N/A',
+        address: [authCustomer.address?.street, authCustomer.address?.city].filter(Boolean).join(', '),
+        gateway: 'ACS Billing Engine',
+        paymentMode: authCustomer.servicePlan?.paymentReference ? 'ONLINE' : 'CASH / UPI',
+        planName: authCustomer.servicePlan?.name || 'Fiber Broadband Service',
+        amount: Number(authCustomer.servicePlan?.lastPaymentAmount || authCustomer.servicePlan?.monthlyFee || authCustomer.servicePlan?.price || 699),
+      });
+      res.setHeader('Content-Type', 'text/html');
+      return res.send(html);
+    }
 
-    const customerId = txn ? txn.customerId : invDoc?.customerId;
-    const customer = customerId ? await Customer.findById(customerId) : null;
+    const ownerCustomerId = (txn ? txn.customerId : invDoc?.customerId)?.toString();
+    if (!isOperatorViewer && (!authCustomer || authCustomer._id.toString() !== ownerCustomerId)) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Invoice belongs to another subscriber.' });
+    }
 
-    const invoiceId = txn ? txn.transactionId : (invDoc?.invoiceNumber || invDoc?.invoiceId || id);
-    const invoiceDate = txn ? new Date(txn.createdAt).toLocaleDateString() : (invDoc?.issuedAt ? new Date(invDoc.issuedAt).toLocaleDateString() : new Date().toLocaleDateString());
-    const amount = txn ? txn.amount : (invDoc?.totalPayable ?? 0);
-    const status = txn ? txn.status : (invDoc?.status || 'PAID');
-    const paymentMode = txn ? txn.paymentMode : 'ONLINE / UPI';
-    const gateway = txn ? txn.gateway : 'ACS Billing Engine';
-    const planName = txn?.metadata?.planName || invDoc?.lineItems?.[0]?.description || customer?.servicePlan?.name || 'Fiber Broadband Service';
-
-    const invoiceHtml = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <title>Invoice - ${invoiceId}</title>
-        <style>
-          @page { size: A4 portrait; margin: 15mm; }
-          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; padding: 40px; color: #1e293b; max-width: 800px; margin: auto; background: #fff; }
-          .header { display: flex; justify-content: space-between; border-bottom: 2px solid #0284c7; padding-bottom: 20px; }
-          .badge { background: #dcfce7; color: #166534; padding: 4px 12px; border-radius: 9999px; font-weight: bold; font-size: 12px; text-transform: uppercase; }
-          .section { margin-top: 30px; }
-          table { width: 100%; border-collapse: collapse; margin-top: 15px; }
-          th, td { padding: 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }
-          th { background: #f8fafc; font-size: 12px; text-transform: uppercase; color: #64748b; }
-          .total-row { font-weight: bold; font-size: 16px; color: #0f172a; }
-          .footer { margin-top: 40px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #f1f5f9; padding-top: 15px; }
-          .no-print { position: fixed; top: 16px; right: 16px; display: flex; gap: 8px; z-index: 1000; }
-          .print-btn { background: #0284c7; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 14px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
-          .print-btn:hover { background: #0369a1; }
-          @media print {
-            .no-print { display: none !important; }
-            body { padding: 0 !important; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="no-print">
-          <button class="print-btn" onclick="window.print()">🖨️ Print / Save as PDF</button>
-        </div>
-
-        <div class="header">
-          <div>
-            <h1 style="margin:0; color:#0284c7; font-size:24px;">AI ACS OS — ISP BROADBAND INVOICE</h1>
-            <p style="margin:4px 0 0; color:#64748b; font-size:12px;">Tax Invoice & Official Payment Receipt</p>
-          </div>
-          <div style="text-align:right;">
-            <span class="badge">${status}</span>
-            <p style="margin:8px 0 0; font-family:monospace; font-size:13px; font-weight:bold;">${invoiceId}</p>
-            <p style="margin:2px 0 0; font-size:11px; color:#64748b;">Date: ${invoiceDate}</p>
-          </div>
-        </div>
-
-        <div class="section" style="display:flex; justify-content:space-between;">
-          <div>
-            <span style="font-size:11px; text-transform:uppercase; color:#64748b; font-weight:bold;">Billed To</span>
-            <h3 style="margin:4px 0 0; font-size:16px;">${customer?.fullName || txn?.customerName || 'Subscriber'}</h3>
-            <p style="margin:2px 0; font-size:12px; color:#475569;">Account #: <strong>${customer?.accountNumber || txn?.accountNumber || 'N/A'}</strong></p>
-            <p style="margin:2px 0; font-size:12px; color:#475569;">Mobile: ${customer?.phone || txn?.customerPhone || 'N/A'}</p>
-            <p style="margin:2px 0; font-size:12px; color:#475569;">${customer?.address?.street || ''}, ${customer?.address?.city || ''}</p>
-          </div>
-          <div style="text-align:right;">
-            <span style="font-size:11px; text-transform:uppercase; color:#64748b; font-weight:bold;">Payment Details</span>
-            <p style="margin:4px 0 0; font-size:12px;">Gateway: <strong>${gateway}</strong></p>
-            <p style="margin:2px 0; font-size:12px;">Mode: <strong>${paymentMode}</strong></p>
-            <p style="margin:2px 0; font-size:12px;">Status: <strong>${status}</strong></p>
-          </div>
-        </div>
-
-        <div class="section">
-          <table>
-            <thead>
-              <tr>
-                <th>Description</th>
-                <th>Validity</th>
-                <th>Rate</th>
-                <th>Amount (INR)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>${planName}</strong><br><span style="font-size:11px; color:#64748b;">High-speed optical fiber broadband</span></td>
-                <td>30 Days</td>
-                <td>₹${amount}</td>
-                <td>₹${amount}</td>
-              </tr>
-              <tr class="total-row">
-                <td colspan="3" style="text-align:right;">Grand Total:</td>
-                <td style="color:#166534;">₹${amount}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="footer">
-          <p>This is a computer-generated tax receipt and requires no physical signature.</p>
-          <p>Powered by AI ACS OS — Telecom-grade Fiber Operations Platform</p>
-        </div>
-
-        <script>
-          window.addEventListener('DOMContentLoaded', () => {
-            // Automatically prompt print dialog so user can save as PDF directly
-            setTimeout(() => { window.print(); }, 400);
-          });
-        </script>
-      </body>
-      </html>
-    `;
+    const customer = ownerCustomerId ? await Customer.findById(ownerCustomerId) : null;
+    const invoiceHtml = BillingEngineService.renderInvoiceHtml({
+      invoiceId: txn ? txn.transactionId : (invDoc?.invoiceNumber || invDoc?.invoiceId || id),
+      invoiceDate: txn
+        ? new Date(txn.createdAt).toLocaleDateString()
+        : invDoc?.issuedAt
+        ? new Date(invDoc.issuedAt).toLocaleDateString()
+        : new Date().toLocaleDateString(),
+      status: txn ? txn.status : invDoc?.status || 'PAID',
+      customerName: customer?.fullName || txn?.customerName || 'Subscriber',
+      accountNumber: customer?.accountNumber || txn?.accountNumber || invDoc?.accountNumber || 'N/A',
+      phone: customer?.phone || txn?.customerPhone || 'N/A',
+      address: [customer?.address?.street, customer?.address?.city].filter(Boolean).join(', '),
+      gateway: txn ? txn.gateway : 'ACS Billing Engine',
+      paymentMode: txn ? txn.paymentMode || 'ONLINE' : invDoc?.paymentDetails?.paymentMethod || 'ONLINE / UPI',
+      planName: txn?.metadata?.planName || invDoc?.lineItems?.[0]?.description || customer?.servicePlan?.name || 'Fiber Broadband Service',
+      subtotal: invDoc?.subtotal,
+      taxAmount: invDoc?.taxAmount,
+      taxRatePercent: invDoc?.taxRatePercent,
+      amount: txn ? txn.amount : invDoc?.totalPayable ?? 0,
+    });
 
     res.setHeader('Content-Type', 'text/html');
     return res.send(invoiceHtml);
   } catch (error: any) {
-    return res.status(500).send('Error generating invoice');
+    return res.status(500).json({ success: false, error: 'Error generating invoice' });
   }
 });
 

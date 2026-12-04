@@ -236,10 +236,11 @@ export class CwmpService {
     if (connectionKey) {
       this.sessionsByConnection.set(connectionKey, session);
     }
+    const ttlSec = this.getEffectiveSessionTimeoutSec(session);
     try {
-      await RedisService.set(`cwmp:session:${session.sessionId}`, session, 120);
+      await RedisService.set(`cwmp:session:${session.sessionId}`, session, ttlSec);
       if (connectionKey) {
-        await RedisService.set(`cwmp:conn:${connectionKey}`, session, 120);
+        await RedisService.set(`cwmp:conn:${connectionKey}`, session, ttlSec);
       }
     } catch (err: any) {
       console.warn('[CWMP ACS] Failed to sync session update to Redis:', err.message);
@@ -715,7 +716,12 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       CwmpXmlParser.extractTag(xml, 'SoftwareVersion');
 
     data.hardwareVersion =
-      this.getFirstParam(pMap, ['Device.DeviceInfo.HardwareVersion', 'InternetGatewayDevice.HardwareVersion', 'InternetGatewayDevice.DeviceInfo.X_HW_HardwareVersion']) ||
+      this.getFirstParam(pMap, [
+        'Device.DeviceInfo.HardwareVersion',
+        'InternetGatewayDevice.DeviceInfo.HardwareVersion',
+        'InternetGatewayDevice.HardwareVersion',
+        'InternetGatewayDevice.DeviceInfo.X_HW_HardwareVersion',
+      ]) ||
       CwmpXmlParser.extractTag(xml, 'HardwareVersion');
 
     data.macAddress = this.getFirstParam(pMap, [
@@ -2292,7 +2298,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
 
             const stringElements = verifyPaths.map((p: string) => `        <string>${p}</string>`).join('\n');
             const verifyGpvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:GetParameterValues>
@@ -2306,6 +2312,26 @@ ${stringElements}
             return verifyGpvXml;
           }
         }
+
+        // Reap abandoned commands stuck in 'sending'/'sent'/'verifying' beyond 15 minutes so they never strand forever
+        const staleInFlightCutoff = new Date(Date.now() - 900_000);
+        await DeviceCommand.updateMany(
+          {
+            deviceId: dev._id,
+            status: { $in: ['sending', 'sent', 'verifying'] },
+            $or: [
+              { sentAt: { $lte: staleInFlightCutoff } },
+              { sentAt: { $exists: false }, queuedAt: { $lte: staleInFlightCutoff } },
+            ],
+          },
+          {
+            $set: {
+              status: 'expired',
+              errorMessage: 'EXPIRED: Command stayed in-flight (> 15 mins) without CPE completion.',
+              completedAt: new Date(),
+            },
+          }
+        ).catch(() => {});
 
         // Priority 1: High-priority configuration & diagnostic commands (SET_WIFI_CONFIG, SET_WAN_CONFIG, REBOOT_DEVICE, etc.)
         let pendingCmd = await DeviceCommand.findOne({
@@ -2372,7 +2398,7 @@ ${stringElements}
             pendingCmd.sentAt = new Date();
             await pendingCmd.save();
             const rebootXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID></soapenv:Header>
   <soapenv:Body><cwmp:Reboot><CommandKey>${pendingCmd._id}</CommandKey></cwmp:Reboot></soapenv:Body>
 </soapenv:Envelope>`;
@@ -2395,7 +2421,7 @@ ${stringElements}
             pendingCmd.sentAt = new Date();
             await pendingCmd.save();
             const resetXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">5</cwmp:ID></soapenv:Header>
   <soapenv:Body><cwmp:FactoryReset/></soapenv:Body>
 </soapenv:Envelope>`;
@@ -2412,7 +2438,7 @@ ${stringElements}
             const pPath = (pendingCmd as any).parameters?.parameterPath || 'InternetGatewayDevice.WANDevice.1.';
             const nextLvl = (pendingCmd as any).parameters?.nextLevel !== undefined ? (pendingCmd as any).parameters.nextLevel : 0;
             const gpnXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header>
     <cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID>
   </soapenv:Header>
@@ -2448,7 +2474,7 @@ ${stringElements}
             await pendingCmd.save();
 
             const downloadXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <soapenv:Header>
     <cwmp:ID soapenv:mustUnderstand="1">6</cwmp:ID>
   </soapenv:Header>
@@ -2484,16 +2510,18 @@ ${stringElements}
 
           const sessionNs = Tr069Spec.resolveCwmpNamespace(session.cwmpNamespace, session.cwmpNamespace);
 
-          // Handle TR-069 On-Demand Diagnostics (Ping / TraceRoute)
+          // Handle TR-069 On-Demand Diagnostics (Ping / TraceRoute / Speedtest / WiFi Survey)
           if (cmdAction === 'RUN_DIAGNOSTICS') {
             pendingCmd.status = 'sending';
             pendingCmd.sentAt = new Date();
+            pendingCmd.cwmpRequestId = '3';
             await pendingCmd.save();
 
-            const diagType = (pendingCmd as any).parameters?.diagnosticType || 'PING';
-            const host = (pendingCmd as any).parameters?.host || '8.8.8.8';
-            const count = (pendingCmd as any).parameters?.count || 4;
-            const timeout = (pendingCmd as any).parameters?.timeout || 2000;
+            const diagParams = (pendingCmd as any).parameters || {};
+            const diagType = String(diagParams.diagnosticType || diagParams.type || 'PING').toUpperCase();
+            const host = String(diagParams.host || diagParams.targetHost || '8.8.8.8');
+            const count = diagParams.count || 4;
+            const timeout = diagParams.timeout || 2000;
 
             const isTr181 = session.modelName?.toUpperCase().includes('TR181') ||
               (dev.rawParameters && Object.keys(dev.rawParameters).some(k => k.startsWith('Device.')));
@@ -2719,7 +2747,7 @@ ${paramElements}
                 if (targetClient) {
                   targetClient.isBlocked = cmdAction === 'BLOCK_CLIENT';
                   dev.markModified('connectedClients');
-                  await dev.save().catch(() => {});
+                  await this.saveDeviceResilient(dev).catch(() => {});
                 }
               }
               pendingCmd.status = 'verified';
@@ -2749,10 +2777,6 @@ ${paramElements}
               (pendingCmd as any).commandType === 'CUSTOM_RPC'
             )
           ) {
-            pendingCmd.status = 'sending';
-            pendingCmd.sentAt = new Date();
-            await pendingCmd.save();
-
             const requestedParams = (pendingCmd as any).parameters?.parameterNames ||
               (pendingCmd as any).payload?.parameterNames ||
               (pendingCmd as any).parameters?.paths ||
@@ -2762,6 +2786,11 @@ ${paramElements}
             const isBlanketSync =
               (cmdAction === 'SUMMON_LIVE_POLL' || cmdAction === 'REFRESH_TELEMETRY' || (pendingCmd as any).commandType === 'SUMMON_LIVE_POLL') &&
               (!Array.isArray(requestedParams) || requestedParams.length === 0 || (requestedParams.length === 1 && /^(InternetGatewayDevice\.|Device\.)$/i.test(String(requestedParams[0]))));
+
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            pendingCmd.cwmpRequestId = '2';
+            await pendingCmd.save();
 
             if (!isBlanketSync) {
               session.stage = 'BASELINE_SENT';
@@ -2870,7 +2899,7 @@ ${stringElements}
             await pendingCmd.save();
 
             const addObjectXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:AddObject>
@@ -3166,7 +3195,7 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
         this.recentGpnAt.set(session.serialNumber, Date.now());
         const rootPath = session.vendor === 'TR181_STANDARD' ? 'Device.' : 'InternetGatewayDevice.';
         const gpnXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:GetParameterNames>
@@ -3893,7 +3922,7 @@ ${stringElements}
 
       // Trigger immediate GPV discovery to refresh device rawParameters and purge deleted slot
       const gpvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">6</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:GetParameterValues>
@@ -3972,7 +4001,7 @@ ${stringElements}
           await pendingCmd.save();
 
           const addConnObjectXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:AddObject>
@@ -4156,7 +4185,7 @@ ${stringElements}
         }
 
         const spvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:SetParameterValues>
@@ -4251,8 +4280,36 @@ ${orderedParams.map((p: any) => `        <ParameterValueStruct>
 
       console.log(`[Native CWMP IN] CPE successfully acknowledged SetParameterValues for ${device.serialNumber} (Status: ${spvStatus}, CWMP ID: ${cwmpId})`);
 
+      // Strictly update ONLY active in-flight SPV/diagnostic commands matching this response (never blindly mark queued/pending/reboot/download commands)
+      const spvExcludedActions = [
+        'REBOOT_DEVICE',
+        'Reboot',
+        'FACTORY_RESET',
+        'FactoryReset',
+        'FIRMWARE_UPGRADE',
+        'Download',
+        'ScheduleDownload',
+        'CancelTransfer',
+        'Upload',
+        'ChangeDUState',
+        'GET_PARAMETER_NAMES',
+        'GetParameterNames',
+        'GetParameterValues',
+        'GET_PARAMETERS',
+        'SUMMON_LIVE_POLL',
+        'REFRESH_TELEMETRY',
+      ];
       await DeviceCommand.updateMany(
-        { deviceId: device._id, status: { $in: ['sent', 'sending', 'queued', 'pending'] } },
+        {
+          deviceId: device._id,
+          action: { $nin: spvExcludedActions },
+          status: { $in: ['sent', 'sending'] },
+          $or: [
+            { cwmpRequestId: cwmpId },
+            { cwmpRequestId: { $in: [null, ''] } },
+            { cwmpRequestId: { $exists: false } },
+          ],
+        },
         { $set: { status: spvStatus === 1 ? 'applied_pending_verification' : 'success', completedAt: new Date() } }
       );
 
@@ -4276,10 +4333,10 @@ ${orderedParams.map((p: any) => `        <ParameterValueStruct>
       const inFlightCommands = await DeviceCommand.find({
         deviceId: device._id,
         $or: [
-          { cwmpRequestId: cwmpId },
+          { cwmpRequestId: cwmpId, status: { $in: ['sent', 'sending', 'applied_pending_verification', 'applied', 'success'] } },
           { queuedAt: { $gte: recentCutoff }, status: { $in: ['sent', 'sending', 'applied_pending_verification', 'applied', 'success'] } },
         ],
-        action: { $nin: ['SUMMON_LIVE_POLL', 'GET_PARAMETERS', 'REFRESH_TELEMETRY', 'GetParameterNames', 'GetParameterValues', 'CUSTOM_RPC'] },
+        action: { $nin: spvExcludedActions.concat(['CUSTOM_RPC']) },
       });
 
       for (const cmd of inFlightCommands) {
@@ -4308,7 +4365,7 @@ ${orderedParams.map((p: any) => `        <ParameterValueStruct>
         device.pendingConfig.status = 'APPLIED';
         device.pendingConfig.appliedAt = new Date();
       }
-      await device.save();
+      await this.saveDeviceResilient(device);
 
       // Check if this was a WAN connection command -> Dispatch SetParameterAttributes (SPA) for Notification
       const wanCmd = inFlightCommands.find((c: any) =>
@@ -4328,7 +4385,7 @@ ${orderedParams.map((p: any) => `        <ParameterValueStruct>
         ];
 
         const spaXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">5</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:SetParameterAttributes>
@@ -4384,7 +4441,7 @@ ${notifyParams.map((p) => `        <SetParameterAttributesStruct>
 
         const stringElements = pathsToVerify.map((p) => `        <string>${p}</string>`).join('\n');
         const verifyGpvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header>
     <cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID>
   </soapenv:Header>
@@ -4453,7 +4510,7 @@ ${stringElements}
 
         const stringElements = pathsToVerify.map((p) => `        <string>${p}</string>`).join('\n');
         const verifyGpvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header>
     <cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID>
   </soapenv:Header>
@@ -4500,7 +4557,7 @@ ${stringElements}
       console.log(`[Native CWMP IN] CPE ${device.serialNumber} supports RPCs: ${methods.join(', ')}`);
       if (methods.length > 0) {
         (device as any).supportedRpcMethods = methods;
-        await device.save().catch(() => {});
+        await this.saveDeviceResilient(device).catch(() => {});
       }
       await DeviceCommand.updateMany(
         { deviceId: device._id, action: 'GetRPCMethods', status: { $in: ['sent', 'sending', 'queued', 'pending'] } },
@@ -4742,7 +4799,7 @@ Timestamp: ${new Date().toISOString()}
             });
 
             const spvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:SetParameterValues>
@@ -4810,7 +4867,7 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
         const isTr181 = session?.vendor === 'TR181_STANDARD';
         const gpnRoot = isTr181 ? 'Device.' : 'InternetGatewayDevice.';
         const gpnXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:GetParameterNames>
@@ -4869,7 +4926,7 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
 
             session.stage = 'SPV_SENT';
             const spvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:SetParameterValues>
@@ -5017,7 +5074,7 @@ ${fallbackParams.map((p) => `        <ParameterValueStruct>
           const stringElements = remainingNonOptical.map((p) => `        <string>${p}</string>`).join('\n');
           console.log(`[CWMP ACS -> CPE] Dispatching non-optical fallback GPV (${remainingNonOptical.length} params) for ${session.serialNumber}`);
           return `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
   <soapenv:Header>
     <cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID>
   </soapenv:Header>
@@ -6123,7 +6180,11 @@ ${stringElements}
 
     // Mark SUMMON_LIVE_POLL and any telemetry polling commands as success
     await DeviceCommand.updateMany(
-      { deviceId: device._id, action: 'SUMMON_LIVE_POLL', status: { $in: ['sent', 'sending', 'queued', 'pending', 'verifying'] } },
+      {
+        deviceId: device._id,
+        action: { $in: ['SUMMON_LIVE_POLL', 'REFRESH_TELEMETRY', 'GET_PARAMETERS'] },
+        status: { $in: ['sent', 'sending', 'queued', 'pending', 'verifying'] },
+      },
       { $set: { status: 'success', completedAt: new Date() } }
     ).catch(() => {});
 

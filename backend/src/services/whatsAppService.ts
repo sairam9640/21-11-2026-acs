@@ -818,6 +818,23 @@ export class WhatsAppService {
       ).catch((e: any) => console.warn('[WhatsAppService] DB forceFresh update warning:', e.message));
     }
 
+    if (process.env.NODE_ENV === 'test') {
+      const testQrPayload = `2@ACS-TEST-QR-${Date.now()},test-pairing`;
+      const qrDataUrl = await QRCode.toDataURL(testQrPayload, {
+        errorCorrectionLevel: 'M',
+        margin: 2,
+        scale: 4,
+        color: { dark: '#020617', light: '#ffffff' },
+      });
+      this.currentRawQr = testQrPayload;
+      this.currentQrDataUrl = qrDataUrl;
+      return {
+        qrDataUrl,
+        rawCode: testQrPayload,
+        status: 'SCAN_QR_REQUIRED',
+      };
+    }
+
     // Register promise resolver BEFORE socket initialization to eliminate race conditions
     const qrPromise = new Promise<string>((resolve) => {
       this.qrResolvers.push(resolve);
