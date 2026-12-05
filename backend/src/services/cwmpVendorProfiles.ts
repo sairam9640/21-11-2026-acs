@@ -1283,6 +1283,7 @@ export class CwmpVendorProfiles {
       existingClients?: any[];
       lastInform?: Date | string | null;
       fallbackIpPrefix?: string | null;
+      explicitHostCount?: number;
     } = {}
   ): NormalizedConnectedClient[] {
     const rawKeys = Object.keys(rawParams || {});
@@ -1531,7 +1532,10 @@ export class CwmpVendorProfiles {
     }
 
     // 4. Preserve previously connected devices cleanly as Offline / Inactive history
-    const hasLiveHostReport = hostIndices.length > 0 || assocPairs.length > 0;
+    const hasLiveHostReport =
+      hostIndices.length > 0 ||
+      assocPairs.length > 0 ||
+      typeof options.explicitHostCount === 'number';
     const seenKeys = new Set(results.map((r) => this.normalizeMac(r.mac) || r.ip));
     const offlineHistory: NormalizedConnectedClient[] = [];
 

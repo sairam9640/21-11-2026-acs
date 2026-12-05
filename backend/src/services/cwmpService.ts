@@ -93,10 +93,11 @@ export interface ActiveSessionContext {
   clientIp: string;
   tenantId: string;
   tenantSlug: string;
-  stage: 'INFORM_ACKED' | 'MISMATCH_BLOCKED' | 'GPN_SENT' | 'WAN_SLOT_GPN_SENT' | 'BASELINE_SENT' | 'OPTICAL_SENT' | 'ADD_OBJECT_SENT' | 'SPV_SENT' | 'SPA_SENT' | 'CUSTOM_RPC_SENT' | 'VERIFICATION_GPV_SENT' | 'AUTO_MGMT_SPV_SENT' | 'AUTO_MGMT_PERIODIC_ONLY_SENT' | 'COMPLETED';
+  stage: 'INFORM_ACKED' | 'MISMATCH_BLOCKED' | 'GPN_SENT' | 'WAN_SLOT_GPN_SENT' | 'BASELINE_SENT' | 'OPTICAL_SENT' | 'HOST_SUBTREE_GPV_SENT' | 'HOST_SUBTREE_HOSTS_ONLY_SENT' | 'ADD_OBJECT_SENT' | 'SPV_SENT' | 'SPA_SENT' | 'CUSTOM_RPC_SENT' | 'VERIFICATION_GPV_SENT' | 'AUTO_MGMT_SPV_SENT' | 'AUTO_MGMT_PERIODIC_ONLY_SENT' | 'COMPLETED';
   activeOpticalCandidate?: string;
   supportedOpticalPath?: string;
   lastQueriedPaths?: string[];
+  dynamicHostsSynced?: boolean;
   events?: string[];
   cwmpNamespace?: string;
   sessionTimeoutSeconds?: number;
@@ -3272,14 +3273,14 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
       const isTr181Dev = session.vendor === 'TR181_STANDARD' || rawKeys.some((k) => k.startsWith('Device.'));
       const knownHostCount = Math.max(Number((dev as any)?.lanHostCount || 0), 0);
       const hasCachedHostRows = rawKeys.some((k) => /Hosts\.Host\.\d+\./i.test(k));
-      const probeHostUpper = knownHostCount > 0 ? Math.min(knownHostCount, 12) : 6;
+      const probeHostUpper = Math.max(knownHostCount > 0 ? Math.min(knownHostCount, 12) : 6, 8);
       if (isTr181Dev) {
         addUnique('Device.DeviceInfo.UpTime');
         addUnique('Device.DeviceInfo.SoftwareVersion');
         addUnique('Device.ManagementServer.ConnectionRequestURL');
         addUnique('Device.ManagementServer.PeriodicInformInterval');
         addUnique('Device.Hosts.HostNumberOfEntries');
-        if (rawKeys.length === 0 || (knownHostCount > 0 && !hasCachedHostRows)) {
+        if (rawKeys.length === 0 || !hasCachedHostRows || knownHostCount > 0) {
           for (let i = 1; i <= probeHostUpper; i++) {
             addUnique(`Device.Hosts.Host.${i}.IPAddress`);
             addUnique(`Device.Hosts.Host.${i}.PhysAddress`);
@@ -3295,7 +3296,7 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
         addUnique('InternetGatewayDevice.ManagementServer.ConnectionRequestURL');
         addUnique('InternetGatewayDevice.ManagementServer.PeriodicInformInterval');
         addUnique('InternetGatewayDevice.LANDevice.1.Hosts.HostNumberOfEntries');
-        if (rawKeys.length === 0 || (knownHostCount > 0 && !hasCachedHostRows)) {
+        if (rawKeys.length === 0 || !hasCachedHostRows || knownHostCount > 0) {
           for (let i = 1; i <= probeHostUpper; i++) {
             addUnique(`InternetGatewayDevice.LANDevice.1.Hosts.Host.${i}.IPAddress`);
             addUnique(`InternetGatewayDevice.LANDevice.1.Hosts.Host.${i}.MACAddress`);
@@ -3862,6 +3863,7 @@ ${stringElements}
     if (!device.rawParameters) device.rawParameters = {};
 
     // Only overwrite raw XML, run scoped pruning, and assign rawMap when the response is NOT a Fault (Fault responses carry empty rawMap!)
+    const hadSubtreeQueryInSession = Boolean(session?.lastQueriedPaths?.some((p) => p.endsWith('.')));
     if (!(fault && fault.isFault)) {
       device.lastRawGetParameterValuesResponseXml = xml;
       if (session?.lastQueriedPaths && session.lastQueriedPaths.length > 0) {
@@ -5116,6 +5118,38 @@ ${stringElements}
 </soapenv:Envelope>`;
         }
       }
+
+      if (session?.stage === 'HOST_SUBTREE_GPV_SENT') {
+        const isTr181HostOnly = session.vendor === 'TR181_STANDARD' || Object.keys(device.rawParameters || {}).some((k) => k.startsWith('Device.'));
+        const hostsOnlyPaths = isTr181HostOnly
+          ? ['Device.Hosts.']
+          : ['InternetGatewayDevice.LANDevice.1.Hosts.'];
+        session.stage = 'HOST_SUBTREE_HOSTS_ONLY_SENT';
+        session.lastQueriedPaths = [...hostsOnlyPaths];
+        await this.updateSession(session, connectionKey).catch(() => {});
+        const hostsOnlyElements = hostsOnlyPaths.map((p) => `        <string>${p}</string>`).join('\n');
+        console.log(`[CWMP ACS -> CPE] Subtree GPV Fault ${fault.faultCode} on ${session.serialNumber}; retrying minimal Hosts subtree GPV.`);
+        return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+  <soapenv:Header>
+    <cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID>
+  </soapenv:Header>
+  <soapenv:Body>
+    <cwmp:GetParameterValues>
+      <ParameterNames soapenv:arrayType="xsd:string[${hostsOnlyPaths.length}]">
+${hostsOnlyElements}
+      </ParameterNames>
+    </cwmp:GetParameterValues>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+      }
+
+      if (session?.stage === 'HOST_SUBTREE_HOSTS_ONLY_SENT') {
+        session.stage = 'COMPLETED';
+        await this.clearConnectionSession(connectionKey).catch(() => {});
+        return null;
+      }
+
       return null;
     }
 
@@ -5826,7 +5860,8 @@ ${stringElements}
     }
 
     // Parse & Merge Connected LAN / Wi-Fi Clients from Hosts.Host.* and WLANConfiguration.*.AssociatedDevice.*
-    const realHostEntries = rawHosts ? parseInt(rawHosts, 10) : 0;
+    const realHostEntries = rawHosts !== undefined ? parseInt(rawHosts, 10) : 0;
+    const explicitHostCount = rawHosts !== undefined && !isNaN(realHostEntries) ? realHostEntries : undefined;
     const parsedClients = CwmpVendorProfiles.extractAndMergeConnectedClients(mergedRawForBand, {
       deviceOnline: true,
       manufacturer: device.manufacturer,
@@ -5835,17 +5870,16 @@ ${stringElements}
       isDualBand: verifiedDualBand,
       existingClients: Array.isArray(device.connectedClients) ? device.connectedClients : [],
       lastInform: new Date(),
+      explicitHostCount,
     });
-    if (parsedClients.length > 0) {
+    if (parsedClients.length > 0 || explicitHostCount !== undefined) {
       device.connectedClients = parsedClients as any;
-      device.wifiClients24 = parsedClients.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length;
-      device.wifiClients5 = parsedClients.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length;
-      device.lanClients = parsedClients.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length;
-      device.totalClientsConnected = Math.max(realHostEntries || 0, parsedClients.length);
-      device.lanHostCount = Math.max(realHostEntries || 0, parsedClients.length);
-    } else if (realHostEntries > 0) {
-      device.lanHostCount = realHostEntries;
-      device.totalClientsConnected = realHostEntries;
+      device.wifiClients24 = parsedClients.filter((c) => c.connected && (c.band === '2.4GHz' || c.interfaceType === '2.4GHz')).length;
+      device.wifiClients5 = parsedClients.filter((c) => c.connected && (c.band === '5GHz' || c.interfaceType === '5GHz')).length;
+      device.lanClients = parsedClients.filter((c) => c.connected && (c.band === 'Ethernet' || c.interfaceType === 'Ethernet')).length;
+      const liveConnectedCount = parsedClients.filter((c) => c.connected).length;
+      device.totalClientsConnected = explicitHostCount !== undefined ? Math.max(explicitHostCount, liveConnectedCount) : liveConnectedCount;
+      device.lanHostCount = explicitHostCount !== undefined ? explicitHostCount : liveConnectedCount;
     }
 
     // If CPE reports HostNumberOfEntries > max cached Hosts.Host.<N>.* index, queue newly added Host table rows automatically
@@ -6168,7 +6202,14 @@ ${stringElements}
     if (prevDevStatus !== 'online' || !device.lastStatusChangeAt) {
       device.lastStatusChangeAt = new Date();
     }
-    if (session && (session.stage === 'BASELINE_SENT' || session.stage === 'OPTICAL_SENT' || session.stage === 'VERIFICATION_GPV_SENT')) {
+    if (
+      session &&
+      (session.stage === 'BASELINE_SENT' ||
+        session.stage === 'OPTICAL_SENT' ||
+        session.stage === 'HOST_SUBTREE_GPV_SENT' ||
+        session.stage === 'HOST_SUBTREE_HOSTS_ONLY_SENT' ||
+        session.stage === 'VERIFICATION_GPV_SENT')
+    ) {
       session.stage = 'COMPLETED';
       await this.updateSession(session, connectionKey).catch(() => {});
       await this.clearConnectionSession(connectionKey).catch(() => {});
@@ -6307,6 +6348,61 @@ ${stringElements}
         `[CWMP ACS -> CPE] Chaining Auto-ManagementServer SPV for ${device.serialNumber} (${baseline.creds.periodicInformIntervalSeconds}s Inform + ConnReq user '${baseline.creds.connectionRequestUsername}')`
       );
       return baseline.xml;
+    }
+
+    // Automatic Periodic Connected-Client, Wi-Fi & WAN Subtree Sync in same CWMP session:
+    // Ensures every scheduled 5-min Periodic Inform refreshes ALL newly connected & disconnected Wi-Fi/LAN clients,
+    // WLAN settings, and WAN connection states automatically without waiting for manual UI login/refresh.
+    if (
+      session &&
+      (prevStageBeforeCompletion === 'BASELINE_SENT' || prevStageBeforeCompletion === 'OPTICAL_SENT') &&
+      !session.dynamicHostsSynced &&
+      !hadSubtreeQueryInSession &&
+      pendingVerificationCommands.length === 0 &&
+      device.lastParameterSyncStatus === 'SUCCESS'
+    ) {
+      const allRawKeys = Object.keys(device.rawParameters || {});
+      const isTr181Sync =
+        device.protocol === 'TR-369' ||
+        session.vendor === 'TR181_STANDARD' ||
+        allRawKeys.some((k) => k.startsWith('Device.'));
+      const subtreePaths = isTr181Sync
+        ? [
+            'Device.Hosts.',
+            'Device.WiFi.AccessPoint.',
+            'Device.WiFi.SSID.',
+            'Device.PPP.Interface.',
+            'Device.IP.Interface.',
+          ]
+        : [
+            'InternetGatewayDevice.LANDevice.1.Hosts.',
+            'InternetGatewayDevice.LANDevice.1.WLANConfiguration.',
+            'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.',
+          ];
+
+      session.dynamicHostsSynced = true;
+      session.stage = 'HOST_SUBTREE_GPV_SENT';
+      session.lastQueriedPaths = [...subtreePaths];
+      await this.updateSession(session, connectionKey).catch(() => {});
+
+      const syncNs = Tr069Spec.resolveCwmpNamespace(session.cwmpNamespace, session.cwmpNamespace);
+      const subtreeElems = subtreePaths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n');
+      console.log(
+        `[CWMP ACS -> CPE] Chaining Live Subtree GPV (${subtreePaths.join(', ')}) for ${device.serialNumber} to refresh connected clients & WAN/Wi-Fi`
+      );
+      return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${syncNs}">
+  <soapenv:Header>
+    <cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID>
+  </soapenv:Header>
+  <soapenv:Body>
+    <cwmp:GetParameterValues>
+      <ParameterNames soapenv:arrayType="xsd:string[${subtreePaths.length}]">
+${subtreeElems}
+      </ParameterNames>
+    </cwmp:GetParameterValues>
+  </soapenv:Body>
+</soapenv:Envelope>`;
     }
 
     return null;
