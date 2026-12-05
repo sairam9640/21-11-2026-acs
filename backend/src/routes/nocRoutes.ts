@@ -8,6 +8,8 @@ import { UserRole } from '../models/User.js';
 import { SnmpTarget, SnmpTrapLog } from '../models/SnmpTarget.js';
 import { Customer } from '../models/Customer.js';
 import { Device } from '../models/Device.js';
+import { Invoice } from '../models/Invoice.js';
+import { Tenant } from '../models/Tenant.js';
 import { SnmpService, summarizeTargetPorts } from '../services/snmpService.js';
 import { NocService } from '../services/nocService.js';
 import { NocExcelService, NocExcelReportType } from '../services/nocExcelService.js';
@@ -479,6 +481,222 @@ nocRouter.get('/onts', async (req: AuthenticatedRequest, res: Response) => {
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to load ONT table' });
+  }
+});
+
+/**
+ * Broadband Detail Lookup (Customer Telephone / Account / PPPoE / SN / MAC -> General + OLT/Optical + Internet/Wi-Fi)
+ */
+nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const q = String(req.query.q || '').trim();
+    if (!q) {
+      return res.status(400).json({ success: false, error: 'Please enter a registered customer number, account, PPPoE ID, MAC, or serial.' });
+    }
+
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, 'i');
+    const digits = q.replace(/[^0-9]/g, '');
+    const last10 = digits.length >= 6 ? digits.slice(-10) : '';
+
+    const orClauses: any[] = [
+      { accountNumber: regex },
+      { serviceId: regex },
+      { phone: regex },
+      { fullName: regex },
+      { 'wanConfig.pppoeUsername': regex },
+    ];
+    if (last10) {
+      orClauses.push({ phone: { $regex: new RegExp(`${last10}$`) } });
+      orClauses.push({ accountNumber: { $regex: new RegExp(`${last10}$`) } });
+    }
+
+    const [tenant, inventory, directCustomer] = await Promise.all([
+      Tenant.findById(tenantId).select('name displayName slug').lean(),
+      NocService.buildCompleteOntInventory(tenantId),
+      Customer.findOne({ tenantId, $or: orClauses })
+        .select('-wanConfig.pppoePasswordEncrypted')
+        .lean(),
+    ]);
+
+    const normSearch = q.replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+    let ontRow = inventory.rows.find((r) => {
+      if (directCustomer && r.customerId && String(r.customerId) === String(directCustomer._id)) return true;
+      const rMac = String(r.macAddress || '').replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+      const rSn = String(r.serialNumber || '').toUpperCase();
+      return (
+        (normSearch.length >= 4 && (rMac.includes(normSearch) || rSn.includes(normSearch))) ||
+        String(r.customerAccountNumber || '').toUpperCase() === q.toUpperCase() ||
+        String(r.pppoeUsername || '').toLowerCase() === q.toLowerCase() ||
+        String(r.customerName || '').toLowerCase().includes(q.toLowerCase())
+      );
+    }) || null;
+
+    let customer: any = directCustomer;
+    if (!customer && ontRow?.customerId) {
+      customer = await Customer.findById(ontRow.customerId)
+        .select('-wanConfig.pppoePasswordEncrypted')
+        .lean();
+    }
+
+    if (!customer && !ontRow) {
+      const trDev = await Device.findOne({
+        tenantId,
+        $or: [{ serialNumber: regex }, { macAddress: regex }, { pppoeUsername: regex }],
+      }).lean();
+      if (!trDev) {
+        return res.status(404).json({
+          success: false,
+          error: `No registered customer or ONT found matching '${q}'.`,
+        });
+      }
+      if ((trDev as any).customerId) {
+        customer = await Customer.findById((trDev as any).customerId)
+          .select('-wanConfig.pppoePasswordEncrypted')
+          .lean();
+      }
+    }
+
+    // Load linked TR-069 Device & Unpaid Invoices
+    let device: any = null;
+    if (customer?.assignedDeviceId) {
+      device = await Device.findById(customer.assignedDeviceId).lean();
+    }
+    if (!device && ontRow?.tr069DeviceId) {
+      device = await Device.findById(ontRow.tr069DeviceId).lean();
+    }
+    if (!device && customer?.wanConfig?.pppoeUsername) {
+      device = await Device.findOne({ tenantId, pppoeUsername: customer.wanConfig.pppoeUsername }).lean();
+    }
+
+    if (!ontRow && device) {
+      const devMac = String(device.macAddress || '').replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+      const devSn = String(device.serialNumber || '').toUpperCase();
+      ontRow =
+        inventory.rows.find(
+          (r) =>
+            (devMac && String(r.macAddress || '').replace(/[^a-fA-F0-9]/g, '').toUpperCase() === devMac) ||
+            (devSn && String(r.serialNumber || '').toUpperCase() === devSn)
+        ) || null;
+    }
+
+    let outstandingAmount = 0;
+    if (customer?._id) {
+      const unpaid = await Invoice.find({
+        tenantId,
+        customerId: customer._id,
+        status: { $in: ['ISSUED', 'PENDING'] },
+      })
+        .select('totalPayable')
+        .lean();
+      outstandingAmount = unpaid.reduce((acc, inv: any) => acc + Number(inv.totalPayable || 0), 0);
+      if (outstandingAmount === 0 && customer.servicePlan?.billingStatus === 'overdue') {
+        outstandingAmount = Number(customer.servicePlan?.monthlyFee || 0);
+      }
+    }
+
+    const addrParts = customer?.address
+      ? [
+          customer.address.door,
+          customer.address.building,
+          customer.address.street,
+          customer.address.area,
+          customer.address.city,
+          customer.address.state,
+          customer.address.pincode,
+        ].filter((x: any) => Boolean(x && String(x).trim()))
+      : [];
+
+    const activeWan = Array.isArray(device?.wanProfiles)
+      ? device.wanProfiles.find((w: any) => /internet/i.test(w.serviceType || w.name || '') && w.vlanId) ||
+        device.wanProfiles.find((w: any) => Number(w.vlanId) > 0) ||
+        device.wanProfiles[0]
+      : null;
+
+    const vlanId =
+      (customer?.wanConfig?.vlanId && customer.wanConfig.vlanId > 0 ? customer.wanConfig.vlanId : null) ??
+      (activeWan?.vlanId && Number(activeWan.vlanId) > 0 ? Number(activeWan.vlanId) : null) ??
+      (device?.wanVlan && Number(device.wanVlan) > 0 ? Number(device.wanVlan) : null);
+
+    const clientsList = Array.isArray(device?.connectedClients)
+      ? device.connectedClients.filter((c: any) => c.connected !== false)
+      : [];
+
+    const plan = customer?.servicePlan;
+    const bandwidthLabel = plan
+      ? `Upto ${plan.downloadSpeedMbps ?? 0} Mbps Down / ${plan.uploadSpeedMbps ?? 0} Mbps Up • ${
+          plan.dataLimitGb && plan.dataLimitGb > 0 ? `${plan.dataLimitGb} GB` : 'Unlimited'
+        }`
+      : null;
+
+    return res.json({
+      success: true,
+      general: {
+        customerId: customer?._id ? String(customer._id) : null,
+        fullName: customer?.fullName || ontRow?.customerName || ontRow?.ontName || 'Unmatched ONT',
+        address: addrParts.length ? addrParts.join(', ') : null,
+        phone: customer?.phone || null,
+        telephone: customer?.accountNumber || customer?.serviceId || customer?.phone || ontRow?.serialNumber || null,
+        bbUserId: customer?.wanConfig?.pppoeUsername || ontRow?.pppoeUsername || device?.pppoeUsername || null,
+        status: customer?.status || (ontRow?.status === 'online' ? 'active' : 'inactive'),
+        billingStatus: plan?.billingStatus || null,
+        outstandingAmount: customer ? Number(outstandingAmount.toFixed(2)) : null,
+        staticIp: customer?.wanConfig?.staticIp || null,
+        planName: plan?.name || null,
+        monthlyFee: plan?.monthlyFee ?? null,
+        bandwidth: bandwidthLabel,
+        vlanId,
+      },
+      olt: {
+        networkName: (tenant as any)?.displayName || (tenant as any)?.name || null,
+        oltName: ontRow?.oltName || null,
+        port: ontRow ? `${ontRow.oltName} (${ontRow.vendor || ontRow.oltVendor || 'OLT'})` : null,
+        targetId: ontRow?.targetId || null,
+        ontId: ontRow?.ontId ?? null,
+        ontMac: ontRow?.macAddress || device?.macAddress || null,
+        serialNumber: ontRow?.serialNumber || device?.serialNumber || null,
+        vlanId,
+        status: ontRow?.status || device?.status || 'offline',
+        ponPort: ontRow?.ponPort || null,
+        distanceMeters: ontRow?.distanceMeters ?? null,
+        ontTxPowerDbm: ontRow?.ontTxPowerDbm ?? device?.currentTxPowerDbm ?? null,
+        ontRxPowerDbm: ontRow?.ontRxPowerDbm ?? device?.currentRxPowerDbm ?? null,
+        oltRxPowerDbm: ontRow?.oltRxPowerDbm ?? null,
+        oltTxPowerDbm: ontRow?.oltTxPowerDbm ?? null,
+        opticalTempC: ontRow?.opticalTempC ?? device?.temperatureC ?? null,
+        opticalVoltageV: ontRow?.opticalVoltageV ?? null,
+        laserBiasMa: ontRow?.laserBiasMa ?? null,
+        healthBucket: ontRow?.healthBucket || null,
+        lastPollTime: ontRow?.lastPollTime || null,
+      },
+      internetAndWifi: {
+        connected: Boolean(device?.status === 'online' || ontRow?.status === 'online'),
+        sessionUptimeSeconds: device?.uptimeSeconds ?? null,
+        wanIp: activeWan?.ipAddress || device?.ipAddress || null,
+        pppoeUsername: activeWan?.pppoeUsername || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || null,
+        rxMbps: ontRow?.rxMbps ?? null,
+        txMbps: ontRow?.txMbps ?? null,
+        wifi24Ssid: device?.wifi24?.ssid || null,
+        wifi24Enabled: device?.wifi24?.enabled ?? null,
+        wifi5gSsid: device?.wifi5g?.ssid || null,
+        wifi5gEnabled: device?.wifi5g?.enabled ?? null,
+        wifiConnected: Boolean(
+          (device?.status === 'online' || ontRow?.status === 'online') &&
+            (device?.wifi24?.enabled || device?.wifi5g?.enabled || clientsList.some((c: any) => /gh/i.test(c.interfaceType || '')))
+        ),
+        connectedClientsCount: clientsList.length,
+        connectedClients: clientsList.slice(0, 12).map((c: any) => ({
+          hostname: c.hostname || c.mac,
+          mac: c.mac,
+          ip: c.ip,
+          interfaceType: c.interfaceType,
+          signalDbm: c.signalDbm ?? null,
+        })),
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Broadband lookup failed' });
   }
 });
 
