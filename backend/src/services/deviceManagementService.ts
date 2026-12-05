@@ -17,6 +17,35 @@ export interface CommandDispatchResult {
 
 const escapeRegex = (val: string) => val.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const isPlainSecret = (val: unknown): val is string => {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  return trimmed.length > 0 && !/^\*+$/.test(trimmed) && !/^•+$/.test(trimmed) && trimmed !== '[REDACTED]';
+};
+
+const sanitizeWifiPatch = (existingBand: any, patch: any) => {
+  const merged = { ...(existingBand || {}), ...(patch || {}) };
+  if (!isPlainSecret(patch?.password)) {
+    if (isPlainSecret(existingBand?.password)) {
+      merged.password = existingBand.password;
+    } else {
+      delete merged.password;
+    }
+  }
+  return merged;
+};
+
+const pickTargetWanProfileIndex = (profiles: any[]): number => {
+  const internetPppIdx = profiles.findIndex(
+    (w: any) => (w?.connectionType === 'PPPoE' || w?.linkMode === 'PPP') && /internet/i.test(w?.serviceType || w?.name || '')
+  );
+  if (internetPppIdx >= 0) return internetPppIdx;
+  const anyPppIdx = profiles.findIndex((w: any) => w?.connectionType === 'PPPoE' || w?.linkMode === 'PPP');
+  if (anyPppIdx >= 0) return anyPppIdx;
+  const internetIdx = profiles.findIndex((w: any) => /internet/i.test(w?.serviceType || w?.name || '') && !/tr069/i.test(w?.serviceType || ''));
+  return internetIdx >= 0 ? internetIdx : 0;
+};
+
 export class DeviceManagementService {
   /**
    * Retrieves or derives the capability profile for a device
@@ -202,17 +231,17 @@ export class DeviceManagementService {
           return m ? Number(m[1]) : fallback;
         };
         if (parameters.wifi24?.ssid) tr069ParamValues.push([`Device.WiFi.SSID.${inst24}.SSID`, String(parameters.wifi24.ssid), 'xsd:string']);
-        if (parameters.wifi24?.password) tr069ParamValues.push([resolveWifiPassPath(inst24, true), String(parameters.wifi24.password), 'xsd:string']);
+        if (isPlainSecret(parameters.wifi24?.password)) tr069ParamValues.push([resolveWifiPassPath(inst24, true), parameters.wifi24.password, 'xsd:string']);
         if (parameters.wifi24?.channel) tr069ParamValues.push([`Device.WiFi.Radio.${resolveRadio(inst24, 1)}.Channel`, String(parameters.wifi24.channel), 'xsd:unsignedInt']);
         if (parameters.wifi5g?.ssid) tr069ParamValues.push([`Device.WiFi.SSID.${inst5g}.SSID`, String(parameters.wifi5g.ssid), 'xsd:string']);
-        if (parameters.wifi5g?.password) tr069ParamValues.push([resolveWifiPassPath(inst5g, true), String(parameters.wifi5g.password), 'xsd:string']);
+        if (isPlainSecret(parameters.wifi5g?.password)) tr069ParamValues.push([resolveWifiPassPath(inst5g, true), parameters.wifi5g.password, 'xsd:string']);
         if (parameters.wifi5g?.channel) tr069ParamValues.push([`Device.WiFi.Radio.${resolveRadio(inst5g, 2)}.Channel`, String(parameters.wifi5g.channel), 'xsd:unsignedInt']);
       } else {
         if (parameters.wifi24?.ssid) {
           tr069ParamValues.push([`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${inst24}.SSID`, String(parameters.wifi24.ssid), 'xsd:string']);
         }
-        if (parameters.wifi24?.password) {
-          tr069ParamValues.push([resolveWifiPassPath(inst24, false), String(parameters.wifi24.password), 'xsd:string']);
+        if (isPlainSecret(parameters.wifi24?.password)) {
+          tr069ParamValues.push([resolveWifiPassPath(inst24, false), parameters.wifi24.password, 'xsd:string']);
         }
         if (parameters.wifi24?.channel) {
           tr069ParamValues.push([`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${inst24}.Channel`, String(parameters.wifi24.channel), 'xsd:unsignedInt']);
@@ -220,36 +249,46 @@ export class DeviceManagementService {
         if (parameters.wifi5g?.ssid) {
           tr069ParamValues.push([`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${inst5g}.SSID`, String(parameters.wifi5g.ssid), 'xsd:string']);
         }
-        if (parameters.wifi5g?.password) {
-          tr069ParamValues.push([resolveWifiPassPath(inst5g, false), String(parameters.wifi5g.password), 'xsd:string']);
+        if (isPlainSecret(parameters.wifi5g?.password)) {
+          tr069ParamValues.push([resolveWifiPassPath(inst5g, false), parameters.wifi5g.password, 'xsd:string']);
         }
         if (parameters.wifi5g?.channel) {
           tr069ParamValues.push([`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${inst5g}.Channel`, String(parameters.wifi5g.channel), 'xsd:unsignedInt']);
         }
       }
     } else if (action === 'SET_WAN_CONFIG') {
-      // Bug 3 fix: Dynamically resolve the confirmed PPPoE path from device.rawParameters.
-      // The CPE may use WANConnectionDevice.2.WANPPPConnection.1 (or any other slot).
-      const confirmedPppKey = rawParamKeys.find(k =>
-        /WANConnectionDevice\.\d+\.WANPPPConnection\.\d+\.Username$/i.test(k)
+      // Dynamically resolve the Internet PPPoE path across all WAN slots (TR-098 multi-slot + TR-181 PPP).
+      const pppCandidates = rawParamKeys.filter((k) =>
+        /(?:WANConnectionDevice\.\d+\.WANPPPConnection\.\d+|Device\.PPP\.Interface\.\d+)\.(?:Username|X_HW_PPPoEUsername)$/i.test(k)
       );
-      let confirmedPppPrefix = 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1';
-      if (confirmedPppKey) {
-        const m = confirmedPppKey.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANPPPConnection\.\d+)/i);
+      const rawObj = (device.rawParameters || {}) as Record<string, any>;
+      const preferredPppKey =
+        pppCandidates.find((k) => {
+          const p = k.replace(/\.(?:Username|X_HW_PPPoEUsername)$/i, '');
+          const svc = `${rawObj[`${p}.X_CT-COM_ServiceList`] || ''} ${rawObj[`${p}.Name`] || ''} ${rawObj[`${p}.Alias`] || ''}`;
+          return /internet/i.test(svc) && !/^TR069$/i.test(svc.trim());
+        }) || pppCandidates[0];
+      let confirmedPppPrefix = useTr181
+        ? 'Device.PPP.Interface.1'
+        : 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1';
+      if (preferredPppKey) {
+        const m = preferredPppKey.match(/((?:InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANPPPConnection\.\d+)|(?:Device\.PPP\.Interface\.\d+))/i);
         if (m) confirmedPppPrefix = m[1];
       }
-      console.log(`[DevMgmt] Resolved PPPoE dispatch path: ${confirmedPppPrefix} (source: ${confirmedPppKey ? 'rawParameters' : 'default fallback'})`);
+      console.log(`[DevMgmt] Resolved PPPoE dispatch path: ${confirmedPppPrefix} (source: ${preferredPppKey ? 'rawParameters' : 'default fallback'})`);
 
       tr069ParamValues.push([`${confirmedPppPrefix}.Enable`, 'true', 'xsd:boolean']);
       if (parameters.pppoeUsername) {
         tr069ParamValues.push([`${confirmedPppPrefix}.Username`, String(parameters.pppoeUsername), 'xsd:string']);
       }
-      if (parameters.pppoePassword) {
-        tr069ParamValues.push([`${confirmedPppPrefix}.Password`, String(parameters.pppoePassword), 'xsd:string']);
+      if (isPlainSecret(parameters.pppoePassword)) {
+        tr069ParamValues.push([`${confirmedPppPrefix}.Password`, parameters.pppoePassword, 'xsd:string']);
       }
-      tr069ParamValues.push([`${confirmedPppPrefix}.NATEnabled`, String(parameters.natEnabled !== false), 'xsd:boolean']);
+      if (!confirmedPppPrefix.startsWith('Device.PPP.')) {
+        tr069ParamValues.push([`${confirmedPppPrefix}.NATEnabled`, String(parameters.natEnabled !== false), 'xsd:boolean']);
+      }
       // Note: ConnectionType is read-only on WANPPPConnection — never set it or CPE returns Fault 9003.
-      if (parameters.vlanId) {
+      if (parameters.vlanId && !confirmedPppPrefix.startsWith('Device.PPP.')) {
         tr069ParamValues.push([`${confirmedPppPrefix}.VLANID`, String(parameters.vlanId), 'xsd:unsignedInt']);
       }
     } else if (action === 'BLOCK_CLIENT' || action === 'UNBLOCK_CLIENT') {
@@ -309,8 +348,8 @@ export class DeviceManagementService {
     //   cwmpService.checkPendingRpcOrPoll → SetParameterValues → Verification GPV → 'verified'/'verification_failed'
     try {
       if (action === 'SET_WIFI_CONFIG') {
-        if (parameters.wifi24) device.wifi24 = { ...device.wifi24, ...parameters.wifi24 } as any;
-        if (parameters.wifi5g) device.wifi5g = { ...device.wifi5g, ...parameters.wifi5g } as any;
+        if (parameters.wifi24) device.wifi24 = sanitizeWifiPatch(device.wifi24, parameters.wifi24) as any;
+        if (parameters.wifi5g) device.wifi5g = sanitizeWifiPatch(device.wifi5g, parameters.wifi5g) as any;
         await device.save();
       } else if (action === 'SET_WAN_CONFIG') {
         if (!device.wanProfiles || device.wanProfiles.length === 0) {
@@ -322,10 +361,13 @@ export class DeviceManagementService {
             vlanId: Number(parameters.vlanId) || 100,
             pppoeUsername: parameters.pppoeUsername || '',
           }];
-        } else {
-          if (parameters.vlanId !== undefined) device.wanProfiles[0].vlanId = Number(parameters.vlanId);
-          if (parameters.pppoeUsername !== undefined) (device.wanProfiles[0] as any).pppoeUsername = parameters.pppoeUsername;
-          if (parameters.pppoePassword) (device.wanProfiles[0] as any).pppoePasswordEncrypted = parameters.pppoePassword;
+        }
+        const targetIdx = pickTargetWanProfileIndex(device.wanProfiles as any[]);
+        if (parameters.vlanId !== undefined) device.wanProfiles[targetIdx].vlanId = Number(parameters.vlanId);
+        if (parameters.pppoeUsername !== undefined) (device.wanProfiles[targetIdx] as any).pppoeUsername = parameters.pppoeUsername;
+        if (isPlainSecret(parameters.pppoePassword)) (device.wanProfiles[targetIdx] as any).pppoePasswordEncrypted = parameters.pppoePassword;
+        if (device.wanProfiles[targetIdx]?.pppoeUsername) {
+          (device as any).pppoeUsername = (device.wanProfiles[targetIdx] as any).pppoeUsername;
         }
         device.markModified('wanProfiles');
         await device.save();
@@ -333,8 +375,8 @@ export class DeviceManagementService {
           await Customer.updateOne(
             { _id: device.customerId },
             { $set: {
-              'wanConfig.pppoeUsername': (device.wanProfiles[0] as any).pppoeUsername,
-              'wanConfig.vlanId': device.wanProfiles[0].vlanId,
+              'wanConfig.pppoeUsername': (device.wanProfiles[targetIdx] as any).pppoeUsername,
+              'wanConfig.vlanId': device.wanProfiles[targetIdx].vlanId,
             }}
           ).catch(() => {});
         }
@@ -393,10 +435,10 @@ export class DeviceManagementService {
     try {
       if (action === 'SET_WIFI_CONFIG') {
         if (parameters.wifi24) {
-          device.wifi24 = { ...device.wifi24, ...parameters.wifi24 };
+          device.wifi24 = sanitizeWifiPatch(device.wifi24, parameters.wifi24);
         }
         if (parameters.wifi5g) {
-          device.wifi5g = { ...device.wifi5g, ...parameters.wifi5g };
+          device.wifi5g = sanitizeWifiPatch(device.wifi5g, parameters.wifi5g);
         }
         await device.save();
         return {
@@ -418,19 +460,23 @@ export class DeviceManagementService {
             status: 'Connected',
             vlanId: Number(parameters.vlanId) || 100,
             pppoeUsername: parameters.pppoeUsername || '',
-            pppoePasswordEncrypted: parameters.pppoePassword || '',
+            pppoePasswordEncrypted: isPlainSecret(parameters.pppoePassword) ? parameters.pppoePassword : '',
           } as any];
-        } else {
-          if (parameters.vlanId !== undefined) {
-            device.wanProfiles[0].vlanId = Number(parameters.vlanId);
-          }
-          if (parameters.pppoeUsername !== undefined) {
-            device.wanProfiles[0].pppoeUsername = parameters.pppoeUsername;
-          }
-          if (parameters.pppoePassword) {
-            device.wanProfiles[0].pppoePasswordEncrypted = parameters.pppoePassword;
-          }
         }
+        const profiles = device.wanProfiles as any[];
+        const targetIdx = pickTargetWanProfileIndex(profiles);
+
+        if (parameters.vlanId !== undefined) {
+          profiles[targetIdx].vlanId = Number(parameters.vlanId);
+        }
+        if (parameters.pppoeUsername !== undefined) {
+          profiles[targetIdx].pppoeUsername = parameters.pppoeUsername;
+          (device as any).pppoeUsername = parameters.pppoeUsername;
+        }
+        if (isPlainSecret(parameters.pppoePassword)) {
+          profiles[targetIdx].pppoePasswordEncrypted = parameters.pppoePassword;
+        }
+        device.markModified('wanProfiles');
         await device.save();
 
         if (device.customerId) {
@@ -438,9 +484,9 @@ export class DeviceManagementService {
             { _id: device.customerId },
             {
               $set: {
-                'wanConfig.pppoeUsername': device.wanProfiles[0].pppoeUsername,
-                'wanConfig.vlanId': device.wanProfiles[0].vlanId,
-                'wanConfig.pppoePasswordEncrypted': device.wanProfiles[0].pppoePasswordEncrypted,
+                'wanConfig.pppoeUsername': profiles[targetIdx].pppoeUsername,
+                'wanConfig.vlanId': profiles[targetIdx].vlanId,
+                'wanConfig.pppoePasswordEncrypted': profiles[targetIdx].pppoePasswordEncrypted,
               },
             }
           ).catch(() => {});

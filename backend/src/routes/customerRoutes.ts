@@ -178,7 +178,7 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         const val = rawParams[pk];
         if (val !== undefined && val !== null) {
           const s = String(val).trim();
-          if (s && !/^\*+$/.test(s)) return s;
+          if (s && !/^[\*\u2022]+$/.test(s)) return s;
         }
       }
       return '';
@@ -187,8 +187,8 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
     const pickRawBand = (band: '2.4GHz' | '5GHz') => {
       const stored = band === '5GHz' ? devAny?.wifi5g : devAny?.wifi24;
       const pendingBand = band === '5GHz' ? devAny?.pendingConfig?.wifi5g : devAny?.pendingConfig?.wifi24;
-      const storedPass = stored?.password && !/^\*+$/.test(String(stored.password).trim()) ? String(stored.password).trim() : '';
-      const pendingPass = pendingBand?.password && !/^\*+$/.test(String(pendingBand.password).trim()) ? String(pendingBand.password).trim() : '';
+      const storedPass = stored?.password && !/^[\*\u2022]+$/.test(String(stored.password).trim()) ? String(stored.password).trim() : '';
+      const pendingPass = pendingBand?.password && !/^[\*\u2022]+$/.test(String(pendingBand.password).trim()) ? String(pendingBand.password).trim() : '';
       const addEntry = Array.isArray(devAny?.additionalSsids)
         ? devAny.additionalSsids.find((s: any) => s.band === band && s.ssid && !/guest|iot/i.test(s.ssid)) ||
           devAny.additionalSsids.find((s: any) => s.band === band && s.ssid)

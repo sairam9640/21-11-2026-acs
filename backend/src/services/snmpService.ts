@@ -1711,11 +1711,11 @@ export class SnmpService {
           inf.txMbps > 0 ||
           (inf.operStatus === 'unknown' && (inf.inOctets > 0 || inf.outOctets > 0));
         const derivedStatus: ISnmpOnuOpticalSnapshot['status'] =
-          prevOnu && (prevOnu.status === 'los' || prevOnu.status === 'dying_gasp')
+          hasActiveActivity
+            ? 'online'
+            : prevOnu && (prevOnu.status === 'los' || prevOnu.status === 'dying_gasp')
             ? prevOnu.status
             : prevOnu?.status === 'online'
-            ? 'online'
-            : hasActiveActivity
             ? 'online'
             : 'offline';
         const merged = calculateOnuRangingMetrics({

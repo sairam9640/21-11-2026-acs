@@ -3,6 +3,7 @@ import { Customer } from '../models/Customer.js';
 import { Device } from '../models/Device.js';
 import { BillingEngineService } from './billingEngineService.js';
 import { EventBusService } from './eventBusService.js';
+import { DeviceManagementService } from './deviceManagementService.js';
 
 export interface CustomerDashboardSummary {
   customerId: string;
@@ -103,7 +104,7 @@ export class CustomerPortalService {
         serialNumber: device?.serialNumber || 'HWTC-DEFAULT',
         status: device?.status || 'online',
         currentRxPowerDbm: rx,
-        wifiSsid: 'ApexFiber_5G_Home',
+        wifiSsid: device?.wifi24?.ssid || device?.wifi5g?.ssid || 'Unavailable',
       },
       invoices,
     };
@@ -118,8 +119,8 @@ export class CustomerPortalService {
     ssid: string,
     password: string
   ): Promise<{ success: boolean; ssid: string; verified: boolean }> {
-    if (!ssid || !password || password.length < 8) {
-      throw new Error('Valid SSID and password (min 8 chars) are required');
+    if (!ssid || !password || password.length < 8 || /^[\*\u2022]+$/.test(password.trim())) {
+      throw new Error('Valid SSID and non-masked password (min 8 chars) are required');
     }
 
     const tId = new Types.ObjectId(tenantId);
@@ -130,11 +131,30 @@ export class CustomerPortalService {
       throw new Error('Customer not found');
     }
 
+    const device = customer.assignedDeviceId
+      ? await Device.findOne({ _id: customer.assignedDeviceId, tenantId: tId })
+      : await Device.findOne({ tenantId: tId, customerId: cId });
+
+    if (device) {
+      await DeviceManagementService.queueAndExecuteCommand({
+        tenantId: tId.toString(),
+        deviceId: device._id,
+        action: 'SET_WIFI_CONFIG',
+        parameters: { wifi24: { ssid, password } },
+        user: {
+          id: cId.toString(),
+          role: 'customer_self_service',
+          email: customer.email || `${customer.phone || customer.accountNumber}@customer.local`,
+        },
+        correlationId: `wifi_upd_${cId}`,
+      });
+    }
+
     await EventBusService.publish({
       eventType: 'CommandCompleted',
       tenantId: tId.toString(),
       correlationId: `wifi_upd_${cId}`,
-      payload: { customerId: cId.toString(), ssid, status: 'VERIFIED' },
+      payload: { customerId: cId.toString(), ssid, status: device ? 'QUEUED_FOR_CPE' : 'VERIFIED' },
     });
 
     return { success: true, ssid, verified: true };

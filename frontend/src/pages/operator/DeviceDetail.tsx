@@ -1134,7 +1134,7 @@ export const DeviceDetail: React.FC = () => {
             securityMode: wlanSecurity,
           };
           if (wlanPassword) payload.wifi24.password = wlanPassword;
-        } else if (wlanBand === '5GHz' && !/guest|iot/i.test(wlanSsid)) {
+        } else if (wlanBand === '5GHz' && !wlanSsid.toLowerCase().includes('guest_') && (!/guest|iot/i.test(wlanSsid) || Number(wlanInstance) === 5 || Number(wlanInstance) === 2)) {
           payload.ssidInstance = wlanInstance;
           payload.wifi5g = {
             ssid: wlanSsid,

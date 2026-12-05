@@ -771,10 +771,22 @@ export class NocService {
         const oltRxPowerDbm = o.oltRxPowerDbm ?? null;
         const oltTxPowerDbm = o.oltTxPowerDbm ?? ponTxByName.get((o.ponPort || '').toUpperCase()) ?? null;
 
+        const devIsAliveOnline = Boolean(
+          dev?.status === 'online' &&
+          dev?.lastInform &&
+          Date.now() - new Date(dev.lastInform).getTime() <= 15 * 60 * 1000
+        );
+        const effectiveStatus =
+          o.status === 'los' || o.status === 'dying_gasp'
+            ? o.status
+            : devIsAliveOnline && o.status === 'offline'
+            ? 'online'
+            : o.status;
+
         let healthBucket: 'normal' | 'warning' | 'critical' | 'overpowered' | 'los' | 'dying_gasp' | 'offline' = 'offline';
-        if (o.status === 'los') healthBucket = 'los';
-        else if (o.status === 'dying_gasp') healthBucket = 'dying_gasp';
-        else if (o.status !== 'online' && dev?.status !== 'online') healthBucket = 'offline';
+        if (effectiveStatus === 'los') healthBucket = 'los';
+        else if (effectiveStatus === 'dying_gasp') healthBucket = 'dying_gasp';
+        else if (effectiveStatus !== 'online' && dev?.status !== 'online') healthBucket = 'offline';
         else if (ontRxPowerDbm !== null && ontRxPowerDbm !== undefined) {
           if (ontRxPowerDbm >= th.overpowerMaxDbm) healthBucket = 'overpowered';
           else if (ontRxPowerDbm < th.criticalMaxDbm) healthBucket = 'critical';
@@ -802,7 +814,7 @@ export class NocService {
           pppoeUsername: (dev as any)?.pppoeUsername || cust?.wanConfig?.pppoeUsername || null,
           ontModel: o.modelName || dev?.modelName || null,
           vendor: o.ontVendor || dev?.manufacturer || t.vendor,
-          status: o.status,
+          status: effectiveStatus,
           healthBucket,
           ontRxPowerDbm,
           ontTxPowerDbm,

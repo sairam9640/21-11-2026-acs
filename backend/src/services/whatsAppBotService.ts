@@ -8,6 +8,7 @@ import { WhatsAppChatMessage } from '../models/WhatsAppChatMessage.js';
 import { WhatsAppBotSession, BotStep } from '../models/WhatsAppBotSession.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { WhatsAppService } from './whatsAppService.js';
+import { DeviceManagementService } from './deviceManagementService.js';
 
 export interface InboundMessagePayload {
   tenantId: string;
@@ -391,25 +392,22 @@ export class WhatsAppBotService {
         nextStep = 'AWAITING_NEW_SSID';
       } else {
         if (device) {
-          if (!device.wifi24) device.wifi24 = { ssid: newSsid, enabled: true, channel: 6, channelAuto: true, bandwidthMhz: 20, securityMode: 'WPA2-PSK', txPowerPercent: 100 };
-          if (!device.wifi5g) device.wifi5g = { ssid: `${newSsid}_5G`, enabled: true, channel: 36, channelAuto: true, bandwidthMhz: 80, securityMode: 'WPA2-PSK', txPowerPercent: 100 };
-          device.wifi24.ssid = newSsid;
-          device.wifi5g.ssid = `${newSsid}_5G`;
-          await device.save();
-
-          // Dispatch TR-069 Command
-          await DeviceCommand.create({
-            tenantId: tenant._id,
+          await DeviceManagementService.queueAndExecuteCommand({
+            tenantId: tenant._id.toString(),
             deviceId: device._id,
-            customerId: customer._id,
             action: 'SET_WIFI_CONFIG',
-            parameters: { ssid: newSsid, ssid5g: `${newSsid}_5G` },
-            status: 'queued',
-            requestedBy: {
-              userId: new Types.ObjectId(),
-              role: 'customer_self_service',
-              email: cleanPhone,
+            parameters: {
+              ssid: newSsid,
+              ssid5g: `${newSsid}_5G`,
+              wifi24: { ssid: newSsid },
+              wifi5g: { ssid: `${newSsid}_5G` },
             },
+            user: {
+              id: customer._id.toString(),
+              role: 'customer_self_service',
+              email: `${cleanPhone}@whatsapp.customer`,
+            },
+            correlationId: `wa_ssid_${Date.now()}`,
           });
         }
 
@@ -443,25 +441,21 @@ export class WhatsAppBotService {
         nextStep = 'AWAITING_NEW_PASSWORD';
       } else {
         if (device) {
-          if (!device.wifi24) device.wifi24 = { ssid: 'ApexFiber_2.4G', password: newPass, enabled: true, channel: 6, channelAuto: true, bandwidthMhz: 20, securityMode: 'WPA2-PSK', txPowerPercent: 100 };
-          if (!device.wifi5g) device.wifi5g = { ssid: 'ApexFiber_5G', password: newPass, enabled: true, channel: 36, channelAuto: true, bandwidthMhz: 80, securityMode: 'WPA2-PSK', txPowerPercent: 100 };
-          device.wifi24.password = newPass;
-          device.wifi5g.password = newPass;
-          await device.save();
-
-          // Dispatch TR-069 Command
-          await DeviceCommand.create({
-            tenantId: tenant._id,
+          await DeviceManagementService.queueAndExecuteCommand({
+            tenantId: tenant._id.toString(),
             deviceId: device._id,
-            customerId: customer._id,
             action: 'SET_WIFI_CONFIG',
-            parameters: { password: newPass },
-            status: 'queued',
-            requestedBy: {
-              userId: new Types.ObjectId(),
-              role: 'customer_self_service',
-              email: cleanPhone,
+            parameters: {
+              password: newPass,
+              wifi24: { password: newPass },
+              wifi5g: { password: newPass },
             },
+            user: {
+              id: customer._id.toString(),
+              role: 'customer_self_service',
+              email: `${cleanPhone}@whatsapp.customer`,
+            },
+            correlationId: `wa_pwd_${Date.now()}`,
           });
         }
 

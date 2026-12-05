@@ -203,7 +203,7 @@ export class OltCollectorService {
 
     this.pollingInterval = setInterval(async () => {
       try {
-        const olts = await OLT.find({ status: 'active' });
+        const olts = await OLT.find({ status: { $in: ['online', 'warning', 'critical'] } });
         for (const olt of olts) {
           if (!olt.ipAddress) continue;
           const { rawBuffer } = await this.executePrivilegedTelnet(

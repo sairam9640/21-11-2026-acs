@@ -285,8 +285,14 @@ export class UspService {
 
     if (device) {
       Object.assign(device, updateData);
+      const prevStatus = device.status;
       device.lastInform = new Date();
       device.status = 'online';
+      device.offlineReason = null;
+      device.missedInformCount = 0;
+      if (prevStatus !== 'online' || !device.lastStatusChangeAt) {
+        device.lastStatusChangeAt = new Date();
+      }
       if (historyRecord) {
         if (!device.rxPowerHistory) device.rxPowerHistory = [];
         device.rxPowerHistory.push(historyRecord);

@@ -1806,11 +1806,16 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
       }
       if (field === 'Password') {
         const existingPass = rawKeys.find((k) =>
-          new RegExp(`WLANConfiguration\\.${inst}\\.(?:PreSharedKey\\.1\\.(?:X_[A-Z0-9_-]+_)?KeyPassphrase|(?:X_[A-Z0-9_-]+_)?KeyPassphrase|PreSharedKey\\.1\\.PreSharedKey)$`, 'i').test(k)
+          new RegExp(`WLANConfiguration\\.${inst}\\.(?:PreSharedKey\\.[01]\\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey|WPAKey|WPAPsk|SharedKey)|WPA\\.PreSharedKey|WEPKey\\.1\\.WEPKey)$`, 'i').test(k)
         );
         return existingPass || `InternetGatewayDevice.LANDevice.1.WLANConfiguration.${inst}.PreSharedKey.1.KeyPassphrase`;
       }
       return `InternetGatewayDevice.LANDevice.1.WLANConfiguration.${inst}.${field}`;
+    };
+    const isPlainPwd = (v: unknown): v is string => {
+      if (typeof v !== 'string') return false;
+      const t = v.trim();
+      return t.length > 0 && !/^[\*\u2022]+$/.test(t) && t !== '[REDACTED]';
     };
 
     // 1. Wi-Fi 2.4 GHz Changes (resolves exact CPE instance dynamically)
@@ -1824,7 +1829,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         tr069ParamValues.push([ssidPath, wifi24.ssid.trim(), 'xsd:string']);
         device.rawParameters[ssidPath] = wifi24.ssid.trim();
       }
-      if (wifi24.password && wifi24.password.length >= 8) {
+      if (isPlainPwd(wifi24.password) && wifi24.password.trim().length >= 8) {
         auditChanges['wifi24.password'] = { old: '********', new: '********' };
         if (!device.wifi24) device.wifi24 = {} as any;
         device.wifi24.password = wifi24.password;
@@ -1870,7 +1875,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         tr069ParamValues.push([ssidPath, wifi5g.ssid.trim(), 'xsd:string']);
         device.rawParameters[ssidPath] = wifi5g.ssid.trim();
       }
-      if (wifi5g.password && wifi5g.password.length >= 8) {
+      if (isPlainPwd(wifi5g.password) && wifi5g.password.trim().length >= 8) {
         auditChanges['wifi5g.password'] = { old: '********', new: '********' };
         if (!device.wifi5g) device.wifi5g = {} as any;
         device.wifi5g.password = wifi5g.password;
@@ -1924,19 +1929,14 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
 
       const targetWan = selectPrimaryInternetWan(device) || device.wanProfiles[0];
 
-      const slotMatch = targetWan?.cpeObjectPath?.match(/WANConnectionDevice\.(\d+)\./i);
-      const targetSlot = slotMatch ? slotMatch[1] : '2';
-
       if (wan.pppoeUsername !== undefined && wan.pppoeUsername.trim()) {
         auditChanges['wan.pppoeUsername'] = { old: targetWan.pppoeUsername, new: wan.pppoeUsername.trim() };
         targetWan.pppoeUsername = wan.pppoeUsername.trim();
         (device as any).pppoeUsername = wan.pppoeUsername.trim();
-        tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.WANPPPConnection.1.Username`, wan.pppoeUsername.trim(), 'xsd:string']);
       }
-      if (wan.pppoePassword && wan.pppoePassword.length >= 1) {
+      if (isPlainPwd(wan.pppoePassword)) {
         auditChanges['wan.pppoePassword'] = { old: '********', new: '********' };
         targetWan.pppoePasswordEncrypted = wan.pppoePassword;
-        tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.WANPPPConnection.1.Password`, wan.pppoePassword, 'xsd:string']);
       }
       if (wan.vlanId !== undefined) {
         const v = parseInt(wan.vlanId, 10);
@@ -1944,33 +1944,19 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
           auditChanges['wan.vlanId'] = { old: targetWan.vlanId, new: v };
           targetWan.vlanId = v;
           (device as any).wanVlan = v;
-          const rawKeys = Object.keys(device?.rawParameters || {});
-          const hasEponMode = rawKeys.some(k => k.includes(`WANConnectionDevice.${targetSlot}.X_CT-COM_WANEponLinkConfig.Mode`));
-          const hasEponVlan = rawKeys.some(k => k.includes(`WANConnectionDevice.${targetSlot}.X_CT-COM_WANEponLinkConfig.VLANIDMark`));
-          const hasGponMode = rawKeys.some(k => k.includes(`WANConnectionDevice.${targetSlot}.X_CT-COM_WANGponLinkConfig.Mode`));
-          const hasGponVlan = rawKeys.some(k => k.includes(`WANConnectionDevice.${targetSlot}.X_CT-COM_WANGponLinkConfig.VLANIDMark`));
-          const hasConnVlan = rawKeys.some(k => k.includes(`WANConnectionDevice.${targetSlot}.WANPPPConnection.1.VLANID`));
-          const hasSlotVlan = rawKeys.some(k => k.includes(`WANConnectionDevice.${targetSlot}.VLANID`));
-
-          if (hasEponMode && hasEponVlan) {
-            tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.X_CT-COM_WANEponLinkConfig.Mode`, 1, 'xsd:int']);
-            tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.X_CT-COM_WANEponLinkConfig.VLANIDMark`, v, 'xsd:int']);
-          } else if (hasEponVlan) {
-            tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.X_CT-COM_WANEponLinkConfig.VLANIDMark`, v, 'xsd:int']);
-          } else if (hasGponMode && hasGponVlan) {
-            tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.X_CT-COM_WANGponLinkConfig.Mode`, 1, 'xsd:int']);
-            tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.X_CT-COM_WANGponLinkConfig.VLANIDMark`, v, 'xsd:int']);
-          } else if (hasGponVlan) {
-            tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.X_CT-COM_WANGponLinkConfig.VLANIDMark`, v, 'xsd:int']);
-          } else if (hasConnVlan) {
-            tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.WANPPPConnection.1.VLANID`, v, 'xsd:int']);
-          } else if (hasSlotVlan) {
-            tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.VLANID`, v, 'xsd:int']);
-          } else {
-            tr069ParamValues.push([`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${targetSlot}.X_CT-COM_WANEponLinkConfig.VLANIDMark`, v, 'xsd:int']);
-          }
         }
       }
+      device.markModified('wanProfiles');
+      const wanTr069Params = await buildTr069WanParams(
+        {
+          ...targetWan,
+          ...(wan.pppoeUsername ? { pppoeUsername: wan.pppoeUsername.trim() } : {}),
+          ...(isPlainPwd(wan.pppoePassword) ? { pppoePassword: wan.pppoePassword } : { pppoePasswordEncrypted: undefined }),
+          ...(wan.vlanId !== undefined ? { vlanId: Number(wan.vlanId) } : {}),
+        },
+        device
+      );
+      tr069ParamValues.push(...wanTr069Params);
     }
 
     // Deduplication: Supersede any existing pending commands for this device
@@ -1978,7 +1964,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
       {
         deviceId: device._id,
         tenantId,
-        action: 'SET_WIFI_CONFIG',
+        action: { $in: ['SET_WIFI_CONFIG', 'SET_WAN_CONFIG'] },
         status: { $in: ['pending', 'queued'] },
       },
       {
@@ -1991,6 +1977,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
     );
 
     let commandId: any = null;
+    const resolvedAction = !wifi24 && !wifi5g && wan ? 'SET_WAN_CONFIG' : 'SET_WIFI_CONFIG';
 
     // Queue native TR-069 DeviceCommand in MongoDB
     if (tr069ParamValues.length > 0) {
@@ -1998,7 +1985,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         tenantId,
         deviceId: device._id,
         customerId: device.customerId,
-        action: 'SET_WIFI_CONFIG',
+        action: resolvedAction,
         parameters: {
           wifi24,
           wifi5g,
@@ -2027,8 +2014,9 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
 
     await device.save();
 
-    if (wan && device.wanProfiles?.[0]) {
-      await syncCustomerWanConfig(device, device.wanProfiles[0]);
+    if (wan && device.wanProfiles?.length) {
+      const primaryWan = selectPrimaryInternetWan(device) || device.wanProfiles[0];
+      await syncCustomerWanConfig(device, primaryWan);
     }
 
     triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
@@ -2534,45 +2522,74 @@ export async function buildTr069WanParams(profile: any, device: any): Promise<Ar
   const isTr181 = modelUpper.includes('TR181') || modelUpper.includes('DEVICE2') || rawKeys.some(k => k.startsWith('Device.PPP.') || k.startsWith('Device.Ethernet.VLANTermination.'));
 
   if (isTr181) {
-    // Standard Broadband Forum TR-181 Issue 2 Data Model (Genexis Platinum GX 4410 reference)
+    // Broadband Forum TR-181 Issue 2 Data Model — resolve actual instance indices when cpeObjectPath or rawParameters specifies them
+    const pppMatch = String(profile?.cpeObjectPath || '').match(/Device\.PPP\.Interface\.(\d+)/i);
+    const ipMatch = String(profile?.cpeObjectPath || '').match(/Device\.IP\.Interface\.(\d+)/i);
+    const pppIdx = pppMatch ? pppMatch[1] : '1';
+    let ipIdx = ipMatch ? ipMatch[1] : '1';
+    if (!ipMatch && pppMatch) {
+      const linkedIpKey = rawKeys.find((k) => /^Device\.IP\.Interface\.\d+\.LowerLayers$/i.test(k) && String(raw[k] || '').includes(`Device.PPP.Interface.${pppIdx}`));
+      if (linkedIpKey) {
+        const m = linkedIpKey.match(/Device\.IP\.Interface\.(\d+)/i);
+        if (m) ipIdx = m[1];
+      }
+    }
+    const lowerRef = String(raw[`Device.PPP.Interface.${pppIdx}.LowerLayers`] || raw[`Device.IP.Interface.${ipIdx}.LowerLayers`] || '');
+    const vlanTermMatch = lowerRef.match(/Device\.Ethernet\.VLANTermination\.(\d+)/i);
+    const vlanIdx = vlanTermMatch ? vlanTermMatch[1] : '1';
+
     if (profile.enableWan !== undefined) {
-      params.push(['Device.IP.Interface.1.Enable', Boolean(profile.enableWan), 'xsd:boolean']);
-      params.push(['Device.PPP.Interface.1.Enable', Boolean(profile.enableWan), 'xsd:boolean']);
+      params.push([`Device.IP.Interface.${ipIdx}.Enable`, Boolean(profile.enableWan), 'xsd:boolean']);
+      if (profile.connectionType === 'PPPoE' || profile.linkMode === 'PPP') {
+        params.push([`Device.PPP.Interface.${pppIdx}.Enable`, Boolean(profile.enableWan), 'xsd:boolean']);
+      }
     }
     if (profile.connectionType === 'PPPoE' || profile.linkMode === 'PPP') {
       const uName = profile.pppoeUsername || profile.username;
       if (uName) {
-        params.push(['Device.PPP.Interface.1.Username', String(uName), 'xsd:string']);
+        params.push([`Device.PPP.Interface.${pppIdx}.Username`, String(uName), 'xsd:string']);
       }
       const pass = profile.pppoePasswordEncrypted || profile.pppoePassword || profile.password;
-      if (pass) {
-        params.push(['Device.PPP.Interface.1.Password', String(pass), 'xsd:string']);
+      if (pass && !/^[\*\u2022]+$/.test(String(pass).trim())) {
+        params.push([`Device.PPP.Interface.${pppIdx}.Password`, String(pass), 'xsd:string']);
       }
       if (profile.acName) {
-        params.push(['Device.PPP.Interface.1.PPPoE.ACName', String(profile.acName), 'xsd:string']);
+        params.push([`Device.PPP.Interface.${pppIdx}.PPPoE.ACName`, String(profile.acName), 'xsd:string']);
       }
       if (profile.serviceName) {
-        params.push(['Device.PPP.Interface.1.PPPoE.ServiceName', String(profile.serviceName), 'xsd:string']);
+        params.push([`Device.PPP.Interface.${pppIdx}.PPPoE.ServiceName`, String(profile.serviceName), 'xsd:string']);
       }
       if (profile.idleTimeSeconds !== undefined) {
-        params.push(['Device.PPP.Interface.1.IdleDisconnectTime', Number(profile.idleTimeSeconds), 'xsd:unsignedInt']);
+        params.push([`Device.PPP.Interface.${pppIdx}.IdleDisconnectTime`, Number(profile.idleTimeSeconds), 'xsd:unsignedInt']);
       }
+    } else if (profile.connectionType === 'Static' && profile.ipAddress) {
+      params.push([`Device.IP.Interface.${ipIdx}.IPv4Address.1.Enable`, true, 'xsd:boolean']);
+      params.push([`Device.IP.Interface.${ipIdx}.IPv4Address.1.IPAddress`, String(profile.ipAddress), 'xsd:string']);
+      if (profile.subnetMask) {
+        params.push([`Device.IP.Interface.${ipIdx}.IPv4Address.1.SubnetMask`, String(profile.subnetMask), 'xsd:string']);
+      }
+    } else if (profile.connectionType === 'IPoE_DHCP') {
+      params.push([`Device.DHCPv4.Client.1.Enable`, true, 'xsd:boolean']);
     }
     const hasVlan = (profile.vlanEnabled !== false && profile.vlanId && Number(profile.vlanId) > 0) || profile.vlanMode === 'TAG';
     if (hasVlan && profile.vlanId) {
-      params.push(['Device.Ethernet.VLANTermination.1.Enable', true, 'xsd:boolean']);
-      params.push(['Device.Ethernet.VLANTermination.1.VLANID', Number(profile.vlanId), 'xsd:unsignedInt']);
-      params.push(['Device.Ethernet.VLANTermination.1.LowerLayers', 'Device.Ethernet.Link.1', 'xsd:string']);
-      params.push(['Device.PPP.Interface.1.LowerLayers', 'Device.Ethernet.VLANTermination.1', 'xsd:string']);
+      params.push([`Device.Ethernet.VLANTermination.${vlanIdx}.Enable`, true, 'xsd:boolean']);
+      params.push([`Device.Ethernet.VLANTermination.${vlanIdx}.VLANID`, Number(profile.vlanId), 'xsd:unsignedInt']);
+      params.push([`Device.Ethernet.VLANTermination.${vlanIdx}.LowerLayers`, 'Device.Ethernet.Link.1', 'xsd:string']);
+      if (profile.connectionType === 'PPPoE' || profile.linkMode === 'PPP') {
+        params.push([`Device.PPP.Interface.${pppIdx}.LowerLayers`, `Device.Ethernet.VLANTermination.${vlanIdx}`, 'xsd:string']);
+      } else {
+        params.push([`Device.IP.Interface.${ipIdx}.LowerLayers`, `Device.Ethernet.VLANTermination.${vlanIdx}`, 'xsd:string']);
+      }
       if (profile.vlanPriority8021p !== undefined) {
-        params.push(['Device.Ethernet.VLANTermination.1.VLANPriority', Number(profile.vlanPriority8021p), 'xsd:unsignedInt']);
+        params.push([`Device.Ethernet.VLANTermination.${vlanIdx}.VLANPriority`, Number(profile.vlanPriority8021p), 'xsd:unsignedInt']);
       }
     }
     if (profile.mtu) {
-      params.push(['Device.IP.Interface.1.MaxMTUSize', Number(profile.mtu), 'xsd:unsignedInt']);
+      params.push([`Device.IP.Interface.${ipIdx}.MaxMTUSize`, Number(profile.mtu), 'xsd:unsignedInt']);
     }
     if (profile.natEnabled !== undefined) {
-      params.push(['Device.NAT.InterfaceSetting.1.Enable', Boolean(profile.natEnabled), 'xsd:boolean']);
+      params.push([`Device.NAT.InterfaceSetting.1.Enable`, Boolean(profile.natEnabled), 'xsd:boolean']);
     }
   } else {
     // Dynamic TR-098 WAN Provisioning with live tree discovery and validation
@@ -3483,9 +3500,13 @@ const handleAddWanProfile = async (req: AuthenticatedRequest, res: Response) => 
       triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
     }
 
-    const dynamicResult = await buildDynamicTr098WanParams(savedProfile, device, device.rawParameters || {});
+    const addRawKeys = Object.keys(device.rawParameters || {});
+    const addIsTr181 = String(device?.modelName || '').toUpperCase().includes('TR181') || addRawKeys.some(k => k.startsWith('Device.PPP.') || k.startsWith('Device.Ethernet.VLANTermination.'));
+    const dynamicResult = addIsTr181
+      ? { params: await buildTr069WanParams(savedProfile, device), requiresAddObject: false }
+      : await buildDynamicTr098WanParams(savedProfile, device, device.rawParameters || {});
     const tr069Params = dynamicResult.params;
-    const requiresAddObject = dynamicResult.requiresAddObject || !savedProfile.cpeObjectPath;
+    const requiresAddObject = dynamicResult.requiresAddObject || (!addIsTr181 && !savedProfile.cpeObjectPath);
 
     let createdCmd: any = null;
     if (requiresAddObject || tr069Params.length > 0) {
@@ -3755,9 +3776,13 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
       triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
     }
 
-    const dynamicResult = await buildDynamicTr098WanParams(currentProfile, device, device.rawParameters || {});
+    const editRawKeys = Object.keys(device.rawParameters || {});
+    const editIsTr181 = String(device?.modelName || '').toUpperCase().includes('TR181') || editRawKeys.some(k => k.startsWith('Device.PPP.') || k.startsWith('Device.Ethernet.VLANTermination.'));
+    const dynamicResult = editIsTr181
+      ? { params: await buildTr069WanParams(currentProfile, device), requiresAddObject: false }
+      : await buildDynamicTr098WanParams(currentProfile, device, device.rawParameters || {});
     const tr069Params = dynamicResult.params;
-    const requiresAddObject = dynamicResult.requiresAddObject || !currentProfile.cpeObjectPath;
+    const requiresAddObject = dynamicResult.requiresAddObject || (!editIsTr181 && !currentProfile.cpeObjectPath);
 
     let commandId: any = null;
     if (requiresAddObject || tr069Params.length > 0) {
@@ -4290,7 +4315,7 @@ operatorRouter.post('/devices/:id/wan/profiles/:profileId/commit', async (req: A
       }
     );
 
-    const tr069Params = buildTr069WanParams(targetProfile, device);
+    const tr069Params = await buildTr069WanParams(targetProfile, device);
     const command = await DeviceCommand.create({
       tenantId: device.tenantId,
       deviceId: device._id,

@@ -768,7 +768,7 @@ export class CwmpVendorProfiles {
       const m = k.match(/^Device\.WiFi\.AccessPoint\.(\d+)\.SSIDReference$/i);
       if (m && v !== undefined && v !== null) {
         const ref = String(v).trim();
-        if (new RegExp(`Device\\.WiFi\\.SSID\\.${ssidInstance}(?:\\.|$)`, 'i').test(ref)) {
+        if (new RegExp(`(?:Device\\.)?WiFi\\.SSID\\.${ssidInstance}(?:\\.|$)`, 'i').test(ref)) {
           return Number(m[1]);
         }
       }

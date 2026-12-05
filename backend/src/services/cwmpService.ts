@@ -381,6 +381,9 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
           {
             $set: {
               status: device.status || 'online',
+              offlineReason: device.offlineReason ?? null,
+              missedInformCount: device.missedInformCount ?? 0,
+              ...(device.lastStatusChangeAt ? { lastStatusChangeAt: device.lastStatusChangeAt } : {}),
               lastInform: device.lastInform || new Date(),
               lastRawInformXml: device.lastRawInformXml,
               lastParameterSyncAt: device.lastParameterSyncAt,
@@ -393,6 +396,16 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
               externalIpAddress: device.externalIpAddress,
               uptimeSeconds: device.uptimeSeconds,
               rawParameters: device.rawParameters,
+              ...(device.opticalStatus ? { opticalStatus: device.opticalStatus } : {}),
+              ...(device.currentRxPowerDbm !== undefined ? { currentRxPowerDbm: device.currentRxPowerDbm } : {}),
+              ...(device.currentTxPowerDbm !== undefined ? { currentTxPowerDbm: device.currentTxPowerDbm } : {}),
+              ...(Array.isArray(device.rxPowerHistory) ? { rxPowerHistory: device.rxPowerHistory } : {}),
+              ...(Array.isArray(device.connectedClients) ? { connectedClients: device.connectedClients } : {}),
+              ...(device.wifiClients24 !== undefined ? { wifiClients24: device.wifiClients24 } : {}),
+              ...(device.wifiClients5 !== undefined ? { wifiClients5: device.wifiClients5 } : {}),
+              ...(device.lanClients !== undefined ? { lanClients: device.lanClients } : {}),
+              ...(device.totalClientsConnected !== undefined ? { totalClientsConnected: device.totalClientsConnected } : {}),
+              ...(device.lanHostCount !== undefined ? { lanHostCount: device.lanHostCount } : {}),
               ...(device.wifi24 ? { wifi24: device.wifi24 } : {}),
               ...(device.wifi5g ? { wifi5g: device.wifi5g } : {}),
               ...(Array.isArray(device.wanProfiles) ? { wanProfiles: device.wanProfiles } : {}),
@@ -406,6 +419,10 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       }
     throw err;
     }
+  }
+
+  private static isWriteOnlySecretParam(path: string): boolean {
+    return /(?:password|passphrase|presharedkey|wpakey|wpapsk|sharedkey|wepkey)/i.test(path);
   }
 
   private static isOpticalRxPath(path: string): boolean {
@@ -1032,37 +1049,75 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
     const pppKeys = new Set<string>();
     const ipKeys = new Set<string>();
     for (const [k] of pMap.entries()) {
-      const pppMatch = k.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANPPPConnection\.\d+)\./);
+      const pppMatch = k.match(/((?:InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANPPPConnection\.\d+)|(?:Device\.PPP\.Interface\.\d+))\./i);
       if (pppMatch) pppKeys.add(pppMatch[1]);
-      const ipMatch = k.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANIPConnection\.\d+)\./);
+      const ipMatch = k.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANIPConnection\.\d+)\./i);
       if (ipMatch) ipKeys.add(ipMatch[1]);
     }
 
     for (const prefix of pppKeys) {
-      const rawName = pMap.get(`${prefix}.Name`) || '';
-      const user = pMap.get(`${prefix}.Username`) || '';
-      const extIp = pMap.get(`${prefix}.ExternalIPAddress`) || '';
-      const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i);
+      const isTr181Ppp = /^Device\.PPP\.Interface\./i.test(prefix);
+      const rawName = pMap.get(`${prefix}.Name`) || pMap.get(`${prefix}.Alias`) || '';
+      const user =
+        pMap.get(`${prefix}.Username`) ||
+        pMap.get(`${prefix}.X_HW_PPPoEUsername`) ||
+        pMap.get(`${prefix}.X_CT-COM_UserName`) ||
+        pMap.get(`${prefix}.X_CT_COM_Username`) ||
+        '';
+      let extIp =
+        pMap.get(`${prefix}.ExternalIPAddress`) ||
+        pMap.get(`${prefix}.IPCPLocalIPAddress`) ||
+        pMap.get(`${prefix}.RemoteIPAddress`) ||
+        '';
+      const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i) || prefix.match(/Device\.PPP\.Interface\.(\d+)/i);
+      const wanDevMatch = prefix.match(/WANDevice\.(\d+)\./i);
+      const wanDevNum = wanDevMatch ? wanDevMatch[1] : '1';
       const slotNum = slotMatch ? slotMatch[1] : '1';
 
-      const vlanRaw = pMap.get(`${prefix}.X_CT-COM_VlanID`) ||
+      if (isTr181Ppp && (!extIp || extIp === '0.0.0.0')) {
+        for (const [k, v] of pMap.entries()) {
+          const ipIfMatch = k.match(/^(Device\.IP\.Interface\.\d+)\.LowerLayers$/i);
+          if (ipIfMatch && String(v || '').includes(prefix)) {
+            const linkedIp = pMap.get(`${ipIfMatch[1]}.IPv4Address.1.IPAddress`) || '';
+            if (linkedIp && linkedIp !== '0.0.0.0') {
+              extIp = linkedIp;
+              break;
+            }
+          }
+        }
+      }
+
+      let vlanRaw = pMap.get(`${prefix}.X_CT-COM_VlanID`) ||
                       pMap.get(`${prefix}.X_CT_COM_VlanID`) ||
                       pMap.get(`${prefix}.X_HW_VLAN`) ||
                       pMap.get(`${prefix}.X_ZTE-COM_VLAN`) ||
                       pMap.get(`${prefix}.VLANID`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`);
+                      pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`) ||
+                      pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`) ||
+                      pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`) ||
+                      pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.VLANID`);
+      if (!vlanRaw && isTr181Ppp) {
+        const lowerLayer = pMap.get(`${prefix}.LowerLayers`) || '';
+        const vlanTermMatch = lowerLayer.match(/Device\.Ethernet\.VLANTermination\.(\d+)/i);
+        if (vlanTermMatch) {
+          vlanRaw = pMap.get(`Device.Ethernet.VLANTermination.${vlanTermMatch[1]}.VLANID`);
+        }
+      }
       const vlan = vlanRaw ? parseInt(String(vlanRaw), 10) : undefined;
-      const rawEponMode = pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`) ??
-                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`) ??
-                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`) ??
-                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`);
+      const rawEponMode = pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`) ??
+                          pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`) ??
+                          pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`) ??
+                          pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`);
       const isExplicitUntag = rawEponMode !== undefined && (/^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)) || (String(rawEponMode) === '0' && !vlan));
       const isVlanTagMode = isExplicitUntag ? false : (rawEponMode !== undefined && String(rawEponMode) === '1') || Boolean(vlan && vlan > 0);
 
-      const status = pMap.get(`${prefix}.ConnectionStatus`) || (extIp && extIp !== '0.0.0.0' ? 'Connected' : 'Connecting');
+      const rawConnStatus = pMap.get(`${prefix}.ConnectionStatus`) || pMap.get(`${prefix}.Status`) || '';
+      const status =
+        /^(?:up|connected)$/i.test(rawConnStatus)
+          ? 'Connected'
+          : /^(?:down|dormant|disconnected|error)$/i.test(rawConnStatus)
+          ? 'Disconnected'
+          : rawConnStatus || (extIp && extIp !== '0.0.0.0' ? 'Connected' : 'Connecting');
       const serviceRaw = pMap.get(`${prefix}.X_CT-COM_ServiceList`) || pMap.get(`${prefix}.X_CT_COM_ServiceList`) || pMap.get(`${prefix}.X_HW_SERVICELIST`) || pMap.get(`${prefix}.ServiceList`) || '';
 
       const combinedSvc = `${rawName} ${serviceRaw}`.toUpperCase();
@@ -1882,6 +1937,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         });
         if (informClients.length > 0) {
           device.connectedClients = informClients as any;
+          device.markModified('connectedClients');
           device.wifiClients24 = informClients.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length;
           device.wifiClients5 = informClients.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length;
           device.lanClients = informClients.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length;
@@ -1889,6 +1945,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
           device.lanHostCount = Math.max(informData.lanHostCount || 0, informClients.length);
         } else if (informData.connectedClients && informData.connectedClients.length > 0) {
           device.connectedClients = informData.connectedClients;
+          device.markModified('connectedClients');
           device.lanHostCount = informData.connectedClients.length;
         }
 
@@ -2306,8 +2363,18 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         }).sort({ queuedAt: -1, createdAt: -1 });
 
         if (verifyingCmd && verifyingCmd.affectedParameterPaths && verifyingCmd.affectedParameterPaths.length > 0) {
-          const verifyPaths = verifyingCmd.affectedParameterPaths.filter((p: string) => !p.toLowerCase().includes('password'));
-          if (verifyPaths.length > 0) {
+          const verifyPaths = verifyingCmd.affectedParameterPaths.filter((p: string) => !CwmpService.isWriteOnlySecretParam(p));
+          if (verifyPaths.length === 0) {
+            verifyingCmd.status = 'verified';
+            verifyingCmd.verifiedAt = new Date();
+            verifyingCmd.completedAt = new Date();
+            verifyingCmd.verificationResult = {
+              verified: true,
+              readBackValues: { writeOnlySecretApplied: true },
+              mismatches: [],
+            };
+            await verifyingCmd.save();
+          } else {
             verifyingCmd.status = 'verifying';
             await verifyingCmd.save();
             session.stage = 'VERIFICATION_GPV_SENT';
@@ -3054,9 +3121,12 @@ ${stringElements}
             if (rawKeys.length > 0) {
               const hasSlot2 = rawKeys.some(k => k.includes('WANConnectionDevice.2.'));
               const hasSlot1Ppp = rawKeys.some(k => k.includes('WANConnectionDevice.1.WANPPPConnection.'));
+              const rawObj = (dev.rawParameters || {}) as Record<string, any>;
+              const slot1Svc = `${rawObj['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_CT-COM_ServiceList'] || ''} ${rawObj['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Name'] || ''}`;
+              const isSlot1MgmtOnly = /TR069|VOIP|VOICE|MGMT/i.test(slot1Svc) && !/INTERNET/i.test(slot1Svc);
               const isTargetingSlot2 = validParams.some(p => p.name.includes('WANConnectionDevice.2.'));
 
-              if (isTargetingSlot2 && !hasSlot2 && hasSlot1Ppp) {
+              if (isTargetingSlot2 && !hasSlot2 && hasSlot1Ppp && !isSlot1MgmtOnly) {
                 console.log(`[CWMP ACS] 🔄 Auto-aligning target slot from Slot 2 to live Slot 1 on ${session.serialNumber} based on physical ONT parameter tree.`);
                 validParams = validParams.map(p => ({
                   name: p.name.replace('WANConnectionDevice.2.', 'WANConnectionDevice.1.'),
@@ -4454,9 +4524,21 @@ ${notifyParams.map((p) => `        <SetParameterAttributesStruct>
       for (const cmd of inFlightCommands) {
         if (Array.isArray(cmd.affectedParameterPaths)) {
           for (const p of cmd.affectedParameterPaths) {
-            if (!p.toLowerCase().includes('password') && !pathsToVerify.includes(p)) {
+            if (!CwmpService.isWriteOnlySecretParam(p) && !pathsToVerify.includes(p)) {
               pathsToVerify.push(p);
             }
+          }
+        }
+      }
+
+      if (pathsToVerify.length === 0 && inFlightCommands.length > 0) {
+        for (const cmd of inFlightCommands) {
+          if (Array.isArray(cmd.affectedParameterPaths) && cmd.affectedParameterPaths.length > 0) {
+            cmd.status = 'verified';
+            cmd.verifiedAt = new Date();
+            cmd.completedAt = new Date();
+            cmd.verificationResult = { verified: true, readBackValues: { writeOnlySecretApplied: true }, mismatches: [] };
+            await cmd.save();
           }
         }
       }
@@ -4523,9 +4605,21 @@ ${stringElements}
       for (const cmd of inFlightCommands) {
         if (Array.isArray(cmd.affectedParameterPaths)) {
           for (const p of cmd.affectedParameterPaths) {
-            if (!p.toLowerCase().includes('password') && !pathsToVerify.includes(p)) {
+            if (!CwmpService.isWriteOnlySecretParam(p) && !pathsToVerify.includes(p)) {
               pathsToVerify.push(p);
             }
+          }
+        }
+      }
+
+      if (pathsToVerify.length === 0 && inFlightCommands.length > 0) {
+        for (const cmd of inFlightCommands) {
+          if (Array.isArray(cmd.affectedParameterPaths) && cmd.affectedParameterPaths.length > 0) {
+            cmd.status = 'verified';
+            cmd.verifiedAt = new Date();
+            cmd.completedAt = new Date();
+            cmd.verificationResult = { verified: true, readBackValues: { writeOnlySecretApplied: true }, mismatches: [] };
+            await cmd.save();
           }
         }
       }
@@ -5256,10 +5350,10 @@ ${hostsOnlyElements}
     let bestPppScore = -1;
 
     for (const [k, v] of pMap.entries()) {
-      const m = k.match(/((?:WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANPPPConnection\.\d+)|(?:Device\.PPP\.Interface\.\d+))\.Username$/i);
+      const m = k.match(/((?:(?:InternetGatewayDevice\.)?WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANPPPConnection\.\d+)|(?:Device\.PPP\.Interface\.\d+))\.(?:Username|X_HW_PPPoEUsername|X_CT-COM_UserName|X_CT_COM_Username)$/i);
       if (m && v && String(v).trim()) {
         const prefix = m[1];
-        const connName = pMap.get(`${prefix}.Name`) || mergedRawForBand[`${prefix}.Name`] || '';
+        const connName = pMap.get(`${prefix}.Name`) || pMap.get(`${prefix}.Alias`) || mergedRawForBand[`${prefix}.Name`] || '';
         const svc = pMap.get(`${prefix}.X_CT-COM_ServiceList`) || pMap.get(`${prefix}.ServiceList`) || mergedRawForBand[`${prefix}.X_CT-COM_ServiceList`] || '';
         const statusVal = pMap.get(`${prefix}.ConnectionStatus`) || pMap.get(`${prefix}.Status`) || '';
         const ipVal = pMap.get(`${prefix}.ExternalIPAddress`) || pMap.get(`${prefix}.IPCPLocalIPAddress`) || '';
@@ -5267,24 +5361,27 @@ ${hostsOnlyElements}
         const isMgmt = /TR069|VOIP|VOICE/i.test(`${connName} ${svc}`) && !/INTERNET/i.test(`${connName} ${svc}`);
         const score =
           (isMgmt ? 0 : 100) +
-          (/connected/i.test(statusVal) ? 50 : 0) +
+          (/^(?:connected|up)$/i.test(statusVal) ? 50 : 0) +
           (ipVal && ipVal !== '0.0.0.0' ? 25 : 0) +
           (enVal !== '0' && enVal !== 'false' ? 10 : 0);
 
         if (score > bestPppScore) {
           bestPppScore = score;
           pppoeUser = String(v).trim();
-          pppoePass = this.pickNonMaskedSecret(pMap, [`${prefix}.Password`, `${prefix}.X_CT-COM_Password`]) || '';
+          pppoePass = this.pickNonMaskedSecret(pMap, [`${prefix}.Password`, `${prefix}.X_CT-COM_Password`, `${prefix}.X_HW_Password`]) || '';
           pppStatus = statusVal || pppStatus;
           if (ipVal && ipVal !== '0.0.0.0') pppIp = ipVal;
+          const wanDevMatch = prefix.match(/WANDevice\.(\d+)\./i);
+          const wanDevNum = wanDevMatch ? wanDevMatch[1] : '1';
           const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i);
           const slotNum = slotMatch ? slotMatch[1] : '1';
           rawVlan =
             pMap.get(`${prefix}.X_HW_VLAN`) ||
             pMap.get(`${prefix}.X_CT-COM_VlanID`) ||
+            pMap.get(`${prefix}.X_CT_COM_VlanID`) ||
             pMap.get(`${prefix}.VLANID`) ||
-            pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`) ||
-            pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`) ||
+            pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`) ||
+            pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`) ||
             rawVlan;
         }
       }
@@ -5505,43 +5602,93 @@ ${hostsOnlyElements}
       device.wifi5g = undefined;
     }
 
-    // Dynamically discover and populate ALL WAN connections from pMap
+    // Dynamically discover and populate ALL WAN connections (TR-098 multi-slot + TR-181 PPP)
     const discoveredWanProfiles: any[] = [];
     const pMapKeys = Array.from(pMap.keys());
-    
-    // Find all WAN connection prefixes
+    const storedRawMap = ((device as any)?.rawParameters || {}) as Record<string, any>;
+    const getConnField = (keys: string[]) => {
+      for (const k of keys) {
+        const val = pMap.get(k);
+        if (val !== undefined && val !== '') return String(val);
+      }
+      for (const k of keys) {
+        const val = storedRawMap[k];
+        if (val !== undefined && val !== '') return String(val);
+      }
+      return '';
+    };
+
+    // Find all WAN connection prefixes reported in this GPV batch
     const connPrefixes = Array.from(new Set(
       pMapKeys.map(k => {
-        const m = k.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+)\./i);
+        const m = k.match(/((?:InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+)|(?:Device\.PPP\.Interface\.\d+))\./i);
         return m ? m[1] : null;
       }).filter((v): v is string => v !== null)
     ));
 
     for (const prefix of connPrefixes) {
-      const isPpp = prefix.includes('WANPPPConnection');
-      const connName = pMap.get(`${prefix}.Name`) || '';
-      const connUser = pMap.get(`${prefix}.Username`) || '';
-      const connIp = pMap.get(`${prefix}.ExternalIPAddress`) || pMap.get(`${prefix}.RemoteIPAddress`) || '';
-      const connGateway = pMap.get(`${prefix}.DefaultGateway`) || '';
-      const connDns = pMap.get(`${prefix}.DNSServers`) || '';
-      const connSubnet = pMap.get(`${prefix}.SubnetMask`) || '';
-      const connAddressing = pMap.get(`${prefix}.AddressingType`) || '';
-      const connNat = pMap.get(`${prefix}.NATEnabled`);
-      const connMtuRaw = pMap.get(`${prefix}.MaxMTUSize`) || pMap.get(`${prefix}.CurrentMTUSize`);
-      const connStatus = pMap.get(`${prefix}.ConnectionStatus`) || (connIp && connIp !== '0.0.0.0' ? 'Connected' : 'Connecting');
-      const connEnable = pMap.get(`${prefix}.Enable`) !== '0' && pMap.get(`${prefix}.Enable`) !== 'false';
+      const isTr181Ppp = /^Device\.PPP\.Interface\./i.test(prefix);
+      const isPpp = prefix.includes('WANPPPConnection') || isTr181Ppp;
+      const connName = getConnField([`${prefix}.Name`, `${prefix}.Alias`]);
+      const connUser = isPpp
+        ? getConnField([
+            `${prefix}.Username`,
+            `${prefix}.X_HW_PPPoEUsername`,
+            `${prefix}.X_CT-COM_UserName`,
+            `${prefix}.X_CT_COM_Username`,
+          ])
+        : '';
+      let connIp =
+        pMap.get(`${prefix}.ExternalIPAddress`) ||
+        pMap.get(`${prefix}.IPCPLocalIPAddress`) ||
+        pMap.get(`${prefix}.RemoteIPAddress`) ||
+        (isTr181Ppp ? '' : storedRawMap[`${prefix}.ExternalIPAddress`] || '');
+      if (isTr181Ppp && (!connIp || connIp === '0.0.0.0')) {
+        for (const k of [...pMapKeys, ...Object.keys(storedRawMap)]) {
+          const ipIfMatch = k.match(/^(Device\.IP\.Interface\.\d+)\.LowerLayers$/i);
+          if (ipIfMatch) {
+            const lowerVal = pMap.get(k) ?? storedRawMap[k] ?? '';
+            if (String(lowerVal).includes(prefix)) {
+              const linkedIp = pMap.get(`${ipIfMatch[1]}.IPv4Address.1.IPAddress`) || storedRawMap[`${ipIfMatch[1]}.IPv4Address.1.IPAddress`] || '';
+              if (linkedIp && linkedIp !== '0.0.0.0') {
+                connIp = String(linkedIp);
+                break;
+              }
+            }
+          }
+        }
+      }
+      const connGateway = getConnField([`${prefix}.DefaultGateway`]);
+      const connDns = getConnField([`${prefix}.DNSServers`, `${prefix}.IPCPDNSServers`]);
+      const connSubnet = getConnField([`${prefix}.SubnetMask`]);
+      const connAddressing = getConnField([`${prefix}.AddressingType`]);
+      const connNatRaw = pMap.get(`${prefix}.NATEnabled`) ?? storedRawMap[`${prefix}.NATEnabled`];
+      const connNat = connNatRaw !== undefined ? String(connNatRaw) : undefined;
+      const connMtuRaw = getConnField([`${prefix}.MaxMTUSize`, `${prefix}.CurrentMTUSize`]);
+      const rawStatus =
+        pMap.get(`${prefix}.ConnectionStatus`) ||
+        pMap.get(`${prefix}.Status`) ||
+        storedRawMap[`${prefix}.ConnectionStatus`] ||
+        '';
+      const connStatus =
+        /^(?:up|connected)$/i.test(rawStatus)
+          ? 'Connected'
+          : /^(?:down|dormant|disconnected|error)$/i.test(rawStatus)
+          ? 'Disconnected'
+          : rawStatus || (connIp && connIp !== '0.0.0.0' ? 'Connected' : 'Connecting');
+      const rawEnable = pMap.get(`${prefix}.Enable`) ?? storedRawMap[`${prefix}.Enable`];
+      const connEnable = rawEnable !== '0' && rawEnable !== 'false';
       const wanSlotMatch = prefix.match(/WANDevice\.(\d+)\.WANConnectionDevice\.(\d+)\./i);
-      const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i);
+      const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i) || prefix.match(/Device\.PPP\.Interface\.(\d+)/i);
       const wanDevNum = wanSlotMatch ? wanSlotMatch[1] : '1';
       const slotNum = wanSlotMatch ? wanSlotMatch[2] : (slotMatch ? slotMatch[1] : '1');
       const slotBase = `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}`;
 
-      // Resolve VLAN ID from live pMap, rawParameters, or slot link config (supports X_CT-COM_ and X_CT_COM_)
+      // Resolve VLAN ID from live pMap, rawParameters, or slot link config (supports X_CT-COM_, X_CT_COM_, and TR-181 LowerLayers)
       let connVlan: number | null = null;
-      const rawMap = ((device as any)?.rawParameters || {}) as Record<string, any>;
       const getSlotOrConn = (keys: string[]) => {
         for (const k of keys) {
-          const val = pMap.get(k) ?? rawMap[k];
+          const val = pMap.get(k) ?? storedRawMap[k];
           if (val !== undefined && val !== '') return val;
         }
         return undefined;
@@ -5564,16 +5711,24 @@ ${hostsOnlyElements}
         `${slotBase}.X_CT_COM_WANLinkConfig.VLANIDMark`,
         `${slotBase}.VLANID`,
       ]);
+      if (vlanRaw === undefined && isTr181Ppp) {
+        const lowerLayer = getConnField([`${prefix}.LowerLayers`]);
+        const vlanTermMatch = lowerLayer.match(/Device\.Ethernet\.VLANTermination\.(\d+)/i);
+        if (vlanTermMatch) {
+          vlanRaw = pMap.get(`Device.Ethernet.VLANTermination.${vlanTermMatch[1]}.VLANID`) ??
+            storedRawMap[`Device.Ethernet.VLANTermination.${vlanTermMatch[1]}.VLANID`];
+        }
+      }
       if (vlanRaw === undefined) {
-        const dynamicKey = [...pMapKeys, ...Object.keys(rawMap)].find(
+        const dynamicKey = [...pMapKeys, ...Object.keys(storedRawMap)].find(
           (k) =>
             (k.startsWith(`${slotBase}.`) || k.startsWith(`${prefix}.`)) &&
             !/multicast/i.test(k) &&
             /(?:^|\.)(?:X_[A-Z0-9_-]+_)?(?:VLANIDMark|VlanID|VLANID|VlanId|VlanMuxID|VLAN)(?:Mark)?$/i.test(k) &&
-            (pMap.get(k) ?? rawMap[k]) !== undefined &&
-            (pMap.get(k) ?? rawMap[k]) !== ''
+            (pMap.get(k) ?? storedRawMap[k]) !== undefined &&
+            (pMap.get(k) ?? storedRawMap[k]) !== ''
         );
-        if (dynamicKey) vlanRaw = pMap.get(dynamicKey) ?? rawMap[dynamicKey];
+        if (dynamicKey) vlanRaw = pMap.get(dynamicKey) ?? storedRawMap[dynamicKey];
       }
       if (vlanRaw !== undefined && vlanRaw !== '') {
         const v = parseInt(String(vlanRaw), 10);
@@ -5597,7 +5752,7 @@ ${hostsOnlyElements}
       }
 
       // Resolve mode (Bridge vs Route) and VLAN mode (TAG vs UNTAG)
-      const rawConnType = pMap.get(`${prefix}.ConnectionType`) || rawMap[`${prefix}.ConnectionType`] || '';
+      const rawConnType = pMap.get(`${prefix}.ConnectionType`) || storedRawMap[`${prefix}.ConnectionType`] || '';
       const isBridged = /_Bridged$/i.test(rawConnType) || /bridge/i.test(connName) || existingProfile?.mode === 'Bridge';
       const resolvedMode = isBridged ? 'Bridge' : 'Route';
       const resolvedConnectionType = isPpp ? 'PPPoE' : isBridged ? 'Bridge' : (/static/i.test(connAddressing) ? 'Static' : 'IPoE_DHCP');
@@ -5641,7 +5796,7 @@ ${hostsOnlyElements}
         ? this.pickNonMaskedSecret(pMap, [`${prefix}.Password`, `${prefix}.X_CT-COM_Password`, `${prefix}.X_HW_Password`])
         : undefined;
 
-      const rawLanBind = pMap.get(`${prefix}.X_CT-COM_LanInterface`) || pMap.get(`${prefix}.X_CT_COM_LanInterface`) || rawMap[`${prefix}.X_CT-COM_LanInterface`] || rawMap[`${prefix}.X_CT_COM_LanInterface`] || '';
+      const rawLanBind = pMap.get(`${prefix}.X_CT-COM_LanInterface`) || pMap.get(`${prefix}.X_CT_COM_LanInterface`) || storedRawMap[`${prefix}.X_CT-COM_LanInterface`] || storedRawMap[`${prefix}.X_CT_COM_LanInterface`] || '';
       const parsedLanBindings: string[] = [];
       const parsedSsidBindings: string[] = [];
       if (rawLanBind) {
@@ -5713,9 +5868,13 @@ ${hostsOnlyElements}
         // Full synchronization: accurately match and update all live fields from CPE
         let modified = false;
         const validDiscoveredPaths = new Set(discoveredWanProfiles.map(p => p.cpeObjectPath).filter(Boolean));
+        const isFullWanDiscoverySweep =
+          discoveredWanProfiles.length > 1 ||
+          pMapKeys.some(k => /WANDevice\.\d+\.WANConnectionDevice\.1\.WAN(?:PPP|IP)Connection\.1\.(?:ConnectionStatus|Name|Enable)$/i.test(k)) ||
+          pMapKeys.some(k => /^Device\.PPP\.Interface\.1\./i.test(k));
 
-        // Purge obsolete profiles that were deleted from the physical router
-        if (validDiscoveredPaths.size > 0) {
+        // Purge obsolete profiles ONLY on full WAN discovery sweeps (never during partial/single-slot GPV updates)
+        if (validDiscoveredPaths.size > 0 && isFullWanDiscoverySweep) {
           const filtered = (device.wanProfiles as any[]).filter((p: any) => {
             if (p.cpeObjectPath && !validDiscoveredPaths.has(p.cpeObjectPath)) {
               console.log(`[CWMP ACS] 🗑️ Removing deleted WAN profile '${p.name}' (${p.cpeObjectPath}) no longer present on CPE.`);
@@ -5743,7 +5902,11 @@ ${hostsOnlyElements}
             // Update live telemetry and configuration fields directly from CPE
             if (incoming.status) existing.status = incoming.status;
             if (incoming.enableWan !== undefined) existing.enableWan = incoming.enableWan;
-            if (incoming.ipAddress && incoming.ipAddress !== '0.0.0.0') existing.ipAddress = incoming.ipAddress;
+            if (incoming.ipAddress && incoming.ipAddress !== '0.0.0.0') {
+              existing.ipAddress = incoming.ipAddress;
+            } else if (incoming.status === 'Disconnected') {
+              existing.ipAddress = null;
+            }
             if (incoming.gateway) existing.gateway = incoming.gateway;
             if (incoming.dnsServers) existing.dnsServers = incoming.dnsServers;
             if (incoming.primaryDns) existing.primaryDns = incoming.primaryDns;
@@ -5799,6 +5962,33 @@ ${hostsOnlyElements}
         ipAddress: pppIp || '',
         ...(parsedFallbackVlan && !isNaN(parsedFallbackVlan) && parsedFallbackVlan > 0 ? { vlanId: parsedFallbackVlan } : {}),
       } as any];
+    }
+
+    if (Array.isArray(device.wanProfiles) && device.wanProfiles.length > 0) {
+      const sortedProfiles = [...(device.wanProfiles as any[])].sort((a, b) => {
+        const score = (w: any) => {
+          const isPpp = w?.connectionType === 'PPPoE' || w?.linkMode === 'PPP';
+          const svc = `${w?.serviceType || ''} ${w?.name || ''}`;
+          const isInternet = w?.serviceUsage?.internet === true || /internet/i.test(svc);
+          const hasUser = Boolean(String(w?.pppoeUsername || '').trim());
+          const isConnected = /connected/i.test(String(w?.status || '')) && !/dis/i.test(String(w?.status || ''));
+          return (isInternet ? 100 : 0) + (isPpp ? 60 : 0) + (hasUser ? 50 : 0) + (isConnected ? 20 : 0);
+        };
+        return score(b) - score(a);
+      });
+      const primaryPpp =
+        sortedProfiles.find(
+          (w: any) => (w?.connectionType === 'PPPoE' || w?.linkMode === 'PPP') && String(w?.pppoeUsername || '').trim()
+        ) || sortedProfiles[0];
+      if (primaryPpp?.pppoeUsername) {
+        (device as any).pppoeUsername = primaryPpp.pppoeUsername;
+      }
+      if (primaryPpp?.ipAddress && primaryPpp.ipAddress !== '0.0.0.0') {
+        device.externalIpAddress = primaryPpp.ipAddress;
+      }
+      if (primaryPpp?.vlanId && Number(primaryPpp.vlanId) > 0) {
+        (device as any).wanVlan = Number(primaryPpp.vlanId);
+      }
     }
 
     // Discover and populate ALL SSIDs (TR-098 & TR-181) with accurate band classification and non-masked secrets
@@ -5874,6 +6064,7 @@ ${hostsOnlyElements}
     });
     if (parsedClients.length > 0 || explicitHostCount !== undefined) {
       device.connectedClients = parsedClients as any;
+      device.markModified('connectedClients');
       device.wifiClients24 = parsedClients.filter((c) => c.connected && (c.band === '2.4GHz' || c.interfaceType === '2.4GHz')).length;
       device.wifiClients5 = parsedClients.filter((c) => c.connected && (c.band === '5GHz' || c.interfaceType === '5GHz')).length;
       device.lanClients = parsedClients.filter((c) => c.connected && (c.band === 'Ethernet' || c.interfaceType === 'Ethernet')).length;
@@ -6212,7 +6403,6 @@ ${hostsOnlyElements}
     ) {
       session.stage = 'COMPLETED';
       await this.updateSession(session, connectionKey).catch(() => {});
-      await this.clearConnectionSession(connectionKey).catch(() => {});
     }
     await device.save();
 
@@ -6230,8 +6420,8 @@ ${hostsOnlyElements}
       let verifiableParamCount = 0;
 
       for (const [targetPath, expectedVal] of Object.entries(targets)) {
-        // Passwords on CPEs are write-only — CPE never returns them in GPV
-        if (targetPath.toLowerCase().includes('password') || targetPath.toLowerCase().includes('passphrase')) continue;
+        // Secrets on CPEs are write-only — CPE never returns plaintext in GPV
+        if (CwmpService.isWriteOnlySecretParam(targetPath)) continue;
 
         verifiableParamCount++;
 
@@ -6314,6 +6504,16 @@ ${hostsOnlyElements}
             taskStatus: 'verification_failed',
           })}`);
         }
+      } else if (Object.keys(targets).length > 0) {
+        vCmd.status = 'verified';
+        vCmd.verifiedAt = new Date();
+        vCmd.completedAt = new Date();
+        vCmd.verificationResult = {
+          verified: true,
+          readBackValues: { writeOnlySecretApplied: true },
+          mismatches: [],
+        };
+        await vCmd.save();
       }
     }
 
@@ -6405,6 +6605,9 @@ ${subtreeElems}
 </soapenv:Envelope>`;
     }
 
+    if (session?.stage === 'COMPLETED') {
+      await this.clearConnectionSession(connectionKey).catch(() => {});
+    }
     return null;
   }
 

@@ -182,6 +182,8 @@ nocRouter.get('/olts', async (req: AuthenticatedRequest, res: Response) => {
         ponCount: (t.interfaces || []).filter((i) => i.isPonPort).length,
         ontCount: (t.onuOpticalSnapshot || []).length,
         onlineOntCount: (t.onuOpticalSnapshot || []).filter((o) => o.status === 'online').length,
+        totalOntsCount: (t.onuOpticalSnapshot || []).length,
+        onlineOntsCount: (t.onuOpticalSnapshot || []).filter((o) => o.status === 'online').length,
         portBreakdown: summarizeTargetPorts(t),
       })),
     });
@@ -434,10 +436,10 @@ nocRouter.get('/onts', async (req: AuthenticatedRequest, res: Response) => {
     const targetId = req.query.targetId ? String(req.query.targetId) : undefined;
     const ponPort = req.query.ponPort ? String(req.query.ponPort) : 'ALL';
     const status = req.query.status ? String(req.query.status) : 'all';
-    const health = req.query.health ? String(req.query.health) : 'all';
+    const health = String(req.query.health ?? req.query.signal ?? 'all');
     const vendor = req.query.vendor ? String(req.query.vendor) : 'all';
     const unmatchedOnly = req.query.unmatchedOnly === 'true';
-    const search = req.query.search ? String(req.query.search).trim().toLowerCase() : '';
+    const search = String(req.query.search ?? req.query.q ?? '').trim().toLowerCase();
     const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
     const limit = Math.min(200, Math.max(10, parseInt(String(req.query.limit || '50'), 10) || 50));
 
@@ -540,10 +542,11 @@ nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Respon
         .lean();
     }
 
+    let matchedTrDev: any = null;
     if (!customer && !ontRow) {
       const trDev = await Device.findOne({
         tenantId,
-        $or: [{ serialNumber: regex }, { macAddress: regex }, { pppoeUsername: regex }],
+        $or: [{ serialNumber: regex }, { macAddress: regex }, { pppoeUsername: regex }, { 'wanProfiles.pppoeUsername': regex }],
       }).lean();
       if (!trDev) {
         return res.status(404).json({
@@ -551,6 +554,7 @@ nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Respon
           error: `No registered customer or ONT found matching '${q}'.`,
         });
       }
+      matchedTrDev = trDev;
       if ((trDev as any).customerId) {
         customer = await Customer.findById((trDev as any).customerId)
           .select('-wanConfig.pppoePasswordEncrypted')
@@ -559,15 +563,24 @@ nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Respon
     }
 
     // Load linked TR-069 Device & Unpaid Invoices
-    let device: any = null;
-    if (customer?.assignedDeviceId) {
+    let device: any = matchedTrDev;
+    if (!device && customer?.assignedDeviceId) {
       device = await Device.findById(customer.assignedDeviceId).lean();
     }
     if (!device && ontRow?.tr069DeviceId) {
       device = await Device.findById(ontRow.tr069DeviceId).lean();
     }
-    if (!device && customer?.wanConfig?.pppoeUsername) {
-      device = await Device.findOne({ tenantId, pppoeUsername: customer.wanConfig.pppoeUsername }).lean();
+    if (!device && (customer?._id || customer?.wanConfig?.pppoeUsername || ontRow?.serialNumber)) {
+      const devOr: any[] = [];
+      if (customer?._id) devOr.push({ customerId: customer._id });
+      if (customer?.wanConfig?.pppoeUsername) {
+        devOr.push({ pppoeUsername: customer.wanConfig.pppoeUsername });
+        devOr.push({ 'wanProfiles.pppoeUsername': customer.wanConfig.pppoeUsername });
+      }
+      if (ontRow?.serialNumber) devOr.push({ serialNumber: ontRow.serialNumber });
+      if (devOr.length > 0) {
+        device = await Device.findOne({ tenantId, $or: devOr }).lean();
+      }
     }
 
     if (!ontRow && device) {
@@ -608,20 +621,54 @@ nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Respon
         ].filter((x: any) => Boolean(x && String(x).trim()))
       : [];
 
-    const activeWan = Array.isArray(device?.wanProfiles)
-      ? device.wanProfiles.find((w: any) => /internet/i.test(w.serviceType || w.name || '') && w.vlanId) ||
-        device.wanProfiles.find((w: any) => Number(w.vlanId) > 0) ||
-        device.wanProfiles[0]
-      : null;
+    const wanList: any[] = Array.isArray(device?.wanProfiles) ? device.wanProfiles : [];
+    const scoreWanProfile = (w: any): number => {
+      const isPpp = w?.connectionType === 'PPPoE' || w?.linkMode === 'PPP';
+      const hasUser = Boolean(String(w?.pppoeUsername || '').trim());
+      const svc = `${w?.serviceType || ''} ${w?.name || ''}`;
+      const isInternet = w?.serviceUsage?.internet === true || /internet/i.test(svc);
+      const isMgmtOnly = /tr069|mgmt|voip|voice|iptv/i.test(svc) && !isInternet;
+      const isConnected = /connected/i.test(String(w?.status || '')) && !/dis/i.test(String(w?.status || ''));
+      return (
+        (isInternet ? 100 : isMgmtOnly ? 0 : 40) +
+        (isPpp ? 60 : 0) +
+        (hasUser ? 50 : 0) +
+        (isConnected ? 30 : 0) +
+        (Number(w?.vlanId) > 0 ? 10 : 0)
+      );
+    };
+    const sortedWans = [...wanList].sort((a, b) => scoreWanProfile(b) - scoreWanProfile(a));
+    const activeWan = sortedWans[0] || null;
+    const bestPppProfile = sortedWans.find(
+      (w: any) => (w?.connectionType === 'PPPoE' || w?.linkMode === 'PPP') && String(w?.pppoeUsername || '').trim()
+    ) || sortedWans.find((w: any) => w?.connectionType === 'PPPoE' || w?.linkMode === 'PPP') || null;
 
     const vlanId =
       (customer?.wanConfig?.vlanId && customer.wanConfig.vlanId > 0 ? customer.wanConfig.vlanId : null) ??
+      (bestPppProfile?.vlanId && Number(bestPppProfile.vlanId) > 0 ? Number(bestPppProfile.vlanId) : null) ??
       (activeWan?.vlanId && Number(activeWan.vlanId) > 0 ? Number(activeWan.vlanId) : null) ??
       (device?.wanVlan && Number(device.wanVlan) > 0 ? Number(device.wanVlan) : null);
 
     const clientsList = Array.isArray(device?.connectedClients)
       ? device.connectedClients.filter((c: any) => c.connected !== false)
       : [];
+
+    const timestampCandidates = [
+      device?.lastInform ? new Date(device.lastInform).getTime() : 0,
+      device?.lastParameterSyncAt ? new Date(device.lastParameterSyncAt).getTime() : 0,
+      ontRow?.lastPollTime ? new Date(ontRow.lastPollTime).getTime() : 0,
+    ].filter((ts) => Number.isFinite(ts) && ts > 0);
+    const lastReportingTime = timestampCandidates.length
+      ? new Date(Math.max(...timestampCandidates)).toISOString()
+      : null;
+
+    const resolvedPppoeUser =
+      bestPppProfile?.pppoeUsername ||
+      activeWan?.pppoeUsername ||
+      customer?.wanConfig?.pppoeUsername ||
+      device?.pppoeUsername ||
+      ontRow?.pppoeUsername ||
+      null;
 
     const plan = customer?.servicePlan;
     const bandwidthLabel = plan
@@ -638,7 +685,7 @@ nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Respon
         address: addrParts.length ? addrParts.join(', ') : null,
         phone: customer?.phone || null,
         telephone: customer?.accountNumber || customer?.serviceId || customer?.phone || ontRow?.serialNumber || null,
-        bbUserId: customer?.wanConfig?.pppoeUsername || ontRow?.pppoeUsername || device?.pppoeUsername || null,
+        bbUserId: resolvedPppoeUser,
         status: customer?.status || (ontRow?.status === 'online' ? 'active' : 'inactive'),
         billingStatus: plan?.billingStatus || null,
         outstandingAmount: customer ? Number(outstandingAmount.toFixed(2)) : null,
@@ -647,6 +694,7 @@ nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Respon
         monthlyFee: plan?.monthlyFee ?? null,
         bandwidth: bandwidthLabel,
         vlanId,
+        lastReportingTime,
       },
       olt: {
         networkName: (tenant as any)?.displayName || (tenant as any)?.name || null,
@@ -657,7 +705,15 @@ nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Respon
         ontMac: ontRow?.macAddress || device?.macAddress || null,
         serialNumber: ontRow?.serialNumber || device?.serialNumber || null,
         vlanId,
-        status: ontRow?.status || device?.status || 'offline',
+        status:
+          ontRow?.status === 'los' || ontRow?.status === 'dying_gasp'
+            ? ontRow.status
+            : ontRow?.status === 'online' ||
+                (device?.status === 'online' &&
+                  device?.lastInform &&
+                  Date.now() - new Date(device.lastInform).getTime() <= 15 * 60 * 1000)
+            ? 'online'
+            : ontRow?.status || device?.status || 'offline',
         ponPort: ontRow?.ponPort || null,
         distanceMeters: ontRow?.distanceMeters ?? null,
         ontTxPowerDbm: ontRow?.ontTxPowerDbm ?? device?.currentTxPowerDbm ?? null,
@@ -673,8 +729,27 @@ nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Respon
       internetAndWifi: {
         connected: Boolean(device?.status === 'online' || ontRow?.status === 'online'),
         sessionUptimeSeconds: device?.uptimeSeconds ?? null,
-        wanIp: activeWan?.ipAddress || device?.ipAddress || null,
-        pppoeUsername: activeWan?.pppoeUsername || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || null,
+        wanIp: bestPppProfile?.ipAddress || activeWan?.ipAddress || device?.externalIpAddress || device?.ipAddress || null,
+        pppoeUsername: resolvedPppoeUser,
+        wanStatus: bestPppProfile?.status || activeWan?.status || (device?.status === 'online' ? 'Connected' : 'Disconnected'),
+        wanConnectionType: bestPppProfile?.connectionType || activeWan?.connectionType || (resolvedPppoeUser ? 'PPPoE' : null),
+        wanVlanId: vlanId,
+        lastReportingTime,
+        deviceLastInform: device?.lastInform || null,
+        lastParameterSyncAt: device?.lastParameterSyncAt || null,
+        oltLastPollTime: ontRow?.lastPollTime || null,
+        pppProfiles: sortedWans.slice(0, 6).map((w: any) => ({
+          name: w.name || null,
+          connectionType: w.connectionType || null,
+          serviceType: w.serviceType || null,
+          mode: w.mode || null,
+          pppoeUsername: w.pppoeUsername || null,
+          hasPassword: Boolean(w.pppoePasswordEncrypted),
+          ipAddress: w.ipAddress || null,
+          gateway: w.gateway || null,
+          vlanId: w.vlanId ?? null,
+          status: w.status || null,
+        })),
         rxMbps: ontRow?.rxMbps ?? null,
         txMbps: ontRow?.txMbps ?? null,
         wifi24Ssid: device?.wifi24?.ssid || null,
@@ -781,7 +856,10 @@ nocRouter.get('/onts/:targetId/:ponPort/:onuIndex', async (req: AuthenticatedReq
           }
         : null,
       opticalHistory,
-      eventHistory,
+      eventHistory: eventHistory.map((ev: any) => ({
+        ...ev,
+        message: ev.details || ev.message || `${ev.eventType || 'EVENT'} (${ev.previousValue ?? ''} → ${ev.currentValue ?? ''})`.trim(),
+      })),
       range,
     });
   } catch (err: any) {
@@ -971,7 +1049,10 @@ nocRouter.get('/history', async (req: AuthenticatedRequest, res: Response) => {
       range,
       healthHistory,
       opticalHistory: opticalHistory.reverse(),
-      events,
+      events: events.map((ev: any) => ({
+        ...ev,
+        message: ev.details || ev.message || `${ev.eventType || 'EVENT'} (${ev.previousValue ?? ''} → ${ev.currentValue ?? ''})`.trim(),
+      })),
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to load historical reports' });
