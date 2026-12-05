@@ -171,7 +171,68 @@ class HomeDashboardTab extends StatelessWidget {
           ),
           const SizedBox(height: 10),
 
-          // 3. Customer Broadband Details Card
+          // 3. Quick Actions — Broadband Details prominently above fold + Featured ONT Preview
+          const Row(
+            children: [
+              Icon(Icons.bolt_rounded, size: 17, color: NocPalette.brightBlue),
+              SizedBox(width: 4),
+              Text('Quick Actions', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+            ],
+          ),
+          const SizedBox(height: 6),
+          InkWell(
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => BroadbandDetailScreen(api: api),
+                ),
+              );
+            },
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3F8FF),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFF93C5FD), width: 1.3),
+                boxShadow: const [BoxShadow(color: Color(0x0F1E4C8A), blurRadius: 6, offset: Offset(0, 2))],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E4C8A),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.manage_search_rounded, color: Colors.white, size: 22),
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Broadband Details',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Tap to search Customer Telephone / Mobile & view OLT / Optical / Wi-Fi details',
+                          style: TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: Color(0xFF1E4C8A)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // 3b. Featured ONT Live Preview Card
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -188,7 +249,7 @@ class HomeDashboardTab extends StatelessWidget {
                     const SizedBox(width: 6),
                     const Expanded(
                       child: Text(
-                        'Customer Broadband Details',
+                        'Live ONT Preview',
                         style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                       ),
                     ),
@@ -200,9 +261,17 @@ class HomeDashboardTab extends StatelessWidget {
                           ),
                         );
                       },
-                      child: const Text(
-                        'Broadband Detail →',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: NocPalette.brightBlue),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E4C8A),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Open Search →',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white),
+                        ),
                       ),
                     ),
                   ],
@@ -467,7 +536,7 @@ class HomeDashboardTab extends StatelessWidget {
             childAspectRatio: 0.96,
             children: [
               _quickTile(
-                'Broadband\nDetail',
+                'Broadband\nDetails',
                 Icons.manage_search_rounded,
                 const Color(0xFF0284C7),
                 () => Navigator.of(context).push(

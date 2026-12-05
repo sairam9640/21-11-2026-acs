@@ -126,72 +126,98 @@ class _BroadbandDetailScreenState extends State<BroadbandDetailScreen> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(12),
+      body: Column(
         children: [
-          // Search Card matching uploaded design
           Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFCBD5E1)),
-              boxShadow: const [BoxShadow(color: Color(0x0F000000), blurRadius: 8, offset: Offset(0, 2))],
-            ),
+            width: double.infinity,
+            color: Colors.white,
             child: Column(
               children: [
-                const Text(
-                  'Please Enter Registered Customer Number',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: const Color(0xFFCBD5E1)),
-                          boxShadow: const [BoxShadow(color: Color(0x0A000000), blurRadius: 4, offset: Offset(0, 1))],
-                        ),
-                        child: TextField(
-                          controller: _queryCtrl,
-                          onSubmitted: (_) => _lookup(),
-                          decoration: const InputDecoration(
-                            hintText: 'Phone / Account / PPPoE / SN / MAC',
-                            hintStyle: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-                            prefixIcon: Icon(Icons.search_rounded, color: Color(0xFFDB2777), size: 20),
-                            border: InputBorder.none,
-                            contentPadding: EdgeInsets.symmetric(vertical: 11),
-                          ),
-                        ),
+                const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Column(
+                    children: [
+                      const Text(
+                        'FTTH / BROADBAND',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF1E293B), letterSpacing: 0.4),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: _loading ? null : _lookup,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF1E4C8A),
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(82, 44),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      child: _loading
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                            )
-                          : const Text('Submit', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      Container(width: 110, height: 2.5, color: const Color(0xFF1E4C8A)),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                // Search Card matching uploaded design
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                    boxShadow: const [BoxShadow(color: Color(0x0F000000), blurRadius: 8, offset: Offset(0, 2))],
+                  ),
+                  child: Column(
+                    children: [
+                      const Text(
+                        'Please Enter Registered Telephone / Mobile Number',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(color: const Color(0xFFCBD5E1)),
+                                boxShadow: const [BoxShadow(color: Color(0x0A000000), blurRadius: 4, offset: Offset(0, 1))],
+                              ),
+                              child: TextField(
+                                controller: _queryCtrl,
+                                onSubmitted: (_) => _lookup(),
+                                decoration: const InputDecoration(
+                                  hintText: 'Telephone / Mobile / Account / SN',
+                                  hintStyle: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                                  prefixIcon: Icon(Icons.search_rounded, color: Color(0xFFDB2777), size: 20),
+                                  border: InputBorder.none,
+                                  contentPadding: EdgeInsets.symmetric(vertical: 11),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            onPressed: _loading ? null : _lookup,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF1E4C8A),
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(82, 44),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: _loading
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  )
+                                : const Text('Submit', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
 
           if (_error != null)
             Container(
@@ -306,11 +332,9 @@ class _BroadbandDetailScreenState extends State<BroadbandDetailScreen> {
             _sectionBox(
               title: 'CUSTOMER OLT INFORMATION',
               children: [
-                _tableRow('Network Name', valOrUnavailable(olt['networkName'])),
-                _tableRow('OLT / Port', valOrUnavailable(olt['port'])),
+                _tableRow('Franchisee', valOrUnavailable(olt['networkName'])),
+                _tableRow('Port', valOrUnavailable(olt['port'])),
                 _tableRow('Ontmac', valOrUnavailable(olt['ontMac'])),
-                _tableRow('Serial Number', valOrUnavailable(olt['serialNumber'])),
-                _tableRow('VLAN', olt['vlanId'] != null ? '${olt['vlanId']}' : 'Unavailable'),
                 _tableRow(
                   'Status',
                   oltUp ? 'Up' : oltStatusRaw.toUpperCase(),
@@ -338,7 +362,6 @@ class _BroadbandDetailScreenState extends State<BroadbandDetailScreen> {
                   valueColor: rxColor,
                   valueBold: true,
                 ),
-                _tableRow('Olt Rx-power', olt['oltRxPowerDbm'] != null ? '${olt['oltRxPowerDbm']} (dBm)' : 'Not Supported'),
                 _tableRow(
                   'Onu Temp',
                   olt['opticalTempC'] != null ? '${olt['opticalTempC']} (°C)' : 'Unavailable',
@@ -357,6 +380,9 @@ class _BroadbandDetailScreenState extends State<BroadbandDetailScreen> {
                   valueColor: const Color(0xFF15803D),
                   valueBold: true,
                 ),
+                _tableRow('Serial Number', valOrUnavailable(olt['serialNumber'])),
+                _tableRow('VLAN', olt['vlanId'] != null ? '${olt['vlanId']}' : 'Unavailable'),
+                _tableRow('Olt Rx-power', olt['oltRxPowerDbm'] != null ? '${olt['oltRxPowerDbm']} (dBm)' : 'Not Supported'),
                 if (olt['targetId'] != null && olt['ponPort'] != null && olt['ontId'] != null)
                   Padding(
                     padding: const EdgeInsets.all(10),
@@ -381,18 +407,10 @@ class _BroadbandDetailScreenState extends State<BroadbandDetailScreen> {
             ),
             const SizedBox(height: 12),
 
-            // 3. CUSTOMER INTERNET & WI-FI INFORMATION
+            // 3. CUSTOMER INTERNET INFORMATION
             _sectionBox(
-              title: 'CUSTOMER INTERNET & WI-FI INFORMATION',
+              title: 'CUSTOMER INTERNET INFORMATION',
               children: [
-                _tableRow(
-                  'Last Reported',
-                  _fmtDateTime(lastReportIso),
-                  valueColor: const Color(0xFF1D4ED8),
-                  valueBold: true,
-                ),
-                if (net['deviceLastInform'] != null)
-                  _tableRow('Device Inform', _fmtDateTime(net['deviceLastInform'])),
                 _tableRow(
                   'Status',
                   netConnected
@@ -401,6 +419,22 @@ class _BroadbandDetailScreenState extends State<BroadbandDetailScreen> {
                   valueColor: netConnected ? const Color(0xFF15803D) : const Color(0xFFDC2626),
                   valueBold: true,
                 ),
+                _tableRow(
+                  'Speed',
+                  net['rxMbps'] != null || net['txMbps'] != null
+                      ? '↓ ${net['rxMbps'] ?? 0} Mbps / ↑ ${net['txMbps'] ?? 0} Mbps'
+                      : 'Unavailable',
+                  valueColor: const Color(0xFF15803D),
+                  valueBold: true,
+                ),
+                _tableRow(
+                  'Last Reported',
+                  _fmtDateTime(lastReportIso),
+                  valueColor: const Color(0xFF1D4ED8),
+                  valueBold: true,
+                ),
+                if (net['deviceLastInform'] != null)
+                  _tableRow('Device Inform', _fmtDateTime(net['deviceLastInform'])),
                 _tableRow(
                   'WAN / PPPoE',
                   '${valOrUnavailable(net['wanConnectionType'])} (${valOrUnavailable(net['wanStatus'])})',
@@ -413,14 +447,6 @@ class _BroadbandDetailScreenState extends State<BroadbandDetailScreen> {
                 _tableRow(
                   'WAN VLAN',
                   net['wanVlanId'] != null ? 'VLAN ${net['wanVlanId']}' : 'Untagged / Unavailable',
-                ),
-                _tableRow(
-                  'Speed / Traffic',
-                  net['rxMbps'] != null || net['txMbps'] != null
-                      ? '↓ ${net['rxMbps'] ?? 0} Mbps / ↑ ${net['txMbps'] ?? 0} Mbps'
-                      : 'Unavailable',
-                  valueColor: const Color(0xFF15803D),
-                  valueBold: true,
                 ),
                 _tableRow('WAN IP', valOrUnavailable(net['wanIp'])),
                 _tableRow(
@@ -494,6 +520,9 @@ class _BroadbandDetailScreenState extends State<BroadbandDetailScreen> {
               ],
             ),
           ],
+              ],
+            ),
+          ),
         ],
       ),
     );
