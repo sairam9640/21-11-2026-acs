@@ -29,6 +29,7 @@ import { CwmpService } from './services/cwmpService.js';
 import { snmpRouter } from './routes/snmpRoutes.js';
 import { SnmpService } from './services/snmpService.js';
 import { nocRouter } from './routes/nocRoutes.js';
+import { mobileUpdateRouter } from './routes/mobileUpdateRoutes.js';
 
 import fs from 'fs';
 import path from 'path';
@@ -249,6 +250,7 @@ app.use('/api/v1/snmp', snmpRouter);
 app.use('/api/v1/operator/snmp', snmpRouter);
 app.use('/api/v1/noc', nocRouter);
 app.use('/api/v1/operator/noc', nocRouter);
+app.use('/api/v1/mobile', mobileUpdateRouter);
 app.use('/api/v1/technician', technicianRouter);
 app.use('/api/v1/customer', customerRouter);
 app.use('/api/speedtest', speedtestRouter);

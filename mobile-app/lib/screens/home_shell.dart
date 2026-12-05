@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/noc_api.dart';
+import '../services/app_updater.dart';
 import '../widgets/noc_charts.dart';
 import 'tabs/home_dashboard_tab.dart';
 import 'tabs/network_tab.dart';
@@ -28,6 +29,7 @@ class _HomeShellState extends State<HomeShell> {
   Map<String, dynamic>? _dashData;
   Map<String, dynamic>? _featuredOnt;
   List<Map<String, dynamic>> _alerts = [];
+  Map<String, dynamic>? _availableUpdate;
   final _searchCtrl = TextEditingController();
   Timer? _autoTimer;
 
@@ -35,9 +37,17 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _loadDashboard();
+    _checkOtaUpdate();
     _autoTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (_tabIndex == 0 && mounted) _loadDashboard(silent: true);
     });
+  }
+
+  Future<void> _checkOtaUpdate() async {
+    final upd = await AppUpdater.checkForUpdate(widget.api);
+    if (mounted && upd != null) {
+      setState(() => _availableUpdate = upd);
+    }
   }
 
   @override
@@ -285,44 +295,79 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ),
       ),
-      body: IndexedStack(
-        index: _tabIndex,
+      body: Column(
         children: [
-          HomeDashboardTab(
-            api: widget.api,
-            dashData: _dashData,
-            featuredOnt: _featuredOnt,
-            alerts: _alerts,
-            searchCtrl: _searchCtrl,
-            lastUpdated: _lastUpdated,
-            loading: _loading,
-            onRefresh: () => _loadDashboard(),
-            onSearch: () {
-              final q = _searchCtrl.text.trim();
-              if (q.isNotEmpty) {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => BroadbandDetailScreen(api: widget.api, initialQuery: q),
+          if (_availableUpdate != null)
+            Container(
+              width: double.infinity,
+              color: const Color(0xFF065F46),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.system_update_rounded, color: Colors.white, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'App Update v${_availableUpdate!['versionName']} Available',
+                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
                   ),
-                );
-              } else {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => BroadbandDetailScreen(api: widget.api),
+                  ElevatedButton(
+                    onPressed: () => AppUpdater.downloadAndInstall(context, widget.api, _availableUpdate!),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF065F46),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      minimumSize: const Size(0, 28),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    child: const Text('Update Now', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
                   ),
-                );
-              }
-            },
-            onNavigate: _navigateToTab,
+                ],
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _tabIndex,
+              children: [
+                HomeDashboardTab(
+                  api: widget.api,
+                  dashData: _dashData,
+                  featuredOnt: _featuredOnt,
+                  alerts: _alerts,
+                  searchCtrl: _searchCtrl,
+                  lastUpdated: _lastUpdated,
+                  loading: _loading,
+                  onRefresh: () => _loadDashboard(),
+                  onSearch: () {
+                    final q = _searchCtrl.text.trim();
+                    if (q.isNotEmpty) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => BroadbandDetailScreen(api: widget.api, initialQuery: q),
+                        ),
+                      );
+                    } else {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => BroadbandDetailScreen(api: widget.api),
+                        ),
+                      );
+                    }
+                  },
+                  onNavigate: _navigateToTab,
+                ),
+                NetworkTab(
+                  api: widget.api,
+                  initialSubTab: _networkSubTab,
+                  initialStatusFilter: _ontStatusFilter,
+                  initialSignalFilter: _ontSignalFilter,
+                ),
+                ReportsTab(api: widget.api),
+                ProfileTab(api: widget.api, onLogout: widget.onLogout),
+              ],
+            ),
           ),
-          NetworkTab(
-            api: widget.api,
-            initialSubTab: _networkSubTab,
-            initialStatusFilter: _ontStatusFilter,
-            initialSignalFilter: _ontSignalFilter,
-          ),
-          ReportsTab(api: widget.api),
-          ProfileTab(api: widget.api, onLogout: widget.onLogout),
         ],
       ),
       bottomNavigationBar: Container(

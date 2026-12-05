@@ -345,4 +345,12 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
     await Device.deleteOne({ _id: devWifi._id });
     await DeviceCommand.deleteMany({ deviceId: devWifi._id });
   });
+
+  it('GET /api/v1/mobile/version reports OTA release version and handles APK release metadata', async () => {
+    const res = await request(app).get('/api/v1/mobile/version');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.versionCode).toBeGreaterThanOrEqual(3);
+    expect(typeof res.body.versionName).toBe('string');
+  });
 });

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../services/noc_api.dart';
+import '../../services/app_updater.dart';
 import '../../widgets/noc_charts.dart';
 import '../ont_detail_screen.dart';
 
@@ -240,6 +241,7 @@ class ProfileTab extends StatefulWidget {
 class _ProfileTabState extends State<ProfileTab> {
   String _sub = 'alerts';
   bool _loading = true;
+  String _versionLabel = 'v1.0.2 (Build 3)';
   List<Map<String, dynamic>> _alerts = [];
   List<Map<String, dynamic>> _vendors = [];
   Map<String, dynamic>? _scheduler;
@@ -248,6 +250,49 @@ class _ProfileTabState extends State<ProfileTab> {
   void initState() {
     super.initState();
     _load();
+    _loadInstalledVersion();
+  }
+
+  Future<void> _loadInstalledVersion() async {
+    final info = await AppUpdater.getInstalledVersion();
+    if (mounted) {
+      setState(() {
+        _versionLabel = 'v${info['versionName']} (Build ${info['versionCode']})';
+      });
+    }
+  }
+
+  Future<void> _manualUpdateCheck() async {
+    final upd = await AppUpdater.checkForUpdate(widget.api);
+    if (!mounted) return;
+    if (upd == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('You are on the latest version ($_versionLabel).')),
+      );
+      return;
+    }
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Update v${upd['versionName']} Available', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        content: Text(
+          (upd['releaseNotes']?.toString().isNotEmpty ?? false)
+              ? upd['releaseNotes'].toString()
+              : 'A newer version of AI ISP OS NOC is ready to install.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Later')),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              AppUpdater.downloadAndInstall(context, widget.api, upd);
+            },
+            child: const Text('Update Now'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -302,7 +347,7 @@ class _ProfileTabState extends State<ProfileTab> {
                   children: [
                     Text(s?.fullName ?? 'NOC Operator', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
                     Text(
-                      '${s?.role ?? ''} • Tenant: ${s?.tenantSlug ?? ''}\n${s?.serverUrl ?? ''}',
+                      '${s?.role ?? ''} • Tenant: ${s?.tenantSlug ?? ''}\n${s?.serverUrl ?? ''}\n$_versionLabel',
                       style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                     ),
                   ],
@@ -330,6 +375,14 @@ class _ProfileTabState extends State<ProfileTab> {
                   avatar: const Icon(Icons.lock_reset_rounded, size: 16, color: NocPalette.primaryBlue),
                   label: const Text('Reset Password (OTP)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                   onPressed: _openOtpResetDialog,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ActionChip(
+                  avatar: const Icon(Icons.system_update_rounded, size: 16, color: NocPalette.emerald),
+                  label: const Text('Check App Update', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                  onPressed: _manualUpdateCheck,
                 ),
               ),
             ],

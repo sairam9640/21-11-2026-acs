@@ -518,12 +518,12 @@ class HomeDashboardTab extends StatelessWidget {
           ),
           const SizedBox(height: 12),
 
-          // 7. Quick Access 4-Tile Strip
+          // 7. Quick Actions 4-Tile Strip
           const Row(
             children: [
               Icon(Icons.bolt_rounded, size: 17, color: NocPalette.brightBlue),
               SizedBox(width: 4),
-              Text('Quick Access', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+              Text('Quick Actions', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
             ],
           ),
           const SizedBox(height: 8),

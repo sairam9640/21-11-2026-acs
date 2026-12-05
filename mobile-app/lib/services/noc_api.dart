@@ -77,6 +77,8 @@ class NocApi {
     await prefs.remove(_kPrefKey);
   }
 
+  String get cleanBaseUrl => _cleanBase(session?.serverUrl ?? defaultServerUrl);
+
   String _cleanBase(String rawUrl) {
     var u = rawUrl.trim();
     if (!u.startsWith('http://') && !u.startsWith('https://')) {
@@ -386,6 +388,16 @@ class NocApi {
       return {'success': true, 'path': file.path, 'bytes': resp.bodyBytes.length};
     } catch (e) {
       return {'success': false, 'error': 'Excel export error: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> getMobileVersion() async {
+    final uri = Uri.parse('$cleanBaseUrl/api/v1/mobile/version');
+    try {
+      final resp = await http.get(uri, headers: {'Accept': 'application/json'}).timeout(const Duration(seconds: 10));
+      return Map<String, dynamic>.from(jsonDecode(resp.body) as Map);
+    } catch (e) {
+      return {'success': false, 'error': 'Version check failed: $e'};
     }
   }
 }
