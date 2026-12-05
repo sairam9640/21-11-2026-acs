@@ -7,8 +7,8 @@ import 'noc_api.dart';
 
 class AppUpdater {
   static const MethodChannel _channel = MethodChannel('com.aiispos.ai_isp_os_noc/updater');
-  static const String fallbackVersionName = '1.0.2';
-  static const int fallbackVersionCode = 3;
+  static const String fallbackVersionName = '1.0.3';
+  static const int fallbackVersionCode = 4;
 
   static Future<Map<String, dynamic>> getInstalledVersion() async {
     try {

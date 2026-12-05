@@ -518,15 +518,49 @@ class HomeDashboardTab extends StatelessWidget {
           ),
           const SizedBox(height: 12),
 
-          // 7. Quick Actions 4-Tile Strip
+          // 7. Quick Access (All 4 Original Tiles + Broadband Details Box)
           const Row(
             children: [
               Icon(Icons.bolt_rounded, size: 17, color: NocPalette.brightBlue),
               SizedBox(width: 4),
-              Text('Quick Actions', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+              Text('Quick Access', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
             ],
           ),
           const SizedBox(height: 8),
+          InkWell(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => BroadbandDetailScreen(api: api)),
+            ),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF93C5FD), width: 1.2),
+                boxShadow: const [BoxShadow(color: Color(0x0A0B4EC9), blurRadius: 5, offset: Offset(0, 2))],
+              ),
+              child: const Row(
+                children: [
+                  CircleAvatar(
+                    radius: 17,
+                    backgroundColor: Color(0xFFE0F2FE),
+                    child: Icon(Icons.manage_search_rounded, size: 20, color: Color(0xFF0284C7)),
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Broadband Details',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                    ),
+                  ),
+                  Icon(Icons.arrow_forward_ios_rounded, size: 15, color: Color(0xFF0284C7)),
+                ],
+              ),
+            ),
+          ),
           GridView.count(
             crossAxisCount: 4,
             shrinkWrap: true,
@@ -535,17 +569,10 @@ class HomeDashboardTab extends StatelessWidget {
             crossAxisSpacing: 8,
             childAspectRatio: 0.96,
             children: [
-              _quickTile(
-                'Broadband\nDetails',
-                Icons.manage_search_rounded,
-                const Color(0xFF0284C7),
-                () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => BroadbandDetailScreen(api: api)),
-                ),
-              ),
               _quickTile('OLT\nManagement', Icons.router_rounded, const Color(0xFF2563EB), () => onNavigate(1, networkSubTab: 'olts')),
               _quickTile('PON\nMonitoring', Icons.cell_tower_rounded, NocPalette.emerald, () => onNavigate(1, networkSubTab: 'pons')),
               _quickTile('ONT\nMonitoring', Icons.monitor_heart_rounded, const Color(0xFF7C3AED), () => onNavigate(1, networkSubTab: 'onts')),
+              _quickTile('Alerts', Icons.notifications_active_rounded, NocPalette.amber, () => onNavigate(3)),
             ],
           ),
         ],
