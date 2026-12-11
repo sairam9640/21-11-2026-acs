@@ -505,6 +505,21 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 });
 
 // Database Connection & Server Initialization
+const connectMongoWithRetry = async (maxAttempts = 20, delayMs = 3000): Promise<void> => {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (mongoose.connection.readyState === 1) return;
+    try {
+      await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+      console.log('Connected to MongoDB database successfully.');
+      return;
+    } catch (err: any) {
+      console.error(`[MongoDB] Connection attempt ${attempt}/${maxAttempts} failed: ${err?.message || err}`);
+      if (attempt === maxAttempts) throw err;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+};
+
 export const startServer = async () => {
   try {
     if (process.env.NODE_ENV === 'production') {
@@ -528,10 +543,19 @@ export const startServer = async () => {
       }
     }
 
-    if (mongoose.connection.readyState === 0) {
-      await mongoose.connect(MONGODB_URI);
-      console.log('Connected to MongoDB database successfully.');
+    if (process.env.NODE_ENV !== 'test') {
+      process.on('unhandledRejection', (reason: any) => {
+        console.error('[Process Guard] Unhandled Promise Rejection:', reason?.stack || reason?.message || reason);
+      });
+      process.on('uncaughtException', (err: any) => {
+        console.error('[Process Guard] Uncaught Exception:', err?.stack || err?.message || err);
+        if (err?.code === 'EADDRINUSE' || String(err?.message || '').includes('FATAL:')) {
+          process.exit(1);
+        }
+      });
     }
+
+    await connectMongoWithRetry(process.env.NODE_ENV === 'test' ? 1 : 20, 3000);
 
     if (process.env.NODE_ENV !== 'test') {
       server.listen(PORT, () => {
@@ -589,6 +613,9 @@ export const startServer = async () => {
     }
   } catch (error) {
     console.error('Failed to connect to database or start server:', error);
+    if (process.env.NODE_ENV !== 'test') {
+      process.exit(1);
+    }
   }
 };
 
