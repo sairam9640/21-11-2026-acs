@@ -44,7 +44,7 @@ import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { Tabs } from '../../components/ui/Tabs.js';
 import { api } from '../../services/api.js';
-import { LeafletFiberMap } from '../../components/maps/LeafletFiberMap.js';
+import { LeafletFiberMap, MapToolMode } from '../../components/maps/LeafletFiberMap.js';
 import { subscribeTenantRealtime } from '../../services/socketService.js';
 import { useAuth } from '../../context/AuthContext.js';
 
@@ -81,6 +81,10 @@ export const FiberGIS: React.FC = () => {
   const [lastMapSync, setLastMapSync] = useState<Date>(new Date());
   const [impactAnalysis, setImpactAnalysis] = useState<any>(null);
   const [isAnalyzingImpact, setIsAnalyzingImpact] = useState(false);
+
+  // Interactive Map Builder State (ISP Saviour-style Click-to-Pin & Draw Cable)
+  const [mapTool, setMapTool] = useState<MapToolMode>('select');
+  const [draftCablePoints, setDraftCablePoints] = useState<Array<{ lat: number; lng: number }>>([]);
 
   // Modal States
   const [isAddOltOpen, setIsAddOltOpen] = useState(false);
@@ -204,6 +208,50 @@ export const FiberGIS: React.FC = () => {
     } finally {
       setIsAnalyzingImpact(false);
     }
+  };
+
+  const computePathLengthMeters = (pts: Array<{ lat: number; lng: number }>): number => {
+    if (pts.length < 2) return 100;
+    const R = 6371000;
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+      const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+      const s1 = Math.sin(dLat / 2);
+      const s2 = Math.sin(dLng / 2);
+      const c = s1 * s1 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * s2 * s2;
+      total += 2 * R * Math.atan2(Math.sqrt(c), Math.sqrt(1 - c));
+    }
+    return Math.max(10, Math.round(total));
+  };
+
+  const handleMapClick = (lat: number, lng: number) => {
+    if (mapTool === 'place_olt') {
+      setOltForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }));
+      setMapTool('select');
+      setIsAddOltOpen(true);
+    } else if (mapTool === 'place_node') {
+      setNodeForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }));
+      setMapTool('select');
+      setIsAddNodeOpen(true);
+    } else if (mapTool === 'draw_cable') {
+      setDraftCablePoints((prev) => [...prev, { lat, lng }]);
+    }
+  };
+
+  const handleFinishCableDraw = () => {
+    if (draftCablePoints.length < 2) return;
+    const lengthMeters = computePathLengthMeters(draftCablePoints);
+    setCableForm((prev) => ({
+      ...prev,
+      lengthMeters,
+      coordinatesRaw: JSON.stringify(draftCablePoints),
+    }));
+    setDraftCablePoints([]);
+    setMapTool('select');
+    setIsAddCableOpen(true);
   };
 
   // Universal Search & Route Trace
@@ -817,34 +865,106 @@ export const FiberGIS: React.FC = () => {
                 );
               })()}
 
+              {/* Interactive Map Builder Toolbar (Click-to-Pin & Draw Fiber Route) */}
+              {viewMode !== 'topology' && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 z-10 p-2 rounded-xl bg-slate-900/70 border border-slate-700/70">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-[11px] font-semibold text-slate-300 px-1.5">Map Tools:</span>
+                    <button
+                      type="button"
+                      onClick={() => { setMapTool('select'); setDraftCablePoints([]); }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                        mapTool === 'select' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      Inspect
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMapTool('place_olt'); setDraftCablePoints([]); }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                        mapTool === 'place_olt' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      + Pin OLT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMapTool('place_node'); setDraftCablePoints([]); }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                        mapTool === 'place_node' ? 'bg-purple-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      + Pin Splitter / FAT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMapTool('draw_cable')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                        mapTool === 'draw_cable' ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      Draw Fiber Cable
+                    </button>
+                  </div>
+
+                  {mapTool === 'draw_cable' && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-mono text-amber-300">
+                        {draftCablePoints.length} pts ({computePathLengthMeters(draftCablePoints)}m)
+                      </span>
+                      {draftCablePoints.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={handleFinishCableDraw}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
+                        >
+                          Save Cable
+                        </button>
+                      )}
+                      {draftCablePoints.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setDraftCablePoints([])}
+                          className="px-2 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] font-bold transition"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Visual GIS Canvas Display */}
-              <div className="my-auto py-8 relative w-full flex flex-col items-center justify-center">
-                {/* Clean Zero-Data Empty State */}
-                {(!layers?.olts || layers.olts.length === 0) && (!layers?.nodes || layers.nodes.length === 0) ? (
+              <div className="my-auto py-4 relative w-full flex flex-col items-center justify-center">
+                {/* Real GPS Satellite/Street/Dark Map via Leaflet vs Topological View */}
+                {viewMode !== 'topology' ? (
+                  <LeafletFiberMap
+                    viewMode={viewMode}
+                    layers={layers}
+                    activeFilters={activeFilters}
+                    fiberOutages={fiberOutages}
+                    mapTool={mapTool}
+                    draftCablePoints={draftCablePoints}
+                    onMapClick={handleMapClick}
+                    onSelectElement={(el) => {
+                      setSelectedElement(el);
+                      setImpactAnalysis(null);
+                    }}
+                  />
+                ) : (!layers?.olts || layers.olts.length === 0) && (!layers?.nodes || layers.nodes.length === 0) ? (
                   <div className="text-center p-8 max-w-md">
                     <Box className="w-12 h-12 text-slate-400 mx-auto mb-3 opacity-60" />
                     <h4 className="text-sm font-bold text-slate-200">No Physical Fiber Assets Provisioned</h4>
                     <p className="text-xs text-slate-400 mt-1">
-                      No dummy or mock data is injected. Add your real OLT Chassis, FAT/Splitter Nodes, and Fiber Cable Segments using the button above.
+                      Switch to Satellite / Street View to click-and-pin your first OLT or Splitter on the map, or click the button below.
                     </p>
                     <Button size="sm" variant="primary" onClick={() => setIsAddOltOpen(true)} className="mt-4">
                       + Provision First OLT Chassis
                     </Button>
                   </div>
                 ) : (
-                  /* Real GPS Satellite/Street/Dark Map via Leaflet vs Topological View */
-                  viewMode !== 'topology' ? (
-                    <LeafletFiberMap
-                      viewMode={viewMode}
-                      layers={layers}
-                      activeFilters={activeFilters}
-                      fiberOutages={fiberOutages}
-                      onSelectElement={(el) => {
-                        setSelectedElement(el);
-                        setImpactAnalysis(null);
-                      }}
-                    />
-                  ) : (
                   /* Real Topological Node Clusters with Animated Optical Flow & Cut Localization */
                   <div className="w-full max-w-2xl space-y-5">
                     {/* OLT Level */}
@@ -1029,7 +1149,6 @@ export const FiberGIS: React.FC = () => {
                       </div>
                     )}
                   </div>
-                  )
                 )}
               </div>
 

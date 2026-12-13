@@ -2,6 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
+export type MapToolMode = 'select' | 'place_olt' | 'place_node' | 'draw_cable';
+
 interface LeafletFiberMapProps {
   viewMode: 'satellite' | 'street' | 'dark';
   layers: any;
@@ -13,6 +15,9 @@ interface LeafletFiberMapProps {
     customers: boolean;
   };
   fiberOutages: any[];
+  mapTool?: MapToolMode;
+  draftCablePoints?: Array<{ lat: number; lng: number }>;
+  onMapClick?: (lat: number, lng: number) => void;
   onSelectElement: (el: { type: string; data: any }) => void;
 }
 
@@ -36,12 +41,19 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
   layers,
   activeFilters,
   fiberOutages,
+  mapTool = 'select',
+  draftCablePoints = [],
+  onMapClick,
   onSelectElement,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const overlayGroupRef = useRef<L.LayerGroup | null>(null);
+  const draftGroupRef = useRef<L.LayerGroup | null>(null);
+  const hasFittedBoundsRef = useRef(false);
+  const onMapClickRef = useRef(onMapClick);
+  onMapClickRef.current = onMapClick;
 
   // Initialize Leaflet Map once
   useEffect(() => {
@@ -56,16 +68,25 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
     const tileCfg = TILE_URLS[viewMode] || TILE_URLS.dark;
     const tile = L.tileLayer(tileCfg.url, { attribution: tileCfg.attribution, maxZoom: 19 }).addTo(map);
     const group = L.layerGroup().addTo(map);
+    const draftGroup = L.layerGroup().addTo(map);
+
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      if (onMapClickRef.current) {
+        onMapClickRef.current(Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6)));
+      }
+    });
 
     mapRef.current = map;
     tileLayerRef.current = tile;
     overlayGroupRef.current = group;
+    draftGroupRef.current = draftGroup;
 
     return () => {
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
       overlayGroupRef.current = null;
+      draftGroupRef.current = null;
     };
   }, []);
 
@@ -79,6 +100,35 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
     const tileCfg = TILE_URLS[viewMode] || TILE_URLS.dark;
     tileLayerRef.current = L.tileLayer(tileCfg.url, { attribution: tileCfg.attribution, maxZoom: 19 }).addTo(map);
   }, [viewMode]);
+
+  // Render draft cable polyline while user is drawing
+  useEffect(() => {
+    const draftGroup = draftGroupRef.current;
+    if (!draftGroup) return;
+    draftGroup.clearLayers();
+
+    if (draftCablePoints.length > 0) {
+      const latLngs = draftCablePoints.map((p) => [p.lat, p.lng] as L.LatLngTuple);
+      if (latLngs.length >= 2) {
+        L.polyline(latLngs, {
+          color: '#F59E0B',
+          weight: 4,
+          dashArray: '8, 6',
+        }).addTo(draftGroup);
+      }
+      latLngs.forEach((pt, idx) => {
+        L.circleMarker(pt, {
+          radius: 6,
+          color: '#FFFFFF',
+          weight: 2,
+          fillColor: idx === 0 ? '#10B981' : '#F59E0B',
+          fillOpacity: 1,
+        })
+          .bindTooltip(`Point ${idx + 1}`)
+          .addTo(draftGroup);
+      });
+    }
+  }, [draftCablePoints]);
 
   // Render GPS markers, cables, and pulsing fiber cut pins
   useEffect(() => {
@@ -155,7 +205,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
       }
     }
 
-    // 3. Splitters & FAT Boxes
+    // 3. Splitters & FAT / Joint Boxes
     if (Array.isArray(layers?.nodes)) {
       for (const node of layers.nodes) {
         if (!node.lat || !node.lng) continue;
@@ -178,44 +228,49 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
       }
     }
 
-    // 4. Customer Drop ONTs
+    // 4. Customer Drop ONTs (ISP Saviour Color-Coded: Green=Online, Red=Wire Down/LOS, White/Amber=Power Off)
     if (activeFilters.customers && Array.isArray(layers?.customers)) {
       for (const c of layers.customers) {
         if (!c.lat || !c.lng) continue;
         const isLos = c.opticalStatus === 'loss_of_signal' || c.offlineReason === 'OPTICAL_LOS';
+        const isDyingGasp = c.offlineReason === 'DYING_GASP';
         const isOffline = c.ontStatus === 'offline';
         const pos: L.LatLngTuple = [Number(c.lat), Number(c.lng)];
         bounds.push(pos);
 
         const circle = L.circleMarker(pos, {
           radius: isLos ? 8 : 6,
-          color: '#FFFFFF',
+          color: isDyingGasp ? '#F59E0B' : '#FFFFFF',
           weight: 2,
-          fillColor: isLos ? '#F43F5E' : isOffline ? '#F59E0B' : '#10B981',
+          fillColor: isLos ? '#F43F5E' : isDyingGasp ? '#F8FAFC' : isOffline ? '#F59E0B' : '#10B981',
           fillOpacity: 0.95,
         }).addTo(group);
-        circle.bindTooltip(`${c.name} (${c.ontSerial || 'No ONT'})${isLos ? ' • FIBER CUT (LOS)' : ''}`);
+        const statusLabel = isLos ? 'WIRE DOWN (LOS)' : isDyingGasp ? 'POWER OFF' : isOffline ? 'OFFLINE' : 'ONLINE';
+        circle.bindTooltip(`${c.name} (${c.ontSerial || 'No ONT'}) • ${statusLabel}`);
         circle.on('click', () => onSelectElement({ type: 'CUSTOMER', data: c }));
       }
     }
 
-    if (bounds.length > 0) {
+    if (bounds.length > 0 && !hasFittedBoundsRef.current) {
       map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+      hasFittedBoundsRef.current = true;
     }
   }, [layers, activeFilters, fiberOutages, onSelectElement]);
 
-  const hasAnyGps = Boolean(
-    layers?.olts?.some((o: any) => o.lat && o.lng) ||
-      layers?.nodes?.some((n: any) => n.lat && n.lng) ||
-      layers?.customers?.some((c: any) => c.lat && c.lng)
-  );
-
   return (
-    <div className="relative w-full h-[480px] rounded-xl overflow-hidden border border-slate-700/60">
-      <div ref={containerRef} className="w-full h-full z-0" />
-      {!hasAnyGps && (
-        <div className="absolute bottom-3 left-3 z-[500] px-3 py-1.5 rounded-lg bg-slate-900/90 border border-amber-500/40 text-[11px] text-amber-200 shadow-lg">
-          No GPS coordinates configured on OLTs/Nodes yet — add lat/lng or switch to Topology Mode.
+    <div className="relative w-full h-[500px] rounded-xl overflow-hidden border border-slate-700/60">
+      <div
+        ref={containerRef}
+        className={`w-full h-full z-0 ${mapTool !== 'select' ? '!cursor-crosshair' : ''}`}
+      />
+      {mapTool !== 'select' && (
+        <div className="absolute top-3 left-14 z-[500] px-3 py-1.5 rounded-lg bg-blue-600/95 text-white text-xs font-bold shadow-lg flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+          <span>
+            {mapTool === 'place_olt' && 'Click anywhere on map to place OLT'}
+            {mapTool === 'place_node' && 'Click anywhere on map to place Splitter / FAT / Joint Box'}
+            {mapTool === 'draw_cable' && `Click points along road to draw Fiber Cable (${draftCablePoints.length} pts)`}
+          </span>
         </div>
       )}
     </div>
