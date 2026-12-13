@@ -44,7 +44,7 @@ import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { Tabs } from '../../components/ui/Tabs.js';
 import { api } from '../../services/api.js';
-import { LeafletFiberMap, MapToolMode } from '../../components/maps/LeafletFiberMap.js';
+import { LeafletFiberMap, MapToolMode, MapDisplayOptions } from '../../components/maps/LeafletFiberMap.js';
 import { subscribeTenantRealtime } from '../../services/socketService.js';
 import { useAuth } from '../../context/AuthContext.js';
 
@@ -56,7 +56,7 @@ export const FiberGIS: React.FC = () => {
   const [layers, setLayers] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>('dark');
+  const [viewMode, setViewMode] = useState<ViewMode>('satellite');
   const [activeTab, setActiveTab] = useState<ActiveTab>('map');
   const [selectedElement, setSelectedElement] = useState<any>(null);
 
@@ -82,9 +82,29 @@ export const FiberGIS: React.FC = () => {
   const [impactAnalysis, setImpactAnalysis] = useState<any>(null);
   const [isAnalyzingImpact, setIsAnalyzingImpact] = useState(false);
 
-  // Interactive Map Builder State (ISP Saviour-style Click-to-Pin & Draw Cable)
+  // Interactive Map Builder State (ISP Saviour 2.0 Full-Bleed UI)
   const [mapTool, setMapTool] = useState<MapToolMode>('select');
-  const [draftCablePoints, setDraftCablePoints] = useState<Array<{ lat: number; lng: number }>>([]);
+  const [draftCablePoints, setDraftCablePoints] = useState<Array<{ lat: number; lng: number; label?: string }>>([]);
+  const [draftPathStyle, setDraftPathStyle] = useState<{ color: string; style: 'solid' | 'dashed'; weight: number }>({
+    color: '#10B981',
+    style: 'solid',
+    weight: 4,
+  });
+  const [selectedOltId, setSelectedOltId] = useState<string>('all');
+  const [isLiveStream, setIsLiveStream] = useState<boolean>(true);
+  const [displayOptions, setDisplayOptions] = useState<MapDisplayOptions>({
+    showLandmarks: true,
+    showPaths: true,
+    showOnus: true,
+    showSplitters: true,
+    showOnline: true,
+    showOffline: true,
+    showWireDown: true,
+    showRxPower: true,
+    showOnuNames: true,
+    showJbNames: true,
+    traceWireDown: false,
+  });
   const [mapSearch, setMapSearch] = useState('');
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lng: number; zoom?: number; ts: number } | null>(null);
   const [fitBoundsTrigger, setFitBoundsTrigger] = useState(0);
@@ -986,275 +1006,22 @@ export const FiberGIS: React.FC = () => {
           )}
         </div>
 
-        {/* TAB 1: INTERACTIVE GIS MAP & TOPOLOGY VIEW */}
+        {/* TAB 1: ISP SAVIOUR 2.0 FULL-BLEED INTERACTIVE GIS MAP & TOPOLOGY VIEW */}
         {activeTab === 'map' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Viewport Canvas */}
-            <div
-              className={`lg:col-span-2 border rounded-2xl p-6 flex flex-col justify-between min-h-[600px] relative overflow-hidden shadow-xl transition-all ${
-                viewMode === 'dark'
-                  ? 'bg-[#0B1120] border-slate-800 text-slate-100'
-                  : viewMode === 'satellite'
-                  ? 'bg-[#030712] border-slate-700 text-slate-100'
-                  : 'bg-white border-[#E2E8F0] text-[#0F172A]'
-              }`}
-            >
-              {/* Map Layer Filter Pills */}
-              <div className="flex flex-wrap items-center justify-between gap-2 z-10 p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                <div className="flex items-center space-x-1.5 text-xs">
-                  <span className="font-semibold text-[#64748B] mr-1">Layers:</span>
-                  <button
-                    onClick={() => setActiveFilters({ ...activeFilters, olts: !activeFilters.olts })}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
-                      activeFilters.olts ? 'bg-blue-600 text-white' : 'bg-white/5 text-slate-400'
-                    }`}
-                  >
-                    OLTs ({layers?.olts?.length || 0})
-                  </button>
-                  <button
-                    onClick={() => setActiveFilters({ ...activeFilters, splitters: !activeFilters.splitters })}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
-                      activeFilters.splitters ? 'bg-emerald-600 text-white' : 'bg-white/5 text-slate-400'
-                    }`}
-                  >
-                    Splitters ({layers?.nodes?.filter((n: any) => n.type.includes('SPLITTER')).length || 0})
-                  </button>
-                  <button
-                    onClick={() => setActiveFilters({ ...activeFilters, fats: !activeFilters.fats })}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
-                      activeFilters.fats ? 'bg-purple-600 text-white' : 'bg-white/5 text-slate-400'
-                    }`}
-                  >
-                    FATs ({layers?.nodes?.filter((n: any) => !n.type.includes('SPLITTER')).length || 0})
-                  </button>
-                  <button
-                    onClick={() => setActiveFilters({ ...activeFilters, cables: !activeFilters.cables })}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
-                      activeFilters.cables ? 'bg-amber-600 text-white' : 'bg-white/5 text-slate-400'
-                    }`}
-                  >
-                    Cables ({layers?.segments?.length || 0})
-                  </button>
-                  <button
-                    onClick={() => setActiveFilters({ ...activeFilters, customers: !activeFilters.customers })}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
-                      activeFilters.customers ? 'bg-cyan-600 text-white' : 'bg-white/5 text-slate-400'
-                    }`}
-                  >
-                    ONTs ({layers?.customers?.length || 0})
-                  </button>
-                </div>
-
-                <span className="text-xs font-mono text-slate-400">{viewMode.toUpperCase()} VIEW ENGINE</span>
-              </div>
-
-              {/* Live Fiber Cut & LOS Alert Strip */}
-              {(() => {
-                const cutSegments = (layers?.segments || []).filter((seg: any) =>
-                  ['CUT', 'FAULTY', 'DAMAGED', 'BREAK'].includes(String(seg.status || '').toUpperCase())
-                );
-                const faultyNodes = (layers?.nodes || []).filter((n: any) =>
-                  ['FAULTY', 'OFFLINE', 'CUT'].includes(String(n.status || '').toUpperCase())
-                );
-                const losCustomers = (layers?.customers || []).filter(
-                  (c: any) => c.opticalStatus === 'loss_of_signal' || c.offlineReason === 'OPTICAL_LOS'
-                );
-                const totalCuts = cutSegments.length + faultyNodes.length + losCustomers.length + fiberOutages.length;
-                if (totalCuts === 0) return null;
-                return (
-                  <div className="mt-3 p-3 rounded-xl bg-rose-950/70 border border-rose-500/60 flex flex-wrap items-center justify-between gap-2 z-10">
-                    <div className="flex items-center space-x-2.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
-                      <div>
-                        <p className="text-xs font-bold text-rose-200">
-                          {totalCuts} Active Fiber Cut / Optical LOS Fault{totalCuts > 1 ? 's' : ''} Detected
-                        </p>
-                        <p className="text-[11px] text-rose-300/80">
-                          {cutSegments.length} Cut Cable(s) • {faultyNodes.length} Faulty Splitter/FAT(s) • {losCustomers.length} LOS ONT(s) • {fiberOutages.length} OLT PON Outage(s)
-                        </p>
-                      </div>
-                    </div>
-                    {cutSegments[0] && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedElement({ type: 'SEGMENT', data: cutSegments[0] })}
-                        className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-[11px] font-bold text-white transition"
-                      >
-                        Inspect Cut: {cutSegments[0].code}
-                      </button>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {/* Interactive Map Builder Toolbar (Click-to-Pin, Draw Cable, Search, Clustering, GeoJSON/KML) */}
-              {viewMode !== 'topology' && (
-                <div className="mt-2.5 space-y-2 z-10 p-2.5 rounded-xl bg-slate-900/75 border border-slate-700/70">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="text-[11px] font-semibold text-slate-300 px-1">Tools:</span>
-                      <button
-                        type="button"
-                        onClick={() => { setMapTool('select'); setDraftCablePoints([]); }}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
-                          mapTool === 'select' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        Inspect
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setMapTool('place_olt'); setDraftCablePoints([]); }}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
-                          mapTool === 'place_olt' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        + Pin OLT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setMapTool('place_node'); setDraftCablePoints([]); }}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
-                          mapTool === 'place_node' ? 'bg-purple-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        + Pin Splitter/JB
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMapTool('draw_cable')}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
-                          mapTool === 'draw_cable' ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        Draw Cable
-                      </button>
-                      <select
-                        value={pinCustomerId}
-                        onChange={(e) => {
-                          setPinCustomerId(e.target.value);
-                          setMapTool(e.target.value ? 'pin_customer' : 'select');
-                        }}
-                        className="px-2 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-[11px]"
-                      >
-                        <option value="">Pin Unplaced ONT...</option>
-                        {(layers?.customers || [])
-                          .filter((c: any) => !c.lat || !c.lng)
-                          .slice(0, 40)
-                          .map((c: any) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({c.ontSerial || c.accountNumber})
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setFitBoundsTrigger((n) => n + 1)}
-                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold"
-                      >
-                        Zoom Fit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => captureMobileGps('map')}
-                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-[11px] font-semibold"
-                      >
-                        My GPS
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setClusterEnabled((v) => !v)}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold ${
-                          clusterEnabled ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-300'
-                        }`}
-                      >
-                        Cluster: {clusterEnabled ? 'ON' : 'OFF'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleExportGeoJson}
-                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 text-[11px] font-semibold"
-                      >
-                        GeoJSON
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleExportKml}
-                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] font-semibold"
-                      >
-                        KML
-                      </button>
-                      <label className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-semibold cursor-pointer">
-                        Import
-                        <input type="file" accept=".geojson,.json,.kml" onChange={handleImportGisFile} className="hidden" />
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Map Search Jump & Draw Cable Controls */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        placeholder="Fly to OLT / Node / ONT..."
-                        value={mapSearch}
-                        onChange={(e) => setMapSearch(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleMapSearchJump()}
-                        className="px-2.5 py-1 rounded-lg bg-slate-950/70 border border-slate-700 text-xs text-slate-100 w-52"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleMapSearchJump}
-                        className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold"
-                      >
-                        Find
-                      </button>
-                      {gisNotice && <span className="text-[11px] text-emerald-300">{gisNotice}</span>}
-                    </div>
-
-                    {mapTool === 'draw_cable' && (
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-mono text-amber-300">
-                          {draftCablePoints.length} pts ({computePathLengthMeters(draftCablePoints)}m)
-                        </span>
-                        {draftCablePoints.length >= 2 && (
-                          <button
-                            type="button"
-                            onClick={handleFinishCableDraw}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
-                          >
-                            Save Cable
-                          </button>
-                        )}
-                        {draftCablePoints.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setDraftCablePoints([])}
-                            className="px-2 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] font-bold transition"
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Visual GIS Canvas Display */}
-              <div className="my-auto py-4 relative w-full flex flex-col items-center justify-center">
-                {/* Real GPS Satellite/Street/Dark Map via Leaflet vs Topological View */}
-                {viewMode !== 'topology' ? (
+          <div className="relative">
+            {/* Full-Bleed Viewport Canvas */}
+            <div className="relative w-full rounded-2xl overflow-hidden border border-slate-200 shadow-xl bg-slate-950">
+              {viewMode !== 'topology' ? (
+                <div className="relative">
                   <LeafletFiberMap
                     viewMode={viewMode}
                     layers={layers}
-                    activeFilters={activeFilters}
+                    displayOptions={displayOptions}
+                    selectedOltId={selectedOltId}
                     fiberOutages={fiberOutages}
                     mapTool={mapTool}
                     draftCablePoints={draftCablePoints}
+                    draftPathStyle={draftPathStyle}
                     focusTarget={focusTarget}
                     fitBoundsTrigger={fitBoundsTrigger}
                     clusterEnabled={clusterEnabled}
@@ -1264,7 +1031,369 @@ export const FiberGIS: React.FC = () => {
                       setImpactAnalysis(null);
                     }}
                   />
-                ) : (!layers?.olts || layers.olts.length === 0) && (!layers?.nodes || layers.nodes.length === 0) ? (
+
+                  {/* TOP-CENTER FLOATING DB | LIVE PILL */}
+                  <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[500] flex items-center gap-2 bg-white/95 backdrop-blur-md border border-slate-200 rounded-full px-2 py-1 shadow-lg">
+                    <div className="flex items-center bg-slate-100 rounded-full p-0.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setIsLiveStream(false)}
+                        className={`px-2.5 py-0.5 rounded-full transition ${
+                          !isLiveStream ? 'bg-slate-800 text-white' : 'text-slate-600'
+                        }`}
+                      >
+                        DB
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsLiveStream(true);
+                          fetchLayers(true);
+                        }}
+                        className={`px-2.5 py-0.5 rounded-full transition flex items-center gap-1 ${
+                          isLiveStream ? 'bg-emerald-600 text-white' : 'text-slate-600'
+                        }`}
+                      >
+                        {isLiveStream && <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />}
+                        LIVE
+                      </button>
+                    </div>
+                    <span className="text-[11px] font-mono font-semibold text-slate-700 pr-2 tabular-nums">
+                      {isLiveStream ? 'Live Data' : 'Snapshot'} at {lastMapSync.toLocaleTimeString('en-GB', { hour12: false })}
+                    </span>
+                  </div>
+
+                  {/* TOP-RIGHT FLOATING FIBER CUT ALERT / INSPECTOR CARD */}
+                  {selectedElement ? (
+                    <div className="absolute top-3 right-3 z-[500] w-80 max-h-[430px] overflow-y-auto bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-4 shadow-2xl">
+                      <div className="flex items-center justify-between mb-2">
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="info">{selectedElement.type}</Badge>
+                          <span className="text-xs font-mono font-bold text-blue-600">
+                            {selectedElement.data?.code || selectedElement.data?.nodeCode || selectedElement.data?.cableCode || selectedElement.data?.accountNumber || 'ASSET'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedElement(null)}
+                          className="text-xs font-bold text-slate-400 hover:text-slate-700 px-1.5 py-0.5 rounded"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <p className="text-sm font-bold text-slate-900 mb-2">
+                        {selectedElement.data?.name || selectedElement.data?.matchedTarget?.label}
+                      </p>
+                      <div className="space-y-1.5 text-xs">
+                        {selectedElement.data?.address && (
+                          <div className="flex justify-between py-1 border-b border-slate-100">
+                            <span className="text-slate-500">Address:</span>
+                            <span className="font-semibold text-slate-800 text-right max-w-[165px] truncate">{selectedElement.data.address}</span>
+                          </div>
+                        )}
+                        {selectedElement.data?.lat !== undefined && (
+                          <div className="flex justify-between items-center py-1 border-b border-slate-100">
+                            <span className="text-slate-500">GPS:</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-blue-600 text-[11px]">
+                                {selectedElement.data.lat !== 0 ? `${selectedElement.data.lat}, ${selectedElement.data.lng}` : 'Not Set'}
+                              </span>
+                              {selectedElement.data.lat !== 0 && (
+                                <a
+                                  href={`https://www.google.com/maps?q=${selectedElement.data.lat},${selectedElement.data.lng}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-bold hover:bg-blue-100"
+                                >
+                                  Google Maps ↗
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                        {selectedElement.data?.rxPowerDbm !== undefined && selectedElement.data?.rxPowerDbm !== null && (
+                          <div className="flex justify-between py-1 border-b border-slate-100">
+                            <span className="text-slate-500">RX Power:</span>
+                            <span className="font-mono font-bold text-emerald-700">{selectedElement.data.rxPowerDbm} dBm</span>
+                          </div>
+                        )}
+                      </div>
+                      {selectedElement.data?.id && selectedElement.type !== 'TRACE' && (
+                        <div className="mt-3 space-y-1.5">
+                          {selectedElement.type === 'SEGMENT' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleToggleSegmentStatus(selectedElement.data)}
+                              className="w-full"
+                            >
+                              {['CUT', 'FAULTY', 'DAMAGED', 'BREAK'].includes(String(selectedElement.data.status || '').toUpperCase())
+                                ? 'Mark Cable Restored'
+                                : 'Mark Cable Cut'}
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            icon={ShieldAlert}
+                            isLoading={isAnalyzingImpact}
+                            onClick={() => handleAnalyzeFaultImpact(selectedElement.type, selectedElement.data.id)}
+                            className="w-full"
+                          >
+                            Analyze Fiber Cut Impact
+                          </Button>
+                          {impactAnalysis && (
+                            <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 font-semibold">
+                              Downstream Impact: {impactAnalysis.affectedCustomersCount ?? impactAnalysis.affectedCustomers?.length ?? 0} Subscriber(s)
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+
+                  {/* BOTTOM FLOATING EASY-MODE DRAW PATH CHIPS BAR (when drawing) */}
+                  {mapTool === 'draw_cable' && (
+                    <div className="absolute bottom-[112px] left-1/2 -translate-x-1/2 z-[500] w-[94%] max-w-4xl bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-2xl px-3.5 py-2.5 shadow-2xl flex flex-wrap items-center justify-between gap-2 text-xs text-white">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-amber-300 mr-1">PATH ({computePathLengthMeters(draftCablePoints)}m):</span>
+                        <select
+                          value={draftPathStyle.color}
+                          onChange={(e) => setDraftPathStyle((s) => ({ ...s, color: e.target.value }))}
+                          className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-[11px]"
+                        >
+                          <option value="#10B981">Green</option>
+                          <option value="#3B82F6">Blue</option>
+                          <option value="#F59E0B">Amber</option>
+                          <option value="#EF4444">Red</option>
+                        </select>
+                        <select
+                          value={draftPathStyle.style}
+                          onChange={(e) => setDraftPathStyle((s) => ({ ...s, style: e.target.value as 'solid' | 'dashed' }))}
+                          className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-[11px]"
+                        >
+                          <option value="solid">Solid</option>
+                          <option value="dashed">Dashed</option>
+                        </select>
+                        {draftCablePoints.map((pt, idx) => (
+                          <span
+                            key={idx}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-600/80 text-[10px] font-bold"
+                          >
+                            {pt.label || `Pt-${idx + 1}`}
+                            <button
+                              type="button"
+                              onClick={() => setDraftCablePoints((prev) => prev.filter((_, i) => i !== idx))}
+                              className="hover:text-rose-300"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {draftCablePoints.length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={handleFinishCableDraw}
+                            className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold text-[11px]"
+                          >
+                            Save Fiber Path
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => { setDraftCablePoints([]); setMapTool('select'); }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 font-bold text-[11px]"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* BOTTOM-CENTER FLOATING WHITE FROSTED CONTROL & FILTER DOCK (ISP Saviour 2.0 Style) */}
+                  <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[500] w-[96%] max-w-5xl bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl px-4 py-2.5 shadow-2xl space-y-2">
+                    {/* Row 1: OLT Selector, Search, Mode Buttons, GeoJSON/KML */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          value={selectedOltId}
+                          onChange={(e) => setSelectedOltId(e.target.value)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                        >
+                          <option value="all">All OLTs ({layers?.olts?.length || 0})</option>
+                          {(layers?.olts || []).map((o: any) => (
+                            <option key={o.id} value={String(o.id)}>
+                              {o.name} ({o.code})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => fetchLayers(true)}
+                          className="w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center shadow-sm"
+                          title="Refresh Live Map"
+                        >
+                          <Activity className="w-3.5 h-3.5" />
+                        </button>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            placeholder="Search ONU / OLT / JB..."
+                            value={mapSearch}
+                            onChange={(e) => setMapSearch(e.target.value)}
+                            onKeyDown={(e) => e.key === 'Enter' && handleMapSearchJump()}
+                            className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 w-40"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleMapSearchJump}
+                            className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold"
+                          >
+                            Find
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => { setMapTool('select'); setDraftCablePoints([]); }}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold ${
+                            mapTool === 'select' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          View
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setMapTool('place_olt'); setDraftCablePoints([]); }}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold ${
+                            mapTool === 'place_olt' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          + OLT
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setMapTool('place_node'); setDraftCablePoints([]); }}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold ${
+                            mapTool === 'place_node' ? 'bg-purple-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          + Landmark
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMapTool('draw_cable')}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold ${
+                            mapTool === 'draw_cable' ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          Draw Path
+                        </button>
+                        <select
+                          value={pinCustomerId}
+                          onChange={(e) => {
+                            setPinCustomerId(e.target.value);
+                            setMapTool(e.target.value ? 'pin_customer' : 'select');
+                          }}
+                          className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold max-w-[125px]"
+                        >
+                          <option value="">Pin ONU...</option>
+                          {(layers?.customers || [])
+                            .filter((c: any) => !c.lat || !c.lng)
+                            .slice(0, 40)
+                            .map((c: any) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => captureMobileGps('map')}
+                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold"
+                        >
+                          My GPS
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFitBoundsTrigger((n) => n + 1)}
+                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold"
+                        >
+                          Fit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportGeoJson}
+                          className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold"
+                        >
+                          GeoJSON
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportKml}
+                          className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold"
+                        >
+                          KML
+                        </button>
+                        <label className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-[11px] font-bold cursor-pointer">
+                          Import
+                          <input type="file" accept=".geojson,.json,.kml" onChange={handleImportGisFile} className="hidden" />
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Row 2: ISP Saviour "Show:" Diagnostic & Layer Checkboxes */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-slate-100 text-[11px] text-slate-700">
+                      <span className="font-bold text-slate-500">Show:</span>
+                      {[
+                        { key: 'showLandmarks', label: 'Landmarks' },
+                        { key: 'showPaths', label: 'Paths' },
+                        { key: 'showOnus', label: 'ONUs' },
+                        { key: 'showSplitters', label: 'C/S (Splitters)' },
+                        { key: 'showOnline', label: 'Online' },
+                        { key: 'showOffline', label: 'Offline' },
+                        { key: 'showWireDown', label: 'Wire-down' },
+                        { key: 'showRxPower', label: 'RX Pwr' },
+                        { key: 'showOnuNames', label: 'ONU Name' },
+                        { key: 'showJbNames', label: 'JB Name' },
+                        { key: 'traceWireDown', label: 'Trace Wiredown' },
+                      ].map((opt) => (
+                        <label key={opt.key} className="inline-flex items-center gap-1 cursor-pointer select-none font-medium">
+                          <input
+                            type="checkbox"
+                            checked={(displayOptions as any)[opt.key]}
+                            onChange={() =>
+                              setDisplayOptions((prev) => ({
+                                ...prev,
+                                [opt.key]: !(prev as any)[opt.key],
+                              }))
+                            }
+                            className="rounded border-slate-300 text-blue-600 w-3.5 h-3.5"
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      ))}
+                      <label className="inline-flex items-center gap-1 cursor-pointer select-none font-medium">
+                        <input
+                          type="checkbox"
+                          checked={clusterEnabled}
+                          onChange={() => setClusterEnabled((v) => !v)}
+                          className="rounded border-slate-300 text-emerald-600 w-3.5 h-3.5"
+                        />
+                        <span>Cluster</span>
+                      </label>
+                      {gisNotice && <span className="text-[11px] font-semibold text-emerald-600 ml-auto">{gisNotice}</span>}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-6 text-slate-100 min-h-[560px] flex flex-col justify-between">
+                  <div className="my-auto py-4 relative w-full flex flex-col items-center justify-center">
+                {(!layers?.olts || layers.olts.length === 0) && (!layers?.nodes || layers.nodes.length === 0) ? (
                   <div className="text-center p-8 max-w-md">
                     <Box className="w-12 h-12 text-slate-400 mx-auto mb-3 opacity-60" />
                     <h4 className="text-sm font-bold text-slate-200">No Physical Fiber Assets Provisioned</h4>
@@ -1462,151 +1591,7 @@ export const FiberGIS: React.FC = () => {
                   </div>
                 )}
               </div>
-
-              {/* Map Footer Bar */}
-              <div className="flex items-center justify-between text-xs text-slate-400 pt-3 border-t border-white/10">
-                <span className="flex items-center space-x-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>Live Fiber Telemetry • Synced {lastMapSync.toLocaleTimeString('en-GB', { hour12: false })}</span>
-                </span>
-                <span className="font-mono">Real Production Assets Only • Auto-Refresh 5s</span>
-              </div>
             </div>
-
-            {/* Element Inspector Sidebar */}
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-sm">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#64748B] mb-3 flex items-center space-x-1.5">
-                <Info className="w-4 h-4 text-blue-600" />
-                <span>Physical Asset Inspector</span>
-              </h4>
-
-              {selectedElement ? (
-                <div className="space-y-4">
-                  <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
-                    <div className="flex items-center justify-between">
-                      <Badge variant="info">{selectedElement.type}</Badge>
-                      <span className="text-xs font-mono font-bold text-blue-600">
-                        {selectedElement.data?.code || selectedElement.data?.nodeCode || selectedElement.data?.cableCode || 'ASSET'}
-                      </span>
-                    </div>
-                    <p className="text-sm font-bold text-[#0F172A] mt-2">{selectedElement.data?.name || selectedElement.data?.matchedTarget?.label}</p>
-                  </div>
-
-                  {/* Inspector Fields */}
-                  <div className="space-y-2 text-xs">
-                    {selectedElement.data?.address && (
-                      <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
-                        <span className="text-[#64748B]">Location Address:</span>
-                        <span className="font-semibold text-[#0F172A] text-right max-w-[180px] truncate">{selectedElement.data.address}</span>
-                      </div>
-                    )}
-
-                    {selectedElement.data?.lat !== undefined && (
-                      <div className="flex justify-between items-center py-1 border-b border-[#F1F5F9]">
-                        <span className="text-[#64748B]">GPS Coordinates:</span>
-                        <div className="flex items-center space-x-2">
-                          <span className="font-mono text-blue-600">
-                            {selectedElement.data.lat !== 0 ? `${selectedElement.data.lat}, ${selectedElement.data.lng}` : 'Not Configured'}
-                          </span>
-                          {selectedElement.data.lat !== 0 && (
-                            <a
-                              href={`https://www.google.com/maps?q=${selectedElement.data.lat},${selectedElement.data.lng}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-bold"
-                            >
-                              <Navigation className="w-3 h-3" />
-                              <span>Google Maps</span>
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {selectedElement.data?.totalCapacity !== undefined && (
-                      <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
-                        <span className="text-[#64748B]">Port / Core Capacity:</span>
-                        <span className="font-bold text-[#0F172A]">
-                          {selectedElement.data.usedCapacity ?? selectedElement.data.liveCores ?? 0} / {selectedElement.data.totalCapacity ?? selectedElement.data.totalCores}
-                        </span>
-                      </div>
-                    )}
-
-                    {selectedElement.data?.darkCores !== undefined && (
-                      <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
-                        <span className="text-emerald-700 font-semibold">Free Dark Fibers:</span>
-                        <span className="font-bold text-emerald-600">{selectedElement.data.darkCores} Cores Free</span>
-                      </div>
-                    )}
-
-                    {selectedElement.data?.vendor && (
-                      <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
-                        <span className="text-[#64748B]">Hardware Vendor:</span>
-                        <span className="font-semibold text-[#0F172A]">{selectedElement.data.vendor} {selectedElement.data.modelName}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Fiber Cut / Fault Impact Analyzer & Cable Status Toggle */}
-                  {selectedElement.data?.id && selectedElement.type !== 'TRACE' && (
-                    <div className="pt-2 border-t border-[#F1F5F9] space-y-2">
-                      {selectedElement.type === 'SEGMENT' && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleToggleSegmentStatus(selectedElement.data)}
-                          className="w-full"
-                        >
-                          {['CUT', 'FAULTY', 'DAMAGED', 'BREAK'].includes(String(selectedElement.data.status || '').toUpperCase())
-                            ? 'Mark Cable Restored (ACTIVE)'
-                            : 'Mark Cable Cut (CUT)'}
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        icon={ShieldAlert}
-                        isLoading={isAnalyzingImpact}
-                        onClick={() => handleAnalyzeFaultImpact(selectedElement.type, selectedElement.data.id)}
-                        className="w-full"
-                      >
-                        Analyze Fiber Cut Impact
-                      </Button>
-                      {impactAnalysis && (
-                        <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs space-y-1">
-                          <p className="font-bold text-rose-800">
-                            Downstream Impact: {impactAnalysis.affectedCustomersCount ?? impactAnalysis.affectedCustomers?.length ?? 0} Subscriber(s)
-                          </p>
-                          {impactAnalysis.affectedNodesCount !== undefined && (
-                            <p className="text-rose-700">Affected Nodes: {impactAnalysis.affectedNodesCount}</p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Photo Preview if Available */}
-                  {selectedElement.data?.photos && selectedElement.data.photos.length > 0 && (
-                    <div className="pt-2">
-                      <p className="text-[11px] font-bold text-[#64748B] mb-2 flex items-center space-x-1">
-                        <Camera className="w-3.5 h-3.5 text-purple-600" />
-                        <span>Site Installation Photos ({selectedElement.data.photos.length})</span>
-                      </p>
-                      <div className="grid grid-cols-2 gap-2">
-                        {selectedElement.data.photos.map((url: string, idx: number) => (
-                          <a key={idx} href={url} target="_blank" rel="noreferrer" className="block rounded-lg overflow-hidden border border-[#E2E8F0] hover:opacity-90">
-                            <img src={url} alt="Site asset" className="w-full h-24 object-cover" />
-                          </a>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="text-center py-12 text-[#64748B]">
-                  <Crosshair className="w-8 h-8 mx-auto mb-2 opacity-40 text-blue-600" />
-                  <p className="text-xs">Click on any OLT, Splitter, FAT box, or run a Trace above to inspect physical details.</p>
-                </div>
               )}
             </div>
           </div>
