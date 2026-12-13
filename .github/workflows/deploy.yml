@@ -68,8 +68,11 @@ jobs:
 
               git merge --ff-only origin/main
 
-              echo "Building backend and frontend..."
-              docker compose build backend frontend
+              echo "Building backend sequentially to prevent VPS RAM contention..."
+              docker compose build backend
+
+              echo "Building frontend sequentially..."
+              docker compose build frontend
 
               echo "Restarting updated application containers..."
               docker compose up -d --no-deps --force-recreate prometheus backend frontend
