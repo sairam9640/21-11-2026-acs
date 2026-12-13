@@ -72,6 +72,12 @@ export const FiberGIS: React.FC = () => {
     customers: true,
   });
 
+  // Live Fiber Outages / Cut Detection State
+  const [fiberOutages, setFiberOutages] = useState<any[]>([]);
+  const [lastMapSync, setLastMapSync] = useState<Date>(new Date());
+  const [impactAnalysis, setImpactAnalysis] = useState<any>(null);
+  const [isAnalyzingImpact, setIsAnalyzingImpact] = useState(false);
+
   // Modal States
   const [isAddOltOpen, setIsAddOltOpen] = useState(false);
   const [isAddNodeOpen, setIsAddNodeOpen] = useState(false);
@@ -135,26 +141,58 @@ export const FiberGIS: React.FC = () => {
     dropCableLengthMeters: 50,
   });
 
-  const fetchLayers = async () => {
-    setIsLoading(true);
-    setError(null);
+  const fetchLayers = async (silent = false) => {
+    if (!silent) {
+      setIsLoading(true);
+      setError(null);
+    }
     try {
-      const res = await api.getGisLayers();
+      const [res, outageRes] = await Promise.all([
+        api.getGisLayers(),
+        api.getSnmpFiberOutages().catch(() => null),
+      ]);
       if (res.success) {
         setLayers(res.layers);
-      } else {
+        setLastMapSync(new Date());
+      } else if (!silent) {
         setError(res.error || 'Failed to fetch fiber GIS spatial layers');
       }
+      if (outageRes?.success && Array.isArray(outageRes.outages)) {
+        setFiberOutages(outageRes.outages);
+      }
     } catch (err: any) {
-      setError(err.message || 'Error communicating with network GIS service');
+      if (!silent) {
+        setError(err.message || 'Error communicating with network GIS service');
+      }
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchLayers();
+    fetchLayers(false);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      fetchLayers(true);
+    }, 5000);
+    return () => clearInterval(interval);
   }, []);
+
+  const handleAnalyzeFaultImpact = async (componentType: string, componentId: string) => {
+    if (!componentId) return;
+    setIsAnalyzingImpact(true);
+    setImpactAnalysis(null);
+    try {
+      const res = await api.calculateFaultImpact(componentType, componentId);
+      if (res?.success) {
+        setImpactAnalysis(res.impact || res);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setIsAnalyzingImpact(false);
+    }
+  };
 
   // Universal Search & Route Trace
   const handleUniversalTrace = async (queryToSearch?: string) => {
@@ -728,8 +766,47 @@ export const FiberGIS: React.FC = () => {
                 <span className="text-xs font-mono text-slate-400">{viewMode.toUpperCase()} VIEW ENGINE</span>
               </div>
 
+              {/* Live Fiber Cut & LOS Alert Strip */}
+              {(() => {
+                const cutSegments = (layers?.segments || []).filter((seg: any) =>
+                  ['CUT', 'FAULTY', 'DAMAGED', 'BREAK'].includes(String(seg.status || '').toUpperCase())
+                );
+                const faultyNodes = (layers?.nodes || []).filter((n: any) =>
+                  ['FAULTY', 'OFFLINE', 'CUT'].includes(String(n.status || '').toUpperCase())
+                );
+                const losCustomers = (layers?.customers || []).filter(
+                  (c: any) => c.opticalStatus === 'loss_of_signal' || c.offlineReason === 'OPTICAL_LOS'
+                );
+                const totalCuts = cutSegments.length + faultyNodes.length + losCustomers.length + fiberOutages.length;
+                if (totalCuts === 0) return null;
+                return (
+                  <div className="mt-3 p-3 rounded-xl bg-rose-950/70 border border-rose-500/60 flex flex-wrap items-center justify-between gap-2 z-10">
+                    <div className="flex items-center space-x-2.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
+                      <div>
+                        <p className="text-xs font-bold text-rose-200">
+                          {totalCuts} Active Fiber Cut / Optical LOS Fault{totalCuts > 1 ? 's' : ''} Detected
+                        </p>
+                        <p className="text-[11px] text-rose-300/80">
+                          {cutSegments.length} Cut Cable(s) • {faultyNodes.length} Faulty Splitter/FAT(s) • {losCustomers.length} LOS ONT(s) • {fiberOutages.length} OLT PON Outage(s)
+                        </p>
+                      </div>
+                    </div>
+                    {cutSegments[0] && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedElement({ type: 'SEGMENT', data: cutSegments[0] })}
+                        className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-[11px] font-bold text-white transition"
+                      >
+                        Inspect Cut: {cutSegments[0].code}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Visual GIS Canvas Display */}
-              <div className="my-auto py-10 relative w-full flex flex-col items-center justify-center">
+              <div className="my-auto py-8 relative w-full flex flex-col items-center justify-center">
                 {/* Clean Zero-Data Empty State */}
                 {(!layers?.olts || layers.olts.length === 0) && (!layers?.nodes || layers.nodes.length === 0) ? (
                   <div className="text-center p-8 max-w-md">
@@ -743,22 +820,36 @@ export const FiberGIS: React.FC = () => {
                     </Button>
                   </div>
                 ) : (
-                  /* Real Topological Node Clusters */
-                  <div className="w-full max-w-2xl space-y-6">
+                  /* Real Topological Node Clusters with Animated Optical Flow & Cut Localization */
+                  <div className="w-full max-w-2xl space-y-5">
                     {/* OLT Level */}
-                    {activeFilters.olts && layers?.olts?.map((olt: any) => (
+                    {activeFilters.olts && layers?.olts?.map((olt: any) => {
+                      const hasOltOutage = fiberOutages.some((o: any) => String(o.oltName || '').toLowerCase() === String(olt.name || '').toLowerCase());
+                      return (
                       <div key={olt.id} className="flex flex-col items-center">
                         <div
-                          onClick={() => setSelectedElement({ type: 'OLT', data: olt })}
-                          className="px-4 py-3 bg-blue-900/30 border border-blue-500/50 hover:border-blue-400 rounded-2xl flex items-center space-x-3 cursor-pointer shadow-lg shadow-blue-500/10 transition group"
+                          onClick={() => {
+                            setSelectedElement({ type: 'OLT', data: olt });
+                            setImpactAnalysis(null);
+                          }}
+                          className={`px-4 py-3 rounded-2xl flex items-center space-x-3 cursor-pointer shadow-lg transition group ${
+                            hasOltOutage
+                              ? 'bg-rose-950/60 border border-rose-500 shadow-rose-500/20'
+                              : 'bg-blue-900/30 border border-blue-500/50 hover:border-blue-400 shadow-blue-500/10'
+                          }`}
                         >
-                          <Server className="w-6 h-6 text-blue-400 group-hover:scale-110 transition" />
+                          <Server className={`w-6 h-6 group-hover:scale-110 transition ${hasOltOutage ? 'text-rose-400 animate-pulse' : 'text-blue-400'}`} />
                           <div>
                             <div className="flex items-center space-x-2">
                               <p className="text-xs font-bold text-white">{olt.name}</p>
                               <span className="text-[10px] px-1.5 py-0.2 bg-blue-500/20 text-blue-300 rounded font-mono font-bold">
                                 {olt.code}
                               </span>
+                              {hasOltOutage && (
+                                <span className="text-[10px] px-1.5 py-0.5 bg-rose-600 text-white rounded font-bold animate-pulse">
+                                  PON OUTAGE
+                                </span>
+                              )}
                             </div>
                             <p className="text-[11px] font-mono text-slate-400">
                               {olt.ipAddress} • {olt.totalPonPorts} PONs • {olt.vendor} {olt.modelName}
@@ -766,44 +857,109 @@ export const FiberGIS: React.FC = () => {
                           </div>
                         </div>
 
-                        {/* Feeder Fiber Cable Line */}
+                        {/* Animated Feeder Fiber Cable SVG */}
                         {activeFilters.cables && (
-                          <div className="h-8 w-0.5 bg-gradient-to-b from-blue-500 to-purple-500 my-1" />
+                          <svg width="24" height="36" viewBox="0 0 24 36" className="my-0.5">
+                            <line
+                              x1="12"
+                              y1="0"
+                              x2="12"
+                              y2="36"
+                              stroke={hasOltOutage ? '#F43F5E' : '#38BDF8'}
+                              strokeWidth="2.5"
+                              className="animate-fiber-flow"
+                            />
+                          </svg>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
+
+                    {/* Fiber Cable Segments Status Strip (Shows Cut / Damaged Cables) */}
+                    {activeFilters.cables && layers?.segments && layers.segments.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {layers.segments.slice(0, 8).map((seg: any) => {
+                          const isCut = ['CUT', 'FAULTY', 'DAMAGED', 'BREAK'].includes(String(seg.status || '').toUpperCase());
+                          return (
+                            <div
+                              key={seg.id}
+                              onClick={() => {
+                                setSelectedElement({ type: 'SEGMENT', data: seg });
+                                setImpactAnalysis(null);
+                              }}
+                              className={`px-3 py-1.5 rounded-xl border text-[11px] cursor-pointer flex items-center space-x-2 transition ${
+                                isCut
+                                  ? 'bg-rose-950/70 border-rose-500 text-rose-200 animate-fiber-cut'
+                                  : 'bg-slate-900/60 border-amber-500/30 hover:border-amber-400 text-slate-200'
+                              }`}
+                            >
+                              <Cable className={`w-3.5 h-3.5 ${isCut ? 'text-rose-400' : 'text-amber-400'}`} />
+                              <span className="font-mono font-bold">{seg.code}</span>
+                              <span className="text-slate-400">{seg.lengthMeters}m</span>
+                              {isCut && (
+                                <span className="px-1.5 py-0.2 bg-rose-600 text-white rounded text-[9px] font-bold">
+                                  CUT
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {/* Splitter & FAT Nodes Level */}
                     <div className="flex flex-wrap items-center justify-center gap-4">
-                      {activeFilters.splitters && layers?.nodes?.filter((n: any) => n.type.includes('SPLITTER')).map((node: any) => (
+                      {activeFilters.splitters && layers?.nodes?.filter((n: any) => n.type.includes('SPLITTER')).map((node: any) => {
+                        const isFaulty = ['FAULTY', 'OFFLINE', 'CUT'].includes(String(node.status || '').toUpperCase());
+                        return (
                         <div
                           key={node.id}
-                          onClick={() => setSelectedElement({ type: 'NODE', data: node })}
-                          className="p-3 bg-emerald-900/30 border border-emerald-500/40 hover:border-emerald-400 rounded-xl cursor-pointer shadow-md transition"
+                          onClick={() => {
+                            setSelectedElement({ type: 'NODE', data: node });
+                            setImpactAnalysis(null);
+                          }}
+                          className={`p-3 rounded-xl cursor-pointer shadow-md transition relative ${
+                            isFaulty
+                              ? 'bg-rose-950/60 border border-rose-500 animate-fiber-cut'
+                              : 'bg-emerald-900/30 border border-emerald-500/40 hover:border-emerald-400'
+                          }`}
                         >
                           <div className="flex items-center space-x-2">
-                            <Split className="w-4 h-4 text-emerald-400" />
+                            <Split className={`w-4 h-4 ${isFaulty ? 'text-rose-400' : 'text-emerald-400'}`} />
                             <span className="text-xs font-bold text-white">{node.name}</span>
+                            {isFaulty && <span className="text-[9px] px-1.5 py-0.2 bg-rose-600 text-white rounded font-bold">CUT</span>}
                           </div>
                           <p className="text-[10px] font-mono text-emerald-300 mt-1">{node.code} ({node.type})</p>
                           <p className="text-[10px] text-slate-400 mt-0.5">Cap: {node.usedCapacity}/{node.totalCapacity} Ports</p>
                         </div>
-                      ))}
+                        );
+                      })}
 
-                      {activeFilters.fats && layers?.nodes?.filter((n: any) => !n.type.includes('SPLITTER')).map((node: any) => (
+                      {activeFilters.fats && layers?.nodes?.filter((n: any) => !n.type.includes('SPLITTER')).map((node: any) => {
+                        const isFaulty = ['FAULTY', 'OFFLINE', 'CUT'].includes(String(node.status || '').toUpperCase());
+                        return (
                         <div
                           key={node.id}
-                          onClick={() => setSelectedElement({ type: 'NODE', data: node })}
-                          className="p-3 bg-purple-900/30 border border-purple-500/40 hover:border-purple-400 rounded-xl cursor-pointer shadow-md transition"
+                          onClick={() => {
+                            setSelectedElement({ type: 'NODE', data: node });
+                            setImpactAnalysis(null);
+                          }}
+                          className={`p-3 rounded-xl cursor-pointer shadow-md transition ${
+                            isFaulty
+                              ? 'bg-rose-950/60 border border-rose-500 animate-fiber-cut'
+                              : 'bg-purple-900/30 border border-purple-500/40 hover:border-purple-400'
+                          }`}
                         >
                           <div className="flex items-center space-x-2">
-                            <Box className="w-4 h-4 text-purple-400" />
+                            <Box className={`w-4 h-4 ${isFaulty ? 'text-rose-400' : 'text-purple-400'}`} />
                             <span className="text-xs font-bold text-white">{node.name}</span>
+                            {isFaulty && <span className="text-[9px] px-1.5 py-0.2 bg-rose-600 text-white rounded font-bold">FAULT</span>}
                           </div>
                           <p className="text-[10px] font-mono text-purple-300 mt-1">{node.code}</p>
                           <p className="text-[10px] text-slate-400 mt-0.5">Used: {node.usedCapacity}/{node.totalCapacity} | {node.darkCores} Dark</p>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
 
                     {/* Customer Drop ONTs */}
@@ -813,18 +969,37 @@ export const FiberGIS: React.FC = () => {
                           Connected Subscriber Drop ONTs ({layers.customers.length})
                         </p>
                         <div className="flex flex-wrap items-center justify-center gap-2">
-                          {layers.customers.slice(0, 8).map((c: any) => (
+                          {layers.customers.slice(0, 12).map((c: any) => {
+                            const isLos = c.opticalStatus === 'loss_of_signal' || c.offlineReason === 'OPTICAL_LOS';
+                            const isOffline = c.ontStatus === 'offline';
+                            return (
                             <div
                               key={c.id}
                               onClick={() => {
                                 handleUniversalTrace(c.accountNumber);
                               }}
-                              className="px-2.5 py-1.5 bg-cyan-950/40 border border-cyan-500/30 hover:border-cyan-400 rounded-lg text-left cursor-pointer transition text-xs"
+                              className={`px-2.5 py-1.5 rounded-lg text-left cursor-pointer transition text-xs border ${
+                                isLos
+                                  ? 'bg-rose-950/70 border-rose-500 animate-pulse'
+                                  : isOffline
+                                  ? 'bg-amber-950/40 border-amber-500/40'
+                                  : 'bg-cyan-950/40 border-cyan-500/30 hover:border-cyan-400'
+                              }`}
                             >
-                              <p className="text-[11px] font-bold text-cyan-200 truncate max-w-[120px]">{c.name}</p>
-                              <p className="text-[9px] font-mono text-slate-400">{c.ontSerial || 'No ONT'}</p>
+                              <div className="flex items-center space-x-1.5">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    isLos ? 'bg-rose-500 animate-ping' : isOffline ? 'bg-amber-400' : 'bg-emerald-400'
+                                  }`}
+                                />
+                                <p className="text-[11px] font-bold text-cyan-100 truncate max-w-[110px]">{c.name}</p>
+                              </div>
+                              <p className="text-[9px] font-mono text-slate-400">
+                                {c.ontSerial || 'No ONT'} {isLos ? '• FIBER CUT (LOS)' : c.rxPowerDbm ? `• ${c.rxPowerDbm} dBm` : ''}
+                              </p>
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -834,8 +1009,11 @@ export const FiberGIS: React.FC = () => {
 
               {/* Map Footer Bar */}
               <div className="flex items-center justify-between text-xs text-slate-400 pt-3 border-t border-white/10">
-                <span>GPS Telemetry Grid: Active</span>
-                <span className="font-mono">Real Production Assets Only • Zero Fake Data</span>
+                <span className="flex items-center space-x-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>Live Fiber Telemetry • Synced {lastMapSync.toLocaleTimeString('en-GB', { hour12: false })}</span>
+                </span>
+                <span className="font-mono">Real Production Assets Only • Auto-Refresh 5s</span>
               </div>
             </div>
 
@@ -899,6 +1077,32 @@ export const FiberGIS: React.FC = () => {
                       </div>
                     )}
                   </div>
+
+                  {/* Fiber Cut / Fault Impact Analyzer */}
+                  {selectedElement.data?.id && selectedElement.type !== 'TRACE' && (
+                    <div className="pt-2 border-t border-[#F1F5F9] space-y-2">
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        icon={ShieldAlert}
+                        isLoading={isAnalyzingImpact}
+                        onClick={() => handleAnalyzeFaultImpact(selectedElement.type, selectedElement.data.id)}
+                        className="w-full"
+                      >
+                        Analyze Fiber Cut Impact
+                      </Button>
+                      {impactAnalysis && (
+                        <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs space-y-1">
+                          <p className="font-bold text-rose-800">
+                            Downstream Impact: {impactAnalysis.affectedCustomersCount ?? impactAnalysis.affectedCustomers?.length ?? 0} Subscriber(s)
+                          </p>
+                          {impactAnalysis.affectedNodesCount !== undefined && (
+                            <p className="text-rose-700">Affected Nodes: {impactAnalysis.affectedNodesCount}</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Photo Preview if Available */}
                   {selectedElement.data?.photos && selectedElement.data.photos.length > 0 && (

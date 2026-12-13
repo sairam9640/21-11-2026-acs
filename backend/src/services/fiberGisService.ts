@@ -795,6 +795,8 @@ export class FiberGisService {
           hasGps,
           ontSerial: dev?.serialNumber,
           ontStatus: dev?.status,
+          opticalStatus: dev?.opticalStatus,
+          offlineReason: dev?.offlineReason,
           rxPowerDbm: dev?.currentRxPowerDbm,
           txPowerDbm: dev?.currentTxPowerDbm,
           fatBoxId: c.fiberDropInfo?.fatBoxId,

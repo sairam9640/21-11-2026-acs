@@ -137,3 +137,33 @@ html {
   animation: floatUpDown 3s ease-in-out infinite;
 }
 
+/* Real-time Fiber Optic Signal Flow & Cut Pulse Animations */
+@keyframes fiberFlow {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-fiber-flow {
+  stroke-dasharray: 8 4;
+  animation: fiberFlow 1s linear infinite;
+}
+
+@keyframes fiberCutPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 0.55;
+  }
+}
+
+.animate-fiber-cut {
+  animation: fiberCutPulse 1.2s ease-in-out infinite;
+}
+

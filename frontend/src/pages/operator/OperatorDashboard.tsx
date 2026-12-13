@@ -36,6 +36,7 @@ import {
   OpticalPowerGauge,
   NetworkTopologyChain,
 } from '../../components/charts/EnterpriseCharts.js';
+import { LiveTelemetryStrip } from '../../components/charts/LiveTelemetryStrip.js';
 import { api } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
@@ -95,7 +96,7 @@ export const OperatorDashboard: React.FC = () => {
     fetchDashboard(false);
   }, [fetchDashboard]);
 
-  // Dynamic live auto-refresh (~5s) for OLT Uplink/Downlink traffic & metrics without manual Refresh
+  // Dynamic live auto-refresh (~3s) for OLT Uplink/Downlink traffic & metrics without manual Refresh
   useEffect(() => {
     const primarySnmpOlt = summary?.snmpOltSummary?.[0]?._id;
     const timer = setInterval(async () => {
@@ -112,7 +113,7 @@ export const OperatorDashboard: React.FC = () => {
       } catch {
         // Silent background live tick
       }
-    }, 5000);
+    }, 3000);
     return () => clearInterval(timer);
   }, [summary?.snmpOltSummary?.[0]?._id]);
 
@@ -319,6 +320,18 @@ export const OperatorDashboard: React.FC = () => {
             </Button>
           </div>
         )}
+
+        {/* LIVE SECOND-BY-SECOND ANIMATED TELEMETRY STRIP */}
+        <LiveTelemetryStrip
+          totalOnline={totalOnline}
+          totalOffline={totalOffline}
+          totalDevices={totalDevices}
+          cwmpInformsCount={cwmpStats?.totalInforms ?? cwmpStats?.informsLastHour ?? 0}
+          rxMbps={Number(s.snmpOltSummary?.[0]?.totalRxMbps || 0)}
+          txMbps={Number(s.snmpOltSummary?.[0]?.totalTxMbps || 0)}
+          lastUpdated={lastUpdated}
+          onSyncNow={() => fetchDashboard(true)}
+        />
 
         {/* ROW 1: 6 Enterprise KPI Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">

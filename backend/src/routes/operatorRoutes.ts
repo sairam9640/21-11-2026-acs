@@ -90,7 +90,7 @@ function isDeviceAlive(device: any): boolean {
  * Keeps online/offline flags and offlineReason / lastStatusChangeAt / missedInformCount
  * synchronized with real PeriodicInformInterval telemetry without premature flapping.
  */
-async function reconcileFleetLiveness(tenantId: Types.ObjectId): Promise<void> {
+export async function reconcileFleetLiveness(tenantId: Types.ObjectId): Promise<number> {
   const minCutoff = new Date(Date.now() - 2 * 60 * 1000);
   const healWindowStart = new Date(Date.now() - 72 * 60 * 60 * 1000);
   const [staleCandidates, healCandidates] = await Promise.all([
@@ -155,6 +155,7 @@ async function reconcileFleetLiveness(tenantId: Types.ObjectId): Promise<void> {
   if (bulkOps.length > 0) {
     await Device.bulkWrite(bulkOps, { ordered: false });
   }
+  return bulkOps.length;
 }
 
 function selectPrimaryInternetWan(device: any): any {

@@ -13,7 +13,7 @@ import jwt from 'jsonwebtoken';
 import { resolveTenantContext } from './middleware/tenantIsolation.js';
 import { authRouter } from './routes/authRoutes.js';
 import { superAdminRouter } from './routes/superAdminRoutes.js';
-import { operatorRouter } from './routes/operatorRoutes.js';
+import { operatorRouter, reconcileFleetLiveness } from './routes/operatorRoutes.js';
 import { technicianRouter } from './routes/technicianRoutes.js';
 import { customerRouter } from './routes/customerRoutes.js';
 import { speedtestRouter } from './routes/speedtestRoutes.js';
@@ -569,8 +569,30 @@ export const startServer = async () => {
         SnmpService.registerRealtimeEmitter((slug, evt, data) => {
           realtimeEvents.emitToTenant(slug, evt, data);
         });
+        CwmpService.registerRealtimeEmitter((slug, evt, data) => {
+          realtimeEvents.emitToTenant(slug, evt, data);
+        });
         SnmpService.startBackgroundPoller(60_000);
         SnmpService.startTrapReceiver();
+
+        // Background TR-069 Fleet Liveness Reconciliation (every 2 minutes)
+        setInterval(async () => {
+          try {
+            const { Tenant } = await import('./models/Tenant.js');
+            const activeTenants = await Tenant.find({ status: 'active' }).select('_id slug').lean();
+            for (const t of activeTenants) {
+              const changed = await reconcileFleetLiveness(t._id as any);
+              if (changed > 0 && (t as any).slug) {
+                realtimeEvents.emitToTenant((t as any).slug, 'fleet:liveness', {
+                  updatedCount: changed,
+                  timestamp: new Date().toISOString(),
+                });
+              }
+            }
+          } catch (err: any) {
+            console.warn('[Liveness Worker] Background reconciliation error:', err?.message || err);
+          }
+        }, 120_000);
         // Auto-restore saved operator tenant WhatsApp sessions
         WhatsAppService.initAllTenantSockets().catch((err: any) => {
           console.warn('[WhatsAppService] Background tenant sockets spin-up:', err.message);

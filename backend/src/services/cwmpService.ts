@@ -114,6 +114,11 @@ export class CwmpService {
   private static sessionsByConnection = new Map<string, ActiveSessionContext>();
   private static recentGpnAt = new Map<string, number>();
   private static listeningPorts = new Set<number>();
+  private static realtimeEmitter?: (tenantSlug: string, event: string, data: any) => void;
+
+  static registerRealtimeEmitter(emitter: (tenantSlug: string, event: string, data: any) => void): void {
+    this.realtimeEmitter = emitter;
+  }
 
   static registerListeningPort(port: number): void {
     if (Number.isFinite(port) && port > 0) {
@@ -160,24 +165,20 @@ export class CwmpService {
   }
 
   /**
-   * Persist active session context to both in-memory cache and Redis cluster
+   * Persist active session context to both in-memory cache and Redis cluster.
+   * Keyed strictly by sessionId and ip:port connectionKey (never bare clientIp)
+   * to prevent cross-ONT session collisions behind ISP CGNAT.
    */
   static async saveSession(sessionId: string, connectionKey: string | undefined, context: ActiveSessionContext): Promise<void> {
     this.sessionsById.set(sessionId, context);
     if (connectionKey) {
       this.sessionsByConnection.set(connectionKey, context);
     }
-    if (context.clientIp) {
-      this.sessionsByConnection.set(context.clientIp, context);
-    }
     const ttlSec = this.getEffectiveSessionTimeoutSec(context);
     try {
       await RedisService.set(`cwmp:session:${sessionId}`, context, ttlSec);
       if (connectionKey) {
         await RedisService.set(`cwmp:conn:${connectionKey}`, context, ttlSec);
-      }
-      if (context.clientIp) {
-        await RedisService.set(`cwmp:conn:${context.clientIp}`, context, ttlSec);
       }
     } catch (err: any) {
       console.warn('[CWMP ACS] Failed to persist session to Redis:', err.message);
@@ -187,14 +188,11 @@ export class CwmpService {
   /**
    * Retrieve active session context from memory or distributed Redis cluster
    */
-  static async getSession(incomingSessionId?: string, connectionKey?: string, clientIp?: string): Promise<ActiveSessionContext | undefined> {
+  static async getSession(incomingSessionId?: string, connectionKey?: string, _clientIp?: string): Promise<ActiveSessionContext | undefined> {
     // 1. Fast in-memory lookup
     let session = incomingSessionId ? this.sessionsById.get(incomingSessionId) : undefined;
     if (!session && connectionKey) {
       session = this.sessionsByConnection.get(connectionKey);
-    }
-    if (!session && clientIp) {
-      session = this.sessionsByConnection.get(clientIp);
     }
     if (session) return session;
 
@@ -212,13 +210,6 @@ export class CwmpService {
         if (redisConnSession) {
           this.sessionsByConnection.set(connectionKey, redisConnSession);
           return redisConnSession;
-        }
-      }
-      if (clientIp) {
-        const redisIpSession = await RedisService.get<ActiveSessionContext>(`cwmp:conn:${clientIp}`);
-        if (redisIpSession) {
-          this.sessionsByConnection.set(clientIp, redisIpSession);
-          return redisIpSession;
         }
       }
     } catch (err: any) {
@@ -1788,10 +1779,27 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         device.lastInform = new Date();
         device.offlineReason = null;
         device.missedInformCount = 0;
+        // Clear stale loss_of_signal on live Inform when Inform itself didn't report Rx power;
+        // the follow-up OPTICAL_SENT GPV will re-evaluate actual optical Rx power.
+        if (rxPower === undefined && device.opticalStatus === 'loss_of_signal') {
+          device.opticalStatus = 'normal';
+        }
         if (prevStatus !== 'online' || !device.lastStatusChangeAt) {
           device.lastStatusChangeAt = new Date();
         }
         device.cwmpSessionId = sessionId;
+
+        if (this.realtimeEmitter && tenantSlug) {
+          this.realtimeEmitter(tenantSlug, 'cwmp:inform', {
+            deviceId: device._id?.toString(),
+            serialNumber: device.serialNumber,
+            status: 'online',
+            rxPowerDbm: rxPower ?? device.currentRxPowerDbm ?? null,
+            txPowerDbm: txPower ?? device.currentTxPowerDbm ?? null,
+            events: informData.events || [],
+            timestamp: new Date().toISOString(),
+          });
+        }
 
         // 3-WAY HARDWARE IDENTITY LOCK: Registered Owner Tenant is IMMUTABLE
         if (device.tenantId) {
@@ -6531,8 +6539,8 @@ ${hostsOnlyElements}
       `[CWMP ACS] Ingested Live GPV Response for ${device.serialNumber} | SSID: ${device.wifi24?.ssid ?? 'N/A'} | Rx: ${device.currentRxPowerDbm ?? 'N/A'} dBm | Status: ${device.lastParameterSyncStatus}`
     );
 
-    // Server-side automatic onboarding: strictly gated by CWMP_AUTO_PROVISION (default false in production: manual-only operator control)
-    const isAutoProvisionEnabled = process.env.CWMP_AUTO_PROVISION === 'true' || (process.env.NODE_ENV === 'test' && process.env.CWMP_AUTO_PROVISION !== 'false');
+    // Server-side automatic onboarding: enabled by default unless explicitly disabled with CWMP_AUTO_PROVISION=false
+    const isAutoProvisionEnabled = process.env.CWMP_AUTO_PROVISION !== 'false';
     if (
       isAutoProvisionEnabled &&
       session &&
