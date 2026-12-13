@@ -107,13 +107,13 @@ describe('AI ACS OS Comprehensive Upgrade & TR-069 v1.3 Verification', () => {
     expect(stats.listeningPorts).toEqual(expect.arrayContaining([7547, 9090]));
   });
 
-  it('2. Deliverable 2: Liveness threshold enforces max(120s, interval*2+60s) and reports accurate offlineReason', () => {
-    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 300 })).toBe(660 * 1000);
-    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 1800 })).toBe(3660 * 1000);
-    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 3600 })).toBe((3600 * 2 + 60) * 1000);
+  it('2. Deliverable 2: Liveness threshold enforces max(180s, interval*3+120s) and reports accurate offlineReason', () => {
+    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 300 })).toBe(1020 * 1000);
+    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 1800 })).toBe(5520 * 1000);
+    expect(getDeviceLivenessThresholdMs({ periodicInformInterval: 3600 })).toBe((3600 * 3 + 120) * 1000);
 
     const now = Date.now();
-    // 1.5h old Inform on a 3600s periodic device must stay ONLINE (threshold 2h 1m)
+    // 1.5h old Inform on a 3600s periodic device must stay ONLINE (threshold 3h 2m)
     const devLongInterval = {
       periodicInformInterval: 3600,
       lastInform: new Date(now - 1.5 * 3600 * 1000),
@@ -123,10 +123,10 @@ describe('AI ACS OS Comprehensive Upgrade & TR-069 v1.3 Verification', () => {
     expect(evAlive.isOnline).toBe(true);
     expect(evAlive.offlineReason).toBeNull();
 
-    // Past 2*3600+60s -> MISSED_PERIODIC_INFORM
+    // Past 3*3600+120s -> MISSED_PERIODIC_INFORM
     const devExpired = {
       periodicInformInterval: 3600,
-      lastInform: new Date(now - 2.2 * 3600 * 1000),
+      lastInform: new Date(now - 3.2 * 3600 * 1000),
       opticalStatus: 'normal',
     };
     const evExpired = evaluateDeviceLiveness(devExpired, now);

@@ -2,8 +2,10 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
+ENV NODE_OPTIONS="--max-old-space-size=768"
+
 COPY package*.json tsconfig.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund && npm cache clean --force
 
 COPY src ./src
 RUN npm run build
@@ -17,7 +19,7 @@ RUN apk add --no-cache iputils traceroute bind-tools && \
     chmod u+s /bin/ping /usr/bin/traceroute 2>/dev/null || true
 
 COPY package*.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
 
