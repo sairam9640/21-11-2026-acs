@@ -1152,3 +1152,157 @@ export const Tr069InformLogs: React.FC = () => {
     </Shell>
   );
 };
+
+/* ============================================================================
+ * 7. OLT SNMP <-> TR-069 Cross-Check (/operator/tr069/cross-check)
+ * ============================================================================ */
+export const Tr069CrossCheck: React.FC = () => {
+  const [summary, setSummary] = useState<any>({
+    inAcs: 0,
+    onOlt: 0,
+    matched: 0,
+    disagree: 0,
+    acsOnly: 0,
+    oltOnly: 0,
+  });
+  const [rows, setRows] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [source, setSource] = useState<string>('all');
+  const [search, setSearch] = useState<string>('');
+  const navigate = useNavigate();
+
+  const loadCrossCheck = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await api.getTr069CrossCheck({ source, search });
+      if (res?.success) {
+        setSummary(res.summary || {});
+        setRows(res.rows || []);
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }, [source, search]);
+
+  useEffect(() => {
+    loadCrossCheck();
+  }, [loadCrossCheck]);
+
+  const columns: Column<any>[] = [
+    {
+      header: 'Sync Status',
+      accessor: (r) => {
+        const map: Record<string, { label: string; variant: 'success' | 'danger' | 'warning' | 'info' }> = {
+          MATCHED: { label: 'Matched', variant: 'success' },
+          DISAGREE: { label: 'Sources Disagree', variant: 'danger' },
+          ACS_ONLY: { label: 'ACS Only (Unpolled)', variant: 'warning' },
+          OLT_ONLY: { label: 'OLT Only (Unmanaged)', variant: 'info' },
+        };
+        const cfg = map[r.category] || { label: r.category, variant: 'info' };
+        return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
+      },
+    },
+    {
+      header: 'GPON Serial / Customer',
+      accessor: (r) => (
+        <div>
+          <p className="text-xs font-mono font-bold text-[#0F172A]">{r.serialNumber}</p>
+          <p className="text-[11px] text-[#64748B]">
+            {r.customerName ? `${r.customerName} (${r.accountNumber || ''})` : r.macAddress || 'Unbound'}
+          </p>
+        </div>
+      ),
+    },
+    {
+      header: 'TR-069 ACS (Status & Rx)',
+      accessor: (r) => (
+        <div className="space-y-0.5">
+          <Badge variant={r.acsStatus === 'online' ? 'success' : r.acsStatus === 'unmanaged' ? 'neutral' : 'danger'}>
+            {r.acsStatus}
+          </Badge>
+          <p className="text-[11px] font-mono text-[#475569]">
+            {r.acsRxPowerDbm !== null ? `${r.acsRxPowerDbm} dBm` : r.offlineReason || '—'}
+          </p>
+        </div>
+      ),
+    },
+    {
+      header: 'OLT SNMP (Port & Rx)',
+      accessor: (r) =>
+        r.oltName ? (
+          <div className="space-y-0.5">
+            <Badge variant={r.oltStatus === 'online' ? 'success' : 'danger'}>{r.oltStatus}</Badge>
+            <p className="text-[11px] font-mono text-[#475569]">
+              {r.oltName} • {r.ponPort} {r.oltRxPowerDbm !== null ? `• ${r.oltRxPowerDbm} dBm` : ''}
+            </p>
+          </div>
+        ) : (
+          <span className="text-xs text-[#94A3B8]">Not on OLT</span>
+        ),
+    },
+    {
+      header: 'Inspect',
+      accessor: (r) =>
+        r.customerId ? (
+          <Button size="sm" variant="outline" onClick={() => navigate(`/operator/customers/${r.customerId}`)}>
+            Customer 360
+          </Button>
+        ) : r.category !== 'OLT_ONLY' ? (
+          <Button size="sm" variant="outline" onClick={() => navigate(`/operator/devices/${r.id}`)}>
+            Device
+          </Button>
+        ) : (
+          <span className="text-[11px] text-[#64748B]">Add ACS URL on ONT</span>
+        ),
+    },
+  ];
+
+  return (
+    <Shell
+      portalType="operator"
+      title="OLT SNMP ↔ TR-069 Cross-Check"
+      subtitle="Compare OLT PON Inventory against TR-069 ACS to pinpoint Unmanaged, Unpolled & Disagreed ONTs"
+      primaryAction={
+        <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isLoading} onClick={loadCrossCheck}>
+          Re-Check Now
+        </Button>
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <StatCard title="In ACS" value={summary.inAcs ?? 0} icon={Cpu} variant="sky" onClick={() => setSource('all')} />
+          <StatCard title="On OLT" value={summary.onOlt ?? 0} icon={Radio} variant="purple" onClick={() => setSource('all')} />
+          <StatCard title="Matched" value={summary.matched ?? 0} icon={CheckCircle2} variant="emerald" onClick={() => setSource('matched')} />
+          <StatCard title="Disagree" value={summary.disagree ?? 0} icon={AlertTriangle} variant="rose" onClick={() => setSource('disagree')} />
+          <StatCard title="OLT Only (Unmanaged)" value={summary.oltOnly ?? 0} icon={ShieldAlert} variant="amber" onClick={() => setSource('olt_only')} />
+          <StatCard title="ACS Only (Unpolled)" value={summary.acsOnly ?? 0} icon={Clock} variant="slate" onClick={() => setSource('acs_only')} />
+        </div>
+
+        <DataTable
+          columns={columns}
+          data={rows}
+          keyExtractor={(r) => r.id}
+          isLoading={isLoading}
+          searchable
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search serial, MAC, customer, OLT..."
+          pageSize={25}
+          filterSlot={
+            <select
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              className="px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded-lg text-[#334155]"
+            >
+              <option value="all">All Sources</option>
+              <option value="disagree">Sources Disagree (OLT vs ACS)</option>
+              <option value="matched">Matched (Both Agree)</option>
+              <option value="olt_only">OLT Only (Unmanaged in ACS)</option>
+              <option value="acs_only">ACS Only (Unpolled on OLT)</option>
+            </select>
+          }
+        />
+      </div>
+    </Shell>
+  );
+};

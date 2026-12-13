@@ -50,6 +50,7 @@ import {
   Tr069ParameterExplorer,
   Tr069TaskHistory,
   Tr069UnmatchedDevices,
+  Tr069CrossCheck,
   Tr069InformLogs,
 } from './pages/operator/Tr069Pages.js';
 import { FirmwareManagement } from './pages/operator/FirmwareManagement.js';
@@ -364,6 +365,14 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
                 <Tr069UnmatchedDevices />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/tr069/cross-check"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+                <Tr069CrossCheck />
               </ProtectedRoute>
             }
           />

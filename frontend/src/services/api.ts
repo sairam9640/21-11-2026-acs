@@ -1472,6 +1472,18 @@ class ApiService {
     return this.request(`/operator/tr069/informs${qs}`);
   }
 
+  async getTr069CrossCheck(params?: { source?: string; search?: string }) {
+    const q = new URLSearchParams();
+    if (params?.source) q.append('source', params.source);
+    if (params?.search) q.append('search', params.search);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return this.request(`/operator/tr069/cross-check${qs}`);
+  }
+
+  async getCustomerHealthCheck(customerId: string) {
+    return this.request(`/operator/customers/${customerId}/health-check`);
+  }
+
   async getFirmwares(params?: { vendor?: string; modelName?: string }) {
     const q = new URLSearchParams();
     if (params?.vendor) q.append('vendor', params.vendor);

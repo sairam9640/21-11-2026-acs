@@ -139,6 +139,7 @@ export const Shell: React.FC<ShellProps> = ({
           { label: 'Parameter Explorer', path: '/operator/tr069/parameters' },
           { label: 'Task History', path: '/operator/tr069/tasks' },
           { label: 'Unmatched Devices', path: '/operator/tr069/unmatched' },
+          { label: 'SNMP Cross-Check', path: '/operator/tr069/cross-check' },
           { label: 'Inform & Faults', path: '/operator/tr069/informs' },
         ],
       },

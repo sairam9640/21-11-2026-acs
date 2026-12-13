@@ -110,6 +110,7 @@ export const Customer360: React.FC = () => {
   const [isBindModalOpen, setIsBindModalOpen] = useState(false);
   const [bindMacOrSerial, setBindMacOrSerial] = useState('');
   const [bindLoading, setBindLoading] = useState(false);
+  const [healthCheck, setHealthCheck] = useState<any>(null);
   const [blockingClientMac, setBlockingClientMac] = useState<string | null>(null);
   const [isEditWanModalOpen, setIsEditWanModalOpen] = useState(false);
   const [editWanSubmitting, setEditWanSubmitting] = useState(false);
@@ -254,6 +255,11 @@ export const Customer360: React.FC = () => {
 
   useEffect(() => {
     fetch360Data(Boolean(data));
+    if (id) {
+      api.getCustomerHealthCheck(id).then((hcRes) => {
+        if (hcRes?.success) setHealthCheck(hcRes);
+      }).catch(() => {});
+    }
   }, [id]);
 
   // Actions
@@ -653,6 +659,107 @@ export const Customer360: React.FC = () => {
               })()}
             </div>
           </Card>
+
+          {/* HYBRIDNET-STYLE HEALTH SCORE + SIDE-BY-SIDE OLT VS TR-069 OPTICS + PON NEIGHBOURS */}
+          {healthCheck && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* Health Score (0-100) */}
+              <Card>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Subscriber Health Score</span>
+                  <Badge variant={healthCheck.healthScore >= 80 ? 'success' : healthCheck.healthScore >= 50 ? 'warning' : 'danger'}>
+                    {healthCheck.healthScore}/100 • {healthCheck.grade}
+                  </Badge>
+                </div>
+                <div className="space-y-1.5">
+                  {(healthCheck.checks || []).map((c: any, idx: number) => (
+                    <div key={idx} className="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-0">
+                      <span className="flex items-center gap-1.5 text-slate-700 font-medium">
+                        <span className={`w-2 h-2 rounded-full ${c.ok ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                        {c.label}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-500 truncate max-w-[160px]">{c.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+
+              {/* Side-by-Side OLT SNMP vs TR-069 Optics */}
+              <Card>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-2">
+                  Side-by-Side Optics (OLT vs TR-069)
+                </span>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-[10px] font-bold uppercase text-purple-600 mb-1">OLT (SNMP)</p>
+                    {healthCheck.oltOptics ? (
+                      <>
+                        <p className="font-bold text-slate-900">{healthCheck.oltOptics.oltName}</p>
+                        <p className="text-[11px] font-mono text-slate-600">PON: {healthCheck.oltOptics.ponPort}</p>
+                        <p className="text-[11px] font-mono text-slate-800 mt-1">
+                          Rx: {healthCheck.oltOptics.rxPowerDbm ?? 'N/A'} dBm
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-600">
+                          Tx: {healthCheck.oltOptics.txPowerDbm ?? 'N/A'} dBm
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">Not matched on OLT</p>
+                    )}
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-[10px] font-bold uppercase text-blue-600 mb-1">TR-069 (ACS)</p>
+                    {healthCheck.tr069Optics ? (
+                      <>
+                        <p className="font-mono font-bold text-slate-900 truncate">{healthCheck.tr069Optics.serialNumber}</p>
+                        <p className="text-[11px] font-mono text-slate-600">Status: {healthCheck.tr069Optics.status}</p>
+                        <p className="text-[11px] font-mono text-slate-800 mt-1">
+                          Rx: {healthCheck.tr069Optics.rxPowerDbm ?? 'N/A'} dBm
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-600">
+                          Tx: {healthCheck.tr069Optics.txPowerDbm ?? 'N/A'} dBm
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">No ONT bound</p>
+                    )}
+                  </div>
+                </div>
+              </Card>
+
+              {/* PON Neighbours */}
+              <Card>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">PON Neighbours</span>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    {(healthCheck.ponNeighbours || []).length} ONU(s)
+                  </span>
+                </div>
+                {(healthCheck.ponNeighbours || []).length === 0 ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">No sibling ONUs matched on same PON port.</p>
+                ) : (
+                  <div className="max-h-[150px] overflow-y-auto space-y-1.5 pr-1">
+                    {healthCheck.ponNeighbours.map((n: any, idx: number) => (
+                      <div
+                        key={idx}
+                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] border ${
+                          n.isCurrent ? 'bg-blue-50 border-blue-200 font-bold' : 'bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        <span className="font-mono text-slate-800 truncate max-w-[130px]">
+                          {n.serialNumber} {n.isCurrent ? '(This)' : ''}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-slate-600">{n.rxPowerDbm !== null ? `${n.rxPowerDbm} dBm` : '—'}</span>
+                          <span className={`w-2 h-2 rounded-full ${n.status === 'online' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
 
           {/* 10 NAVIGATION TABS */}
           <div className="flex items-center space-x-1 border-b border-slate-200 overflow-x-auto pb-0.5 scrollbar-thin text-xs">

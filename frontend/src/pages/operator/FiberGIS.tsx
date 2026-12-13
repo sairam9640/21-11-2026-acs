@@ -1191,11 +1191,24 @@ export const FiberGIS: React.FC = () => {
                     )}
 
                     {selectedElement.data?.lat !== undefined && (
-                      <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
+                      <div className="flex justify-between items-center py-1 border-b border-[#F1F5F9]">
                         <span className="text-[#64748B]">GPS Coordinates:</span>
-                        <span className="font-mono text-blue-600">
-                          {selectedElement.data.lat !== 0 ? `${selectedElement.data.lat}, ${selectedElement.data.lng}` : 'Not Configured'}
-                        </span>
+                        <div className="flex items-center space-x-2">
+                          <span className="font-mono text-blue-600">
+                            {selectedElement.data.lat !== 0 ? `${selectedElement.data.lat}, ${selectedElement.data.lng}` : 'Not Configured'}
+                          </span>
+                          {selectedElement.data.lat !== 0 && (
+                            <a
+                              href={`https://www.google.com/maps?q=${selectedElement.data.lat},${selectedElement.data.lng}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-bold"
+                            >
+                              <Navigation className="w-3 h-3" />
+                              <span>Google Maps</span>
+                            </a>
+                          )}
+                        </div>
                       </div>
                     )}
 

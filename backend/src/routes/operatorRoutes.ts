@@ -20,7 +20,7 @@ import { AuditLog } from '../models/AuditLog.js';
 import { CwmpSessionLog } from '../models/CwmpSessionLog.js';
 import { SupportedParameterCache } from '../models/SupportedParameterCache.js';
 import { CwmpVendorProfiles } from '../services/cwmpVendorProfiles.js';
-import { decodeXmlEntities } from '../services/cwmpXmlParser.js';
+import { CwmpXmlParser, decodeXmlEntities } from '../services/cwmpXmlParser.js';
 import { CwmpService } from '../services/cwmpService.js';
 import {
   getDeviceLivenessThresholdMs,
@@ -9385,6 +9385,300 @@ operatorRouter.get('/tr069/informs', async (req: AuthenticatedRequest, res: Resp
       .lean();
 
     return res.json({ success: true, logs });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * OLT SNMP <-> TR-069 ACS Cross-Check Engine (HybridNet t69_xc pattern)
+ * Matches GPON Serials / MACs across ACS Devices and OLT SNMP ONUs,
+ * surfacing Matched, Sources Disagree (OLT Online vs ACS Offline), OLT-Only (Unmanaged), and ACS-Only (Unpolled).
+ */
+operatorRouter.get('/tr069/cross-check', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const { source = 'all', search = '' } = req.query;
+
+    await reconcileFleetLiveness(tenantId);
+
+    const [devices, snmpTargets] = await Promise.all([
+      Device.find({ tenantId })
+        .select('_id serialNumber macAddress modelName manufacturer status offlineReason lastInform currentRxPowerDbm currentTxPowerDbm ipAddress pppoeUsername customerId')
+        .populate('customerId', 'fullName accountNumber phone')
+        .lean(),
+      SnmpTarget.find({ tenantId, enabled: { $ne: false } })
+        .select('name ipAddress vendor onus')
+        .lean(),
+    ]);
+
+    const oltByKey = new Map<string, any>();
+    const allOltOnus: any[] = [];
+    for (const target of snmpTargets as any[]) {
+      for (const onu of target.onus || []) {
+        const entry = {
+          oltId: String(target._id),
+          oltName: target.name || target.ipAddress,
+          oltIp: target.ipAddress,
+          ponPort: onu.ponPort || '',
+          onuIndex: onu.onuIndex || '',
+          serialNumber: String(onu.serialNumber || '').trim(),
+          macAddress: String(onu.macAddress || '').trim(),
+          status: onu.status || 'offline',
+          rxPowerDbm: onu.rxPowerDbm ?? null,
+          txPowerDbm: onu.txPowerDbm ?? null,
+          oltRxPowerDbm: onu.oltRxPowerDbm ?? null,
+          distanceMeters: onu.distanceMeters ?? null,
+        };
+        allOltOnus.push(entry);
+        if (entry.serialNumber) {
+          for (const alias of CwmpXmlParser.getSerialNumberAliases(entry.serialNumber)) {
+            oltByKey.set(alias.toUpperCase(), entry);
+          }
+          oltByKey.set(entry.serialNumber.toUpperCase(), entry);
+        }
+        if (entry.macAddress) {
+          oltByKey.set(entry.macAddress.toLowerCase(), entry);
+        }
+      }
+    }
+
+    const matchedOltKeys = new Set<string>();
+    const rows: any[] = [];
+
+    for (const dev of devices as any[]) {
+      const aliases = dev.serialNumber ? CwmpXmlParser.getSerialNumberAliases(dev.serialNumber) : [];
+      let oltMatch: any = null;
+      for (const a of aliases) {
+        if (oltByKey.has(a.toUpperCase())) {
+          oltMatch = oltByKey.get(a.toUpperCase());
+          break;
+        }
+      }
+      if (!oltMatch && dev.macAddress) {
+        oltMatch = oltByKey.get(String(dev.macAddress).toLowerCase());
+      }
+
+      if (oltMatch) {
+        matchedOltKeys.add(`${oltMatch.oltId}#${oltMatch.ponPort}#${oltMatch.onuIndex}`);
+      }
+
+      const acsOnline = dev.status === 'online';
+      const oltOnline = oltMatch ? oltMatch.status === 'online' : false;
+      const category = !oltMatch
+        ? 'ACS_ONLY'
+        : acsOnline === oltOnline
+        ? 'MATCHED'
+        : 'DISAGREE';
+
+      const cust = dev.customerId as any;
+      rows.push({
+        id: String(dev._id),
+        category,
+        serialNumber: dev.serialNumber,
+        macAddress: dev.macAddress || oltMatch?.macAddress || null,
+        modelName: dev.modelName || null,
+        customerName: cust?.fullName || null,
+        customerId: cust?._id ? String(cust._id) : null,
+        accountNumber: cust?.accountNumber || null,
+        acsStatus: dev.status,
+        offlineReason: dev.offlineReason || null,
+        lastInform: dev.lastInform || null,
+        acsRxPowerDbm: dev.currentRxPowerDbm ?? null,
+        acsTxPowerDbm: dev.currentTxPowerDbm ?? null,
+        oltName: oltMatch?.oltName || null,
+        ponPort: oltMatch?.ponPort || null,
+        onuIndex: oltMatch?.onuIndex || null,
+        oltStatus: oltMatch?.status || null,
+        oltRxPowerDbm: oltMatch?.rxPowerDbm ?? null,
+        oltTxPowerDbm: oltMatch?.txPowerDbm ?? null,
+        distanceMeters: oltMatch?.distanceMeters ?? null,
+      });
+    }
+
+    for (const onu of allOltOnus) {
+      const key = `${onu.oltId}#${onu.ponPort}#${onu.onuIndex}`;
+      if (matchedOltKeys.has(key)) continue;
+      rows.push({
+        id: `olt_${key}`,
+        category: 'OLT_ONLY',
+        serialNumber: onu.serialNumber || `${onu.ponPort}:${onu.onuIndex}`,
+        macAddress: onu.macAddress || null,
+        modelName: null,
+        customerName: null,
+        customerId: null,
+        accountNumber: null,
+        acsStatus: 'unmanaged',
+        offlineReason: 'NOT_IN_ACS',
+        lastInform: null,
+        acsRxPowerDbm: null,
+        acsTxPowerDbm: null,
+        oltName: onu.oltName,
+        ponPort: onu.ponPort,
+        onuIndex: onu.onuIndex,
+        oltStatus: onu.status,
+        oltRxPowerDbm: onu.rxPowerDbm,
+        oltTxPowerDbm: onu.txPowerDbm,
+        distanceMeters: onu.distanceMeters,
+      });
+    }
+
+    const summary = {
+      inAcs: devices.length,
+      onOlt: allOltOnus.length,
+      matched: rows.filter((r) => r.category === 'MATCHED').length,
+      disagree: rows.filter((r) => r.category === 'DISAGREE').length,
+      acsOnly: rows.filter((r) => r.category === 'ACS_ONLY').length,
+      oltOnly: rows.filter((r) => r.category === 'OLT_ONLY').length,
+    };
+
+    let filtered = rows;
+    const src = String(source).toLowerCase();
+    if (src === 'matched') filtered = filtered.filter((r) => r.category === 'MATCHED');
+    else if (src === 'disagree') filtered = filtered.filter((r) => r.category === 'DISAGREE');
+    else if (src === 'acs_only' || src === 'unpolled') filtered = filtered.filter((r) => r.category === 'ACS_ONLY');
+    else if (src === 'olt_only' || src === 'unmanaged') filtered = filtered.filter((r) => r.category === 'OLT_ONLY');
+
+    const q = String(search || '').trim().toLowerCase();
+    if (q) {
+      filtered = filtered.filter((r) =>
+        [r.serialNumber, r.macAddress, r.customerName, r.accountNumber, r.oltName, r.ponPort]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q))
+      );
+    }
+
+    return res.json({ success: true, summary, rows: filtered });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * Subscriber Async Health Score (0-100) + Side-by-Side OLT vs TR-069 Optics + PON Neighbours
+ */
+operatorRouter.get('/customers/:id/health-check', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const customer = await Customer.findOne({ _id: req.params.id, tenantId }).populate('assignedDeviceId').lean();
+    if (!customer) {
+      return res.status(404).json({ success: false, error: 'Customer not found' });
+    }
+
+    const dev: any = (customer as any).assignedDeviceId || null;
+    const snmpTargets = await SnmpTarget.find({ tenantId, enabled: { $ne: false } })
+      .select('name ipAddress onus')
+      .lean();
+
+    let matchedOlt: any = null;
+    let matchedOnu: any = null;
+    const devAliases = dev?.serialNumber ? CwmpXmlParser.getSerialNumberAliases(dev.serialNumber).map((a: string) => a.toUpperCase()) : [];
+
+    for (const target of snmpTargets as any[]) {
+      for (const onu of target.onus || []) {
+        const onuSn = String(onu.serialNumber || '').trim().toUpperCase();
+        const onuMac = String(onu.macAddress || '').trim().toLowerCase();
+        const isSnMatch = onuSn && devAliases.includes(onuSn);
+        const isMacMatch = onuMac && dev?.macAddress && onuMac === String(dev.macAddress).toLowerCase();
+        if (isSnMatch || isMacMatch) {
+          matchedOlt = target;
+          matchedOnu = onu;
+          break;
+        }
+      }
+      if (matchedOnu) break;
+    }
+
+    const ponNeighbours: any[] = [];
+    if (matchedOlt && matchedOnu?.ponPort) {
+      for (const onu of matchedOlt.onus || []) {
+        if (String(onu.ponPort).toUpperCase() === String(matchedOnu.ponPort).toUpperCase()) {
+          ponNeighbours.push({
+            oltName: matchedOlt.name || matchedOlt.ipAddress,
+            ponPort: onu.ponPort,
+            onuIndex: onu.onuIndex,
+            serialNumber: onu.serialNumber || `${onu.ponPort}:${onu.onuIndex}`,
+            status: onu.status || 'offline',
+            rxPowerDbm: onu.rxPowerDbm ?? null,
+            txPowerDbm: onu.txPowerDbm ?? null,
+            distanceMeters: onu.distanceMeters ?? null,
+            isCurrent: String(onu.onuIndex) === String(matchedOnu.onuIndex),
+          });
+        }
+      }
+    }
+
+    const checks: Array<{ label: string; ok: boolean; detail: string; weight: number }> = [];
+    const acctActive = (customer as any).status === 'active';
+    checks.push({
+      label: 'Subscriber Account',
+      ok: acctActive,
+      detail: acctActive ? 'Active subscription' : `Account status: ${(customer as any).status}`,
+      weight: 20,
+    });
+
+    const tr069Online = dev?.status === 'online';
+    checks.push({
+      label: 'TR-069 ACS Session',
+      ok: tr069Online,
+      detail: dev ? (tr069Online ? 'Online & reporting' : `Offline (${dev.offlineReason || 'MISSED_INFORM'})`) : 'No ONT bound',
+      weight: 25,
+    });
+
+    const oltOnline = matchedOnu ? matchedOnu.status === 'online' : tr069Online;
+    checks.push({
+      label: 'OLT PON Link',
+      ok: oltOnline,
+      detail: matchedOnu ? `${matchedOlt.name} (${matchedOnu.ponPort}) • ${matchedOnu.status}` : 'Not matched to OLT SNMP',
+      weight: 25,
+    });
+
+    const effectiveRx = matchedOnu?.rxPowerDbm ?? dev?.currentRxPowerDbm ?? null;
+    const rxOk = effectiveRx !== null && effectiveRx >= -25.0 && effectiveRx <= -8.0;
+    checks.push({
+      label: 'Optical Signal (Rx)',
+      ok: rxOk,
+      detail: effectiveRx !== null ? `${effectiveRx} dBm` : 'No Rx telemetry yet',
+      weight: 20,
+    });
+
+    const wifiConfigured = Boolean(dev?.wifi24?.ssid || dev?.wifi5g?.ssid);
+    checks.push({
+      label: 'CPE Wi-Fi / Config Sync',
+      ok: wifiConfigured,
+      detail: wifiConfigured ? `SSID: ${dev?.wifi24?.ssid || dev?.wifi5g?.ssid}` : 'Pending initial sync',
+      weight: 10,
+    });
+
+    const healthScore = checks.reduce((sum, c) => sum + (c.ok ? c.weight : 0), 0);
+
+    return res.json({
+      success: true,
+      healthScore,
+      grade: healthScore >= 80 ? 'Healthy' : healthScore >= 50 ? 'Warning' : 'Critical',
+      checks,
+      tr069Optics: dev
+        ? {
+            serialNumber: dev.serialNumber,
+            status: dev.status,
+            rxPowerDbm: dev.currentRxPowerDbm ?? null,
+            txPowerDbm: dev.currentTxPowerDbm ?? null,
+            lastInform: dev.lastInform || null,
+          }
+        : null,
+      oltOptics: matchedOnu
+        ? {
+            oltName: matchedOlt.name || matchedOlt.ipAddress,
+            ponPort: matchedOnu.ponPort,
+            onuIndex: matchedOnu.onuIndex,
+            status: matchedOnu.status,
+            rxPowerDbm: matchedOnu.rxPowerDbm ?? null,
+            txPowerDbm: matchedOnu.txPowerDbm ?? null,
+            distanceMeters: matchedOnu.distanceMeters ?? null,
+          }
+        : null,
+      ponNeighbours,
+    });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
