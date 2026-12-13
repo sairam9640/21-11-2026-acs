@@ -107,27 +107,46 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
     overlayGroupRef.current = group;
     draftGroupRef.current = draftGroup;
 
-    // Auto-center on user's current GPS location when map opens (if no assets fitted yet)
-    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+    // Auto-center on user's current GPS (on HTTPS) or IP-geolocation fallback (on HTTP IP)
+    const centerOnUser = (lat: number, lng: number, zoomLevel: number, label: string) => {
+      if (!hasFittedBoundsRef.current && mapRef.current) {
+        mapRef.current.setView([lat, lng], zoomLevel);
+        L.circleMarker([lat, lng], {
+          radius: 7,
+          color: '#FFFFFF',
+          weight: 2.5,
+          fillColor: '#2563EB',
+          fillOpacity: 1,
+        })
+          .bindTooltip(label)
+          .addTo(group);
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation && window.isSecureContext) {
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          if (!hasFittedBoundsRef.current && mapRef.current) {
-            const { latitude, longitude } = pos.coords;
-            mapRef.current.setView([latitude, longitude], 15);
-            L.circleMarker([latitude, longitude], {
-              radius: 7,
-              color: '#FFFFFF',
-              weight: 2.5,
-              fillColor: '#2563EB',
-              fillOpacity: 1,
+        (pos) => centerOnUser(pos.coords.latitude, pos.coords.longitude, 15, 'Your Current GPS Location'),
+        () => {
+          fetch('https://ipwho.is/')
+            .then((r) => r.json())
+            .then((j) => {
+              if (j?.success && Number.isFinite(j.latitude) && Number.isFinite(j.longitude)) {
+                centerOnUser(j.latitude, j.longitude, 13, 'Approximate Location (HTTP)');
+              }
             })
-              .bindTooltip('Your Current Location')
-              .addTo(group);
-          }
+            .catch(() => {});
         },
-        () => {},
         { enableHighAccuracy: true, timeout: 6000 }
       );
+    } else {
+      fetch('https://ipwho.is/')
+        .then((r) => r.json())
+        .then((j) => {
+          if (j?.success && Number.isFinite(j.latitude) && Number.isFinite(j.longitude)) {
+            centerOnUser(j.latitude, j.longitude, 13, 'Approximate Location (HTTP)');
+          }
+        })
+        .catch(() => {});
     }
 
     return () => {

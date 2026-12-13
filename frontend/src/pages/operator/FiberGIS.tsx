@@ -150,17 +150,41 @@ export const FiberGIS: React.FC = () => {
     }
   };
 
-  const captureMobileGps = (target: 'node' | 'map') => {
-    if (!navigator.geolocation) return alert('Geolocation not supported');
+  const captureMobileGps = async (target: 'node' | 'map') => {
+    const applyCoords = (lat: number, lng: number, sourceLabel: string) => {
+      if (target === 'node') {
+        setNodeForm((p) => ({ ...p, lat: String(lat), lng: String(lng) }));
+      } else {
+        setFocusTarget({ lat, lng, zoom: target === 'map' && sourceLabel === 'IP' ? 13 : 17, ts: Date.now() });
+      }
+      setNotice(`Location centered (${sourceLabel}: ${lat}, ${lng})`);
+    };
+
+    const fallbackToIpGeo = async () => {
+      try {
+        const res = await fetch('https://ipwho.is/');
+        const json = await res.json();
+        if (json?.success && Number.isFinite(json.latitude) && Number.isFinite(json.longitude)) {
+          applyCoords(Number(json.latitude.toFixed(6)), Number(json.longitude.toFixed(6)), 'IP');
+          return;
+        }
+      } catch {}
+      setNotice('Browser GPS requires HTTPS; please enter coordinates or click directly on the map.');
+    };
+
+    if (!navigator.geolocation || (typeof window !== 'undefined' && !window.isSecureContext)) {
+      await fallbackToIpGeo();
+      return;
+    }
+
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        if (target === 'node') setNodeForm((p) => ({ ...p, lat: String(lat), lng: String(lng) }));
-        else setFocusTarget({ lat, lng, zoom: 17, ts: Date.now() });
+        applyCoords(Number(pos.coords.latitude.toFixed(6)), Number(pos.coords.longitude.toFixed(6)), 'GPS');
       },
-      (err) => alert(err.message),
-      { enableHighAccuracy: true, timeout: 10000 }
+      () => {
+        fallbackToIpGeo();
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
     );
   };
 
