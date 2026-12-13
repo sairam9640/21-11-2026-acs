@@ -18,15 +18,17 @@ WORKDIR /app
 RUN apk add --no-cache iputils traceroute bind-tools && \
     chmod u+s /bin/ping /usr/bin/traceroute 2>/dev/null || true
 
-COPY package*.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
-
-COPY --from=builder /app/dist ./dist
-
-# Create runtime directories with node user ownership
-RUN mkdir -p /app/uploads/firmware /app/data && chown -R node:node /app
+# Create runtime directories and npm cache with node ownership BEFORE installing node_modules
+# (avoids recursive chown copy-up across ~15k files on Docker overlay2)
+RUN mkdir -p /app/uploads/firmware /app/data /home/node/.npm && \
+    chown -R node:node /app /home/node/.npm
 
 USER node
+
+COPY --chown=node:node package*.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+
+COPY --chown=node:node --from=builder /app/dist ./dist
 
 EXPOSE 4000 7547
 ENV NODE_ENV=production
