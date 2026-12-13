@@ -32,6 +32,7 @@ import {
   Sliders,
   Home,
   Network,
+  MapPin,
   User as UserIcon,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
@@ -162,12 +163,19 @@ export const Shell: React.FC<ShellProps> = ({
         ],
       },
       {
+        id: 'fiber-gis',
+        label: t('navGis'),
+        path: '/operator/gis',
+        icon: MapPin,
+      },
+      {
         id: 'network',
         label: t('navNetwork'),
         icon: Server,
         children: [
           { label: 'SNMP & OLT Monitor', path: '/operator/snmp' },
           { label: 'OLT PON & ONU Fleet', path: '/operator/onu-fleet' },
+          { label: t('navGis'), path: '/operator/gis' },
           { label: t('navIncidents'), path: '/operator/incidents', matchPrefixes: ['/operator/incidents', '/operator/tickets'] },
         ],
       },

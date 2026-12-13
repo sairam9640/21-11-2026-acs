@@ -947,6 +947,14 @@ class ApiService {
     return this.request('/operator/gis/layers');
   }
 
+  async getGisAutoTopology(sync = true) {
+    return this.request(`/operator/gis/auto-topology?sync=${sync ? 'true' : 'false'}`);
+  }
+
+  async syncGisDiscovery() {
+    return this.request('/operator/gis/sync-discovery', { method: 'POST' });
+  }
+
   async universalTrace(query: string, type = 'auto') {
     return this.request(`/operator/gis/trace?q=${encodeURIComponent(query)}&type=${encodeURIComponent(type)}`);
   }

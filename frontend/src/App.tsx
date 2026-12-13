@@ -26,6 +26,7 @@ import { Customer360 } from './pages/operator/Customer360.js';
 import { ONTList } from './pages/operator/ONTList.js';
 import { DeviceDetail } from './pages/operator/DeviceDetail.js';
 import { WanConfigurationPage } from './pages/operator/WanConfigurationPage.js';
+import { FiberGIS } from './pages/operator/FiberGIS.js';
 import { AlertsAndIncidents } from './pages/operator/AlertsAndIncidents.js';
 import { SnmpMonitoringPage } from './pages/operator/SnmpMonitoringPage.js';
 import { OnuFleetPage } from './pages/operator/OnuFleetPage.js';
@@ -404,6 +405,14 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent', 'accountant']} portalType="operator">
                 <HelpSupport />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/gis"
+            element={
+              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+                <FiberGIS />
               </ProtectedRoute>
             }
           />

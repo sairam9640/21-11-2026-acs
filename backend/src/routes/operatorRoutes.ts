@@ -34,6 +34,7 @@ import { summarizeTargetPorts } from '../services/snmpService.js';
 import { CustomerService } from '../services/customerService.js';
 import { DeviceManagementService } from '../services/deviceManagementService.js';
 import { FiberGisService } from '../services/fiberGisService.js';
+import { GisAutoDiscoveryService } from '../services/gisAutoDiscoveryService.js';
 import { IncidentService } from '../services/incidentService.js';
 import { AICommandService } from '../services/aiCommandService.js';
 import { ReportService } from '../services/reportService.js';
@@ -7476,6 +7477,28 @@ operatorRouter.get('/gis/layers', async (req: AuthenticatedRequest, res: Respons
   try {
     const layers = await FiberGisService.getMapLayers(req.tenantId!);
     return res.json({ success: true, layers });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * 10.0b Read-Only Automatic Network Discovery & Logical OLT -> PON -> ONT Topology
+ */
+operatorRouter.get('/gis/auto-topology', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const sync = req.query.sync !== 'false';
+    const data = await GisAutoDiscoveryService.syncAndBuildTopology(req.tenantId!, sync);
+    return res.json({ success: true, ...data });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.post('/gis/sync-discovery', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const data = await GisAutoDiscoveryService.syncAndBuildTopology(req.tenantId!, true);
+    return res.json({ success: true, ...data });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
