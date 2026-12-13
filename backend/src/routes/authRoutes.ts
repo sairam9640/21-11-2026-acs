@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import mongoose from 'mongoose';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
@@ -12,6 +13,17 @@ import { WhatsAppService } from '../services/whatsAppService.js';
 import { SystemSetting } from '../models/SystemSetting.js';
 
 export const authRouter = Router();
+
+// Guard all auth routes when MongoDB is temporarily reconnecting so clients receive 503 instead of 500
+authRouter.use((_req, res, next) => {
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({
+      success: false,
+      error: 'Database connection is initializing. Please retry in a few seconds.',
+    });
+  }
+  return next();
+});
 
 /**
  * Super Admin Setup Status Check:
@@ -185,9 +197,11 @@ authRouter.post('/superadmin/request-otp', async (req: AuthenticatedRequest, res
 
     // Generate secure dynamic 6-digit OTP
     const dynamicOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    user.otpCode = dynamicOtp;
-    user.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
-    await user.save();
+    const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
+    await User.updateOne(
+      { _id: user._id },
+      { $set: { otpCode: dynamicOtp, otpExpiresAt } }
+    );
 
     // 1. Send dynamic OTP email via Gmail SMTP App Password service
     let emailSuccess = false;
@@ -287,11 +301,13 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
     const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() || req.socket?.remoteAddress || req.ip || '127.0.0.1';
     const userAgent = (req.headers['user-agent'] as string) || '';
 
-    user.otpCode = undefined;
-    user.otpExpiresAt = undefined;
-    user.lastLoginAt = new Date();
-    (user as any).lastLoginIp = clientIp;
-    await user.save();
+    await User.updateOne(
+      { _id: user._id },
+      {
+        $unset: { otpCode: 1, otpExpiresAt: 1 },
+        $set: { lastLoginAt: new Date(), lastLoginIp: clientIp },
+      }
+    );
 
     const token = generateToken({
       userId: user._id.toString(),
@@ -471,13 +487,19 @@ async function dispatchOperatorOtp(inputVal: string, slug?: string) {
 
   let operatorUser: any = null;
   if (targetTenant) {
-    operatorUser = await User.findOne({
-      tenantId: targetTenant._id,
-      $or: [
-        { phone: { $regex: new RegExp(last10Digits + '$') } },
-        { email: isEmail ? inputVal.toLowerCase() : undefined },
-      ].filter(Boolean),
-    });
+    const orFilters: any[] = [];
+    if (last10Digits.length >= 6) {
+      orFilters.push({ phone: { $regex: new RegExp(last10Digits + '$') } });
+    }
+    if (isEmail) {
+      orFilters.push({ email: inputVal.toLowerCase() });
+    }
+    if (orFilters.length > 0) {
+      operatorUser = await User.findOne({
+        tenantId: targetTenant._id,
+        $or: orFilters,
+      });
+    }
     if (!operatorUser) operatorUser = await User.findOne({ tenantId: targetTenant._id, role: 'operator_admin' });
     if (!operatorUser) operatorUser = await User.findOne({ tenantId: targetTenant._id });
   }
@@ -491,10 +513,16 @@ async function dispatchOperatorOtp(inputVal: string, slug?: string) {
   }
 
   const dynamicOtp = Math.floor(100000 + Math.random() * 900000).toString();
-  operatorUser.otpCode = dynamicOtp;
-  operatorUser.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
-  operatorUser.status = 'active';
-  await operatorUser.save();
+  await User.updateOne(
+    { _id: operatorUser._id },
+    {
+      $set: {
+        otpCode: dynamicOtp,
+        otpExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        status: 'active',
+      },
+    }
+  );
 
   console.log(`[Operator Auth] 🔑 Dynamic OTP for ${operatorUser.email || operatorUser.phone} (${operatorUser.fullName}): ${dynamicOtp}`);
 
@@ -715,12 +743,14 @@ authRouter.post('/operator/verify-otp', async (req: AuthenticatedRequest, res: R
     const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() || req.socket?.remoteAddress || req.ip || '127.0.0.1';
     const userAgent = (req.headers['user-agent'] as string) || '';
 
-    // Clear OTP and record login
-    operatorUser.otpCode = undefined;
-    operatorUser.otpExpiresAt = undefined;
-    operatorUser.lastLoginAt = new Date();
-    (operatorUser as any).lastLoginIp = clientIp;
-    await operatorUser.save();
+    // Clear OTP and record login atomically (avoids VersionError / schema hook 500s)
+    await User.updateOne(
+      { _id: operatorUser._id },
+      {
+        $unset: { otpCode: 1, otpExpiresAt: 1 },
+        $set: { lastLoginAt: new Date(), lastLoginIp: clientIp },
+      }
+    );
 
     // Resolve active tenant strictly from user profile or verified tenant slug
     let activeTenant: any = operatorUser.tenantId;
@@ -874,8 +904,15 @@ authRouter.post('/operator/login', async (req: AuthenticatedRequest, res: Respon
       permissions: user.permissions,
     });
 
-    user.lastLoginAt = new Date();
-    await user.save();
+    await User.updateOne(
+      { _id: user._id },
+      {
+        $set: {
+          lastLoginAt: new Date(),
+          ...(user.passwordHash ? { passwordHash: user.passwordHash } : {}),
+        },
+      }
+    );
 
     await recordAuditLog({
       tenantId: tenant._id,
@@ -1050,8 +1087,13 @@ authRouter.post('/technician/login', async (req: AuthenticatedRequest, res: Resp
       permissions: techUser.permissions,
     });
 
-    techUser.lastLoginAt = new Date();
-    await techUser.save();
+    await User.updateOne(
+      { _id: techUser._id },
+      {
+        $set: { lastLoginAt: new Date() },
+        ...(otp ? { $unset: { otpCode: 1, otpExpiresAt: 1 } } : {}),
+      }
+    );
 
     return res.json({
       success: true,
@@ -1301,10 +1343,16 @@ authRouter.post('/customer/login', async (req: AuthenticatedRequest, res: Respon
       }
     }
 
-    custUser.lastLoginAt = new Date();
-    custUser.accountNumber = customer.accountNumber;
-    custUser.customerId = customer._id;
-    await custUser.save();
+    await User.updateOne(
+      { _id: custUser._id },
+      {
+        $set: {
+          lastLoginAt: new Date(),
+          accountNumber: customer.accountNumber,
+          customerId: customer._id,
+        },
+      }
+    );
 
     const token = generateToken({
       userId: custUser._id.toString(),
@@ -1384,10 +1432,16 @@ authRouter.post('/customer/set-password', async (req: AuthenticatedRequest, res:
     custUser.passwordHash = await bcrypt.hash(cleanPass, 10);
     custUser.otpCode = undefined;
     custUser.otpExpiresAt = undefined;
-    custUser.lastLoginAt = new Date();
-    custUser.accountNumber = customer.accountNumber;
-    custUser.customerId = customer._id;
-    await custUser.save();
+    await User.updateOne(
+      { _id: custUser._id },
+      {
+        $set: {
+          lastLoginAt: new Date(),
+          accountNumber: customer.accountNumber,
+          customerId: customer._id,
+        },
+      }
+    );
 
     const token = generateToken({
       userId: custUser._id.toString(),
