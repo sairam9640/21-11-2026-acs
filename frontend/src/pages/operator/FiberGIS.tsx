@@ -85,6 +85,12 @@ export const FiberGIS: React.FC = () => {
   // Interactive Map Builder State (ISP Saviour-style Click-to-Pin & Draw Cable)
   const [mapTool, setMapTool] = useState<MapToolMode>('select');
   const [draftCablePoints, setDraftCablePoints] = useState<Array<{ lat: number; lng: number }>>([]);
+  const [mapSearch, setMapSearch] = useState('');
+  const [focusTarget, setFocusTarget] = useState<{ lat: number; lng: number; zoom?: number; ts: number } | null>(null);
+  const [fitBoundsTrigger, setFitBoundsTrigger] = useState(0);
+  const [clusterEnabled, setClusterEnabled] = useState(true);
+  const [pinCustomerId, setPinCustomerId] = useState('');
+  const [gisNotice, setGisNotice] = useState<string | null>(null);
 
   // Modal States
   const [isAddOltOpen, setIsAddOltOpen] = useState(false);
@@ -227,7 +233,7 @@ export const FiberGIS: React.FC = () => {
     return Math.max(10, Math.round(total));
   };
 
-  const handleMapClick = (lat: number, lng: number) => {
+  const handleMapClick = async (lat: number, lng: number) => {
     if (mapTool === 'place_olt') {
       setOltForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }));
       setMapTool('select');
@@ -236,8 +242,224 @@ export const FiberGIS: React.FC = () => {
       setNodeForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }));
       setMapTool('select');
       setIsAddNodeOpen(true);
+    } else if (mapTool === 'pin_customer' && pinCustomerId) {
+      try {
+        const res = await api.updateCustomer(pinCustomerId, { address: { coordinates: { lat, lng } } });
+        if (res?.success) {
+          setGisNotice(`Customer pinned at ${lat}, ${lng}`);
+          setPinCustomerId('');
+          setMapTool('select');
+          fetchLayers(true);
+        }
+      } catch {}
     } else if (mapTool === 'draw_cable') {
       setDraftCablePoints((prev) => [...prev, { lat, lng }]);
+    }
+  };
+
+  const captureMobileGps = (target: 'olt' | 'node' | 'map') => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      alert('Geolocation is not supported by this browser/device.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        if (target === 'olt') {
+          setOltForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }));
+        } else if (target === 'node') {
+          setNodeForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }));
+        } else {
+          setFocusTarget({ lat, lng, zoom: 17, ts: Date.now() });
+        }
+      },
+      (err) => alert(`GPS capture failed: ${err.message}`),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handleMapSearchJump = () => {
+    const q = mapSearch.trim().toLowerCase();
+    if (!q || !layers) return;
+    const allItems = [
+      ...(layers.olts || []).map((o: any) => ({ type: 'OLT', data: o, text: `${o.name} ${o.code} ${o.ipAddress}` })),
+      ...(layers.nodes || []).map((n: any) => ({ type: 'NODE', data: n, text: `${n.name} ${n.code}` })),
+      ...(layers.customers || []).map((c: any) => ({ type: 'CUSTOMER', data: c, text: `${c.name} ${c.accountNumber} ${c.ontSerial || ''}` })),
+    ];
+    const match = allItems.find((i) => i.text.toLowerCase().includes(q) && i.data?.lat && i.data?.lng);
+    if (match) {
+      setFocusTarget({ lat: Number(match.data.lat), lng: Number(match.data.lng), zoom: 17, ts: Date.now() });
+      setSelectedElement({ type: match.type, data: match.data });
+    } else {
+      setGisNotice(`No GPS-mapped asset found matching "${mapSearch}"`);
+    }
+  };
+
+  const handleExportGeoJson = () => {
+    if (!layers) return;
+    const features: any[] = [];
+    (layers.olts || []).forEach((o: any) => {
+      if (o.lat && o.lng) {
+        features.push({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [Number(o.lng), Number(o.lat)] },
+          properties: { assetType: 'OLT', code: o.code, name: o.name, ipAddress: o.ipAddress, vendor: o.vendor },
+        });
+      }
+    });
+    (layers.nodes || []).forEach((n: any) => {
+      if (n.lat && n.lng) {
+        features.push({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [Number(n.lng), Number(n.lat)] },
+          properties: { assetType: n.type, code: n.code, name: n.name, status: n.status },
+        });
+      }
+    });
+    (layers.segments || []).forEach((s: any) => {
+      if (Array.isArray(s.coordinates) && s.coordinates.length >= 2) {
+        features.push({
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: s.coordinates.map((c: any) => [Number(c.lng), Number(c.lat)]),
+          },
+          properties: { assetType: 'CABLE', code: s.code, name: s.name, lengthMeters: s.lengthMeters, status: s.status },
+        });
+      }
+    });
+    const blob = new Blob([JSON.stringify({ type: 'FeatureCollection', features }, null, 2)], { type: 'application/geo+json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fiber-network-${new Date().toISOString().slice(0, 10)}.geojson`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportKml = () => {
+    if (!layers) return;
+    const escape = (v: any) => String(v || '').replace(/[<>&'"]/g, '');
+    const placemarks: string[] = [];
+    (layers.olts || []).forEach((o: any) => {
+      if (o.lat && o.lng) {
+        placemarks.push(`<Placemark><name>${escape(o.name)} (${escape(o.code)})</name><Point><coordinates>${o.lng},${o.lat},0</coordinates></Point></Placemark>`);
+      }
+    });
+    (layers.nodes || []).forEach((n: any) => {
+      if (n.lat && n.lng) {
+        placemarks.push(`<Placemark><name>${escape(n.name)} (${escape(n.code)})</name><Point><coordinates>${n.lng},${n.lat},0</coordinates></Point></Placemark>`);
+      }
+    });
+    (layers.segments || []).forEach((s: any) => {
+      if (Array.isArray(s.coordinates) && s.coordinates.length >= 2) {
+        const coordStr = s.coordinates.map((c: any) => `${c.lng},${c.lat},0`).join(' ');
+        placemarks.push(`<Placemark><name>${escape(s.name)} (${escape(s.code)})</name><LineString><coordinates>${coordStr}</coordinates></LineString></Placemark>`);
+      }
+    });
+    const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Fiber Network GIS</name>${placemarks.join('\n')}</Document></kml>`;
+    const blob = new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fiber-network-${new Date().toISOString().slice(0, 10)}.kml`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportGisFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      let importedCount = 0;
+      if (file.name.toLowerCase().endsWith('.kml')) {
+        const doc = new DOMParser().parseFromString(text, 'text/xml');
+        const placemarks = Array.from(doc.querySelectorAll('Placemark'));
+        for (const pm of placemarks) {
+          const name = pm.querySelector('name')?.textContent?.trim() || `Imported-${Date.now()}`;
+          const lineCoords = pm.querySelector('LineString coordinates')?.textContent?.trim();
+          const ptCoords = pm.querySelector('Point coordinates')?.textContent?.trim();
+          if (lineCoords) {
+            const coords = lineCoords.split(/\s+/).map((pair) => {
+              const [lng, lat] = pair.split(',').map(Number);
+              return { lat, lng };
+            }).filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lng));
+            if (coords.length >= 2) {
+              await api.createFiberSegment({
+                cableCode: `IMP-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+                name,
+                category: 'DISTRIBUTION',
+                lengthMeters: computePathLengthMeters(coords),
+                coordinates: coords,
+              });
+              importedCount++;
+            }
+          } else if (ptCoords) {
+            const [lng, lat] = ptCoords.split(',').map(Number);
+            if (Number.isFinite(lat) && Number.isFinite(lng)) {
+              await api.createFiberNode({
+                nodeCode: `NOD-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+                name,
+                type: 'JOINT_BOX',
+                totalCapacity: 16,
+                location: { lat, lng, address: 'Imported KML' },
+              });
+              importedCount++;
+            }
+          }
+        }
+      } else {
+        const json = JSON.parse(text);
+        const features = Array.isArray(json.features) ? json.features : [];
+        for (const f of features) {
+          const props = f.properties || {};
+          const name = props.name || props.code || `Imported-${Date.now()}`;
+          if (f.geometry?.type === 'Point' && Array.isArray(f.geometry.coordinates)) {
+            const [lng, lat] = f.geometry.coordinates.map(Number);
+            if (Number.isFinite(lat) && Number.isFinite(lng)) {
+              await api.createFiberNode({
+                nodeCode: props.code || `NOD-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+                name,
+                type: 'JOINT_BOX',
+                totalCapacity: 16,
+                location: { lat, lng, address: 'Imported GeoJSON' },
+              });
+              importedCount++;
+            }
+          } else if (f.geometry?.type === 'LineString' && Array.isArray(f.geometry.coordinates)) {
+            const coords = f.geometry.coordinates.map(([lng, lat]: number[]) => ({ lat: Number(lat), lng: Number(lng) }))
+              .filter((c: any) => Number.isFinite(c.lat) && Number.isFinite(c.lng));
+            if (coords.length >= 2) {
+              await api.createFiberSegment({
+                cableCode: props.code || `IMP-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+                name,
+                category: 'DISTRIBUTION',
+                lengthMeters: props.lengthMeters || computePathLengthMeters(coords),
+                coordinates: coords,
+              });
+              importedCount++;
+            }
+          }
+        }
+      }
+      setGisNotice(`Imported ${importedCount} GIS feature(s) from ${file.name}`);
+      fetchLayers(false);
+    } catch (err: any) {
+      alert(`Import failed: ${err?.message || 'Invalid GeoJSON/KML file'}`);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleToggleSegmentStatus = async (seg: any) => {
+    const isCurrentlyCut = ['CUT', 'FAULTY', 'DAMAGED', 'BREAK'].includes(String(seg.status || '').toUpperCase());
+    const nextStatus = isCurrentlyCut ? 'ACTIVE' : 'CUT';
+    const res = await api.updateFiberSegment(seg.id, { status: nextStatus });
+    if (res?.success) {
+      setSelectedElement({ type: 'SEGMENT', data: { ...seg, status: nextStatus } });
+      fetchLayers(true);
     }
   };
 
@@ -865,74 +1087,160 @@ export const FiberGIS: React.FC = () => {
                 );
               })()}
 
-              {/* Interactive Map Builder Toolbar (Click-to-Pin & Draw Fiber Route) */}
+              {/* Interactive Map Builder Toolbar (Click-to-Pin, Draw Cable, Search, Clustering, GeoJSON/KML) */}
               {viewMode !== 'topology' && (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 z-10 p-2 rounded-xl bg-slate-900/70 border border-slate-700/70">
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                    <span className="text-[11px] font-semibold text-slate-300 px-1.5">Map Tools:</span>
-                    <button
-                      type="button"
-                      onClick={() => { setMapTool('select'); setDraftCablePoints([]); }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
-                        mapTool === 'select' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      Inspect
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setMapTool('place_olt'); setDraftCablePoints([]); }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
-                        mapTool === 'place_olt' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      + Pin OLT
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setMapTool('place_node'); setDraftCablePoints([]); }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
-                        mapTool === 'place_node' ? 'bg-purple-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      + Pin Splitter / FAT
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMapTool('draw_cable')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
-                        mapTool === 'draw_cable' ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      Draw Fiber Cable
-                    </button>
+                <div className="mt-2.5 space-y-2 z-10 p-2.5 rounded-xl bg-slate-900/75 border border-slate-700/70">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="text-[11px] font-semibold text-slate-300 px-1">Tools:</span>
+                      <button
+                        type="button"
+                        onClick={() => { setMapTool('select'); setDraftCablePoints([]); }}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                          mapTool === 'select' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        Inspect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setMapTool('place_olt'); setDraftCablePoints([]); }}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                          mapTool === 'place_olt' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        + Pin OLT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setMapTool('place_node'); setDraftCablePoints([]); }}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                          mapTool === 'place_node' ? 'bg-purple-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        + Pin Splitter/JB
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapTool('draw_cable')}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                          mapTool === 'draw_cable' ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        Draw Cable
+                      </button>
+                      <select
+                        value={pinCustomerId}
+                        onChange={(e) => {
+                          setPinCustomerId(e.target.value);
+                          setMapTool(e.target.value ? 'pin_customer' : 'select');
+                        }}
+                        className="px-2 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-[11px]"
+                      >
+                        <option value="">Pin Unplaced ONT...</option>
+                        {(layers?.customers || [])
+                          .filter((c: any) => !c.lat || !c.lng)
+                          .slice(0, 40)
+                          .map((c: any) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.ontSerial || c.accountNumber})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFitBoundsTrigger((n) => n + 1)}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold"
+                      >
+                        Zoom Fit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => captureMobileGps('map')}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-[11px] font-semibold"
+                      >
+                        My GPS
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setClusterEnabled((v) => !v)}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold ${
+                          clusterEnabled ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        Cluster: {clusterEnabled ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportGeoJson}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 text-[11px] font-semibold"
+                      >
+                        GeoJSON
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportKml}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] font-semibold"
+                      >
+                        KML
+                      </button>
+                      <label className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-semibold cursor-pointer">
+                        Import
+                        <input type="file" accept=".geojson,.json,.kml" onChange={handleImportGisFile} className="hidden" />
+                      </label>
+                    </div>
                   </div>
 
-                  {mapTool === 'draw_cable' && (
+                  {/* Map Search Jump & Draw Cable Controls */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-mono text-amber-300">
-                        {draftCablePoints.length} pts ({computePathLengthMeters(draftCablePoints)}m)
-                      </span>
-                      {draftCablePoints.length >= 2 && (
-                        <button
-                          type="button"
-                          onClick={handleFinishCableDraw}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
-                        >
-                          Save Cable
-                        </button>
-                      )}
-                      {draftCablePoints.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setDraftCablePoints([])}
-                          className="px-2 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] font-bold transition"
-                        >
-                          Clear
-                        </button>
-                      )}
+                      <input
+                        type="text"
+                        placeholder="Fly to OLT / Node / ONT..."
+                        value={mapSearch}
+                        onChange={(e) => setMapSearch(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleMapSearchJump()}
+                        className="px-2.5 py-1 rounded-lg bg-slate-950/70 border border-slate-700 text-xs text-slate-100 w-52"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleMapSearchJump}
+                        className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold"
+                      >
+                        Find
+                      </button>
+                      {gisNotice && <span className="text-[11px] text-emerald-300">{gisNotice}</span>}
                     </div>
-                  )}
+
+                    {mapTool === 'draw_cable' && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-mono text-amber-300">
+                          {draftCablePoints.length} pts ({computePathLengthMeters(draftCablePoints)}m)
+                        </span>
+                        {draftCablePoints.length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={handleFinishCableDraw}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
+                          >
+                            Save Cable
+                          </button>
+                        )}
+                        {draftCablePoints.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setDraftCablePoints([])}
+                            className="px-2 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] font-bold transition"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -947,6 +1255,9 @@ export const FiberGIS: React.FC = () => {
                     fiberOutages={fiberOutages}
                     mapTool={mapTool}
                     draftCablePoints={draftCablePoints}
+                    focusTarget={focusTarget}
+                    fitBoundsTrigger={fitBoundsTrigger}
+                    clusterEnabled={clusterEnabled}
                     onMapClick={handleMapClick}
                     onSelectElement={(el) => {
                       setSelectedElement(el);
@@ -1236,9 +1547,21 @@ export const FiberGIS: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Fiber Cut / Fault Impact Analyzer */}
+                  {/* Fiber Cut / Fault Impact Analyzer & Cable Status Toggle */}
                   {selectedElement.data?.id && selectedElement.type !== 'TRACE' && (
                     <div className="pt-2 border-t border-[#F1F5F9] space-y-2">
+                      {selectedElement.type === 'SEGMENT' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleToggleSegmentStatus(selectedElement.data)}
+                          className="w-full"
+                        >
+                          {['CUT', 'FAULTY', 'DAMAGED', 'BREAK'].includes(String(selectedElement.data.status || '').toUpperCase())
+                            ? 'Mark Cable Restored (ACTIVE)'
+                            : 'Mark Cable Cut (CUT)'}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="danger"
@@ -1685,7 +2008,16 @@ export const FiberGIS: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold text-[#0F172A]">GPS Latitude</label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[#0F172A]">GPS Latitude</label>
+                  <button
+                    type="button"
+                    onClick={() => captureMobileGps('olt')}
+                    className="text-[10px] font-bold text-blue-600 hover:underline"
+                  >
+                    Use My GPS
+                  </button>
+                </div>
                 <Input
                   placeholder="12.9352"
                   value={oltForm.lat}
@@ -1783,7 +2115,16 @@ export const FiberGIS: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold text-[#0F172A]">GPS Latitude</label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[#0F172A]">GPS Latitude</label>
+                  <button
+                    type="button"
+                    onClick={() => captureMobileGps('node')}
+                    className="text-[10px] font-bold text-blue-600 hover:underline"
+                  >
+                    Use My GPS
+                  </button>
+                </div>
                 <Input
                   placeholder="12.9360"
                   value={nodeForm.lat}
