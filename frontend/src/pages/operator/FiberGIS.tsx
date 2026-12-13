@@ -44,11 +44,15 @@ import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { Tabs } from '../../components/ui/Tabs.js';
 import { api } from '../../services/api.js';
+import { LeafletFiberMap } from '../../components/maps/LeafletFiberMap.js';
+import { subscribeTenantRealtime } from '../../services/socketService.js';
+import { useAuth } from '../../context/AuthContext.js';
 
 type ViewMode = 'satellite' | 'street' | 'dark' | 'topology';
 type ActiveTab = 'map' | 'olts' | 'nodes' | 'cables' | 'customers';
 
 export const FiberGIS: React.FC = () => {
+  const { tenant } = useAuth();
   const [layers, setLayers] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -175,8 +179,16 @@ export const FiberGIS: React.FC = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fetchLayers(true);
     }, 5000);
-    return () => clearInterval(interval);
-  }, []);
+    const unsub = subscribeTenantRealtime(tenant?.slug, (evt) => {
+      if (evt === 'cwmp:inform' || evt === 'fleet:liveness' || evt === 'snmp:alarm') {
+        fetchLayers(true);
+      }
+    });
+    return () => {
+      clearInterval(interval);
+      unsub();
+    };
+  }, [tenant?.slug]);
 
   const handleAnalyzeFaultImpact = async (componentType: string, componentId: string) => {
     if (!componentId) return;
@@ -820,6 +832,19 @@ export const FiberGIS: React.FC = () => {
                     </Button>
                   </div>
                 ) : (
+                  /* Real GPS Satellite/Street/Dark Map via Leaflet vs Topological View */
+                  viewMode !== 'topology' ? (
+                    <LeafletFiberMap
+                      viewMode={viewMode}
+                      layers={layers}
+                      activeFilters={activeFilters}
+                      fiberOutages={fiberOutages}
+                      onSelectElement={(el) => {
+                        setSelectedElement(el);
+                        setImpactAnalysis(null);
+                      }}
+                    />
+                  ) : (
                   /* Real Topological Node Clusters with Animated Optical Flow & Cut Localization */
                   <div className="w-full max-w-2xl space-y-5">
                     {/* OLT Level */}
@@ -1004,6 +1029,7 @@ export const FiberGIS: React.FC = () => {
                       </div>
                     )}
                   </div>
+                  )
                 )}
               </div>
 

@@ -36,6 +36,7 @@ services:
       - "127.0.0.1:4000:4000"
       - "0.0.0.0:7547:7547"
       - "0.0.0.0:9090:9090"
+      - "0.0.0.0:3478:3478/udp"
     volumes:
       - firmware_data:/app/uploads/firmware
       - wa_session_data:/app/data

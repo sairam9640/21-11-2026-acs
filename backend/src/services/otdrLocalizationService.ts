@@ -45,24 +45,61 @@ export class OtdrLocalizationService {
     const refNode: any = downstreamNodes[0] || startNode;
     const start: any = startNode;
 
-    const startLat = start.coordinates?.lat || 12.9716;
-    const startLng = start.coordinates?.lng || 77.5946;
+    // Interpolate along real FiberSegment polyline coordinates when available
+    const segments = await FiberSegment.find({ tenantId: tId, fromNodeId: sId }).lean();
+    const primarySeg: any = segments[0];
+    const poly: Array<{ lat: number; lng: number }> = Array.isArray(primarySeg?.coordinates) ? primarySeg.coordinates : [];
 
-    // Linear projection offset based on distance (1 deg lat ~ 111,000m)
-    const latOffset = (measuredDistanceMeters / 111000) * 0.707;
-    const lngOffset = (measuredDistanceMeters / (111000 * Math.cos(startLat * (Math.PI / 180)))) * 0.707;
+    let projectedCoordinates: { lat: number; lng: number };
+    let uncertaintyRadiusMeters = 25.0;
 
-    const projectedCoordinates = {
-      lat: Number((startLat + latOffset).toFixed(6)),
-      lng: Number((startLng + lngOffset).toFixed(6)),
-    };
+    if (poly.length >= 2) {
+      const haversineMeters = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
+        const R = 6371000;
+        const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+        const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+        const s1 = Math.sin(dLat / 2);
+        const s2 = Math.sin(dLng / 2);
+        const c = s1 * s1 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * s2 * s2;
+        return 2 * R * Math.atan2(Math.sqrt(c), Math.sqrt(1 - c));
+      };
+
+      let remaining = Math.max(0, measuredDistanceMeters);
+      let chosen = poly[poly.length - 1];
+      for (let i = 0; i < poly.length - 1; i++) {
+        const segLen = haversineMeters(poly[i], poly[i + 1]);
+        if (segLen > 0 && remaining <= segLen) {
+          const ratio = remaining / segLen;
+          chosen = {
+            lat: poly[i].lat + (poly[i + 1].lat - poly[i].lat) * ratio,
+            lng: poly[i].lng + (poly[i + 1].lng - poly[i].lng) * ratio,
+          };
+          uncertaintyRadiusMeters = 10.0;
+          break;
+        }
+        remaining -= segLen;
+      }
+      projectedCoordinates = {
+        lat: Number(chosen.lat.toFixed(6)),
+        lng: Number(chosen.lng.toFixed(6)),
+      };
+    } else {
+      const startLat = start.location?.lat || start.coordinates?.lat || 12.9716;
+      const startLng = start.location?.lng || start.coordinates?.lng || 77.5946;
+      const latOffset = (measuredDistanceMeters / 111000) * 0.707;
+      const lngOffset = (measuredDistanceMeters / (111000 * Math.cos(startLat * (Math.PI / 180)))) * 0.707;
+      projectedCoordinates = {
+        lat: Number((startLat + latOffset).toFixed(6)),
+        lng: Number((startLng + lngOffset).toFixed(6)),
+      };
+    }
 
     return {
       otdrTestId,
       measuredDistanceMeters,
       estimatedLossDb,
       projectedCoordinates,
-      uncertaintyRadiusMeters: 25.0,
+      uncertaintyRadiusMeters,
       nearestAccessPoint: {
         nodeId: refNode._id.toString(),
         nodeCode: refNode.nodeCode || 'NODE-01',

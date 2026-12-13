@@ -26,6 +26,7 @@ import { TokenPayload } from './middleware/auth.js';
 import { cwmpRouter } from './routes/cwmpRoutes.js';
 import { firmwareRouter } from './routes/firmwareRoutes.js';
 import { CwmpService } from './services/cwmpService.js';
+import { StunServerService } from './services/stunServerService.js';
 import { snmpRouter } from './routes/snmpRoutes.js';
 import { SnmpService } from './services/snmpService.js';
 import { nocRouter } from './routes/nocRoutes.js';
@@ -574,6 +575,7 @@ export const startServer = async () => {
         });
         SnmpService.startBackgroundPoller(60_000);
         SnmpService.startTrapReceiver();
+        StunServerService.start();
 
         // Background TR-069 Fleet Liveness Reconciliation (every 2 minutes)
         setInterval(async () => {

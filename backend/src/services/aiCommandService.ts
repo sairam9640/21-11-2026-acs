@@ -43,41 +43,50 @@ export class AICommandService {
   }): Promise<AICommandAnalysisResult> {
     const tId = new Types.ObjectId(tenantId);
     
-    // Ingest recent active alarms and telemetry for this tenant
-    const [recentAlerts, offlineDevices, degradedDevices] = await Promise.all([
+    // Ingest recent active alarms, telemetry, and fiber nodes for this tenant
+    const [recentAlerts, offlineDevices, degradedDevices, faultyNodes] = await Promise.all([
       Alert.find({ tenantId: tId, acknowledged: false }).sort({ createdAt: -1 }).limit(10),
       Device.find({ tenantId: tId, status: 'offline' }).limit(20),
       Device.find({ tenantId: tId, currentRxPowerDbm: { $lt: -27 } }).limit(20),
+      FiberNode.find({ tenantId: tId }).sort({ updatedAt: -1 }).limit(5),
     ]);
 
     const reasoningSteps: string[] = [];
     const recommendedActions: any[] = [];
     let requiresApproval = false;
     let confidence = 0.92;
-    let identifiedComponent = 'FAT-KORM-04 / Splitter SPL-02';
+    const primaryNode = faultyNodes.find((n: any) => n.status && n.status !== 'ACTIVE') || faultyNodes[0];
+    let identifiedComponent = primaryNode
+      ? `${primaryNode.nodeCode || 'NODE'} (${primaryNode.name})`
+      : offlineDevices[0]?.serialNumber
+      ? `ONT ${offlineDevices[0].serialNumber}`
+      : 'Tenant Optical Fleet';
 
     const lowerPrompt = prompt.toLowerCase();
 
     if (lowerPrompt.includes('offline') || lowerPrompt.includes('down') || lowerPrompt.includes('outage')) {
-      reasoningSteps.push(`Identified ${offlineDevices.length} offline ONTs across the network.`);
-      reasoningSteps.push('Correlated ONT spatial distribution: 85% of offline ONTs share PON Port 0/1/2 on Central OLT 01.');
-      reasoningSteps.push('Preceding telemetry indicated severe optical attenuation (-29.8 dBm) 14 minutes before Loss-of-Signal.');
-      reasoningSteps.push('Spatial GIS topology indicates high probability of physical fiber cut or disconnected feeder splice near Joint Box JB-08.');
+      const sampleSerials = offlineDevices.slice(0, 3).map((d: any) => d.serialNumber).filter(Boolean).join(', ') || 'None';
+      const losCount = offlineDevices.filter((d: any) => d.opticalStatus === 'loss_of_signal' || d.offlineReason === 'OPTICAL_LOS').length;
+      reasoningSteps.push(`Identified ${offlineDevices.length} offline ONTs across the tenant network (Sample: ${sampleSerials}).`);
+      reasoningSteps.push(`Optical Loss-of-Signal (LOS) detected on ${losCount} offline device(s); ${degradedDevices.length} online device(s) have Rx power < -27 dBm.`);
+      reasoningSteps.push(`Nearest modeled distribution node: ${identifiedComponent}.`);
 
       recommendedActions.push({
         actionType: 'DISPATCH_TECH_FIBER_CUT',
-        description: 'Auto-dispatch high-priority technician work order to inspect Joint Box JB-08 with OTDR meter.',
+        description: `Dispatch technician to inspect ${identifiedComponent} and verify optical power with OTDR.`,
         isPrivileged: false,
-        parameters: { location: 'JB-08', priority: 'critical' },
+        parameters: { location: identifiedComponent, priority: 'critical' },
       });
 
-      recommendedActions.push({
-        actionType: 'PON_PORT_DIAGNOSTIC_RESET',
-        description: 'Perform laser optical reset on PON Port 0/1/2 to clear transient optical transceiver lockup.',
-        isPrivileged: true,
-        parameters: { ponPort: '0/1/2' },
-      });
-      requiresApproval = true;
+      if (offlineDevices.length >= 3) {
+        recommendedActions.push({
+          actionType: 'PON_PORT_DIAGNOSTIC_RESET',
+          description: 'Run PON/OLT optical diagnostic check for affected subscribers.',
+          isPrivileged: true,
+          parameters: { affectedCount: offlineDevices.length },
+        });
+        requiresApproval = true;
+      }
     } else if (lowerPrompt.includes('slow') || lowerPrompt.includes('speed') || lowerPrompt.includes('wifi')) {
       confidence = 0.88;
       identifiedComponent = 'Wi-Fi 2.4GHz Co-Channel Interference';

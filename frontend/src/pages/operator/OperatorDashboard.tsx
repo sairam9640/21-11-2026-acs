@@ -38,6 +38,7 @@ import {
 } from '../../components/charts/EnterpriseCharts.js';
 import { LiveTelemetryStrip } from '../../components/charts/LiveTelemetryStrip.js';
 import { api } from '../../services/api.js';
+import { subscribeTenantRealtime } from '../../services/socketService.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
 
@@ -94,7 +95,13 @@ export const OperatorDashboard: React.FC = () => {
 
   useEffect(() => {
     fetchDashboard(false);
-  }, [fetchDashboard]);
+    const unsub = subscribeTenantRealtime(tenant?.slug, (evt) => {
+      if (evt === 'cwmp:inform' || evt === 'fleet:liveness' || evt === 'snmp:update' || evt === 'snmp:alarm') {
+        fetchDashboard(true);
+      }
+    });
+    return () => unsub();
+  }, [fetchDashboard, tenant?.slug]);
 
   // Dynamic live auto-refresh (~3s) for OLT Uplink/Downlink traffic & metrics without manual Refresh
   useEffect(() => {
