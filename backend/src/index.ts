@@ -242,6 +242,21 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+// Database readiness guard for all /api routes (except health/metrics) so transient MongoDB reconnects return 503 instead of 500
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  if (req.path === '/health' || req.path === '/v1/health' || req.path === '/v1/metrics') {
+    return next();
+  }
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({
+      success: false,
+      error: 'Database connection is initializing. Please retry in a few seconds.',
+      correlationId: (req as any).correlationId,
+    });
+  }
+  return next();
+});
+
 // API Routes
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/superadmin', superAdminRouter);
@@ -334,56 +349,64 @@ app.get('/api/health', authenticateMetrics, (req: Request, res: Response) => {
 });
 
 // 5. Inbound Webhooks with Mandatory HMAC-SHA256 Signature Verification
-app.post('/api/v1/webhooks/whatsapp', async (req: Request, res: Response) => {
-  const signature = (req.headers['x-hub-signature-256'] as string) || '';
-  const rawBodyBuf = (req as any).rawBody as Buffer | undefined;
-  const rawBody = rawBodyBuf ? rawBodyBuf.toString('utf8') : JSON.stringify(req.body);
+app.post('/api/v1/webhooks/whatsapp', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const signature = (req.headers['x-hub-signature-256'] as string) || '';
+    const rawBodyBuf = (req as any).rawBody as Buffer | undefined;
+    const rawBody = rawBodyBuf ? rawBodyBuf.toString('utf8') : JSON.stringify(req.body);
 
-  if (!signature || !WebhookService.validateSignature('WHATSAPP', rawBody, signature)) {
-    return ErrorEnvelopeService.formatError(
-      res,
-      'UNAUTHORIZED',
-      'Missing or invalid HMAC-SHA256 webhook signature in x-hub-signature-256',
-      401
-    );
+    if (!signature || !WebhookService.validateSignature('WHATSAPP', rawBody, signature)) {
+      return ErrorEnvelopeService.formatError(
+        res,
+        'UNAUTHORIZED',
+        'Missing or invalid HMAC-SHA256 webhook signature in x-hub-signature-256',
+        401
+      );
+    }
+
+    const eventId = (req.headers['x-event-id'] as string) || `wh_evt_${Date.now()}`;
+    const result = await WebhookService.processWebhook({
+      eventId,
+      provider: 'WHATSAPP',
+      eventType: req.body?.eventType || 'message.received',
+      timestamp: new Date().toISOString(),
+      data: req.body,
+    });
+
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return next(err);
   }
-
-  const eventId = (req.headers['x-event-id'] as string) || `wh_evt_${Date.now()}`;
-  const result = await WebhookService.processWebhook({
-    eventId,
-    provider: 'WHATSAPP',
-    eventType: req.body.eventType || 'message.received',
-    timestamp: new Date().toISOString(),
-    data: req.body,
-  });
-
-  return res.json({ success: true, ...result });
 });
 
-app.post('/api/v1/webhooks/billing', async (req: Request, res: Response) => {
-  const signature = (req.headers['x-signature'] as string) || '';
-  const rawBodyBuf = (req as any).rawBody as Buffer | undefined;
-  const rawBody = rawBodyBuf ? rawBodyBuf.toString('utf8') : JSON.stringify(req.body);
+app.post('/api/v1/webhooks/billing', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const signature = (req.headers['x-signature'] as string) || '';
+    const rawBodyBuf = (req as any).rawBody as Buffer | undefined;
+    const rawBody = rawBodyBuf ? rawBodyBuf.toString('utf8') : JSON.stringify(req.body);
 
-  if (!signature || !WebhookService.validateSignature('STRIPE', rawBody, signature)) {
-    return ErrorEnvelopeService.formatError(
-      res,
-      'UNAUTHORIZED',
-      'Missing or invalid cryptographic payment signature in x-signature',
-      401
-    );
+    if (!signature || !WebhookService.validateSignature('STRIPE', rawBody, signature)) {
+      return ErrorEnvelopeService.formatError(
+        res,
+        'UNAUTHORIZED',
+        'Missing or invalid cryptographic payment signature in x-signature',
+        401
+      );
+    }
+
+    const eventId = (req.headers['x-event-id'] as string) || `bill_evt_${Date.now()}`;
+    const result = await WebhookService.processWebhook({
+      eventId,
+      provider: 'STRIPE',
+      eventType: req.body?.eventType || 'invoice.paid',
+      timestamp: new Date().toISOString(),
+      data: req.body,
+    });
+
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return next(err);
   }
-
-  const eventId = (req.headers['x-event-id'] as string) || `bill_evt_${Date.now()}`;
-  const result = await WebhookService.processWebhook({
-    eventId,
-    provider: 'STRIPE',
-    eventType: req.body.eventType || 'invoice.paid',
-    timestamp: new Date().toISOString(),
-    data: req.body,
-  });
-
-  return res.json({ success: true, ...result });
 });
 
 // 6. Enterprise Plugin-Based Multi-Gateway Payment Webhooks
@@ -491,22 +514,37 @@ export const realtimeEvents = {
   },
 };
 
-// Global Error Handler to guarantee JSON responses
+// Global Error Handler to guarantee JSON responses with accurate HTTP status codes
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   console.error('[API Global Error Handler]:', err);
   if (res.headersSent) {
     return next(err);
   }
-  const statusCode = err.status || err.statusCode || 500;
+  let statusCode = err?.status || err?.statusCode || 500;
+  if (statusCode === 500) {
+    if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+      statusCode = 400;
+    } else if (err?.name === 'CastError' || err?.name === 'ValidationError' || err?.name === 'BSONError') {
+      statusCode = 400;
+    } else if (err?.code === 11000) {
+      statusCode = 409;
+    } else if (
+      err?.name === 'MongoNetworkError' ||
+      err?.name === 'MongoServerSelectionError' ||
+      err?.name === 'MongooseServerSelectionError'
+    ) {
+      statusCode = 503;
+    }
+  }
   return res.status(statusCode).json({
     success: false,
-    error: err.message || 'Internal server error occurred.',
+    error: err?.message || 'Internal server error occurred.',
     correlationId: (req as any).correlationId,
   });
 });
 
 // Database Connection & Server Initialization
-const connectMongoWithRetry = async (maxAttempts = 20, delayMs = 3000): Promise<void> => {
+const connectMongoWithRetry = async (maxAttempts = 60, delayMs = 3000): Promise<void> => {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (mongoose.connection.readyState === 1) return;
     try {
@@ -556,7 +594,7 @@ export const startServer = async () => {
       });
     }
 
-    await connectMongoWithRetry(process.env.NODE_ENV === 'test' ? 1 : 20, 3000);
+    await connectMongoWithRetry(process.env.NODE_ENV === 'test' ? 1 : 60, 3000);
 
     if (process.env.NODE_ENV !== 'test') {
       server.listen(PORT, () => {
