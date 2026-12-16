@@ -29,6 +29,33 @@ import { api } from '../../services/api.js';
 import { subscribeTenantRealtime } from '../../services/socketService.js';
 import { useAuth } from '../../context/AuthContext.js';
 
+class MapErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean; message: string }> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Map rendering error' };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="h-[640px] rounded-2xl border border-rose-200 bg-rose-50 flex flex-col items-center justify-center p-6 text-center space-y-3">
+          <p className="text-sm font-bold text-rose-800">Map view encountered an issue: {this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
+          >
+            Reload Map
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const FiberGIS: React.FC = () => {
   const { tenant } = useAuth();
   const [data, setData] = useState<any>(null);
@@ -76,6 +103,7 @@ export const FiberGIS: React.FC = () => {
   const [isSearchingLocation, setIsSearchingLocation] = useState(false);
   const [manualLatLng, setManualLatLng] = useState('');
   const [isMutatingAsset, setIsMutatingAsset] = useState(false);
+  const [isOltPanelOpen, setIsOltPanelOpen] = useState(true);
 
   const loadDiscovery = useCallback(async (performSync = true, silent = false) => {
     if (!silent) setIsLoading(true);
@@ -219,20 +247,49 @@ export const FiberGIS: React.FC = () => {
     );
   };
 
-  const handleSearchTownLocation = async () => {
-    const q = locationQuery.trim();
+  const handleSearchTownLocation = async (rawInput?: string) => {
+    const q = (rawInput ?? locationQuery).trim();
     if (!q) return;
+
+    // Support direct "lat, lng" coordinates right in the map location search box
+    const coordMatch = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (coordMatch) {
+      const lat = Number(coordMatch[1]);
+      const lng = Number(coordMatch[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        applySelectedLocation(lat, lng, `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+        setLocationResults([]);
+        return;
+      }
+    }
+
     setIsSearchingLocation(true);
     try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`);
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=6&q=${encodeURIComponent(q)}`);
       const json = await res.json();
-      setLocationResults(Array.isArray(json) ? json : []);
+      const hits = Array.isArray(json) ? json : [];
+      setLocationResults(hits);
+      if (hits.length === 0) {
+        setNotice(`No place found for "${q}". Try city/town name or paste lat, lng.`);
+      }
     } catch {
       setLocationResults([]);
       setNotice('Unable to reach geocoder; click "Pick on Map" or enter lat, lng manually.');
     } finally {
       setIsSearchingLocation(false);
     }
+  };
+
+  const tryIpFallbackCenter = async () => {
+    try {
+      const res = await fetch('https://ipwho.is/');
+      const json = await res.json();
+      if (json?.success && Number.isFinite(json.latitude) && Number.isFinite(json.longitude)) {
+        applySelectedLocation(Number(json.latitude), Number(json.longitude), `${json.city || 'Approx IP'}`);
+        return;
+      }
+    } catch {}
+    setNotice('IP lookup unavailable; search your town or click directly on the map.');
   };
 
   const applySelectedLocation = (lat: number, lng: number, label?: string) => {
@@ -260,19 +317,22 @@ export const FiberGIS: React.FC = () => {
       setFitBoundsTrigger((n) => n + 1);
       return;
     }
+    setIsOltPanelOpen(true);
     const olt = (data?.olts || []).find((o: any) => String(o.id) === nextOltId);
     if (olt) {
       setSelectedElement({ type: 'OLT', data: olt });
-      if (olt.hasGps && olt.lat && olt.lng) {
-        setFocusTarget({ lat: Number(olt.lat), lng: Number(olt.lng), zoom: 15, ts: Date.now() });
+      const oltLat = Number(olt.lat);
+      const oltLng = Number(olt.lng);
+      if (olt.hasGps && Number.isFinite(oltLat) && Number.isFinite(oltLng) && (oltLat !== 0 || oltLng !== 0)) {
+        setFocusTarget({ lat: oltLat, lng: oltLng, zoom: 15, ts: Date.now() });
       } else {
         const oltOntWithGps = (data?.onts || []).find(
-          (ont: any) => ont.hasGps && ont.lat && ont.lng && (ont.oltName === olt.name || ont.oltName === olt.ipAddress)
+          (ont: any) => ont.hasGps && Number.isFinite(Number(ont.lat)) && Number.isFinite(Number(ont.lng)) && (ont.oltName === olt.name || ont.oltName === olt.ipAddress)
         );
         if (oltOntWithGps) {
           setFocusTarget({ lat: Number(oltOntWithGps.lat), lng: Number(oltOntWithGps.lng), zoom: 15, ts: Date.now() });
         } else {
-          setNotice(`OLT "${olt.name}" has no GPS yet — click "Set OLT GPS" or "Set Area" to place it.`);
+          setNotice(`OLT "${olt.name}" has no GPS yet — search your area above & click "Set OLT GPS".`);
         }
       }
     }
@@ -455,6 +515,11 @@ export const FiberGIS: React.FC = () => {
   const taggedOnts = (data?.onts || []).filter((o: any) => o.hasGps && !String(o.id).startsWith('olt_'));
   const unplacedOlts = (data?.olts || []).filter((o: any) => !o.hasGps);
   const activeSelectedOlt = selectedOltId !== 'all' ? (data?.olts || []).find((o: any) => String(o.id) === selectedOltId) : null;
+  const activeOltOnts = activeSelectedOlt
+    ? (data?.onts || []).filter((o: any) => o.oltName === activeSelectedOlt.name || o.oltName === activeSelectedOlt.ipAddress)
+    : [];
+  const activeOltUnplacedOnts = activeOltOnts.filter((o: any) => !o.hasGps && !String(o.id).startsWith('olt_'));
+  const activeOltTaggedOnts = activeOltOnts.filter((o: any) => o.hasGps);
 
   return (
     <Shell
@@ -521,29 +586,83 @@ export const FiberGIS: React.FC = () => {
         {/* TAB 1: FULL-BLEED OPENSTREETMAP / SELF-HOSTED GIS MAP */}
         {activeTab === 'map' && (
           <div className={isFullscreen ? 'fixed inset-0 z-[9999] bg-slate-950' : 'relative'}>
-            <LeafletFiberMap
-              viewMode={viewMode}
-              olts={data?.olts || []}
-              nodes={data?.nodes || []}
-              segments={data?.segments || []}
-              onts={data?.onts || []}
-              displayOptions={displayOptions}
-              selectedOltId={selectedOltId}
-              mapTool={mapTool}
-              draftCablePoints={draftCablePoints}
-              focusTarget={focusTarget}
-              fitBoundsTrigger={fitBoundsTrigger}
-              clusterEnabled={clusterEnabled}
-              isFullscreen={isFullscreen}
-              onMapClick={handleMapClick}
-              onSelectElement={(el) => setSelectedElement(el)}
-            />
+            <MapErrorBoundary>
+              <LeafletFiberMap
+                viewMode={viewMode}
+                olts={data?.olts || []}
+                nodes={data?.nodes || []}
+                segments={data?.segments || []}
+                onts={data?.onts || []}
+                displayOptions={displayOptions}
+                selectedOltId={selectedOltId}
+                mapTool={mapTool}
+                draftCablePoints={draftCablePoints}
+                focusTarget={focusTarget}
+                fitBoundsTrigger={fitBoundsTrigger}
+                clusterEnabled={clusterEnabled}
+                isFullscreen={isFullscreen}
+                onMapClick={handleMapClick}
+                onSelectElement={(el) => setSelectedElement(el)}
+              />
+            </MapErrorBoundary>
+
+            {/* Always-Visible Top-Left Location Search Box + GPS Button (works in Normal & Fullscreen) */}
+            <div className="absolute top-3 left-14 z-[600] w-80 max-w-[68vw] space-y-1.5">
+              <div className="flex items-center gap-1 bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl p-1 shadow-lg">
+                <input
+                  type="text"
+                  placeholder="Search city / area / lat,lng..."
+                  value={locationQuery}
+                  onChange={(e) => setLocationQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSearchTownLocation()}
+                  className="flex-1 min-w-0 px-2 py-1 bg-transparent text-xs text-slate-800 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleSearchTownLocation()}
+                  disabled={isSearchingLocation}
+                  className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shrink-0"
+                >
+                  {isSearchingLocation ? '...' : 'Go'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => captureMobileGps('map')}
+                  title="Use Device GPS / Pick Location"
+                  className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold flex items-center gap-1 shrink-0"
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                  <span>GPS</span>
+                </button>
+              </div>
+              {locationResults.length > 0 && (
+                <div className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl shadow-xl max-h-48 overflow-y-auto p-1 space-y-1">
+                  <div className="flex items-center justify-between px-2 py-0.5 text-[10px] font-bold text-slate-400 uppercase">
+                    <span>Select Location</span>
+                    <button type="button" onClick={() => setLocationResults([])} className="text-slate-500 hover:text-slate-800">Close</button>
+                  </div>
+                  {locationResults.map((r: any, idx: number) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        applySelectedLocation(Number(r.lat), Number(r.lon), r.display_name?.split(',')[0]);
+                        setLocationResults([]);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-blue-50 text-[11px] text-slate-800 border border-slate-100"
+                    >
+                      {r.display_name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {/* Top-Right Fullscreen Toggle */}
             <button
               type="button"
               onClick={() => setIsFullscreen((f) => !f)}
-              className="absolute top-3 right-3 z-[500] bg-white/95 hover:bg-white text-slate-800 border border-slate-200 rounded-xl px-3 py-1.5 shadow-lg flex items-center gap-1.5 text-xs font-bold"
+              className="absolute top-3 right-3 z-[600] bg-white/95 hover:bg-white text-slate-800 border border-slate-200 rounded-xl px-3 py-1.5 shadow-lg flex items-center gap-1.5 text-xs font-bold"
               title={isFullscreen ? 'Exit Fullscreen' : 'Open Fullscreen Map'}
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -551,10 +670,111 @@ export const FiberGIS: React.FC = () => {
             </button>
 
             {/* Top-Center Live Status Pill */}
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[500] bg-white/95 backdrop-blur-md border border-slate-200 rounded-full px-3 py-1 shadow-md flex items-center gap-2 text-[11px] font-mono font-semibold text-slate-700">
+            <div className="hidden lg:flex absolute top-3 left-1/2 -translate-x-1/2 z-[500] bg-white/95 backdrop-blur-md border border-slate-200 rounded-full px-3 py-1 shadow-md items-center gap-2 text-[11px] font-mono font-semibold text-slate-700">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
               <span>AUTO-DISCOVERY LIVE • {lastSync.toLocaleTimeString('en-GB', { hour12: false })}</span>
             </div>
+
+            {/* OLT-Wise Mapping & Quick ONT Tagging Drawer when an OLT is selected */}
+            {activeSelectedOlt && isOltPanelOpen && (
+              <div className="absolute top-16 left-3 z-[550] w-72 max-w-[85vw] max-h-[58vh] overflow-y-auto bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-3 shadow-2xl text-xs space-y-2">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-blue-600">OLT-Wise Mapping</p>
+                    <p className="font-bold text-slate-900 truncate">{activeSelectedOlt.name}</p>
+                    <p className="text-[10px] text-slate-500">
+                      {activeOltTaggedOnts.length} Tagged • {activeOltUnplacedOnts.length} Unplaced
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => setIsOltPanelOpen(false)} className="p-1 rounded-lg hover:bg-slate-100 text-slate-500">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOltGpsTarget(activeSelectedOlt);
+                      setMapTool('place_olt');
+                      setNotice(`Click map to place GPS for OLT "${activeSelectedOlt.name}"`);
+                    }}
+                    className="flex-1 px-2 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold"
+                  >
+                    {activeSelectedOlt.hasGps ? 'Move OLT Pin' : 'Place OLT on Map'}
+                  </button>
+                  {activeSelectedOlt.hasGps && (
+                    <button
+                      type="button"
+                      onClick={() => setFocusTarget({ lat: Number(activeSelectedOlt.lat), lng: Number(activeSelectedOlt.lng), zoom: 16, ts: Date.now() })}
+                      className="px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold"
+                    >
+                      Center
+                    </button>
+                  )}
+                </div>
+
+                {activeOltUnplacedOnts.length > 0 && (
+                  <div className="space-y-1 pt-1 border-t border-slate-100">
+                    <p className="text-[10px] font-bold uppercase text-amber-700">Tag ONTs for this OLT ({activeOltUnplacedOnts.length})</p>
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {activeOltUnplacedOnts.map((ont: any) => (
+                        <div key={ont.id} className="flex items-center justify-between gap-1.5 p-1.5 rounded-lg bg-amber-50/70 border border-amber-200">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[11px] text-slate-900 truncate">{ont.customerName || ont.serialNumber}</p>
+                            <p className="font-mono text-[10px] text-slate-500 truncate">{ont.serialNumber} • {ont.ponPort || ''}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPinOntTarget(ont);
+                              setMapTool('pin_ont');
+                              setNotice(`Click map to tag ONT ${ont.serialNumber}`);
+                            }}
+                            className="px-2 py-1 rounded bg-blue-600 text-white text-[10px] font-bold shrink-0"
+                          >
+                            Tag
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {activeOltTaggedOnts.length > 0 && (
+                  <div className="space-y-1 pt-1 border-t border-slate-100">
+                    <p className="text-[10px] font-bold uppercase text-emerald-700">Tagged ONTs ({activeOltTaggedOnts.length})</p>
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {activeOltTaggedOnts.map((ont: any) => (
+                        <div key={ont.id} className="flex items-center justify-between gap-1.5 p-1.5 rounded-lg bg-slate-50 border border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFocusTarget({ lat: Number(ont.lat), lng: Number(ont.lng), zoom: 17, ts: Date.now() });
+                              setSelectedElement({ type: 'ONT', data: ont });
+                            }}
+                            className="min-w-0 text-left flex-1"
+                          >
+                            <p className="font-semibold text-[11px] text-slate-900 truncate">{ont.customerName || ont.serialNumber}</p>
+                            <p className="font-mono text-[10px] text-slate-500 truncate">{ont.serialNumber}</p>
+                          </button>
+                          {!String(ont.id).startsWith('olt_') && (
+                            <button
+                              type="button"
+                              onClick={() => handleUntagOnt(ont)}
+                              title="Remove Tag"
+                              className="p-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Selected Asset Inspector & Delete / Re-Pin Actions (works in Normal & Fullscreen) */}
             {selectedElement && (
@@ -706,7 +926,7 @@ export const FiberGIS: React.FC = () => {
                     onKeyDown={(e) => e.key === 'Enter' && handleSearchTownLocation()}
                     className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
                   />
-                  <button type="button" onClick={handleSearchTownLocation} disabled={isSearchingLocation} className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">
+                  <button type="button" onClick={() => handleSearchTownLocation()} disabled={isSearchingLocation} className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">
                     {isSearchingLocation ? '...' : 'Go'}
                   </button>
                 </div>
@@ -735,13 +955,22 @@ export const FiberGIS: React.FC = () => {
                   />
                   <button type="button" onClick={handleApplyManualCoords} className="px-2 py-1 rounded-lg bg-slate-800 text-white text-[11px] font-semibold">Pin</button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setIsLocationPickerOpen(false); setMapTool('set_home'); setNotice('Click your town/office on the map to save it.'); }}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold flex items-center justify-center gap-1"
-                >
-                  <Navigation className="w-3.5 h-3.5" /> Pick Base Location Directly on Map
-                </button>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => { setIsLocationPickerOpen(false); setMapTool('set_home'); setNotice('Click your town/office on the map to save it.'); }}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold flex items-center justify-center gap-1"
+                  >
+                    <Navigation className="w-3.5 h-3.5" /> Pick on Map
+                  </button>
+                  <button
+                    type="button"
+                    onClick={tryIpFallbackCenter}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
+                  >
+                    Approx IP
+                  </button>
+                </div>
               </div>
             )}
 
@@ -766,6 +995,15 @@ export const FiberGIS: React.FC = () => {
                       }`}
                     >
                       {activeSelectedOlt.hasGps ? 'Move OLT' : 'Set OLT GPS'}
+                    </button>
+                  )}
+                  {activeSelectedOlt && !isOltPanelOpen && (
+                    <button
+                      type="button"
+                      onClick={() => setIsOltPanelOpen(true)}
+                      className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold"
+                    >
+                      OLT ONTs
                     </button>
                   )}
                   <input type="text" placeholder="Search OLT / Node / ONT..." value={mapSearch} onChange={(e) => setMapSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSearchJump()} className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs w-44" />

@@ -38,18 +38,21 @@ interface LeafletFiberMapProps {
 
 const CUSTOM_TILE_URL = (import.meta as any).env?.VITE_MAP_TILE_URL || '';
 
-const TILE_URLS: Record<'street' | 'dark' | 'satellite', { url: string; attribution: string }> = {
+const TILE_URLS: Record<'street' | 'dark' | 'satellite', { url: string; attribution: string; maxNativeZoom: number }> = {
   street: {
     url: CUSTOM_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{y}/{x}.png',
     attribution: CUSTOM_TILE_URL ? 'Self-Hosted Map Tiles' : '&copy; OpenStreetMap contributors',
+    maxNativeZoom: 18,
   },
   dark: {
     url: CUSTOM_TILE_URL || 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{y}/{x}{r}.png',
     attribution: CUSTOM_TILE_URL ? 'Self-Hosted Map Tiles' : '&copy; CARTO &copy; OpenStreetMap',
+    maxNativeZoom: 18,
   },
   satellite: {
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles &copy; Esri (Optional Free Imagery)',
+    attribution: 'Tiles &copy; Esri World Imagery',
+    maxNativeZoom: 17,
   },
 };
 
@@ -89,6 +92,8 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
   const filteredBoundsRef = useRef<L.LatLngTuple[]>([]);
   const onMapClickRef = useRef(onMapClick);
   onMapClickRef.current = onMapClick;
+  const onSelectElementRef = useRef(onSelectElement);
+  onSelectElementRef.current = onSelectElement;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -108,7 +113,11 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
 
     const map = L.map(containerRef.current, { center: initialCenter, zoom: initialZoom, zoomControl: true });
     const tileCfg = TILE_URLS[viewMode] || TILE_URLS.street;
-    const tile = L.tileLayer(tileCfg.url, { attribution: tileCfg.attribution, maxZoom: 19 }).addTo(map);
+    const tile = L.tileLayer(tileCfg.url, {
+      attribution: tileCfg.attribution,
+      maxZoom: 19,
+      maxNativeZoom: tileCfg.maxNativeZoom,
+    }).addTo(map);
     const group = L.layerGroup().addTo(map);
     const userGroup = L.layerGroup().addTo(map);
     const draftGroup = L.layerGroup().addTo(map);
@@ -166,24 +175,32 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
     if (!map) return;
     if (tileLayerRef.current) map.removeLayer(tileLayerRef.current);
     const tileCfg = TILE_URLS[viewMode] || TILE_URLS.street;
-    tileLayerRef.current = L.tileLayer(tileCfg.url, { attribution: tileCfg.attribution, maxZoom: 19 }).addTo(map);
+    tileLayerRef.current = L.tileLayer(tileCfg.url, {
+      attribution: tileCfg.attribution,
+      maxZoom: 19,
+      maxNativeZoom: tileCfg.maxNativeZoom,
+    }).addTo(map);
   }, [viewMode]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !focusTarget?.lat || !focusTarget?.lng) return;
+    if (!map || !Number.isFinite(Number(focusTarget?.lat)) || !Number.isFinite(Number(focusTarget?.lng))) return;
+    const lat = Number(focusTarget!.lat);
+    const lng = Number(focusTarget!.lng);
+    if (lat === 0 && lng === 0) return;
     hasFittedBoundsRef.current = true;
-    map.flyTo([focusTarget.lat, focusTarget.lng], focusTarget.zoom || 16, { duration: 0.65 });
+    map.stop();
+    map.setView([lat, lng], focusTarget!.zoom || 16, { animate: true });
     if (userLocationLayerRef.current) {
       userLocationLayerRef.current.clearLayers();
-      L.circleMarker([focusTarget.lat, focusTarget.lng], {
+      L.circleMarker([lat, lng], {
         radius: 7,
         color: '#FFFFFF',
         weight: 2.5,
         fillColor: '#2563EB',
         fillOpacity: 1,
       })
-        .bindTooltip('Selected Focus Location')
+        .bindTooltip('Selected Location')
         .addTo(userLocationLayerRef.current);
     }
   }, [focusTarget]);
@@ -192,18 +209,12 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
     const map = mapRef.current;
     if (!map) return;
     const t = setTimeout(() => {
-      map.invalidateSize();
-      if (selectedOltId !== 'all') {
-        const matchedOlt = olts.find((x) => String(x.id) === selectedOltId);
-        if (matchedOlt?.lat && matchedOlt?.lng) {
-          map.flyTo([Number(matchedOlt.lat), Number(matchedOlt.lng)], 15, { duration: 0.5 });
-        } else if (filteredBoundsRef.current.length > 0) {
-          map.fitBounds(filteredBoundsRef.current, { padding: [50, 50], maxZoom: 16 });
-        }
-      }
-    }, 100);
+      try {
+        map.invalidateSize({ animate: false });
+      } catch {}
+    }, 120);
     return () => clearTimeout(t);
-  }, [isFullscreen, selectedOltId]);
+  }, [isFullscreen]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -212,6 +223,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
       ? filteredBoundsRef.current
       : allBoundsRef.current;
     if (targetBounds.length > 0) {
+      map.stop();
       map.fitBounds(targetBounds, { padding: [50, 50], maxZoom: 17 });
     }
   }, [fitBoundsTrigger, selectedOltId]);
@@ -285,12 +297,12 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
               dashArray: isCut ? '10, 6' : undefined,
               opacity: 0.9,
             }).addTo(group);
-            line.on('click', () => onSelectElement({ type: 'SEGMENT', data: seg }));
+            line.on('click', () => onSelectElementRef.current({ type: 'SEGMENT', data: seg }));
             if (isCut) {
               const mid = coords[Math.floor(coords.length / 2)];
               L.marker(mid, { icon: createPin('#DC2626', '✂', `CUT: ${seg.code}`, true) })
                 .addTo(group)
-                .on('click', () => onSelectElement({ type: 'SEGMENT', data: seg }));
+                .on('click', () => onSelectElementRef.current({ type: 'SEGMENT', data: seg }));
             }
           }
         }
@@ -305,7 +317,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
         const bg = olt.status === 'online' ? '#2563EB' : olt.status === 'offline' ? '#EF4444' : '#64748B';
         L.marker(pos, { icon: createPin(bg, 'OLT', olt.code) })
           .addTo(group)
-          .on('click', () => onSelectElement({ type: 'OLT', data: olt }));
+          .on('click', () => onSelectElementRef.current({ type: 'OLT', data: olt }));
       }
 
       // 3. Splitters, Joint Boxes & Poles
@@ -322,7 +334,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
           icon: createPin(isFaulty ? '#EF4444' : isSplitter ? '#0284C7' : '#7C3AED', glyph, displayOptions.showJbNames ? node.code : undefined, isFaulty),
         })
           .addTo(group)
-          .on('click', () => onSelectElement({ type: 'NODE', data: node }));
+          .on('click', () => onSelectElementRef.current({ type: 'NODE', data: node }));
       }
 
       // 4. Discovered ONTs (Green = Online, Red = Offline, Grey = Unknown) — real GPS only
@@ -374,14 +386,14 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
               `<div style="min-width:210px;font-family:Inter,sans-serif;font-size:11px;">
                 <div style="font-weight:800;font-size:12px;margin-bottom:4px;">${escapeHtml(o.customerName || o.serialNumber)}</div>
                 <div><b>Serial:</b> ${escapeHtml(o.serialNumber)}</div>
-                <div><b>Status:</b> ${escapeHtml(o.status.toUpperCase())}</div>
+                <div><b>Status:</b> ${escapeHtml(String(o.status || 'unknown').toUpperCase())}</div>
                 <div><b>RX / TX:</b> ${o.rxPowerDbm ?? 'N/A'} / ${o.txPowerDbm ?? 'N/A'} dBm</div>
                 <div><b>Distance:</b> ${o.distanceMeters !== null ? `${o.distanceMeters} m` : 'N/A'}</div>
                 <div><b>OLT / PON:</b> ${escapeHtml(o.oltName || 'N/A')} / ${escapeHtml(o.ponPort || 'N/A')}</div>
                 <a href="https://www.google.com/maps?q=${o.lat},${o.lng}" target="_blank" rel="noreferrer" style="display:inline-block;margin-top:6px;color:#2563EB;font-weight:700;">Open in Google Maps &rarr;</a>
               </div>`
             );
-            m.on('click', () => onSelectElement({ type: 'ONT', data: o }));
+            m.on('click', () => onSelectElementRef.current({ type: 'ONT', data: o }));
           }
         }
       }
@@ -399,7 +411,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
     return () => {
       map.off('zoomend', render);
     };
-  }, [olts, nodes, segments, onts, displayOptions, selectedOltId, clusterEnabled, onSelectElement]);
+  }, [olts, nodes, segments, onts, displayOptions, selectedOltId, clusterEnabled]);
 
   return (
     <div
