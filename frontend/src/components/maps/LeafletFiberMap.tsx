@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
-export type MapToolMode = 'select' | 'place_olt' | 'place_node' | 'draw_cable' | 'pin_ont';
+export type MapToolMode = 'select' | 'place_olt' | 'place_node' | 'draw_cable' | 'pin_ont' | 'set_home';
 
 export interface MapDisplayOptions {
   showLandmarks: boolean;
@@ -82,18 +82,35 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const overlayGroupRef = useRef<L.LayerGroup | null>(null);
+  const userLocationLayerRef = useRef<L.LayerGroup | null>(null);
   const draftGroupRef = useRef<L.LayerGroup | null>(null);
   const hasFittedBoundsRef = useRef(false);
   const allBoundsRef = useRef<L.LatLngTuple[]>([]);
+  const filteredBoundsRef = useRef<L.LatLngTuple[]>([]);
   const onMapClickRef = useRef(onMapClick);
   onMapClickRef.current = onMapClick;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
-    const map = L.map(containerRef.current, { center: [17.385, 78.4867], zoom: 12, zoomControl: true });
+
+    let initialCenter: L.LatLngTuple = [17.385, 78.4867];
+    let initialZoom = 12;
+    try {
+      const savedHome = localStorage.getItem('acs_gis_home_center');
+      if (savedHome) {
+        const parsed = JSON.parse(savedHome);
+        if (Number.isFinite(Number(parsed?.lat)) && Number.isFinite(Number(parsed?.lng))) {
+          initialCenter = [Number(parsed.lat), Number(parsed.lng)];
+          initialZoom = Number(parsed?.zoom) || 14;
+        }
+      }
+    } catch {}
+
+    const map = L.map(containerRef.current, { center: initialCenter, zoom: initialZoom, zoomControl: true });
     const tileCfg = TILE_URLS[viewMode] || TILE_URLS.street;
     const tile = L.tileLayer(tileCfg.url, { attribution: tileCfg.attribution, maxZoom: 19 }).addTo(map);
     const group = L.layerGroup().addTo(map);
+    const userGroup = L.layerGroup().addTo(map);
     const draftGroup = L.layerGroup().addTo(map);
 
     map.on('click', (e: L.LeafletMouseEvent) => {
@@ -105,48 +122,33 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
     mapRef.current = map;
     tileLayerRef.current = tile;
     overlayGroupRef.current = group;
+    userLocationLayerRef.current = userGroup;
     draftGroupRef.current = draftGroup;
 
-    // Auto-center on user's current GPS (on HTTPS) or IP-geolocation fallback (on HTTP IP)
-    const centerOnUser = (lat: number, lng: number, zoomLevel: number, label: string) => {
-      if (!hasFittedBoundsRef.current && mapRef.current) {
-        mapRef.current.setView([lat, lng], zoomLevel);
-        L.circleMarker([lat, lng], {
-          radius: 7,
-          color: '#FFFFFF',
-          weight: 2.5,
-          fillColor: '#2563EB',
-          fillOpacity: 1,
-        })
-          .bindTooltip(label)
-          .addTo(group);
-      }
-    };
-
+    // Auto-center only on real browser GPS when on HTTPS; never jump automatically to approximate IP-PoP locations on HTTP
     if (typeof navigator !== 'undefined' && navigator.geolocation && window.isSecureContext) {
       navigator.geolocation.getCurrentPosition(
-        (pos) => centerOnUser(pos.coords.latitude, pos.coords.longitude, 15, 'Your Current GPS Location'),
-        () => {
-          fetch('https://ipwho.is/')
-            .then((r) => r.json())
-            .then((j) => {
-              if (j?.success && Number.isFinite(j.latitude) && Number.isFinite(j.longitude)) {
-                centerOnUser(j.latitude, j.longitude, 13, 'Approximate Location (HTTP)');
-              }
-            })
-            .catch(() => {});
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          if (!mapRef.current || !userLocationLayerRef.current) return;
+          userLocationLayerRef.current.clearLayers();
+          L.circleMarker([lat, lng], {
+            radius: 7,
+            color: '#FFFFFF',
+            weight: 2.5,
+            fillColor: '#2563EB',
+            fillOpacity: 1,
+          })
+            .bindTooltip('Your Current GPS Location')
+            .addTo(userLocationLayerRef.current);
+          if (!hasFittedBoundsRef.current) {
+            mapRef.current.setView([lat, lng], 15);
+          }
         },
+        () => {},
         { enableHighAccuracy: true, timeout: 6000 }
       );
-    } else {
-      fetch('https://ipwho.is/')
-        .then((r) => r.json())
-        .then((j) => {
-          if (j?.success && Number.isFinite(j.latitude) && Number.isFinite(j.longitude)) {
-            centerOnUser(j.latitude, j.longitude, 13, 'Approximate Location (HTTP)');
-          }
-        })
-        .catch(() => {});
     }
 
     return () => {
@@ -154,6 +156,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
       mapRef.current = null;
       tileLayerRef.current = null;
       overlayGroupRef.current = null;
+      userLocationLayerRef.current = null;
       draftGroupRef.current = null;
     };
   }, []);
@@ -169,21 +172,49 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusTarget?.lat || !focusTarget?.lng) return;
-    map.flyTo([focusTarget.lat, focusTarget.lng], focusTarget.zoom || 17, { duration: 0.65 });
+    hasFittedBoundsRef.current = true;
+    map.flyTo([focusTarget.lat, focusTarget.lng], focusTarget.zoom || 16, { duration: 0.65 });
+    if (userLocationLayerRef.current) {
+      userLocationLayerRef.current.clearLayers();
+      L.circleMarker([focusTarget.lat, focusTarget.lng], {
+        radius: 7,
+        color: '#FFFFFF',
+        weight: 2.5,
+        fillColor: '#2563EB',
+        fillOpacity: 1,
+      })
+        .bindTooltip('Selected Focus Location')
+        .addTo(userLocationLayerRef.current);
+    }
   }, [focusTarget]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const t = setTimeout(() => map.invalidateSize(), 80);
+    const t = setTimeout(() => {
+      map.invalidateSize();
+      if (selectedOltId !== 'all') {
+        const matchedOlt = olts.find((x) => String(x.id) === selectedOltId);
+        if (matchedOlt?.lat && matchedOlt?.lng) {
+          map.flyTo([Number(matchedOlt.lat), Number(matchedOlt.lng)], 15, { duration: 0.5 });
+        } else if (filteredBoundsRef.current.length > 0) {
+          map.fitBounds(filteredBoundsRef.current, { padding: [50, 50], maxZoom: 16 });
+        }
+      }
+    }, 100);
     return () => clearTimeout(t);
-  }, [isFullscreen]);
+  }, [isFullscreen, selectedOltId]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || fitBoundsTrigger === 0 || allBoundsRef.current.length === 0) return;
-    map.fitBounds(allBoundsRef.current, { padding: [50, 50], maxZoom: 17 });
-  }, [fitBoundsTrigger]);
+    if (!map || fitBoundsTrigger === 0) return;
+    const targetBounds = selectedOltId !== 'all' && filteredBoundsRef.current.length > 0
+      ? filteredBoundsRef.current
+      : allBoundsRef.current;
+    if (targetBounds.length > 0) {
+      map.fitBounds(targetBounds, { padding: [50, 50], maxZoom: 17 });
+    }
+  }, [fitBoundsTrigger, selectedOltId]);
 
   useEffect(() => {
     const draftGroup = draftGroupRef.current;
@@ -298,9 +329,9 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
       if (displayOptions.showOnus) {
         const gpsOnts = onts.filter((o) => {
           if (!o.hasGps || !o.lat || !o.lng) return false;
-          if (selectedOltId !== 'all' && o.oltName && !String(o.oltName).includes(selectedOltId)) {
+          if (selectedOltId !== 'all') {
             const matchedOlt = olts.find((x) => String(x.id) === selectedOltId);
-            if (matchedOlt && o.oltName !== matchedOlt.name) return false;
+            if (matchedOlt && o.oltName !== matchedOlt.name && o.oltName !== matchedOlt.ipAddress) return false;
           }
           if (o.status === 'online' && !displayOptions.showOnline) return false;
           if (o.status === 'offline' && !displayOptions.showOffline) return false;
@@ -356,6 +387,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
       }
 
       allBoundsRef.current = bounds;
+      filteredBoundsRef.current = bounds;
       if (bounds.length > 0 && !hasFittedBoundsRef.current) {
         map.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 });
         hasFittedBoundsRef.current = true;
@@ -381,6 +413,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
           {mapTool === 'place_olt' && 'Click map to set real GPS for OLT'}
           {mapTool === 'place_node' && 'Click map to place Splitter / Joint Box / Pole'}
           {mapTool === 'pin_ont' && 'Click map to save real GPS for selected ONT/Customer'}
+          {mapTool === 'set_home' && 'Click map to set your saved base / town location'}
           {mapTool === 'draw_cable' && `Click along route to draw Fiber Cable (${draftCablePoints.length} pts)`}
         </div>
       )}

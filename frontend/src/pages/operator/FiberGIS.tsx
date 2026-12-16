@@ -4,17 +4,21 @@ import {
   AlertTriangle,
   Box,
   Cable,
+  Crosshair,
   Globe,
   Layers,
   MapPin,
   Maximize2,
   Minimize2,
   Moon,
+  Navigation,
   RefreshCw,
   Server,
   ShieldAlert,
   Split,
   Sun,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { Shell } from '../../components/layout/Shell.js';
 import { Badge } from '../../components/ui/Badge.js';
@@ -66,6 +70,12 @@ export const FiberGIS: React.FC = () => {
   const [isAddCableOpen, setIsAddCableOpen] = useState(false);
   const [cableForm, setCableForm] = useState({ cableCode: '', name: '', lengthMeters: 100, coordinatesRaw: '' });
   const [oltGpsTarget, setOltGpsTarget] = useState<any>(null);
+  const [isLocationPickerOpen, setIsLocationPickerOpen] = useState(false);
+  const [locationQuery, setLocationQuery] = useState('');
+  const [locationResults, setLocationResults] = useState<any[]>([]);
+  const [isSearchingLocation, setIsSearchingLocation] = useState(false);
+  const [manualLatLng, setManualLatLng] = useState('');
+  const [isMutatingAsset, setIsMutatingAsset] = useState(false);
 
   const loadDiscovery = useCallback(async (performSync = true, silent = false) => {
     if (!silent) setIsLoading(true);
@@ -128,25 +138,47 @@ export const FiberGIS: React.FC = () => {
     return Math.max(10, Math.round(total));
   };
 
+  const saveHomeCenter = (lat: number, lng: number, zoom = 15) => {
+    try {
+      localStorage.setItem('acs_gis_home_center', JSON.stringify({ lat, lng, zoom }));
+    } catch {}
+  };
+
   const handleMapClick = async (lat: number, lng: number) => {
-    if (mapTool === 'place_node') {
-      setNodeForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }));
-      setMapTool('select');
-      setIsAddNodeOpen(true);
-    } else if (mapTool === 'place_olt' && oltGpsTarget) {
-      await api.updateOlt(oltGpsTarget.id, { location: { lat, lng } });
-      setOltGpsTarget(null);
-      setMapTool('select');
-      setNotice(`OLT ${oltGpsTarget.code} GPS saved (${lat}, ${lng})`);
-      loadDiscovery(false, true);
-    } else if (mapTool === 'pin_ont' && pinOntTarget?.customerId) {
-      await api.updateCustomer(pinOntTarget.customerId, { address: { coordinates: { lat, lng } } });
-      setPinOntTarget(null);
-      setMapTool('select');
-      setNotice(`ONT ${pinOntTarget.serialNumber} GPS saved (${lat}, ${lng})`);
-      loadDiscovery(false, true);
-    } else if (mapTool === 'draw_cable') {
-      setDraftCablePoints((prev) => [...prev, { lat, lng }]);
+    try {
+      if (mapTool === 'place_node') {
+        setNodeForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }));
+        setMapTool('select');
+        setIsAddNodeOpen(true);
+      } else if (mapTool === 'place_olt' && oltGpsTarget) {
+        const res = await api.updateOlt(oltGpsTarget.id, { location: { lat, lng } });
+        if (!res?.success) throw new Error(res?.error || 'Failed to save OLT location');
+        if (!localStorage.getItem('acs_gis_home_center')) saveHomeCenter(lat, lng, 15);
+        setFocusTarget({ lat, lng, zoom: 16, ts: Date.now() });
+        setOltGpsTarget(null);
+        setMapTool('select');
+        setNotice(`OLT ${oltGpsTarget.code || oltGpsTarget.name} GPS saved (${lat}, ${lng})`);
+        loadDiscovery(false, true);
+      } else if (mapTool === 'pin_ont' && pinOntTarget) {
+        const res = await api.updateGisOntLocation(pinOntTarget.id, lat, lng);
+        if (!res?.success) throw new Error(res?.error || 'Failed to save ONT location');
+        if (!localStorage.getItem('acs_gis_home_center')) saveHomeCenter(lat, lng, 16);
+        setFocusTarget({ lat, lng, zoom: 17, ts: Date.now() });
+        setPinOntTarget(null);
+        setMapTool('select');
+        setSelectedElement(null);
+        setNotice(`ONT ${pinOntTarget.serialNumber} GPS saved (${lat}, ${lng})`);
+        loadDiscovery(false, true);
+      } else if (mapTool === 'set_home') {
+        saveHomeCenter(lat, lng, 15);
+        setFocusTarget({ lat, lng, zoom: 15, ts: Date.now() });
+        setMapTool('select');
+        setNotice(`Saved base map location (${lat}, ${lng})`);
+      } else if (mapTool === 'draw_cable') {
+        setDraftCablePoints((prev) => [...prev, { lat, lng }]);
+      }
+    } catch (err: any) {
+      setNotice(err?.message || 'Map action failed');
     }
   };
 
@@ -155,25 +187,19 @@ export const FiberGIS: React.FC = () => {
       if (target === 'node') {
         setNodeForm((p) => ({ ...p, lat: String(lat), lng: String(lng) }));
       } else {
-        setFocusTarget({ lat, lng, zoom: target === 'map' && sourceLabel === 'IP' ? 13 : 17, ts: Date.now() });
+        saveHomeCenter(lat, lng, sourceLabel === 'IP' ? 13 : 16);
+        setFocusTarget({ lat, lng, zoom: sourceLabel === 'IP' ? 13 : 16, ts: Date.now() });
       }
       setNotice(`Location centered (${sourceLabel}: ${lat}, ${lng})`);
     };
 
-    const fallbackToIpGeo = async () => {
-      try {
-        const res = await fetch('https://ipwho.is/');
-        const json = await res.json();
-        if (json?.success && Number.isFinite(json.latitude) && Number.isFinite(json.longitude)) {
-          applyCoords(Number(json.latitude.toFixed(6)), Number(json.longitude.toFixed(6)), 'IP');
-          return;
-        }
-      } catch {}
-      setNotice('Browser GPS requires HTTPS; please enter coordinates or click directly on the map.');
-    };
-
     if (!navigator.geolocation || (typeof window !== 'undefined' && !window.isSecureContext)) {
-      await fallbackToIpGeo();
+      if (target === 'map') {
+        setIsLocationPickerOpen(true);
+        setNotice('Browser GPS is blocked on HTTP; search your town, paste lat/lng, or click Set on Map.');
+      } else {
+        setNotice('Browser GPS requires HTTPS; please enter coordinates or click directly on the map.');
+      }
       return;
     }
 
@@ -182,10 +208,152 @@ export const FiberGIS: React.FC = () => {
         applyCoords(Number(pos.coords.latitude.toFixed(6)), Number(pos.coords.longitude.toFixed(6)), 'GPS');
       },
       () => {
-        fallbackToIpGeo();
+        if (target === 'map') {
+          setIsLocationPickerOpen(true);
+          setNotice('GPS permission denied/unavailable; search your town or click directly on the map.');
+        } else {
+          setNotice('GPS unavailable; please click directly on the map.');
+        }
       },
       { enableHighAccuracy: true, timeout: 8000 }
     );
+  };
+
+  const handleSearchTownLocation = async () => {
+    const q = locationQuery.trim();
+    if (!q) return;
+    setIsSearchingLocation(true);
+    try {
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`);
+      const json = await res.json();
+      setLocationResults(Array.isArray(json) ? json : []);
+    } catch {
+      setLocationResults([]);
+      setNotice('Unable to reach geocoder; click "Pick on Map" or enter lat, lng manually.');
+    } finally {
+      setIsSearchingLocation(false);
+    }
+  };
+
+  const applySelectedLocation = (lat: number, lng: number, label?: string) => {
+    const cleanLat = Number(lat.toFixed(6));
+    const cleanLng = Number(lng.toFixed(6));
+    saveHomeCenter(cleanLat, cleanLng, 15);
+    setFocusTarget({ lat: cleanLat, lng: cleanLng, zoom: 15, ts: Date.now() });
+    setIsLocationPickerOpen(false);
+    setNotice(`Map centered on ${label || `${cleanLat}, ${cleanLng}`}`);
+  };
+
+  const handleApplyManualCoords = () => {
+    const parts = manualLatLng.split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n));
+    if (parts.length < 2 || parts[0] < -90 || parts[0] > 90 || parts[1] < -180 || parts[1] > 180) {
+      setNotice('Enter valid coordinates like: 17.3850, 78.4867');
+      return;
+    }
+    applySelectedLocation(parts[0], parts[1], `${parts[0].toFixed(5)}, ${parts[1].toFixed(5)}`);
+  };
+
+  const handleSelectOltChange = (nextOltId: string) => {
+    setSelectedOltId(nextOltId);
+    if (nextOltId === 'all') {
+      setSelectedElement(null);
+      setFitBoundsTrigger((n) => n + 1);
+      return;
+    }
+    const olt = (data?.olts || []).find((o: any) => String(o.id) === nextOltId);
+    if (olt) {
+      setSelectedElement({ type: 'OLT', data: olt });
+      if (olt.hasGps && olt.lat && olt.lng) {
+        setFocusTarget({ lat: Number(olt.lat), lng: Number(olt.lng), zoom: 15, ts: Date.now() });
+      } else {
+        const oltOntWithGps = (data?.onts || []).find(
+          (ont: any) => ont.hasGps && ont.lat && ont.lng && (ont.oltName === olt.name || ont.oltName === olt.ipAddress)
+        );
+        if (oltOntWithGps) {
+          setFocusTarget({ lat: Number(oltOntWithGps.lat), lng: Number(oltOntWithGps.lng), zoom: 15, ts: Date.now() });
+        } else {
+          setNotice(`OLT "${olt.name}" has no GPS yet — click "Set OLT GPS" or "Set Area" to place it.`);
+        }
+      }
+    }
+  };
+
+  const handleUntagOnt = async (ont: any) => {
+    if (!ont?.id || String(ont.id).startsWith('olt_')) {
+      setNotice('Only ACS-discovered ONTs have saved GPS tags.');
+      return;
+    }
+    setIsMutatingAsset(true);
+    try {
+      const res = await api.clearGisOntLocation(ont.id);
+      if (!res?.success) throw new Error(res?.error || 'Failed to remove ONT location tag');
+      setSelectedElement(null);
+      setNotice(`Removed map tag for ONT ${ont.serialNumber}`);
+      await loadDiscovery(false, true);
+    } catch (err: any) {
+      setNotice(err?.message || 'Failed to remove ONT location tag');
+    } finally {
+      setIsMutatingAsset(false);
+    }
+  };
+
+  const handleDeleteOntDevice = async (ont: any) => {
+    if (!ont?.id || String(ont.id).startsWith('olt_')) return;
+    if (!window.confirm(`Delete ONT "${ont.serialNumber}" completely from ACS?`)) return;
+    setIsMutatingAsset(true);
+    try {
+      const res = await api.deleteDevice(ont.id);
+      if (!res?.success) throw new Error(res?.error || 'Failed to delete ONT device');
+      setSelectedElement(null);
+      setNotice(`Deleted ONT ${ont.serialNumber}`);
+      await loadDiscovery(false, true);
+    } catch (err: any) {
+      setNotice(err?.message || 'Failed to delete ONT device');
+    } finally {
+      setIsMutatingAsset(false);
+    }
+  };
+
+  const handleClearOltGps = async (olt: any) => {
+    setIsMutatingAsset(true);
+    try {
+      const res = await api.updateOlt(olt.id, { location: { lat: 0, lng: 0 } });
+      if (!res?.success) throw new Error(res?.error || 'Failed to clear OLT GPS');
+      setSelectedElement(null);
+      setNotice(`Cleared GPS tag for OLT ${olt.name}`);
+      await loadDiscovery(false, true);
+    } catch (err: any) {
+      setNotice(err?.message || 'Failed to clear OLT GPS');
+    } finally {
+      setIsMutatingAsset(false);
+    }
+  };
+
+  const handleDeleteSelectedAsset = async () => {
+    if (!selectedElement) return;
+    setIsMutatingAsset(true);
+    try {
+      if (selectedElement.type === 'NODE') {
+        if (!window.confirm(`Delete ${selectedElement.data.name || selectedElement.data.code}?`)) return;
+        await api.deleteFiberNode(selectedElement.data.id);
+        setNotice(`Deleted node ${selectedElement.data.code}`);
+      } else if (selectedElement.type === 'SEGMENT') {
+        if (!window.confirm(`Delete fiber cable ${selectedElement.data.name || selectedElement.data.code}?`)) return;
+        await api.deleteFiberSegment(selectedElement.data.id);
+        setNotice(`Deleted cable ${selectedElement.data.code}`);
+      } else if (selectedElement.type === 'OLT') {
+        if (!window.confirm(`Delete OLT ${selectedElement.data.name}?`)) return;
+        await api.deleteOlt(selectedElement.data.id);
+        if (selectedOltId === String(selectedElement.data.id)) setSelectedOltId('all');
+        setNotice(`Deleted OLT ${selectedElement.data.name}`);
+      }
+      setSelectedElement(null);
+      await loadDiscovery(false, true);
+    } catch (err: any) {
+      setNotice(err?.message || 'Delete failed');
+    } finally {
+      setIsMutatingAsset(false);
+    }
   };
 
   const handleSearchJump = () => {
@@ -283,8 +451,10 @@ export const FiberGIS: React.FC = () => {
   const summary = data?.summary || {};
   const faultAlerts: any[] = data?.faultAlerts || [];
   const topologyTree: any[] = data?.topologyTree || [];
-  const unplacedOnts = (data?.onts || []).filter((o: any) => !o.hasGps && o.customerId);
+  const unplacedOnts = (data?.onts || []).filter((o: any) => !o.hasGps && !String(o.id).startsWith('olt_'));
+  const taggedOnts = (data?.onts || []).filter((o: any) => o.hasGps && !String(o.id).startsWith('olt_'));
   const unplacedOlts = (data?.olts || []).filter((o: any) => !o.hasGps);
+  const activeSelectedOlt = selectedOltId !== 'all' ? (data?.olts || []).find((o: any) => String(o.id) === selectedOltId) : null;
 
   return (
     <Shell
@@ -386,14 +556,218 @@ export const FiberGIS: React.FC = () => {
               <span>AUTO-DISCOVERY LIVE • {lastSync.toLocaleTimeString('en-GB', { hour12: false })}</span>
             </div>
 
+            {/* Selected Asset Inspector & Delete / Re-Pin Actions (works in Normal & Fullscreen) */}
+            {selectedElement && (
+              <div className="absolute top-14 right-3 z-[600] w-80 max-w-[92vw] bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-3.5 shadow-2xl text-xs space-y-2.5">
+                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
+                  <div className="min-w-0">
+                    <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-bold text-slate-700 uppercase mb-1">
+                      {selectedElement.type}
+                    </span>
+                    <p className="font-bold text-slate-900 truncate">
+                      {selectedElement.data.customerName || selectedElement.data.name || selectedElement.data.serialNumber || selectedElement.data.code}
+                    </p>
+                    {selectedElement.data.serialNumber && (
+                      <p className="font-mono text-[11px] text-slate-500">{selectedElement.data.serialNumber}</p>
+                    )}
+                  </div>
+                  <button type="button" onClick={() => setSelectedElement(null)} className="p-1 rounded-lg hover:bg-slate-100 text-slate-500">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {selectedElement.type === 'ONT' && (
+                  <div className="space-y-1.5 text-[11px] text-slate-600">
+                    <div className="flex justify-between">
+                      <span>Status:</span>
+                      <span className="font-bold uppercase text-slate-900">{selectedElement.data.status}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>OLT / PON:</span>
+                      <span className="font-mono text-slate-800">{selectedElement.data.oltName || 'N/A'} / {selectedElement.data.ponPort || 'N/A'}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>RX / TX Power:</span>
+                      <span className="font-mono text-slate-800">{selectedElement.data.rxPowerDbm ?? 'N/A'} / {selectedElement.data.txPowerDbm ?? 'N/A'} dBm</span>
+                    </div>
+                    {selectedElement.data.lat && selectedElement.data.lng && (
+                      <div className="flex justify-between">
+                        <span>GPS:</span>
+                        <span className="font-mono text-slate-800">{Number(selectedElement.data.lat).toFixed(5)}, {Number(selectedElement.data.lng).toFixed(5)}</span>
+                      </div>
+                    )}
+                    <div className="pt-2 flex flex-wrap gap-1.5">
+                      {!String(selectedElement.data.id).startsWith('olt_') && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isMutatingAsset}
+                            onClick={() => {
+                              setPinOntTarget(selectedElement.data);
+                              setMapTool('pin_ont');
+                              setNotice(`Click map to move/re-pin ONT ${selectedElement.data.serialNumber}`);
+                            }}
+                            className="flex-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center justify-center gap-1"
+                          >
+                            <MapPin className="w-3.5 h-3.5" /> Re-Pin
+                          </button>
+                          {selectedElement.data.hasGps && (
+                            <button
+                              type="button"
+                              disabled={isMutatingAsset}
+                              onClick={() => handleUntagOnt(selectedElement.data)}
+                              className="flex-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold flex items-center justify-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Remove Tag
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isMutatingAsset}
+                            onClick={() => handleDeleteOntDevice(selectedElement.data)}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold flex items-center justify-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Delete ONT Device
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {selectedElement.type === 'OLT' && (
+                  <div className="space-y-1.5 text-[11px] text-slate-600">
+                    <div className="flex justify-between"><span>IP:</span><span className="font-mono text-slate-800">{selectedElement.data.ipAddress || 'N/A'}</span></div>
+                    <div className="flex justify-between"><span>Status:</span><span className="font-bold uppercase text-slate-900">{selectedElement.data.status}</span></div>
+                    {selectedElement.data.hasGps && (
+                      <div className="flex justify-between"><span>GPS:</span><span className="font-mono text-slate-800">{Number(selectedElement.data.lat).toFixed(5)}, {Number(selectedElement.data.lng).toFixed(5)}</span></div>
+                    )}
+                    <div className="pt-2 flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isMutatingAsset}
+                        onClick={() => {
+                          setOltGpsTarget(selectedElement.data);
+                          setMapTool('place_olt');
+                          setNotice(`Click map to set GPS for OLT ${selectedElement.data.name}`);
+                        }}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center justify-center gap-1"
+                      >
+                        <MapPin className="w-3.5 h-3.5" /> Move OLT
+                      </button>
+                      {selectedElement.data.hasGps && (
+                        <button
+                          type="button"
+                          disabled={isMutatingAsset}
+                          onClick={() => handleClearOltGps(selectedElement.data)}
+                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold flex items-center justify-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Clear GPS
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {(selectedElement.type === 'NODE' || selectedElement.type === 'SEGMENT') && (
+                  <div className="space-y-1.5 text-[11px] text-slate-600">
+                    <div className="flex justify-between"><span>Code:</span><span className="font-mono text-slate-800">{selectedElement.data.code}</span></div>
+                    {selectedElement.data.lengthMeters != null && (
+                      <div className="flex justify-between"><span>Length:</span><span className="font-mono text-slate-800">{selectedElement.data.lengthMeters} m</span></div>
+                    )}
+                    <div className="pt-2">
+                      <button
+                        type="button"
+                        disabled={isMutatingAsset}
+                        onClick={handleDeleteSelectedAsset}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold flex items-center justify-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete {selectedElement.type === 'NODE' ? 'Node' : 'Cable'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Quick Town / Coordinate Picker Popover (works in Normal & Fullscreen) */}
+            {isLocationPickerOpen && (
+              <div className="absolute top-14 left-3 z-[600] w-80 max-w-[92vw] bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-3.5 shadow-2xl text-xs space-y-2.5">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="font-bold text-slate-900 flex items-center gap-1.5"><Crosshair className="w-3.5 h-3.5 text-blue-600" /> Set Your Map Location</span>
+                  <button type="button" onClick={() => setIsLocationPickerOpen(false)} className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"><X className="w-4 h-4" /></button>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="Search city / town / area..."
+                    value={locationQuery}
+                    onChange={(e) => setLocationQuery(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleSearchTownLocation()}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                  />
+                  <button type="button" onClick={handleSearchTownLocation} disabled={isSearchingLocation} className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">
+                    {isSearchingLocation ? '...' : 'Go'}
+                  </button>
+                </div>
+                {locationResults.length > 0 && (
+                  <div className="max-h-36 overflow-y-auto space-y-1 border-t border-slate-100 pt-1.5">
+                    {locationResults.map((r: any, idx: number) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => applySelectedLocation(Number(r.lat), Number(r.lon), r.display_name?.split(',')[0])}
+                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-blue-50 text-[11px] text-slate-700 border border-slate-100"
+                      >
+                        {r.display_name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-1.5 pt-1 border-t border-slate-100">
+                  <input
+                    type="text"
+                    placeholder="Or paste lat, lng (e.g. 17.44, 78.39)"
+                    value={manualLatLng}
+                    onChange={(e) => setManualLatLng(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleApplyManualCoords()}
+                    className="flex-1 px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-mono"
+                  />
+                  <button type="button" onClick={handleApplyManualCoords} className="px-2 py-1 rounded-lg bg-slate-800 text-white text-[11px] font-semibold">Pin</button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setIsLocationPickerOpen(false); setMapTool('set_home'); setNotice('Click your town/office on the map to save it.'); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold flex items-center justify-center gap-1"
+                >
+                  <Navigation className="w-3.5 h-3.5" /> Pick Base Location Directly on Map
+                </button>
+              </div>
+            )}
+
             {/* Bottom-Center Floating Control Dock */}
             <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[500] w-[96%] max-w-5xl bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl px-4 py-2.5 shadow-2xl space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <select value={selectedOltId} onChange={(e) => setSelectedOltId(e.target.value)} className="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold">
+                  <select value={selectedOltId} onChange={(e) => handleSelectOltChange(e.target.value)} className="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold">
                     <option value="all">All OLTs ({data?.olts?.length || 0})</option>
-                    {(data?.olts || []).map((o: any) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                    {(data?.olts || []).map((o: any) => <option key={o.id} value={o.id}>{o.name}{o.hasGps ? '' : ' (No GPS)'}</option>)}
                   </select>
+                  {activeSelectedOlt && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOltGpsTarget(activeSelectedOlt);
+                        setMapTool('place_olt');
+                        setNotice(`Click map to place GPS for OLT "${activeSelectedOlt.name}"`);
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold ${
+                        activeSelectedOlt.hasGps ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-amber-500 text-white'
+                      }`}
+                    >
+                      {activeSelectedOlt.hasGps ? 'Move OLT' : 'Set OLT GPS'}
+                    </button>
+                  )}
                   <input type="text" placeholder="Search OLT / Node / ONT..." value={mapSearch} onChange={(e) => setMapSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSearchJump()} className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs w-44" />
                   <Button size="sm" variant="primary" onClick={handleSearchJump}>Find</Button>
                 </div>
@@ -406,6 +780,7 @@ export const FiberGIS: React.FC = () => {
                     <button onClick={() => { setCableForm((p) => ({ ...p, lengthMeters: computePathLengthMeters(draftCablePoints), coordinatesRaw: JSON.stringify(draftCablePoints) })); setDraftCablePoints([]); setMapTool('select'); setIsAddCableOpen(true); }} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">Save ({computePathLengthMeters(draftCablePoints)}m)</button>
                   )}
                   <button onClick={() => captureMobileGps('map')} className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">My GPS</button>
+                  <button onClick={() => setIsLocationPickerOpen((v) => !v)} className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 text-[11px] font-semibold">Set Area</button>
                   <button onClick={() => setFitBoundsTrigger((n) => n + 1)} className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">Fit</button>
                   <button onClick={handleExportGeoJson} className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold">GeoJSON</button>
                   <button onClick={handleExportKml} className="px-2 py-1 rounded-lg bg-sky-50 text-sky-700 text-[11px] font-bold">KML</button>
@@ -497,27 +872,49 @@ export const FiberGIS: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 3: ONE-TIME GPS PLACEMENT FOR DISCOVERED ASSETS MISSING GPS */}
+        {/* TAB 3: GPS PLACEMENT & TAGGED ONT MANAGEMENT */}
         {activeTab === 'unplaced' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
-              <h3 className="text-xs font-bold uppercase text-slate-500">Discovered OLTs Missing GPS ({unplacedOlts.length})</h3>
-              {unplacedOlts.map((o: any) => (
-                <div key={o.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                  <div><p className="font-bold text-slate-900">{o.name}</p><p className="font-mono text-slate-500">{o.ipAddress}</p></div>
-                  <Button size="sm" variant="outline" onClick={() => { setOltGpsTarget(o); setMapTool('place_olt'); setActiveTab('map'); }}>Click Map to Place</Button>
-                </div>
-              ))}
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+                <h3 className="text-xs font-bold uppercase text-slate-500">Discovered OLTs Missing GPS ({unplacedOlts.length})</h3>
+                {unplacedOlts.map((o: any) => (
+                  <div key={o.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                    <div><p className="font-bold text-slate-900">{o.name}</p><p className="font-mono text-slate-500">{o.ipAddress}</p></div>
+                    <Button size="sm" variant="outline" onClick={() => { setOltGpsTarget(o); setMapTool('place_olt'); setActiveTab('map'); }}>Click Map to Place</Button>
+                  </div>
+                ))}
+              </div>
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 max-h-[420px] overflow-y-auto">
+                <h3 className="text-xs font-bold uppercase text-slate-500">Discovered ONTs Missing GPS ({unplacedOnts.length})</h3>
+                {unplacedOnts.map((o: any) => (
+                  <div key={o.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                    <div><p className="font-bold text-slate-900">{o.customerName || o.serialNumber}</p><p className="font-mono text-slate-500">{o.serialNumber}</p></div>
+                    <Button size="sm" variant="outline" onClick={() => { setPinOntTarget(o); setMapTool('pin_ont'); setActiveTab('map'); }}>Click Map to Pin</Button>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 max-h-[420px] overflow-y-auto">
-              <h3 className="text-xs font-bold uppercase text-slate-500">Discovered ONTs Missing GPS ({unplacedOnts.length})</h3>
-              {unplacedOnts.map((o: any) => (
-                <div key={o.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                  <div><p className="font-bold text-slate-900">{o.customerName || o.serialNumber}</p><p className="font-mono text-slate-500">{o.serialNumber}</p></div>
-                  <Button size="sm" variant="outline" onClick={() => { setPinOntTarget(o); setMapTool('pin_ont'); setActiveTab('map'); }}>Click Map to Pin</Button>
+
+            {taggedOnts.length > 0 && (
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 max-h-[360px] overflow-y-auto">
+                <h3 className="text-xs font-bold uppercase text-slate-500">Tagged ONTs on Map ({taggedOnts.length})</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {taggedOnts.map((o: any) => (
+                    <div key={o.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs gap-2">
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 truncate">{o.customerName || o.serialNumber}</p>
+                        <p className="font-mono text-[11px] text-slate-500 truncate">{o.serialNumber} • {Number(o.lat).toFixed(5)}, {Number(o.lng).toFixed(5)}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button size="sm" variant="outline" onClick={() => { setPinOntTarget(o); setMapTool('pin_ont'); setActiveTab('map'); setFocusTarget({ lat: Number(o.lat), lng: Number(o.lng), zoom: 17, ts: Date.now() }); }}>Re-Pin</Button>
+                        <Button size="sm" variant="danger" onClick={() => handleUntagOnt(o)}>Delete Tag</Button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </div>
+            )}
           </div>
         )}
 

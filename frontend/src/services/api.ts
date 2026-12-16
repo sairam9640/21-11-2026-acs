@@ -955,6 +955,19 @@ class ApiService {
     return this.request('/operator/gis/sync-discovery', { method: 'POST' });
   }
 
+  async updateGisOntLocation(deviceId: string, lat: number, lng: number) {
+    return this.request(`/operator/gis/onts/${deviceId}/location`, {
+      method: 'PUT',
+      body: JSON.stringify({ lat, lng }),
+    });
+  }
+
+  async clearGisOntLocation(deviceId: string) {
+    return this.request(`/operator/gis/onts/${deviceId}/location`, {
+      method: 'DELETE',
+    });
+  }
+
   async universalTrace(query: string, type = 'auto') {
     return this.request(`/operator/gis/trace?q=${encodeURIComponent(query)}&type=${encodeURIComponent(type)}`);
   }

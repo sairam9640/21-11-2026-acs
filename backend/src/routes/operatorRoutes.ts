@@ -847,15 +847,27 @@ operatorRouter.put('/customers/:id', async (req: AuthenticatedRequest, res: Resp
     if (altPhone !== undefined) (customer as any).altPhone = altPhone;
     if (email) customer.email = email.trim();
     if (address) {
+      const existingCoords = (customer.address as any)?.coordinates || { lat: 0, lng: 0 };
+      let nextCoords = existingCoords;
+      if (address.coordinates === null) {
+        nextCoords = { lat: 0, lng: 0 };
+      } else if (address.coordinates && typeof address.coordinates === 'object') {
+        const latNum = Number(address.coordinates.lat);
+        const lngNum = Number(address.coordinates.lng);
+        if (Number.isFinite(latNum) && Number.isFinite(lngNum)) {
+          nextCoords = { lat: latNum, lng: lngNum };
+        }
+      }
       customer.address = {
-        door: address.door || customer.address?.door || '',
-        building: address.building || customer.address?.building || '',
-        street: address.street || customer.address?.street || 'Main Road',
-        landmark: address.landmark || (customer.address as any)?.landmark || '',
-        area: address.area || customer.address?.area || 'Central Area',
-        city: address.city || customer.address?.city || 'Hyderabad',
-        state: address.state || customer.address?.state || 'Telangana',
-        pincode: address.pincode || customer.address?.pincode || '500081',
+        door: address.door ?? customer.address?.door ?? '',
+        building: address.building ?? customer.address?.building ?? '',
+        street: address.street ?? customer.address?.street ?? 'Main Road',
+        landmark: address.landmark ?? (customer.address as any)?.landmark ?? '',
+        area: address.area ?? customer.address?.area ?? 'Central Area',
+        city: address.city ?? customer.address?.city ?? 'Hyderabad',
+        state: address.state ?? customer.address?.state ?? 'Telangana',
+        pincode: address.pincode ?? customer.address?.pincode ?? '500081',
+        coordinates: nextCoords,
       } as any;
     }
     if (servicePlan) {
@@ -6940,22 +6952,30 @@ operatorRouter.put('/network/olts/:id', async (req: AuthenticatedRequest, res: R
     const { id } = req.params;
     const { name, code, ipAddress, vendor, modelName, totalSlots, totalPonPorts, location, photos, status } = req.body;
 
+    const existing = await OLT.findOne({ _id: id, tenantId });
+    if (!existing) return res.status(404).json({ success: false, error: 'OLT not found' });
+
+    const updates: Record<string, any> = {};
+    if (name !== undefined) updates.name = name;
+    if (code !== undefined) updates.code = code?.trim()?.toUpperCase();
+    if (ipAddress !== undefined) updates.ipAddress = ipAddress;
+    if (vendor !== undefined) updates.vendor = vendor;
+    if (modelName !== undefined) updates.modelName = modelName;
+    if (totalSlots !== undefined) updates.totalSlots = totalSlots;
+    if (totalPonPorts !== undefined) updates.totalPonPorts = totalPonPorts;
+    if (photos !== undefined) updates.photos = photos;
+    if (status !== undefined) updates.status = status;
+    if (location !== undefined) {
+      if (location === null) {
+        updates.location = { ...(existing.location || {}), lat: 0, lng: 0 };
+      } else {
+        updates.location = { ...(existing.location || {}), ...location };
+      }
+    }
+
     const olt = await OLT.findOneAndUpdate(
       { _id: id, tenantId },
-      {
-        $set: {
-          name,
-          code: code?.trim()?.toUpperCase(),
-          ipAddress,
-          vendor,
-          modelName,
-          totalSlots,
-          totalPonPorts,
-          location,
-          photos,
-          status,
-        },
-      },
+      { $set: updates },
       { new: true }
     );
 
@@ -7499,6 +7519,65 @@ operatorRouter.post('/gis/sync-discovery', async (req: AuthenticatedRequest, res
   try {
     const data = await GisAutoDiscoveryService.syncAndBuildTopology(req.tenantId!, true);
     return res.json({ success: true, ...data });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * 10.0c Pin or Delete/Untag GPS Location for an ONT (supports both Customer-linked and unlinked ACS ONTs)
+ */
+operatorRouter.put('/gis/onts/:id/location', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const { id } = req.params;
+    if (!Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        error: 'This OLT-only ONU has no ACS Device record yet; provision or bind it first before tagging GPS.',
+      });
+    }
+    const lat = Number(req.body?.lat);
+    const lng = Number(req.body?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return res.status(400).json({ success: false, error: 'Valid latitude and longitude coordinates are required.' });
+    }
+
+    const device = await Device.findOne({ _id: id, tenantId });
+    if (!device) return res.status(404).json({ success: false, error: 'ONT device not found' });
+
+    await Device.updateOne({ _id: device._id, tenantId }, { $set: { gpsLocation: { lat, lng } } });
+
+    const customerQuery = device.customerId
+      ? { _id: device.customerId, tenantId }
+      : { assignedDeviceId: device._id, tenantId };
+    await Customer.updateMany(customerQuery, { $set: { 'address.coordinates': { lat, lng } } });
+
+    return res.json({ success: true, id, gpsLocation: { lat, lng } });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.delete('/gis/onts/:id/location', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const { id } = req.params;
+    if (!Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, error: 'Invalid ONT device identifier.' });
+    }
+
+    const device = await Device.findOne({ _id: id, tenantId });
+    if (!device) return res.status(404).json({ success: false, error: 'ONT device not found' });
+
+    await Device.updateOne({ _id: device._id, tenantId }, { $unset: { gpsLocation: 1 } });
+
+    const customerQuery = device.customerId
+      ? { _id: device.customerId, tenantId }
+      : { assignedDeviceId: device._id, tenantId };
+    await Customer.updateMany(customerQuery, { $set: { 'address.coordinates': { lat: 0, lng: 0 } } });
+
+    return res.json({ success: true, id, message: 'ONT location tag removed from map.' });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }

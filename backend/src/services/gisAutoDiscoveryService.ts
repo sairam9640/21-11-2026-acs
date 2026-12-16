@@ -39,7 +39,7 @@ export class GisAutoDiscoveryService {
     const [snmpTargets, devices, customers, existingOlts, existingPons, nodes, segments] = await Promise.all([
       SnmpTarget.find({ tenantId: tId, enabled: { $ne: false } }).lean(),
       Device.find({ tenantId: tId })
-        .select('_id serialNumber macAddress modelName manufacturer status opticalStatus offlineReason lastInform currentRxPowerDbm currentTxPowerDbm ipAddress customerId')
+        .select('_id serialNumber macAddress modelName manufacturer status opticalStatus offlineReason lastInform currentRxPowerDbm currentTxPowerDbm ipAddress customerId gpsLocation')
         .lean(),
       Customer.find({ tenantId: tId })
         .select('_id fullName accountNumber phone status address assignedDeviceId fiberDropInfo')
@@ -179,8 +179,12 @@ export class GisAutoDiscoveryService {
       }
 
       const cust = customerByDeviceId.get(String(dev._id)) || null;
-      const lat = cust?.address?.coordinates?.lat ? Number(cust.address.coordinates.lat) : null;
-      const lng = cust?.address?.coordinates?.lng ? Number(cust.address.coordinates.lng) : null;
+      const custLat = cust?.address?.coordinates?.lat ? Number(cust.address.coordinates.lat) : null;
+      const custLng = cust?.address?.coordinates?.lng ? Number(cust.address.coordinates.lng) : null;
+      const devLat = dev?.gpsLocation?.lat ? Number(dev.gpsLocation.lat) : null;
+      const devLng = dev?.gpsLocation?.lng ? Number(dev.gpsLocation.lng) : null;
+      const lat = custLat && custLat !== 0 ? custLat : devLat && devLat !== 0 ? devLat : null;
+      const lng = custLng && custLng !== 0 ? custLng : devLng && devLng !== 0 ? devLng : null;
 
       const isLos = dev.opticalStatus === 'loss_of_signal' || dev.offlineReason === 'OPTICAL_LOS' || oltMatch?.status === 'los';
       const isOnline = (dev.status === 'online' || oltMatch?.status === 'online') && !isLos;

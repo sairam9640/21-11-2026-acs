@@ -226,6 +226,10 @@ export interface IDevice extends Document {
   udpConnectionRequestAddress?: string;
   stunEnable?: boolean;
   stunServerAddress?: string;
+  gpsLocation?: {
+    lat: number;
+    lng: number;
+  };
   gatewayInfo?: {
     manufacturerOUI?: string;
     serialNumber?: string;
@@ -278,6 +282,10 @@ const DeviceSchema = new Schema<IDevice>(
     udpConnectionRequestAddress: { type: String },
     stunEnable: { type: Boolean },
     stunServerAddress: { type: String },
+    gpsLocation: {
+      lat: { type: Number },
+      lng: { type: Number },
+    },
     gatewayInfo: { type: Schema.Types.Mixed },
     manageableDevices: { type: [Schema.Types.Mixed], default: [] },
     queuedTransfers: { type: [Schema.Types.Mixed], default: [] },
