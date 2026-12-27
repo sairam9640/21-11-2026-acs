@@ -37,16 +37,21 @@ export const Modal: React.FC<ModalProps> = ({
   }[maxWidth];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-xs animate-fadeIn">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-950/45 animate-fadeIn">
       <div
-        className={`w-full ${maxWidthClass} bg-white border border-slate-200 rounded-xl shadow-card overflow-hidden`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={`w-full ${maxWidthClass} bg-white border border-slate-200 rounded-2xl shadow-elevated overflow-hidden`}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <div>
-            <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
+            <h3 className="text-base font-semibold text-slate-900">{title}</h3>
             {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
           </div>
           <button
+            type="button"
+            aria-label="Close"
             onClick={onClose}
             className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
           >
@@ -77,14 +82,16 @@ export const Drawer: React.FC<DrawerProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-white/40 backdrop-blur-xs">
-      <div className="w-full max-w-lg h-full bg-white border-l border-slate-200 shadow-card flex flex-col animate-slideLeft">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
+    <div className="fixed inset-0 z-50 flex justify-end bg-ink-950/45 ">
+      <div className="w-full max-w-lg h-full bg-white border-l border-slate-200 shadow-elevated flex flex-col animate-slideLeft">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <div>
-            <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
+            <h3 className="text-base font-semibold text-slate-900">{title}</h3>
             {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
           </div>
           <button
+            type="button"
+            aria-label="Close"
             onClick={onClose}
             className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
           >

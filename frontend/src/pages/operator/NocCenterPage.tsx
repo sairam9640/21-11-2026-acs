@@ -67,7 +67,7 @@ export type NocSection =
   | 'logs';
 
 const NAV_PILLS: Array<{ id: NocSection; label: string; path: string }> = [
-  { id: 'dashboard', label: 'NOC Home', path: '/operator/noc' },
+  { id: 'dashboard', label: 'Network home', path: '/operator/noc' },
   { id: 'olts', label: 'OLTs', path: '/operator/noc/olts' },
   { id: 'pon', label: 'PON Ports', path: '/operator/noc/pon' },
   { id: 'onts', label: 'ONTs', path: '/operator/noc/onts' },
@@ -337,7 +337,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
     <Shell
       portalType="operator"
       title={titleBySection[section]}
-      subtitle="Live from SNMP, read-only SSH and TR-069"
+      subtitle="From the OLTs and routers"
       lastUpdated={lastUpdated}
     >
       <div className="space-y-4">
@@ -683,7 +683,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                         label: 'Normal',
                         shortLabel: 'Normal RX',
                         value: (charts.opticalPowerDistribution?.[0]?.value ?? 0),
-                        color: '#1D6BE4',
+                        color: '#1A52D6',
                       },
                       {
                         label: 'Warning',
@@ -701,7 +701,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                         label: 'LOS / No Sig',
                         shortLabel: 'LOS',
                         value: kpis.losOnts ?? 0,
-                        color: '#64748B',
+                        color: '#5B6B82',
                       },
                     ]}
                   />
@@ -838,7 +838,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                           <div className="flex items-center space-x-2">
                             <Server className="w-4 h-4 text-brand-300 shrink-0" />
                             <h3 className="text-sm font-semibold truncate">{o.name}</h3>
-                            <span className="px-2 py-0.5 rounded bg-white/15 text-[11px] font-semibold">
+                            <span className="px-2 py-0.5 rounded bg-white/15 text-2xs font-semibold">
                               {o.vendor} • {o.oltType || 'EPON'}
                             </span>
                           </div>
@@ -854,24 +854,24 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                       <div className="p-4 space-y-3 text-xs">
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                           <div className="p-2 rounded-xl bg-brand-50/60">
-                            <p className="text-[11px] text-slate-500 font-semibold">PON Ports</p>
+                            <p className="text-2xs text-slate-500 font-semibold">PON Ports</p>
                             <p className="text-sm font-semibold text-slate-900">{ponCount}</p>
                           </div>
                           <div className="p-2 rounded-xl bg-brand-50/60">
-                            <p className="text-[11px] text-slate-500 font-semibold">CPU / Mem</p>
+                            <p className="text-2xs text-slate-500 font-semibold">CPU / Mem</p>
                             <p className="text-sm font-semibold text-slate-900">
                               {o.systemSummary?.cpuPercent != null ? `${o.systemSummary.cpuPercent}%` : 'N/S'} /{' '}
                               {o.systemSummary?.memoryPercent != null ? `${o.systemSummary.memoryPercent}%` : 'N/S'}
                             </p>
                           </div>
                           <div className="p-2 rounded-xl bg-brand-50/60">
-                            <p className="text-[11px] text-slate-500 font-semibold">Temp</p>
+                            <p className="text-2xs text-slate-500 font-semibold">Temp</p>
                             <p className="text-sm font-semibold text-slate-900">
                               {o.systemSummary?.temperatureC != null ? `${o.systemSummary.temperatureC}°C` : 'N/S'}
                             </p>
                           </div>
                           <div className="p-2 rounded-xl bg-brand-50/60">
-                            <p className="text-[11px] text-slate-500 font-semibold">ONTs</p>
+                            <p className="text-2xs text-slate-500 font-semibold">ONTs</p>
                             <p className="text-sm font-semibold text-emerald-700">
                               {o.onlineOntsCount ?? 0}/{o.totalOntsCount ?? 0}
                             </p>
@@ -880,12 +880,12 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
 
                         {uplinks.length > 0 && (
                           <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                            <p className="text-[11px] font-semibold text-slate-500 uppercase mb-1.5">
+                            <p className="text-2xs font-semibold text-slate-500 mb-1.5">
                               Optical & Uplink Port Flows
                             </p>
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                               {uplinks.slice(0, 4).map((u: any) => (
-                                <div key={u.ifIndex} className="bg-white rounded-lg p-1.5 border border-slate-200 text-[11px]">
+                                <div key={u.ifIndex} className="bg-white rounded-lg p-1.5 border border-slate-200 text-2xs">
                                   <span className="font-semibold text-slate-900">{u.name}</span>
                                   <p className="text-emerald-700 font-semibold tabular-nums">
                                     ↓{Number(u.rxMbps || 0).toFixed(1)} ↑{Number(u.txMbps || 0).toFixed(1)}M
@@ -1026,19 +1026,19 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                     </div>
                     <div className="grid grid-cols-4 gap-1.5 text-center bg-brand-50/50 rounded-xl p-2">
                       <div>
-                        <p className="text-[11px] text-slate-500">Total</p>
+                        <p className="text-2xs text-slate-500">Total</p>
                         <p className="font-semibold text-slate-900">{p.totalRegisteredOnts}</p>
                       </div>
                       <div>
-                        <p className="text-[11px] text-emerald-600">Online</p>
+                        <p className="text-2xs text-emerald-600">Online</p>
                         <p className="font-semibold text-emerald-700">{p.onlineOnts}</p>
                       </div>
                       <div>
-                        <p className="text-[11px] text-rose-600">Offline</p>
+                        <p className="text-2xs text-rose-600">Offline</p>
                         <p className="font-semibold text-rose-700">{p.offlineOnts}</p>
                       </div>
                       <div>
-                        <p className="text-[11px] text-amber-600">LOS / DG</p>
+                        <p className="text-2xs text-amber-600">LOS / DG</p>
                         <p className="font-semibold text-amber-700">{p.losOnts + p.dyingGaspOnts}</p>
                       </div>
                     </div>
@@ -1180,11 +1180,11 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
               ))}
             </div>
 
-            {/* Desktop Full 22-Column TEEVRA ONT Table */}
+            {/* Desktop Full 22-Column ONT Table */}
             <div className="hidden lg:block bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left whitespace-nowrap">
-                  <thead className="bg-brand-700 text-white uppercase text-[11px]">
+                  <thead className="bg-brand-700 text-white text-2xs">
                     <tr>
                       <th className="px-3 py-2.5">Serial Number</th>
                       <th className="px-3 py-2.5">MAC Address</th>
@@ -1314,7 +1314,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
 
         {/* Add / Edit OLT Modal */}
         {showOltModal && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
             <form
               onSubmit={handleSaveOlt}
               className="bg-white rounded-xl border border-brand-200 max-w-xl w-full shadow-card overflow-hidden text-xs"

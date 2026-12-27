@@ -16,6 +16,7 @@ import { Device } from '../models/Device.js';
 import { OLT, PONPort, FiberNode, FiberSegment } from '../models/FiberTopology.js';
 import { Incident, Alert } from '../models/Incident.js';
 import { Ticket } from '../models/Ticket.js';
+import { TechnicianJob } from '../models/TechnicianJob.js';
 import { User } from '../models/User.js';
 import { DeviceCommand } from '../models/DeviceCommand.js';
 import { AuditLog } from '../models/AuditLog.js';
@@ -74,6 +75,9 @@ import { WarehouseInventoryService } from '../services/warehouseInventoryService
 import { AnalyticsReportService } from '../services/analyticsReportService.js';
 import { Vendor } from '../models/Vendor.js';
 import { WhatsAppBotService } from '../services/whatsAppBotService.js';
+import { repairRouterLinks } from '../services/customerRouterLink.js';
+import { findProblems } from '../services/problemFinder.js';
+import { connectionBase, toRouterValues, voiceRoot, voiceSettings, wanSettings, withoutSecrets } from '../services/routerSettings.js';
 
 export const operatorRouter = Router();
 
@@ -680,6 +684,7 @@ operatorRouter.get('/customers', async (req: AuthenticatedRequest, res: Response
     const tenantId = new Types.ObjectId(req.tenantId);
     const { search, status, area } = req.query;
 
+    await repairRouterLinks(tenantId);
     const query: any = { tenantId };
     if (status && status !== 'all') query.status = status;
     if (area) query['address.area'] = area;
@@ -692,6 +697,7 @@ operatorRouter.get('/customers', async (req: AuthenticatedRequest, res: Response
         { accountNumber: new RegExp(escapeRegex(s), 'i') },
         { serviceId: new RegExp(escapeRegex(s), 'i') },
         { email: new RegExp(escapeRegex(s), 'i') },
+        { 'wanConfig.pppoeUsername': new RegExp(escapeRegex(s), 'i') },
       ];
     }
 
@@ -1700,7 +1706,7 @@ const handleDeviceInspection = async (req: AuthenticatedRequest, res: Response) 
       },
       history: d.rxPowerHistory || [],
       audit: {
-        rawParameters: d.rawParameters || {},
+        rawParameters: withoutSecrets(d.rawParameters || {}),
         lastRawInformXml: d.lastRawInformXml || null,
         lastRawGetParameterValuesResponseXml: d.lastRawGetParameterValuesResponseXml || null,
         lastParameterSyncStatus: d.lastParameterSyncStatus || (hasTelemetry ? 'SUCCESS' : 'NOT_SYNCED'),
@@ -2128,7 +2134,7 @@ operatorRouter.get('/devices/:id/commands', async (req: AuthenticatedRequest, re
         id: cmd._id,
         action: cmd.action,
         status: normalizedStatus,
-        parameters: cmd.parameters,
+        parameters: withoutSecrets(cmd.parameters),
         queuedAt: cmd.queuedAt || (cmd as any).createdAt,
         sentAt: cmd.sentAt,
         verifiedAt: cmd.verifiedAt,
@@ -2182,7 +2188,7 @@ operatorRouter.get('/devices/:id/commands/:commandId', async (req: Authenticated
         id: cmd._id,
         action: cmd.action,
         status: normalizedStatus,
-        parameters: cmd.parameters,
+        parameters: withoutSecrets(cmd.parameters),
         queuedAt: cmd.queuedAt || (cmd as any).createdAt,
         sentAt: cmd.sentAt,
         verifiedAt: cmd.verifiedAt,
@@ -5797,8 +5803,8 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           cwmpNamespace: d.cwmpNamespace || 'urn:dslforum-org:cwmp-1-0',
           aliasBasedAddressing: d.aliasBasedAddressing,
           uptime: realWanUptimeStr || 'N/A',
-          lastInform: device.lastInform || new Date(),
-          lastSeen: device.lastInform || new Date(),
+          lastInform: device.lastInform || null,
+          lastSeen: device.lastInform || null,
           ip: realWanIp || 'Unassigned',
           wanIp: realWanIp || 'Unassigned',
           mac: (device.macAddress || rawParams['InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.MACAddress'] || rawParams['Device.Ethernet.Interface.1.MACAddress'] || 'N/A').toUpperCase(),
@@ -5958,7 +5964,8 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
         portsStatus: 'LIVE',
         logs,
         location: {
-          subscriberName: customerObj?.fullName || 'Unassigned Hardware',
+          customerId: customerObj?._id || null,
+          subscriberName: customerObj?.fullName || 'No customer linked',
           accountNumber: customerObj?.accountNumber || 'UNASSIGNED',
           address: hasAddress ? `${customerObj.address.door ? customerObj.address.door + ', ' : ''}${customerObj.address.street || ''}, ${customerObj.address.city || ''}` : 'LOCATION NOT AVAILABLE',
           status: hasAddress ? 'LIVE' : 'NO_DATA',
@@ -6074,7 +6081,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
             action: cmd.action,
             status: normalizedStatus,
             statusLabel: statusLabel[normalizedStatus] || normalizedStatus,
-            parameters: cmd.parameters,
+            parameters: withoutSecrets(cmd.parameters),
             queuedAt: cmd.queuedAt || (cmd as any).createdAt,
             sentAt: cmd.sentAt,
             verifiedAt: cmd.verifiedAt,
@@ -6231,6 +6238,260 @@ operatorRouter.get('/devices/:id/diagnostics/:testId', async (req: Authenticated
     if (!cmd) return res.status(404).json({ success: false, error: 'Test not found' });
     await RouterDiagnostics.expireIfOld(cmd);
     return res.json({ success: true, test: RouterDiagnostics.view(cmd) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** Everything that can be checked without touching the router, for one customer. */
+async function checkCustomer(customer: any, device: any) {
+  const wan = device ? selectPrimaryInternetWan(device) : undefined;
+  const raw = (device?.rawParameters || {}) as Record<string, any>;
+  const view = wan
+    ? formatHydratedWanProfile(wan, 0, { device, raw, customer: null, primaryWanRef: wan, lanCaps: detectDeviceHardwareLanPorts(device, raw) })
+    : undefined;
+  const lastChange = device
+    ? await DeviceCommand.findOne({ deviceId: device._id, action: { $in: ['SET_WAN_CONFIG', 'SET_WIFI_CONFIG', 'SET_VOICE_CONFIG'] }, status: { $nin: ['canceled', 'cancelled'] } })
+        .sort({ queuedAt: -1 })
+        .select('status errorMessage action')
+        .lean()
+    : null;
+  return findProblems({
+    customer,
+    device,
+    liveness: device ? evaluateDeviceLiveness(device) : undefined,
+    wan: view && { ...view, cpeObjectPath: wan.cpeObjectPath },
+    vlan: view ? compareVlan(view, customer?.wanConfig) : undefined,
+    raw,
+    lastChange,
+  });
+}
+
+/** Why is it not working? One customer, or every customer who has a problem now. */
+operatorRouter.get('/problems', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    await repairRouterLinks(tenantId);
+    const customers = await Customer.find({ tenantId, status: { $ne: 'churned' } }).select('-portalPassword -documents').limit(5000).lean();
+    const devices = await Device.find({ tenantId, _id: { $in: customers.map((c) => c.assignedDeviceId).filter(Boolean) } });
+    const byId = new Map(devices.map((d) => [String(d._id), d]));
+    const problems: any[] = [];
+    for (let i = 0; i < customers.length; i += 50) {
+      const part = await Promise.all(
+        customers.slice(i, i + 50).map(async (c: any) => {
+          if (c.status === 'pending_install') return null;
+          const device = byId.get(String(c.assignedDeviceId || ''));
+          const { cause, checks } = await checkCustomer(c, device);
+          return cause && {
+            customer: { _id: c._id, fullName: c.fullName, phone: c.phone, accountNumber: c.accountNumber, area: c.address?.area || c.address?.city || '' },
+            device: device ? { _id: device._id, serialNumber: device.serialNumber } : null,
+            cause,
+            others: checks.filter((x) => x !== cause && (x.state === 'bad' || x.state === 'warn')).length,
+          };
+        })
+      );
+      problems.push(...part.filter(Boolean));
+    }
+    problems.sort((a, b) => Number(b.cause.state === 'bad') - Number(a.cause.state === 'bad'));
+    return res.json({ success: true, checked: customers.length, problems });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.get('/problems/:kind(customer|device)/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    if (!Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ success: false, error: 'Not found' });
+    await repairRouterLinks(tenantId);
+    let customer: any = null;
+    let device: any = null;
+    if (req.params.kind === 'customer') {
+      customer = await Customer.findOne({ _id: req.params.id, tenantId }).lean();
+      if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
+      if (customer.assignedDeviceId) device = await Device.findOne({ _id: customer.assignedDeviceId, tenantId });
+    } else {
+      device = await Device.findOne({ _id: req.params.id, tenantId });
+      if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
+      if (device.customerId) customer = await Customer.findOne({ _id: device.customerId, tenantId }).lean();
+    }
+    const result = await checkCustomer(customer, device);
+    return res.json({
+      success: true,
+      ...result,
+      customer: customer && { _id: customer._id, fullName: customer.fullName, phone: customer.phone },
+      device: device && { _id: device._id, serialNumber: device.serialNumber, lastInform: device.lastInform },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * Settings pages that show what this router really has: one internet connection, or the phone (SIP) settings.
+ */
+const settingsState = (cmd: any) => {
+  if (!cmd) return null;
+  const state = ['verified', 'success'].includes(cmd.status)
+    ? 'done'
+    : ['failed', 'verification_failed', 'expired', 'timed_out', 'rejected', 'canceled', 'cancelled'].includes(cmd.status)
+    ? 'failed'
+    : 'waiting';
+  return { id: String(cmd._id), state, status: cmd.status, message: cmd.errorMessage || undefined, at: cmd.completedAt || cmd.queuedAt, faultCode: cmd.faultCode };
+};
+
+const routerSettingsPage = (area: 'wan' | 'voice', device: any, wanBase: string) => {
+  const raw = (device.rawParameters || {}) as Record<string, any>;
+  if (area === 'voice') {
+    const voice = voiceSettings(raw);
+    return { path: voiceRoot(raw), page: voice, groups: voice ? [...voice.server, ...voice.lines.flatMap((l) => l.groups)] : [], locked: false };
+  }
+  const wan = wanSettings(wanBase, raw);
+  const base = connectionBase(wanBase);
+  return { path: base.replace(/(WANConnectionDevice\.\d+\.).*$/, '$1'), page: wan, groups: wan?.groups || [], locked: Boolean(wan?.locked) };
+};
+
+const settingsRequest = async (req: AuthenticatedRequest) => {
+  const area = req.params.area === 'voice' ? 'voice' : req.params.area === 'wan' ? 'wan' : null;
+  if (!area) return { status: 404, error: 'Unknown settings page.' } as const;
+  const device: any = await Device.findOne(getSafeDeviceQuery(req.params.id, new Types.ObjectId(req.tenantId)));
+  if (!device) return { status: 404, error: 'Device not found' } as const;
+  const wanBase = area === 'wan' ? connectionBase(String(req.query.connection || req.body?.connection || '')) : '';
+  if (area === 'wan' && !wanBase) return { status: 400, error: 'Choose a connection that is on the router.' } as const;
+  return { area, device, wanBase, ...routerSettingsPage(area, device, wanBase) } as const;
+};
+
+operatorRouter.get('/devices/:id/router-settings/:area', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const ctx = await settingsRequest(req);
+    if ('error' in ctx) return res.status(ctx.status!).json({ success: false, error: ctx.error });
+    const { area, device, path } = ctx;
+    const last = (action: string, extra: Record<string, any> = {}) =>
+      DeviceCommand.findOne({ deviceId: device._id, action, ...extra }).sort({ queuedAt: -1, _id: -1 });
+    const [read, change] = await Promise.all([
+      last('READ_ROUTER_SETTINGS', { 'parameters.path': path }),
+      area === 'voice' ? last('SET_VOICE_CONFIG') : last('SET_WAN_CONFIG', { 'parameters.settingsPath': path }),
+    ]);
+    const hasVoiceWan = (device.wanProfiles || []).some((p: any) => /VOIP|VOICE/i.test(`${p.serviceType || ''} ${p.name || ''}`));
+    return res.json({
+      success: true,
+      online: device.status === 'online',
+      settings: ctx.page,
+      locked: ctx.locked,
+      read: settingsState(read),
+      change: settingsState(change),
+      readAt: read?.status === 'success' ? read.completedAt : device.lastParameterSyncAt || null,
+      ...(area === 'voice'
+        ? {
+            hasVoiceWan,
+            // 9005: the router does not know this part of the settings at all
+            unsupported: !ctx.page && read?.status === 'failed' && [9003, 9005].includes(Number(read.faultCode)),
+          }
+        : {}),
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.post('/devices/:id/router-settings/:area/read', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const ctx = await settingsRequest(req);
+    if ('error' in ctx) return res.status(ctx.status!).json({ success: false, error: ctx.error });
+    const { device, path } = ctx;
+    if (device.status !== 'online') {
+      return res.status(409).json({ success: false, code: 'DEVICE_OFFLINE', error: 'The router is offline. Check its power and fibre first.' });
+    }
+    const filter = { deviceId: device._id, action: 'READ_ROUTER_SETTINGS', 'parameters.path': path };
+    let cmd: any = await DeviceCommand.findOne({ ...filter, status: { $in: ['pending', 'queued'] }, queuedAt: { $gt: new Date(Date.now() - 600_000) } });
+    if (!cmd) {
+      cmd = await DeviceCommand.create({
+        tenantId: device.tenantId,
+        deviceId: device._id,
+        customerId: device.customerId,
+        action: 'READ_ROUTER_SETTINGS',
+        parameters: { path },
+        status: 'queued',
+        requestedBy: { userId: req.user!.id, role: req.user!.role, email: req.user!.email },
+        queuedAt: new Date(),
+        correlationId: req.correlationId || `read_${Date.now()}`,
+      });
+    }
+    triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
+    return res.json({ success: true, read: settingsState(cmd) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.put('/devices/:id/router-settings/:area', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const ctx = await settingsRequest(req);
+    if ('error' in ctx) return res.status(ctx.status!).json({ success: false, error: ctx.error });
+    const { area, device, path, wanBase } = ctx;
+    if (!ctx.page) return res.status(409).json({ success: false, error: 'Read the settings from the router first.' });
+    if (ctx.locked) {
+      return res.status(409).json({ success: false, error: 'The server reaches the router through this connection, so it cannot be changed here.' });
+    }
+    if (area === 'voice') {
+      const protocol = (ctx.page as any).protocol;
+      if (protocol && !/sip/i.test(protocol)) {
+        return res.status(409).json({ success: false, error: `This router uses ${protocol} for phone calls, not SIP. SIP settings would not work.` });
+      }
+    }
+    const changes = req.body?.changes;
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return res.status(400).json({ success: false, error: 'Nothing to change.' });
+    const { params, errors } = toRouterValues(changes, ctx.groups, device.rawParameters || {});
+    if (errors.length > 0) return res.status(400).json({ success: false, error: errors.map((e) => e.message).join(' '), fieldErrors: errors });
+    if (params.length === 0) return res.status(400).json({ success: false, error: 'The router already has these settings.' });
+
+    const action = area === 'voice' ? 'SET_VOICE_CONFIG' : 'SET_WAN_CONFIG';
+    let profile: any;
+    if (area === 'wan') {
+      profile = (device.wanProfiles || []).find((p: any) => connectionBase(String(p.cpeObjectPath || '')) === wanBase);
+      await supersedeCoveredCommands(device._id, device.tenantId, params.map((p) => p[0]));
+    }
+    const cmd = await DeviceCommand.create({
+      tenantId: device.tenantId,
+      deviceId: device._id,
+      customerId: device.customerId,
+      action,
+      parameters: { tr069ParamValues: params, settingsPath: path },
+      status: 'queued',
+      requestedBy: { userId: req.user!.id, role: req.user!.role, email: req.user!.email },
+      queuedAt: new Date(),
+      correlationId: req.correlationId || `settings_${Date.now()}`,
+    });
+
+    // Keep the customer's own record in step when this is their internet connection
+    if (profile && profile === selectPrimaryInternetWan(device)) {
+      const sent = (leaf: RegExp) => params.find(([p]) => leaf.test(p))?.[1];
+      const user = sent(/\.Username$/);
+      const password = sent(/\.Password$/);
+      const vlan = sent(/\.(?:[^.]*_)?VLANID(?:Mark)?$/i);
+      if (user !== undefined) profile.pppoeUsername = user;
+      if (password !== undefined) profile.pppoePasswordEncrypted = password;
+      if (vlan !== undefined) Object.assign(profile, { vlanId: Number(vlan) > 0 ? Number(vlan) : undefined, vlanMode: Number(vlan) > 0 ? 'TAG' : 'UNTAG', vlanEnabled: Number(vlan) > 0 });
+      if (user !== undefined || password !== undefined || vlan !== undefined) {
+        device.markModified('wanProfiles');
+        await device.save();
+        await syncCustomerWanConfig(device, profile);
+      }
+    }
+    await recordAuditLog({
+      tenantId: device.tenantId,
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: area === 'voice' ? 'ROUTER_VOICE_CHANGED' : 'ROUTER_WAN_CHANGED',
+      targetResource: 'Device',
+      targetId: String(device._id),
+      targetIdentifier: device.serialNumber,
+      afterState: { settings: withoutSecrets(params) },
+      correlationId: cmd.correlationId,
+    });
+    triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
+    return res.json({ success: true, online: device.status === 'online', change: settingsState(cmd) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -8086,6 +8347,130 @@ operatorRouter.get('/tickets', async (req: AuthenticatedRequest, res: Response) 
   }
 });
 
+const TICKET_STATES = ['open', 'assigned', 'in_progress', 'pending_customer', 'resolved', 'closed'];
+const TICKET_ROLES: Parameters<typeof requireRole>[0] = ['operator_admin', 'noc_operator', 'support_agent'];
+
+/** Reply to a complaint, note something for staff, change its state or urgency. */
+operatorRouter.patch('/tickets/:id', requireRole(TICKET_ROLES), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ success: false, error: 'Complaint not found' });
+    const ticket = await Ticket.findOne({ _id: req.params.id, tenantId: new Types.ObjectId(req.tenantId) });
+    if (!ticket) return res.status(404).json({ success: false, error: 'Complaint not found' });
+    const { status, priority, message, staffOnly } = req.body || {};
+    const before = { status: ticket.status, priority: ticket.priority };
+    if (status !== undefined) {
+      if (!TICKET_STATES.includes(status)) return res.status(400).json({ success: false, error: 'Unknown state' });
+      ticket.status = status;
+      const done = status === 'resolved' || status === 'closed';
+      ticket.closedAt = done ? ticket.closedAt || new Date() : undefined;
+    }
+    if (priority !== undefined) {
+      if (!['low', 'medium', 'high', 'urgent'].includes(priority)) return res.status(400).json({ success: false, error: 'Unknown urgency' });
+      ticket.priority = priority;
+    }
+    const text = String(message || '').trim().slice(0, 2000);
+    if (text) {
+      ticket.comments.push({
+        authorId: new Types.ObjectId(req.user!.id),
+        authorRole: req.user!.role,
+        authorName: req.user!.email,
+        message: text,
+        isInternalOnly: Boolean(staffOnly),
+        createdAt: new Date(),
+      });
+      if (!staffOnly && ['resolved', 'closed'].includes(ticket.status)) ticket.resolutionNotes = text;
+    }
+    await ticket.save();
+    await recordAuditLog({
+      tenantId: req.tenantId!,
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'TICKET_UPDATED',
+      targetResource: 'Ticket',
+      targetId: String(ticket._id),
+      targetIdentifier: ticket.ticketNumber,
+      beforeState: before,
+      afterState: { status: ticket.status, priority: ticket.priority },
+      correlationId: req.correlationId || `tick_${Date.now()}`,
+    });
+    return res.json({ success: true, ticket });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** Send a technician for a complaint. */
+operatorRouter.post('/tickets/:id/job', requireRole(TICKET_ROLES), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const technicianUserId = String(req.body?.technicianUserId || '');
+    if (!Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ success: false, error: 'Complaint not found' });
+    const ticket = await Ticket.findOne({ _id: req.params.id, tenantId });
+    if (!ticket) return res.status(404).json({ success: false, error: 'Complaint not found' });
+    const technician = Types.ObjectId.isValid(technicianUserId)
+      ? await User.findOne({ _id: technicianUserId, tenantId, role: 'technician', status: 'active' })
+      : null;
+    if (!technician) return res.status(400).json({ success: false, error: 'Choose a technician of your company.' });
+    const running = await TechnicianJob.findOne({ ticketId: ticket._id, tenantId, status: { $in: ['assigned', 'in_progress', 'escalated'] } });
+    if (running) return res.status(409).json({ success: false, error: `A technician already has this complaint (${running.jobNumber}).` });
+    const customer: any = await Customer.findOne({ _id: ticket.customerId, tenantId }).lean();
+    const a = customer?.address || {};
+    const job = await TechnicianJob.create({
+      tenantId,
+      ticketId: ticket._id,
+      technicianUserId: technician._id,
+      customerId: ticket.customerId,
+      title: ticket.subject,
+      type: ticket.category === 'RELOCATION' ? 'RELOCATION' : 'FIBER_FAULT_REPAIR',
+      priority: ticket.priority === 'urgent' ? 'critical' : ticket.priority,
+      slaDeadline: ticket.slaDueDate,
+      location: {
+        lat: Number(a.lat) || 0,
+        lng: Number(a.lng) || 0,
+        address: [a.door, a.street, a.area, a.city].filter(Boolean).join(', '),
+        area: a.area || '',
+      },
+    } as any);
+    ticket.status = 'assigned';
+    ticket.assignedToUserId = technician._id;
+    ticket.technicianJobId = job._id;
+    await ticket.save();
+    await recordAuditLog({
+      tenantId,
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'TICKET_TECHNICIAN_SENT',
+      targetResource: 'Ticket',
+      targetId: String(ticket._id),
+      targetIdentifier: `${ticket.ticketNumber} -> ${job.jobNumber}`,
+      correlationId: req.correlationId || `tick_${Date.now()}`,
+    });
+    return res.status(201).json({ success: true, job, ticket });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** Every technician's work, for the office. */
+operatorRouter.get('/technician-jobs', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const jobs = await TechnicianJob.find({
+      tenantId: new Types.ObjectId(req.tenantId),
+      ...(req.user!.role === 'technician' ? { technicianUserId: new Types.ObjectId(req.user!.id) } : {}),
+    })
+      .populate('customerId', 'fullName phone')
+      .populate('technicianUserId', 'fullName phone')
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean();
+    return res.json({ success: true, jobs });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 operatorRouter.post('/customers/:id/tickets', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
@@ -9461,6 +9846,7 @@ operatorRouter.get('/tr069/cross-check', async (req: AuthenticatedRequest, res: 
 operatorRouter.get('/customers/:id/health-check', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
+    await repairRouterLinks(tenantId);
     const customer = await Customer.findOne({ _id: req.params.id, tenantId }).populate('assignedDeviceId').lean();
     if (!customer) {
       return res.status(404).json({ success: false, error: 'Customer not found' });

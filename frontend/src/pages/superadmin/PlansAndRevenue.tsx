@@ -30,7 +30,7 @@ export const PlansAndRevenue: React.FC = () => {
   return (
     <Shell
       portalType="superadmin"
-      title="SaaS Plans & Subscription Monetization"
+      title="Operator plans"
       breadcrumbs={[{ label: 'Plans & Revenue' }]}
     >
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchPlans}>

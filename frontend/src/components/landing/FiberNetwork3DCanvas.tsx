@@ -263,7 +263,7 @@ export const FiberNetwork3DCanvas: React.FC = () => {
       <div className="absolute top-4 left-4 p-3 bg-slate-900/80 backdrop-blur-md rounded-2xl border border-sky-500/30 text-white shadow-lg pointer-events-none space-y-1">
         <div className="flex items-center space-x-2">
           <div className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400 font-mono">
+          <span className="text-2xs font-bold uppercase tracking-wider text-sky-400 font-mono">
             Optical Mesh Digital Twin
           </span>
         </div>
@@ -272,11 +272,11 @@ export const FiberNetwork3DCanvas: React.FC = () => {
 
       <div className="absolute bottom-4 right-4 p-3 bg-slate-900/80 backdrop-blur-md rounded-2xl border border-emerald-500/30 text-white shadow-lg pointer-events-none grid grid-cols-2 gap-3 text-xs font-mono">
         <div>
-          <span className="text-[10px] text-slate-400 block">Avg Loss</span>
+          <span className="text-2xs text-slate-400 block">Avg Loss</span>
           <span className="font-bold text-emerald-400">{activeTelemetry.opticalLoss}</span>
         </div>
         <div>
-          <span className="text-[10px] text-slate-400 block">RPC Latency</span>
+          <span className="text-2xs text-slate-400 block">RPC Latency</span>
           <span className="font-bold text-sky-400">{activeTelemetry.cpeLatency}</span>
         </div>
       </div>
@@ -291,9 +291,9 @@ export const FiberNetwork3DCanvas: React.FC = () => {
             <Radio className="w-3.5 h-3.5 text-sky-400" />
             <span className="font-bold text-sky-300">{hoveredNode.name}</span>
           </div>
-          <p className="text-[11px] text-slate-300">Type: {hoveredNode.type}</p>
-          <p className="text-[11px] text-emerald-400">Power: {hoveredNode.powerDbm || 'N/A'}</p>
-          <p className="text-[10px] text-slate-400 uppercase">Status: {hoveredNode.status}</p>
+          <p className="text-2xs text-slate-300">Type: {hoveredNode.type}</p>
+          <p className="text-2xs text-emerald-400">Power: {hoveredNode.powerDbm || 'N/A'}</p>
+          <p className="text-2xs text-slate-400 uppercase">Status: {hoveredNode.status}</p>
         </div>
       )}
     </div>

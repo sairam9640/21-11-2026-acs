@@ -377,7 +377,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
               <div className="p-3.5 rounded-xl bg-brand-50/50 border border-brand-200 space-y-3">
                 <span className="text-xs font-semibold text-brand-600 flex items-center space-x-1">
                   <Lock className="w-3.5 h-3.5" />
-                  <span>PPPoE Subscriber Credentials</span>
+                  <span>PPPoE login</span>
                 </span>
                 <Input
                   label="PPPoE Username"
@@ -390,7 +390,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                     <label className="text-xs font-medium text-slate-700">
                       PPPoE Password
                       {!pppoePassword && profile?.passwordConfigured && (
-                        <span className="ml-1 text-[11px] text-amber-700 font-normal">(Saved on router — masked by CPE)</span>
+                        <span className="ml-1 text-2xs text-amber-700 font-normal">(saved in the router, which hides it)</span>
                       )}
                     </label>
                     <button

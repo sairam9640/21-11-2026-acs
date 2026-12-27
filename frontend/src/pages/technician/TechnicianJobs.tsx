@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { Wrench, Clock, MapPin, CheckCircle2, ChevronRight, AlertTriangle } from 'lucide-react';
 import { MobileShell } from '../../components/layout/MobileShell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
+import { Segments } from '../../components/device/InternetConnections.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button } from '../../components/ui/Button.js';
+import { jobState, jobTone, timeLeft, urgency } from '../../utils/names.js';
 import { api } from '../../services/api.js';
 
 export const TechnicianJobs: React.FC = () => {
@@ -32,12 +34,13 @@ export const TechnicianJobs: React.FC = () => {
   }, [statusFilter]);
 
   return (
-    <MobileShell portalType="technician" title="Field Work Orders">
+    <MobileShell portalType="technician" title="My work">
+      <Segments value={statusFilter} onChange={setStatusFilter} items={[{ id: 'all', label: 'All' }, { id: 'assigned', label: 'Not started' }, { id: 'in_progress', label: 'Working' }, { id: 'completed', label: 'Done' }]} />
       <StateWrapper
         isLoading={isLoading}
         isEmpty={jobs.length === 0}
-        emptyTitle="No Assigned Jobs"
-        emptyMessage="You have completed all assigned work orders for today."
+        emptyTitle="No work now"
+        emptyMessage="New jobs appear here."
         error={error}
         onRetry={fetchJobs}
       >
@@ -51,15 +54,15 @@ export const TechnicianJobs: React.FC = () => {
               <div className="flex items-start justify-between">
                 <div>
                   <div className="flex items-center space-x-2">
-                    <span className="text-xs font-semibold text-slate-900">{job.title}</span>
-                    <Badge variant={job.priority === 'critical' ? 'danger' : 'warning'}>
-                      {job.priority}
+                    <span className="text-sm font-semibold text-slate-900">{job.title}</span>
+                    <Badge variant={job.priority === 'critical' ? 'danger' : job.priority === 'high' ? 'warning' : 'neutral'}>
+                      {urgency(job.priority)}
                     </Badge>
                   </div>
                   <p className="text-xs font-mono text-slate-500 mt-0.5">{job.jobNumber}</p>
                 </div>
-                <Badge variant={job.status === 'completed' ? 'success' : 'info'}>
-                  {job.status}
+                <Badge variant={jobTone(job.status)} dot>
+                  {jobState(job.status)}
                 </Badge>
               </div>
 
@@ -71,10 +74,10 @@ export const TechnicianJobs: React.FC = () => {
               <div className="flex items-center justify-between pt-2 border-t border-slate-200 text-xs text-slate-500">
                 <div className="flex items-center space-x-1 text-amber-700">
                   <Clock className="w-3 h-3" />
-                  <span>SLA: 2h Remaining</span>
+                  <span className={timeLeft(job.slaDeadline)?.late ? 'text-rose-700' : ''}>{['completed', 'cancelled'].includes(job.status) ? jobState(job.status) : timeLeft(job.slaDeadline)?.text || 'No time limit'}</span>
                 </div>
                 <div className="flex items-center space-x-1 text-brand-600 font-semibold">
-                  <span>Start Work</span>
+                  <span>Open</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </div>
               </div>

@@ -47,7 +47,7 @@ export const AICommandCenter: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Network assistant"
+      title="AI assistant"
       breadcrumbs={[{ label: 'AI Command' }]}
     >
       <div className="space-y-6 max-w-4xl mx-auto">
@@ -113,7 +113,7 @@ export const AICommandCenter: React.FC = () => {
                 <div className="space-y-1.5 text-xs text-slate-700">
                   {result.reasoningSteps?.map((step: string, idx: number) => (
                     <div key={idx} className="flex items-start space-x-2.5 p-2 bg-slate-50 rounded-lg">
-                      <span className="w-4 h-4 rounded-full bg-brand-100 text-brand-600 font-semibold flex items-center justify-center text-[11px] shrink-0">
+                      <span className="w-4 h-4 rounded-full bg-brand-100 text-brand-600 font-semibold flex items-center justify-center text-2xs shrink-0">
                         {idx + 1}
                       </span>
                       <span>{step}</span>

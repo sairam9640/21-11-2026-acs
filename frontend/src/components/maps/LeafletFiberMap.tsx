@@ -146,7 +146,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
             radius: 7,
             color: '#FFFFFF',
             weight: 2.5,
-            fillColor: '#2563EB',
+            fillColor: '#1A52D6',
             fillOpacity: 1,
           })
             .bindTooltip('Your Current GPS Location')
@@ -197,7 +197,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
         radius: 7,
         color: '#FFFFFF',
         weight: 2.5,
-        fillColor: '#2563EB',
+        fillColor: '#1A52D6',
         fillOpacity: 1,
       })
         .bindTooltip('Selected Location')
@@ -292,7 +292,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
           if (coords.length >= 2) {
             coords.forEach((p) => bounds.push(p));
             const line = L.polyline(coords, {
-              color: isCut ? '#EF4444' : displayOptions.traceFaults ? '#64748B' : '#10B981',
+              color: isCut ? '#EF4444' : displayOptions.traceFaults ? '#5B6B82' : '#10B981',
               weight: isCut ? 5 : 4,
               dashArray: isCut ? '10, 6' : undefined,
               opacity: 0.9,
@@ -314,7 +314,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
         if (!olt.lat || !olt.lng) continue;
         const pos: L.LatLngTuple = [Number(olt.lat), Number(olt.lng)];
         bounds.push(pos);
-        const bg = olt.status === 'online' ? '#2563EB' : olt.status === 'offline' ? '#EF4444' : '#64748B';
+        const bg = olt.status === 'online' ? '#1A52D6' : olt.status === 'offline' ? '#EF4444' : '#5B6B82';
         L.marker(pos, { icon: createPin(bg, 'OLT', olt.code) })
           .addTo(group)
           .on('click', () => onSelectElementRef.current({ type: 'OLT', data: olt }));
@@ -331,7 +331,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
         bounds.push(pos);
         const glyph = isSplitter ? 'S' : String(node.type || '').includes('POLE') ? 'P' : 'JB';
         L.marker(pos, {
-          icon: createPin(isFaulty ? '#EF4444' : isSplitter ? '#0284C7' : '#7C3AED', glyph, displayOptions.showJbNames ? node.code : undefined, isFaulty),
+          icon: createPin(isFaulty ? '#EF4444' : isSplitter ? '#1A52D6' : '#7C3AED', glyph, displayOptions.showJbNames ? node.code : undefined, isFaulty),
         })
           .addTo(group)
           .on('click', () => onSelectElementRef.current({ type: 'NODE', data: node }));
@@ -374,7 +374,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
           }
         } else {
           for (const o of gpsOnts) {
-            const bg = o.status === 'online' ? '#10B981' : o.status === 'offline' ? '#EF4444' : '#64748B';
+            const bg = o.status === 'online' ? '#10B981' : o.status === 'offline' ? '#EF4444' : '#5B6B82';
             const parts: string[] = [];
             if (displayOptions.showOnuNames) parts.push(o.customerName || o.serialNumber);
             if (displayOptions.showRxPower && o.rxPowerDbm !== null) parts.push(`${o.rxPowerDbm} dBm`);
@@ -390,7 +390,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
                 <div><b>RX / TX:</b> ${o.rxPowerDbm ?? 'N/A'} / ${o.txPowerDbm ?? 'N/A'} dBm</div>
                 <div><b>Distance:</b> ${o.distanceMeters !== null ? `${o.distanceMeters} m` : 'N/A'}</div>
                 <div><b>OLT / PON:</b> ${escapeHtml(o.oltName || 'N/A')} / ${escapeHtml(o.ponPort || 'N/A')}</div>
-                <a href="https://www.google.com/maps?q=${o.lat},${o.lng}" target="_blank" rel="noreferrer" style="display:inline-block;margin-top:6px;color:#2563EB;font-weight:700;">Open in Google Maps &rarr;</a>
+                <a href="https://www.google.com/maps?q=${o.lat},${o.lng}" target="_blank" rel="noreferrer" style="display:inline-block;margin-top:6px;color:#1A52D6;font-weight:700;">Open in Google Maps &rarr;</a>
               </div>`
             );
             m.on('click', () => onSelectElementRef.current({ type: 'ONT', data: o }));
@@ -421,7 +421,7 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
     >
       <div ref={containerRef} className={`w-full h-full z-0 ${mapTool !== 'select' ? '!cursor-crosshair' : ''}`} />
       {mapTool !== 'select' && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[500] px-4 py-1.5 rounded-full bg-brand-600 text-white text-xs font-semibold shadow-lg">
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[500] px-4 py-1.5 rounded-full bg-brand-600 text-white text-xs font-semibold shadow-elevated">
           {mapTool === 'place_olt' && 'Click map to set real GPS for OLT'}
           {mapTool === 'place_node' && 'Click map to place Splitter / Joint Box / Pole'}
           {mapTool === 'pin_ont' && 'Click map to save real GPS for selected ONT/Customer'}

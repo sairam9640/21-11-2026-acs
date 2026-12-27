@@ -29,6 +29,10 @@ const ONTList = lazy(() => import('./pages/operator/ONTList.js').then((m) => ({ 
 const DeviceDetail = lazy(() => import('./pages/operator/DeviceDetail.js').then((m) => ({ default: m.DeviceDetail })));
 const WanConfigurationPage = lazy(() => import('./pages/operator/WanConfigurationPage.js').then((m) => ({ default: m.WanConfigurationPage })));
 const FiberGIS = lazy(() => import('./pages/operator/FiberGIS.js').then((m) => ({ default: m.FiberGIS })));
+const Complaints = lazy(() => import('./pages/operator/Complaints.js').then((m) => ({ default: m.Complaints })));
+const Technicians = lazy(() => import('./pages/operator/Technicians.js').then((m) => ({ default: m.Technicians })));
+const TechnicianTest = lazy(() => import('./pages/technician/TechnicianTest.js').then((m) => ({ default: m.TechnicianTest })));
+const FindProblems = lazy(() => import('./pages/operator/FindProblems.js').then((m) => ({ default: m.FindProblems })));
 const AlertsAndIncidents = lazy(() => import('./pages/operator/AlertsAndIncidents.js').then((m) => ({ default: m.AlertsAndIncidents })));
 const SnmpMonitoringPage = lazy(() => import('./pages/operator/SnmpMonitoringPage.js').then((m) => ({ default: m.SnmpMonitoringPage })));
 const OnuFleetPage = lazy(() => import('./pages/operator/OnuFleetPage.js').then((m) => ({ default: m.OnuFleetPage })));
@@ -573,6 +577,14 @@ export function App() {
             }
           />
           <Route
+            path="/operator/problems"
+            element={
+              <ProtectedRoute portalType="operator">
+                <FindProblems />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/operator/incidents"
             element={
               <ProtectedRoute portalType="operator">
@@ -584,7 +596,7 @@ export function App() {
             path="/operator/tickets"
             element={
               <ProtectedRoute portalType="operator">
-                <AlertsAndIncidents />
+                <Complaints />
               </ProtectedRoute>
             }
           />
@@ -592,7 +604,7 @@ export function App() {
             path="/operator/technicians"
             element={
               <ProtectedRoute portalType="operator">
-                <TechnicianJobs />
+                <Technicians />
               </ProtectedRoute>
             }
           />
@@ -700,7 +712,7 @@ export function App() {
             path="/tech/diagnostics"
             element={
               <ProtectedRoute allowedRoles={['technician', 'operator_admin']} portalType="technician">
-                <TechnicianJobDetail />
+                <TechnicianTest />
               </ProtectedRoute>
             }
           />

@@ -21,14 +21,14 @@ export const HelpSupport: React.FC = () => {
     <Shell
       portalType="operator"
       title="Help"
-      subtitle="CWMP connectivity checklist, TR-069 Issue 1 Amendment 4 fault codes, and NOC escalation tools"
+      subtitle="How to connect a router, error codes, and who to contact"
       breadcrumbs={[{ label: 'Help & Support' }]}
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <Card className="lg:col-span-6 p-5 space-y-4">
           <div className="flex items-center space-x-2">
             <Radio className="w-5 h-5 text-brand-600" />
-            <h3 className="text-sm font-semibold text-slate-900">ONT CWMP Provisioning Checklist</h3>
+            <h3 className="text-sm font-semibold text-slate-900">Connecting a router: what to check</h3>
           </div>
           <ul className="space-y-2.5 text-xs text-slate-700">
             <li className="flex items-start space-x-2">
@@ -52,7 +52,7 @@ export const HelpSupport: React.FC = () => {
               Open TR-069 Endpoints
             </Button>
             <Button size="sm" variant="outline" icon={ShieldCheck} onClick={() => navigate('/operator/ai')}>
-              Launch AI NOC Assistant
+              Open AI assistant
             </Button>
           </div>
         </Card>

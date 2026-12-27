@@ -67,7 +67,7 @@ export const InventoryManagement: React.FC = () => {
       accessor: (item) => (
         <div>
           <span className="text-xs font-semibold text-slate-800">{item.vendor} {item.modelName}</span>
-          <p className="text-[11px] text-slate-500">{item.itemType}</p>
+          <p className="text-2xs text-slate-500">{item.itemType}</p>
         </div>
       ),
     },

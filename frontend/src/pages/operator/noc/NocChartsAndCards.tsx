@@ -23,7 +23,7 @@ export const OntStatusBadge: React.FC<{ status?: string }> = ({ status }) => {
   const s = String(status || 'offline').toLowerCase();
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold border ${
         STATUS_COLORS[s] || STATUS_COLORS.offline
       }`}
     >
@@ -76,7 +76,7 @@ export const DonutRingChart: React.FC<{
     <div className="flex items-center gap-3">
       <div className="relative w-24 h-24 shrink-0">
         <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
-          <circle cx="50" cy="50" r={r} fill="none" stroke="#E2E8F0" strokeWidth="14" />
+          <circle cx="50" cy="50" r={r} fill="none" stroke="#DDE3EC" strokeWidth="14" />
           {total > 0 &&
             segments.map((seg, idx) => {
               const frac = Math.max(0, seg.value) / total;
@@ -101,7 +101,7 @@ export const DonutRingChart: React.FC<{
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center leading-tight pointer-events-none">
           <span className="text-sm font-semibold text-slate-900 tabular-nums">{centerTitle}</span>
-          <span className="text-[11px] font-semibold text-slate-500">{centerSub}</span>
+          <span className="text-2xs font-semibold text-slate-500">{centerSub}</span>
         </div>
       </div>
 
@@ -143,7 +143,7 @@ export const OpticalDistributionBarChart: React.FC<{
                 title={`${b.label}: ${b.value}`}
               />
             </div>
-            <span className="text-[11px] font-semibold text-slate-600 mt-1.5 leading-tight">{b.shortLabel}</span>
+            <span className="text-2xs font-semibold text-slate-600 mt-1.5 leading-tight">{b.shortLabel}</span>
           </div>
         );
       })}
@@ -156,7 +156,7 @@ export const AvailabilitySparkline: React.FC<{
 }> = ({ points }) => {
   if (!points.length) {
     return (
-      <div className="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-400 text-center">
+      <div className="mt-2 pt-2 border-t border-slate-100 text-2xs text-slate-400 text-center">
         Availability history accumulates automatically from live polls
       </div>
     );
@@ -178,14 +178,14 @@ export const AvailabilitySparkline: React.FC<{
   return (
     <div className="mt-2 pt-2 border-t border-slate-100">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-14">
-        <line x1={padX} x2={W - padX} y1={padY} y2={padY} stroke="#E2E8F0" strokeDasharray="2 2" />
-        <line x1={padX} x2={W - padX} y1={padY + plotH / 2} y2={padY + plotH / 2} stroke="#E2E8F0" strokeDasharray="2 2" />
-        <path d={d} fill="none" stroke="#1D6BE4" strokeWidth="2.2" strokeLinecap="round" />
+        <line x1={padX} x2={W - padX} y1={padY} y2={padY} stroke="#DDE3EC" strokeDasharray="2 2" />
+        <line x1={padX} x2={W - padX} y1={padY + plotH / 2} y2={padY + plotH / 2} stroke="#DDE3EC" strokeDasharray="2 2" />
+        <path d={d} fill="none" stroke="#1A52D6" strokeWidth="2.2" strokeLinecap="round" />
         {coords.map((c, idx) => (
-          <circle key={idx} cx={c.x} cy={c.y} r="2.6" fill="#1D6BE4" stroke="#FFFFFF" strokeWidth="1" />
+          <circle key={idx} cx={c.x} cy={c.y} r="2.6" fill="#1A52D6" stroke="#FFFFFF" strokeWidth="1" />
         ))}
       </svg>
-      <div className="flex justify-between text-[11px] text-slate-400 font-semibold px-1">
+      <div className="flex justify-between text-2xs text-slate-400 font-semibold px-1">
         <span>24h ago</span>
         <span>12h</span>
         <span>6h</span>

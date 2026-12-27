@@ -114,7 +114,7 @@ function MultiSeriesOpticalSvg({
 
   const seriesMeta = [
     { key: 'ontRxPowerDbm' as const, label: 'ONT RX', color: '#10B981' },
-    { key: 'ontTxPowerDbm' as const, label: 'ONT TX', color: '#2563EB' },
+    { key: 'ontTxPowerDbm' as const, label: 'ONT TX', color: '#1A52D6' },
     { key: 'oltRxPowerDbm' as const, label: 'OLT RX', color: '#F59E0B' },
     { key: 'oltTxPowerDbm' as const, label: 'OLT TX', color: '#8B5CF6' },
   ];
@@ -146,8 +146,8 @@ function MultiSeriesOpticalSvg({
             const y = yOf(tick);
             return (
               <g key={tick}>
-                <line x1={padL} x2={W - padR} y1={y} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
-                <text x={padL - 6} y={y + 4} textAnchor="end" fontSize="10" fill="#64748B">
+                <line x1={padL} x2={W - padR} y1={y} y2={y} stroke="#DDE3EC" strokeDasharray="3 3" />
+                <text x={padL - 6} y={y + 4} textAnchor="end" fontSize="10" fill="#5B6B82">
                   {tick}
                 </text>
               </g>
@@ -166,13 +166,13 @@ function MultiSeriesOpticalSvg({
               />
             ))
           )}
-          <text x={padL} y={H - 6} fontSize="10" fill="#64748B">
+          <text x={padL} y={H - 6} fontSize="10" fill="#5B6B82">
             {firstTs}
           </text>
-          <text x={padL + plotW / 2} y={H - 6} textAnchor="middle" fontSize="10" fill="#64748B">
+          <text x={padL + plotW / 2} y={H - 6} textAnchor="middle" fontSize="10" fill="#5B6B82">
             {midTs}
           </text>
-          <text x={W - padR} y={H - 6} textAnchor="end" fontSize="10" fill="#64748B">
+          <text x={W - padR} y={H - 6} textAnchor="end" fontSize="10" fill="#5B6B82">
             {lastTs}
           </text>
         </svg>
@@ -231,10 +231,10 @@ export const NocOntProfilePage: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title={ont ? `ONT ${ont.ontName || `${ponPort} #${onuIndex}`}` : 'ONT Detailed Profile'}
+      title={ont ? `ONT ${ont.ontName || `${ponPort} #${onuIndex}`}` : 'Router'}
       subtitle="Optical power in both directions, matched with TR-069"
       breadcrumbs={[
-        { label: 'NOC Monitoring', href: '/operator/noc' },
+        { label: 'Network', href: '/operator/noc' },
         { label: 'ONT Monitoring', href: '/operator/noc/onts' },
         { label: `${decodeURIComponent(ponPort)} / #${onuIndex}` },
       ]}
@@ -257,7 +257,7 @@ export const NocOntProfilePage: React.FC = () => {
             className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-semibold shadow-2xs hover:bg-brand-700 transition"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh Telemetry</span>
+            <span>Read again</span>
           </button>
         </div>
 
@@ -286,7 +286,7 @@ export const NocOntProfilePage: React.FC = () => {
                   </p>
                 </div>
                 <span
-                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border uppercase ${
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border  ${
                     STATUS_BADGE[statusKey] || STATUS_BADGE.offline
                   }`}
                 >
@@ -389,7 +389,7 @@ export const NocOntProfilePage: React.FC = () => {
 
                 <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
                   <div className="bg-brand-700 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between">
-                    <span>Customer & Subscriber Correlation</span>
+                    <span>Customer</span>
                     {customer?._id && (
                       <Link
                         to={`/operator/customers/${customer._id}`}
@@ -537,13 +537,13 @@ export const NocOntProfilePage: React.FC = () => {
               <div className="space-y-4">
                 {!tr069Network ? (
                   <div className="bg-white rounded-xl border border-brand-100 p-6 text-center text-xs text-slate-500">
-                    No TR-069 CWMP CPE matched to this ONT yet (matching uses Serial Number or MAC Address).
+                    This router has not contacted the server yet.
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
                       <div className="bg-brand-700 text-white px-4 py-2.5 text-xs font-semibold">
-                        WAN / PPPoE / IP Telemetry
+                        Internet connection
                       </div>
                       <dl className="divide-y divide-slate-100 text-xs">
                         {[
@@ -568,13 +568,13 @@ export const NocOntProfilePage: React.FC = () => {
                       <div className="p-4 space-y-3 text-xs">
                         <div className="grid grid-cols-2 gap-2">
                           <div className="p-2.5 rounded-xl bg-brand-50/60 border border-brand-100">
-                            <p className="text-[11px] font-semibold text-slate-500 uppercase">Wi-Fi 2.4 GHz</p>
+                            <p className="text-2xs font-semibold text-slate-500 ">Wi-Fi 2.4 GHz</p>
                             <p className="font-semibold text-slate-900 truncate mt-0.5">
                               {valOrUnavailable(tr069Network.wifi24?.ssid)}
                             </p>
                           </div>
                           <div className="p-2.5 rounded-xl bg-brand-50/60 border border-brand-100">
-                            <p className="text-[11px] font-semibold text-slate-500 uppercase">Wi-Fi 5 GHz</p>
+                            <p className="text-2xs font-semibold text-slate-500 ">Wi-Fi 5 GHz</p>
                             <p className="font-semibold text-slate-900 truncate mt-0.5">
                               {valOrUnavailable(tr069Network.wifi5g?.ssid)}
                             </p>
@@ -589,7 +589,7 @@ export const NocOntProfilePage: React.FC = () => {
                                 {valOrUnavailable(w.pppoeUsername)}
                               </p>
                             </div>
-                            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span className="px-2 py-0.5 rounded-full text-2xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                               {valOrUnavailable(w.status)}
                             </span>
                           </div>

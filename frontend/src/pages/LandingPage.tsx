@@ -61,7 +61,7 @@ export const LandingPage: React.FC = () => {
 
       <main>
         <section className="mx-auto max-w-6xl px-4 pb-16 pt-16 sm:px-6 sm:pb-20 sm:pt-24">
-          <h1 className={`max-w-3xl text-4xl font-semibold sm:text-5xl ${te ? 'leading-[1.35]' : 'leading-tight tracking-tight'}`}>
+          <h1 className={`max-w-3xl text-4xl font-semibold sm:text-5xl ${te ? 'leading-[1.35]' : 'leading-tight '}`}>
             {te ? 'మీ ISP మొత్తాన్ని ఒకే చోట నుంచి నడపండి' : 'Run your whole ISP from one place'}
           </h1>
           <p className="mt-6 max-w-2xl text-lg leading-relaxed text-slate-600">

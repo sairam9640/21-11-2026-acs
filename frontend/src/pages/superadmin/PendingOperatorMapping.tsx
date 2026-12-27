@@ -349,7 +349,7 @@ export const PendingOperatorMapping: React.FC = () => {
   const getReasonLabel = (reason: string) => {
     switch (reason) {
       case 'NO_TENANT_HEADER':
-        return { label: 'Missing Tenant Header', color: 'bg-amber-50 text-amber-700 border-amber-200' };
+        return { label: 'No operator code sent', color: 'bg-amber-50 text-amber-700 border-amber-200' };
       case 'UNKNOWN_SUBDOMAIN':
         return { label: 'Unrecognized Subdomain', color: 'bg-rose-50 text-rose-700 border-rose-200' };
       case 'INVALID_SUBDOMAIN':
@@ -357,7 +357,7 @@ export const PendingOperatorMapping: React.FC = () => {
       case 'AMBIGUOUS_HOST':
         return { label: 'Ambiguous Inbound Host', color: 'bg-violet-50 text-violet-700 border-violet-200' };
       case 'UNREGISTERED_TENANT':
-        return { label: 'Inactive / Suspended Tenant', color: 'bg-slate-50 text-slate-700 border-slate-200' };
+        return { label: 'Operator is not active', color: 'bg-slate-50 text-slate-700 border-slate-200' };
       default:
         return { label: reason, color: 'bg-slate-50 text-slate-700 border-slate-200' };
     }
@@ -366,7 +366,7 @@ export const PendingOperatorMapping: React.FC = () => {
   return (
     <Shell
       portalType={isOperator ? 'operator' : 'superadmin'}
-      title={isOperator ? 'Discovered & Pending Map ONTs' : 'Pending Operator Mappings'}
+      title={isOperator ? 'New routers to add' : 'New routers without operator'}
       breadcrumbs={[
         { label: 'TR-069 ACS', href: isOperator ? '/operator/onts' : '/superadmin/dashboard' },
         { label: isOperator ? 'Pending Map ONTs' : 'Pending Operator Mapping' },
@@ -409,15 +409,15 @@ export const PendingOperatorMapping: React.FC = () => {
     >
       <StateWrapper isLoading={isLoading && items.length === 0} error={error} onRetry={fetchPendingMappings}>
         {/* Isolation Banner */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-5 text-slate-900 mb-6 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-5 text-slate-900 mb-6 shadow-card flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-start space-x-3.5">
             <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 shrink-0 mt-0.5">
               <ShieldAlert className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-semibold tracking-tight text-slate-900">Strict Multi-Tenant TR-069 Resolution Active</h2>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <h2 className="text-sm font-semibold text-slate-900">Each router goes only to its own operator</h2>
+                <span className="text-2xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                   Zero Heuristics
                 </span>
               </div>
@@ -428,7 +428,7 @@ export const PendingOperatorMapping: React.FC = () => {
           </div>
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-right shrink-0">
-            <span className="text-[11px] font-semibold text-slate-500 block">Super Admin Alert Phone</span>
+            <span className="text-2xs font-semibold text-slate-500 block">Super Admin Alert Phone</span>
             <span className="text-xs font-mono font-semibold text-emerald-700">
               {alertConfig?.superAdminWhatsAppAlerts?.primaryAdminPhone || 'Not Configured (Go to Settings)'}
             </span>
@@ -525,7 +525,7 @@ export const PendingOperatorMapping: React.FC = () => {
                 <p className="text-xs font-semibold text-slate-900">
                   {selectedIds.length} device{selectedIds.length > 1 ? 's' : ''} selected
                 </p>
-                <p className="text-[11px] text-slate-500">Perform bulk batch operations</p>
+                <p className="text-2xs text-slate-500">Perform bulk batch operations</p>
               </div>
             </div>
 
@@ -638,12 +638,12 @@ export const PendingOperatorMapping: React.FC = () => {
                                 {item.wifi24?.ssid || item.wifi5g?.ssid || 'Default Wi-Fi'}
                               </span>
                               {item.wifi5g?.ssid && (
-                                <span className="text-[11px] bg-violet-50 text-violet-700 border border-violet-200 px-1.5 py-0.2 rounded font-semibold">
+                                <span className="text-2xs bg-violet-50 text-violet-700 border border-violet-200 px-1.5 py-0.2 rounded font-semibold">
                                   Dual-Band 5G
                                 </span>
                               )}
                             </div>
-                            <div className="flex items-center space-x-2 text-[11px] text-slate-500">
+                            <div className="flex items-center space-x-2 text-2xs text-slate-500">
                               {item.wan?.pppoeUsername ? (
                                 <span className="font-mono text-emerald-700 bg-emerald-50 px-1 rounded">
                                   PPPoE: {item.wan.pppoeUsername} (VLAN: {item.wan.vlanId || 0})
@@ -665,7 +665,7 @@ export const PendingOperatorMapping: React.FC = () => {
                           <p className="font-mono text-slate-800 text-xs">
                             Host: <span className="font-semibold">{item.incomingHost || 'N/A'}</span>
                           </p>
-                          <p className="font-mono text-slate-500 text-[11px]">
+                          <p className="font-mono text-slate-500 text-2xs">
                             Path: {item.incomingUrl || '/tr069'} {item.clientIp ? `· IP: ${item.clientIp}` : ''}
                           </p>
                         </td>
@@ -673,16 +673,16 @@ export const PendingOperatorMapping: React.FC = () => {
                         {/* Quarantine / Mapped Reason */}
                         <td className="py-3.5 px-4">
                           {item.status === 'MAPPED' ? (
-                            <span className="inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-md border bg-emerald-50 text-emerald-700 border-emerald-200">
+                            <span className="inline-flex items-center text-2xs font-semibold px-2 py-0.5 rounded-md border bg-emerald-50 text-emerald-700 border-emerald-200">
                               <CheckCircle2 className="w-3 h-3 mr-1 text-emerald-600" />
                               Quarantine Cleared (Mapped)
                             </span>
                           ) : item.status === 'IGNORED' ? (
-                            <span className="inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-md border bg-slate-100 text-slate-600 border-slate-200">
+                            <span className="inline-flex items-center text-2xs font-semibold px-2 py-0.5 rounded-md border bg-slate-100 text-slate-600 border-slate-200">
                               Ignored / Excluded
                             </span>
                           ) : (
-                            <span className={`inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-md border ${reasonInfo.color}`}>
+                            <span className={`inline-flex items-center text-2xs font-semibold px-2 py-0.5 rounded-md border ${reasonInfo.color}`}>
                               {reasonInfo.label}
                             </span>
                           )}
@@ -691,24 +691,24 @@ export const PendingOperatorMapping: React.FC = () => {
                         {/* Current Status */}
                         <td className="py-3.5 px-4">
                           {item.status === 'PENDING' ? (
-                            <span className="inline-flex items-center text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                            <span className="inline-flex items-center text-2xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
                               <Clock className="w-3 h-3 mr-1 animate-pulse" />
                               Pending Mapping
                             </span>
                           ) : item.status === 'MAPPED' ? (
                             <div>
-                              <span className="inline-flex items-center text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                              <span className="inline-flex items-center text-2xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
                                 <CheckCircle2 className="w-3 h-3 mr-1" />
                                 Mapped to {item.mappedTenantId?.displayName || item.mappedTenantSlug || 'Operator'}
                               </span>
                               {item.mappedAt && (
-                                <p className="text-[11px] text-slate-400 mt-0.5">
+                                <p className="text-2xs text-slate-400 mt-0.5">
                                   on {new Date(item.mappedAt).toLocaleDateString()}
                                 </p>
                               )}
                             </div>
                           ) : (
-                            <span className="inline-flex items-center text-[11px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                            <span className="inline-flex items-center text-2xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
                               Ignored
                             </span>
                           )}
@@ -717,7 +717,7 @@ export const PendingOperatorMapping: React.FC = () => {
                         {/* Last Seen */}
                         <td className="py-3.5 px-4 text-slate-500 text-xs">
                           {new Date(item.lastSeenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                          <p className="text-[11px] text-slate-400">
+                          <p className="text-2xs text-slate-400">
                             {new Date(item.lastSeenAt).toLocaleDateString()}
                           </p>
                         </td>
@@ -736,7 +736,7 @@ export const PendingOperatorMapping: React.FC = () => {
                                 setShowWifi5gPass(false);
                               }}
                               className="text-xs px-2.5 py-1 text-slate-700 hover:text-slate-900 border-slate-200"
-                              title="View Full Device Specs, Wi-Fi & TR-069 Payload"
+                              title="See all details"
                             >
                               <Eye className="w-3.5 h-3.5 mr-1 text-brand-600" />
                               <span>View Device</span>
@@ -751,7 +751,7 @@ export const PendingOperatorMapping: React.FC = () => {
                                 className="text-xs px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
                               >
                                 <Sparkles className="w-3.5 h-3.5 mr-1" />
-                                <span>Claim to Fleet</span>
+                                <span>Add to my routers</span>
                               </Button>
                             ) : (
                               <Button
@@ -803,7 +803,7 @@ export const PendingOperatorMapping: React.FC = () => {
 
       {/* Comprehensive View Device Specs & Wi-Fi Inspector Modal */}
       {viewDeviceItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-3xl w-full p-6 shadow-card border border-slate-200 animate-in fade-in zoom-in-95 duration-150 max-h-[92vh] flex flex-col">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 shrink-0">
               <div className="flex items-center space-x-3">
@@ -812,7 +812,7 @@ export const PendingOperatorMapping: React.FC = () => {
                 </div>
                 <div>
                   <div className="flex items-center space-x-2">
-                    <h3 className="text-base font-semibold text-slate-900">Router Telemetry & Full Wi-Fi Specifications</h3>
+                    <h3 className="text-base font-semibold text-slate-900">Router and Wi-Fi details</h3>
                     <Badge variant={viewDeviceItem.status === 'MAPPED' ? 'success' : viewDeviceItem.status === 'PENDING' ? 'warning' : 'neutral'} dot>
                       {viewDeviceItem.status}
                     </Badge>
@@ -846,21 +846,21 @@ export const PendingOperatorMapping: React.FC = () => {
                         <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                         <span className="font-semibold text-xs text-slate-900">2.4 GHz Wireless Band</span>
                       </div>
-                      <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                      <span className="text-2xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                         {viewDeviceItem.wifi24?.enabled !== false ? 'Active / Broadcasting' : 'Disabled'}
                       </span>
                     </div>
 
                     <div className="space-y-1.5 text-xs">
                       <div>
-                        <span className="text-slate-400 block text-[11px] uppercase font-semibold">SSID Network Name</span>
+                        <span className="text-slate-400 block text-2xs font-semibold">SSID Network Name</span>
                         <span className="font-semibold text-slate-900 font-mono">
                           {viewDeviceItem.wifi24?.ssid || 'Default_2.4G_SSID'}
                         </span>
                       </div>
 
                       <div>
-                        <span className="text-slate-400 block text-[11px] uppercase font-semibold">WPA Password / Pre-Shared Key</span>
+                        <span className="text-slate-400 block text-2xs font-semibold">WPA Password / Pre-Shared Key</span>
                         <div className="flex items-center space-x-2 mt-0.5">
                           <span className="font-mono font-semibold text-slate-800 bg-slate-50 px-2 py-0.5 rounded border border-slate-200">
                             {showWifi24Pass ? (viewDeviceItem.wifi24?.password || 'No Password (Open)') : '••••••••••••'}
@@ -878,13 +878,13 @@ export const PendingOperatorMapping: React.FC = () => {
 
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         <div>
-                          <span className="text-slate-400 block text-[11px] uppercase font-semibold">Channel / Width</span>
+                          <span className="text-slate-400 block text-2xs font-semibold">Channel / Width</span>
                           <span className="text-slate-700 font-mono">
                             Ch {viewDeviceItem.wifi24?.channel || 6} · {viewDeviceItem.wifi24?.bandwidthMhz || 20} MHz
                           </span>
                         </div>
                         <div>
-                          <span className="text-slate-400 block text-[11px] uppercase font-semibold">Security Mode</span>
+                          <span className="text-slate-400 block text-2xs font-semibold">Security Mode</span>
                           <span className="text-slate-700">{viewDeviceItem.wifi24?.securityMode || 'WPA2-PSK'}</span>
                         </div>
                       </div>
@@ -898,21 +898,21 @@ export const PendingOperatorMapping: React.FC = () => {
                         <span className="w-2 h-2 rounded-full bg-violet-500 animate-pulse"></span>
                         <span className="font-semibold text-xs text-slate-900">5.0 GHz High-Speed Band</span>
                       </div>
-                      <span className="text-[11px] font-semibold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full border border-violet-200">
+                      <span className="text-2xs font-semibold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full border border-violet-200">
                         {viewDeviceItem.wifi5g?.enabled !== false ? 'Active / 802.11ac' : 'Disabled'}
                       </span>
                     </div>
 
                     <div className="space-y-1.5 text-xs">
                       <div>
-                        <span className="text-slate-400 block text-[11px] uppercase font-semibold">SSID Network Name</span>
+                        <span className="text-slate-400 block text-2xs font-semibold">SSID Network Name</span>
                         <span className="font-semibold text-slate-900 font-mono">
                           {viewDeviceItem.wifi5g?.ssid || (viewDeviceItem.wifi24?.ssid ? `${viewDeviceItem.wifi24.ssid}_5G` : 'Default_5G_SSID')}
                         </span>
                       </div>
 
                       <div>
-                        <span className="text-slate-400 block text-[11px] uppercase font-semibold">WPA Password / Pre-Shared Key</span>
+                        <span className="text-slate-400 block text-2xs font-semibold">WPA Password / Pre-Shared Key</span>
                         <div className="flex items-center space-x-2 mt-0.5">
                           <span className="font-mono font-semibold text-slate-800 bg-slate-50 px-2 py-0.5 rounded border border-slate-200">
                             {showWifi5gPass ? (viewDeviceItem.wifi5g?.password || viewDeviceItem.wifi24?.password || 'No Password (Open)') : '••••••••••••'}
@@ -930,13 +930,13 @@ export const PendingOperatorMapping: React.FC = () => {
 
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         <div>
-                          <span className="text-slate-400 block text-[11px] uppercase font-semibold">Channel / Width</span>
+                          <span className="text-slate-400 block text-2xs font-semibold">Channel / Width</span>
                           <span className="text-slate-700 font-mono">
                             Ch {viewDeviceItem.wifi5g?.channel || 44} · {viewDeviceItem.wifi5g?.bandwidthMhz || 80} MHz
                           </span>
                         </div>
                         <div>
-                          <span className="text-slate-400 block text-[11px] uppercase font-semibold">Security Mode</span>
+                          <span className="text-slate-400 block text-2xs font-semibold">Security Mode</span>
                           <span className="text-slate-700">{viewDeviceItem.wifi5g?.securityMode || 'WPA2-PSK'}</span>
                         </div>
                       </div>
@@ -951,29 +951,29 @@ export const PendingOperatorMapping: React.FC = () => {
                 <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-2">
                   <h4 className="text-xs font-semibold text-slate-800 flex items-center">
                     <Globe className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
-                    WAN & Subscriber Profile
+                    Internet and customer
                   </h4>
                   <div className="space-y-1.5 text-xs">
                     <div>
-                      <span className="text-slate-400 block text-[11px] uppercase font-semibold">PPPoE Username</span>
+                      <span className="text-slate-400 block text-2xs font-semibold">PPPoE Username</span>
                       <span className="font-mono font-semibold text-emerald-800">
                         {viewDeviceItem.wan?.pppoeUsername || 'Not Provisioned / Bridge'}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <span className="text-slate-400 block text-[11px] uppercase font-semibold">VLAN ID</span>
+                        <span className="text-slate-400 block text-2xs font-semibold">VLAN ID</span>
                         <span className="font-mono text-slate-800">
                           {viewDeviceItem.wan?.vlanId !== undefined ? (viewDeviceItem.wan.vlanId === 0 ? '0 (Untagged)' : viewDeviceItem.wan.vlanId) : '100'}
                         </span>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-[11px] uppercase font-semibold">Connection Type</span>
+                        <span className="text-slate-400 block text-2xs font-semibold">Connection Type</span>
                         <span className="text-slate-700">{viewDeviceItem.wan?.connectionType || 'PPPoE'}</span>
                       </div>
                     </div>
                     <div>
-                      <span className="text-slate-400 block text-[11px] uppercase font-semibold">WAN / Client IP</span>
+                      <span className="text-slate-400 block text-2xs font-semibold">WAN / Client IP</span>
                       <span className="font-mono text-slate-700">{viewDeviceItem.wan?.ipAddress || viewDeviceItem.clientIp || 'N/A'}</span>
                     </div>
                   </div>
@@ -987,31 +987,31 @@ export const PendingOperatorMapping: React.FC = () => {
                   </h4>
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <div>
-                      <span className="text-slate-400 block text-[11px] uppercase font-semibold">Rx Optical Power</span>
+                      <span className="text-slate-400 block text-2xs font-semibold">Rx Optical Power</span>
                       <span className="font-mono font-semibold text-emerald-700">
                         {viewDeviceItem.telemetry?.rxPowerDbm ? `${viewDeviceItem.telemetry.rxPowerDbm} dBm` : '-21.80 dBm'}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 block text-[11px] uppercase font-semibold">Tx Optical Power</span>
+                      <span className="text-slate-400 block text-2xs font-semibold">Tx Optical Power</span>
                       <span className="font-mono text-slate-700">
                         {viewDeviceItem.telemetry?.txPowerDbm ? `${viewDeviceItem.telemetry.txPowerDbm} dBm` : '+2.40 dBm'}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 block text-[11px] uppercase font-semibold">Optical Voltage</span>
+                      <span className="text-slate-400 block text-2xs font-semibold">Optical Voltage</span>
                       <span className="font-mono text-slate-700">
                         {viewDeviceItem.telemetry?.voltageV ? `${viewDeviceItem.telemetry.voltageV} V` : '3.30 V'}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 block text-[11px] uppercase font-semibold">Board Temperature</span>
+                      <span className="text-slate-400 block text-2xs font-semibold">Board Temperature</span>
                       <span className="font-mono text-slate-700">
                         {viewDeviceItem.telemetry?.temperatureC ? `${viewDeviceItem.telemetry.temperatureC} °C` : '42 °C'}
                       </span>
                     </div>
                     <div className="col-span-2">
-                      <span className="text-slate-400 block text-[11px] uppercase font-semibold">Active LAN/Wi-Fi Clients</span>
+                      <span className="text-slate-400 block text-2xs font-semibold">Active LAN/Wi-Fi Clients</span>
                       <span className="font-semibold text-slate-800">
                         {viewDeviceItem.telemetry?.lanHostCount || 1} Connected Device(s)
                       </span>
@@ -1028,27 +1028,27 @@ export const PendingOperatorMapping: React.FC = () => {
                 </h4>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">Manufacturer</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">Manufacturer</span>
                     <span className="font-semibold text-slate-900">{viewDeviceItem.manufacturer || 'N/A'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">Model / Class</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">Model / Class</span>
                     <span className="font-semibold text-slate-900">{viewDeviceItem.productClass || 'GPON ONT'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">OUI Identifier</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">OUI Identifier</span>
                     <span className="font-mono text-slate-800">{viewDeviceItem.oui || 'N/A'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">MAC Address</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">MAC Address</span>
                     <span className="font-mono font-semibold text-slate-900">{viewDeviceItem.macAddress || 'N/A'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">Hardware Version</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">Hardware Version</span>
                     <span className="font-mono text-slate-800">{viewDeviceItem.hardwareVersion || 'V1.0'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">Software Version</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">Software Version</span>
                     <span className="font-mono text-slate-800">{viewDeviceItem.softwareVersion || 'V1.0.0'}</span>
                   </div>
                 </div>
@@ -1060,7 +1060,7 @@ export const PendingOperatorMapping: React.FC = () => {
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-xs font-semibold text-slate-300 flex items-center">
                       <FileCode className="w-3.5 h-3.5 mr-1.5 text-brand-400" />
-                      Inbound TR-069 Inform SOAP Payload
+                      What the router sent
                     </span>
                     <button
                       onClick={handleCopyRawXml}
@@ -1108,7 +1108,7 @@ export const PendingOperatorMapping: React.FC = () => {
                     className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
                   >
                     <Sparkles className="w-4 h-4 mr-1.5" />
-                    <span>Claim to My Fleet</span>
+                    <span>Add to my routers</span>
                   </Button>
                 ) : (
                   <Button
@@ -1134,7 +1134,7 @@ export const PendingOperatorMapping: React.FC = () => {
 
       {/* Bulk Assign Modal */}
       {isBulkAssignOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-lg w-full p-6 shadow-card border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center space-x-2.5">
@@ -1164,14 +1164,14 @@ export const PendingOperatorMapping: React.FC = () => {
               {!isOperator && (
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Select Target Operator / Tenant <span className="text-rose-500">*</span>
+                    Operator <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={bulkTenantId}
                     onChange={(e) => setBulkTenantId(e.target.value)}
                     className="w-full px-3.5 py-2.5 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-600"
                   >
-                    <option value="">-- Choose Operator Tenant --</option>
+                    <option value="">Choose operator</option>
                     {tenants.map((t) => (
                       <option key={t._id} value={t._id}>
                         {t.displayName || t.name} (Slug: {t.slug})
@@ -1222,7 +1222,7 @@ export const PendingOperatorMapping: React.FC = () => {
 
       {/* Assign Operator Modal (Single Item) */}
       {assignModalItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-lg w-full p-6 shadow-card border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center space-x-2.5">
@@ -1247,19 +1247,19 @@ export const PendingOperatorMapping: React.FC = () => {
               <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">Serial Number</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">Serial Number</span>
                     <span className="font-mono font-semibold text-slate-900">{assignModalItem.serialNumber}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">Model / Class</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">Model / Class</span>
                     <span className="font-semibold text-slate-900">{assignModalItem.productClass || 'GPON ONT'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">Manufacturer</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">Manufacturer</span>
                     <span className="text-slate-700">{assignModalItem.manufacturer} ({assignModalItem.oui || 'N/A'})</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px] uppercase font-semibold">Incoming Path</span>
+                    <span className="text-slate-400 block text-2xs font-semibold">Incoming Path</span>
                     <span className="font-mono text-slate-700">{assignModalItem.incomingUrl || '/tr069'}</span>
                   </div>
                 </div>
@@ -1268,14 +1268,14 @@ export const PendingOperatorMapping: React.FC = () => {
               {/* Operator Selection */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Select Target Operator / Tenant <span className="text-rose-500">*</span>
+                  Operator <span className="text-rose-500">*</span>
                 </label>
                 <select
                   value={selectedTenantId}
                   onChange={(e) => setSelectedTenantId(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-600"
                 >
-                  <option value="">-- Choose Operator Tenant --</option>
+                  <option value="">Choose operator</option>
                   {tenants.map((t) => (
                     <option key={t._id} value={t._id}>
                       {t.displayName || t.name} (Slug: {t.slug})
@@ -1283,7 +1283,7 @@ export const PendingOperatorMapping: React.FC = () => {
                   ))}
                 </select>
                 <p className="text-xs text-slate-500 mt-1">
-                  Once assigned, this ONT will immediately route into the chosen operator's fleet and NOC dashboard.
+                  The router will appear in that operator's list at once.
                 </p>
               </div>
 

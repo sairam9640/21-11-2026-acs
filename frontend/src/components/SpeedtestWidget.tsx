@@ -163,7 +163,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
               cy="112"
               r={radius}
               fill="none"
-              stroke="#E2E8F0"
+              stroke="#DDE3EC"
               strokeWidth="14"
               strokeLinecap="round"
               strokeDasharray={`${arcLength} ${circumference}`}
@@ -200,7 +200,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
                   y={ty}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  className="fill-slate-400 text-[11px] font-mono font-semibold"
+                  className="fill-slate-400 text-2xs font-mono font-semibold"
                 >
                   {tick.label}
                 </text>
@@ -209,8 +209,8 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
 
             {/* Needle */}
             <g transform={`rotate(${needleAngle} 110 112)`} style={{ transition: 'transform 160ms ease-out' }}>
-              <line x1="110" y1="112" x2="110" y2="38" stroke="#0F172A" strokeWidth="3.5" strokeLinecap="round" />
-              <circle cx="110" cy="112" r="7" fill="#0F172A" stroke="#FFFFFF" strokeWidth="2.5" />
+              <line x1="110" y1="112" x2="110" y2="38" stroke="#111B2E" strokeWidth="3.5" strokeLinecap="round" />
+              <circle cx="110" cy="112" r="7" fill="#111B2E" stroke="#FFFFFF" strokeWidth="2.5" />
             </g>
           </svg>
         </div>
@@ -218,7 +218,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
         {/* Live Speed Digital Display */}
         <div className="-mt-6 text-center">
           <div className="flex items-baseline justify-center space-x-1.5">
-            <span className="tabular-nums font-semibold text-4xl sm:text-5xl text-slate-900 tracking-tight">
+            <span className="tabular-nums font-semibold text-4xl sm:text-5xl text-slate-900 ">
               {displayedMbps.toFixed(1)}
             </span>
             <span className="text-sm font-semibold text-slate-500">Mbps</span>
@@ -326,10 +326,10 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
             <span className="tabular-nums font-semibold text-xl text-slate-900">
               {result ? result.pingMs : '--'}
             </span>
-            <span className="text-[11px] font-semibold text-slate-400">ms</span>
+            <span className="text-2xs font-semibold text-slate-400">ms</span>
           </div>
           {result && (
-            <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+            <p className="text-2xs text-slate-400 font-mono mt-0.5">
               {lang === 'te' ? 'లైన్ బిజీగా ఉన్నప్పుడు' : 'While downloading'}: {result.busyPingMs ?? '—'} ms
             </p>
           )}
@@ -344,7 +344,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
             <span className="tabular-nums font-semibold text-xl text-slate-900">
               {result ? result.jitterMs : '--'}
             </span>
-            <span className="text-[11px] font-semibold text-slate-400">ms</span>
+            <span className="text-2xs font-semibold text-slate-400">ms</span>
           </div>
         </div>
 
@@ -357,7 +357,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
             <span className="tabular-nums font-semibold text-xl text-brand-900">
               {result ? result.downloadMbps : (liveDownload > 0 ? liveDownload : '--')}
             </span>
-            <span className="text-[11px] font-semibold text-brand-600">Mbps</span>
+            <span className="text-2xs font-semibold text-brand-600">Mbps</span>
           </div>
         </div>
 
@@ -370,7 +370,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
             <span className="tabular-nums font-semibold text-xl text-violet-900">
               {result ? (result.uploadIncomplete ? '--' : result.uploadMbps) : (liveUpload > 0 ? liveUpload : '--')}
             </span>
-            <span className="text-[11px] font-semibold text-violet-600">Mbps</span>
+            <span className="text-2xs font-semibold text-violet-600">Mbps</span>
           </div>
         </div>
       </div>
@@ -392,7 +392,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
                 : `Test completed — Ping: ${result.pingMs}ms, Download: ${result.downloadMbps} Mbps, Upload: ${result.uploadMbps} Mbps`}
             </span>
           </div>
-          <span className="font-mono text-[11px] text-emerald-700 font-semibold shrink-0">
+          <span className="font-mono text-2xs text-emerald-700 font-semibold shrink-0">
             {clientIp && `IP: ${clientIp}`}
           </span>
         </div>

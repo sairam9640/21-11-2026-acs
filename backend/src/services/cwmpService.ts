@@ -96,7 +96,7 @@ export interface ActiveSessionContext {
   clientIp: string;
   tenantId: string;
   tenantSlug: string;
-  stage: 'INFORM_ACKED' | 'MISMATCH_BLOCKED' | 'GPN_SENT' | 'WAN_SLOT_GPN_SENT' | 'BASELINE_SENT' | 'OPTICAL_SENT' | 'HOST_SUBTREE_GPV_SENT' | 'HOST_SUBTREE_HOSTS_ONLY_SENT' | 'ADD_OBJECT_SENT' | 'SPV_SENT' | 'SPA_SENT' | 'CUSTOM_RPC_SENT' | 'VERIFICATION_GPV_SENT' | 'DIAGNOSTIC_SENT' | 'DIAGNOSTIC_RESULT_GPV_SENT' | 'AUTO_MGMT_SPV_SENT' | 'AUTO_MGMT_PERIODIC_ONLY_SENT' | 'COMPLETED';
+  stage: 'INFORM_ACKED' | 'MISMATCH_BLOCKED' | 'GPN_SENT' | 'WAN_SLOT_GPN_SENT' | 'BASELINE_SENT' | 'OPTICAL_SENT' | 'HOST_SUBTREE_GPV_SENT' | 'HOST_SUBTREE_HOSTS_ONLY_SENT' | 'ADD_OBJECT_SENT' | 'SPV_SENT' | 'SPA_SENT' | 'CUSTOM_RPC_SENT' | 'VERIFICATION_GPV_SENT' | 'DIAGNOSTIC_SENT' | 'DIAGNOSTIC_RESULT_GPV_SENT' | 'SETTINGS_READ_SENT' | 'AUTO_MGMT_SPV_SENT' | 'AUTO_MGMT_PERIODIC_ONLY_SENT' | 'COMPLETED';
   activeOpticalCandidate?: string;
   supportedOpticalPath?: string;
   lastQueriedPaths?: string[];
@@ -2657,6 +2657,28 @@ ${stringElements}
 
           const sessionNs = Tr069Spec.resolveCwmpNamespace(session.cwmpNamespace, session.cwmpNamespace);
 
+          // Read one part of the router again (phone settings, one internet connection) for its settings page
+          if (cmdAction === 'READ_ROUTER_SETTINGS') {
+            const wanted = String((pendingCmd as any).parameters?.path || '');
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            pendingCmd.cwmpRequestId = '4';
+            await pendingCmd.save();
+            session.stage = 'SETTINGS_READ_SENT';
+            session.lastQueriedPaths = [wanted];
+            return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${sessionNs}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID></soapenv:Header>
+  <soapenv:Body>
+    <cwmp:GetParameterValues>
+      <ParameterNames soapenv:arrayType="xsd:string[1]">
+        <string>${escapeXml(wanted)}</string>
+      </ParameterNames>
+    </cwmp:GetParameterValues>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+          }
+
           // Handle TR-069 On-Demand Diagnostics (Ping / TraceRoute / Speedtest / WiFi Survey)
           if (cmdAction === 'RUN_DIAGNOSTICS') {
             const diagParams = (pendingCmd as any).parameters || {};
@@ -4394,6 +4416,7 @@ ${orderedParams.map((p: any) => `        <ParameterValueStruct>
         'GET_PARAMETERS',
         'SUMMON_LIVE_POLL',
         'REFRESH_TELEMETRY',
+        'READ_ROUTER_SETTINGS',
       ];
       // Only the one change that was sent gets this answer. Changes still waiting in the queue are not touched.
       const answered = await DeviceCommand.findOne({
@@ -4677,6 +4700,14 @@ ${notifyParams.map((p) => `        <SetParameterAttributesStruct>
         console.warn(`[CWMP ACS] 🛑 Extracted ${spvFaultList.length} SetParameterValuesFault(s): ${detailedErrorMsg}`);
       }
       let extractedFaultParam = '';
+      if (session?.stage === 'SETTINGS_READ_SENT') {
+        await DeviceCommand.updateMany(
+          { deviceId: device._id, action: 'READ_ROUTER_SETTINGS', status: 'sending' },
+          { $set: { status: 'failed', completedAt: new Date(), faultCode: Number(fault.faultCode) || undefined, errorMessage: detailedErrorMsg } }
+        );
+        session.stage = 'COMPLETED';
+        return null;
+      }
       if (session?.stage === 'DIAGNOSTIC_RESULT_GPV_SENT') {
         await RouterDiagnostics.resultRefused(device._id, detailedErrorMsg);
         session.stage = 'COMPLETED';
@@ -5777,7 +5808,8 @@ ${hostsOnlyElements}
         discoveredSsids.push({
           instance: wIdx,
           ssid: sName,
-          password: sKey,
+          // Routers hide saved passwords: keep the one that was set from here for this same network
+          password: sKey || (device.additionalSsids || []).find((s: any) => s.instance === wIdx && s.ssid === sName)?.password || '',
           channel: sChan ? parseInt(sChan, 10) : (schemaBand === '5GHz' ? 44 : 6),
           bandwidthMhz: schemaBand === '5GHz' ? 80 : 20,
           securityMode: sBeacon,
@@ -6102,12 +6134,20 @@ ${hostsOnlyElements}
         session.stage === 'OPTICAL_SENT' ||
         session.stage === 'HOST_SUBTREE_GPV_SENT' ||
         session.stage === 'HOST_SUBTREE_HOSTS_ONLY_SENT' ||
+        session.stage === 'SETTINGS_READ_SENT' ||
         session.stage === 'VERIFICATION_GPV_SENT')
     ) {
       session.stage = 'COMPLETED';
       await this.updateSession(session, connectionKey).catch(() => {});
     }
     await device.save();
+
+    if (prevStageBeforeCompletion === 'SETTINGS_READ_SENT') {
+      await DeviceCommand.updateMany(
+        { deviceId: device._id, action: 'READ_ROUTER_SETTINGS', status: 'sending' },
+        { $set: { status: 'success', completedAt: new Date() } }
+      );
+    }
 
     // Post-Change Verification Evaluation
     const pendingVerificationCommands = await DeviceCommand.find({

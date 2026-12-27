@@ -82,14 +82,14 @@ export const PaymentReconciliation: React.FC = () => {
     <Shell
       portalType="operator"
       title="Payments"
-      breadcrumbs={[{ label: 'Billing & Payments' }, { label: 'Reconciliation Dashboard' }]}
+      breadcrumbs={[{ label: 'Billing & Payments' }, { label: 'Summary' }]}
     >
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchReconciliationData}>
         <div className="space-y-6 max-w-7xl mx-auto pb-12">
           {/* Top Daily Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <Card className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Today's Collections</span>
+              <span className="text-2xs font-semibold text-slate-400">Today's Collections</span>
               <p className="text-2xl font-semibold text-emerald-700 tabular-nums">
                 ₹{summary?.totalCollected?.toLocaleString() || 0}
               </p>
@@ -97,7 +97,7 @@ export const PaymentReconciliation: React.FC = () => {
             </Card>
 
             <Card className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Gateway Fees</span>
+              <span className="text-2xs font-semibold text-slate-400">Gateway Fees</span>
               <p className="text-2xl font-semibold text-slate-700 tabular-nums">
                 ₹{summary?.totalFees?.toLocaleString() || 0}
               </p>
@@ -105,7 +105,7 @@ export const PaymentReconciliation: React.FC = () => {
             </Card>
 
             <Card className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Net Bank Settlements</span>
+              <span className="text-2xs font-semibold text-slate-400">Net Bank Settlements</span>
               <p className="text-2xl font-semibold text-brand-700 tabular-nums">
                 ₹{summary?.netSettled?.toLocaleString() || 0}
               </p>
@@ -113,7 +113,7 @@ export const PaymentReconciliation: React.FC = () => {
             </Card>
 
             <Card className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Pending Orders</span>
+              <span className="text-2xs font-semibold text-slate-400">Pending Orders</span>
               <p className="text-2xl font-semibold text-amber-600 tabular-nums">
                 {summary?.pendingCount || 0}
               </p>
@@ -121,7 +121,7 @@ export const PaymentReconciliation: React.FC = () => {
             </Card>
 
             <Card className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Failed / Rejected</span>
+              <span className="text-2xs font-semibold text-slate-400">Failed / Rejected</span>
               <p className="text-2xl font-semibold text-rose-600 tabular-nums">
                 {summary?.failedCount || 0}
               </p>
@@ -142,7 +142,7 @@ export const PaymentReconciliation: React.FC = () => {
                   <div key={gw.gateway} className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl text-xs">
                     <div>
                       <span className="font-semibold text-slate-800 font-mono">{gw.gateway}</span>
-                      <span className="text-[11px] text-slate-400 block font-sans">{gw.count} payments</span>
+                      <span className="text-2xs text-slate-400 block font-sans">{gw.count} payments</span>
                     </div>
                     <span className="font-mono font-semibold text-emerald-700">₹{gw.amount.toLocaleString()}</span>
                   </div>
@@ -158,7 +158,7 @@ export const PaymentReconciliation: React.FC = () => {
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {branchReport.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic">No branch breakdown available.</p>
+                  <p className="text-xs text-slate-400 ">No branch breakdown available.</p>
                 ) : (
                   branchReport.map((b: any) => (
                     <div key={b.branch} className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
@@ -178,7 +178,7 @@ export const PaymentReconciliation: React.FC = () => {
           <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
             <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div>
-                <h3 className="font-semibold text-slate-900 text-sm">Payment Transactions Ledger</h3>
+                <h3 className="font-semibold text-slate-900 text-sm">All payments</h3>
                 <p className="text-xs text-slate-500 mt-0.5">Real-time payment capture & settlement audit stream</p>
               </div>
 
@@ -213,7 +213,7 @@ export const PaymentReconciliation: React.FC = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold ">
                     <th className="py-3 px-4">Transaction Reference</th>
                     <th className="py-3 px-4">Customer</th>
                     <th className="py-3 px-4">Gateway</th>
@@ -227,7 +227,7 @@ export const PaymentReconciliation: React.FC = () => {
                 <tbody className="divide-y divide-slate-100 font-sans">
                   {transactions.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-400 italic">
+                      <td colSpan={8} className="py-8 text-center text-slate-400 ">
                         No transactions found for the selected criteria.
                       </td>
                     </tr>
@@ -236,7 +236,7 @@ export const PaymentReconciliation: React.FC = () => {
                       <tr key={t._id} className="hover:bg-slate-50">
                         <td className="py-3 px-4">
                           <span className="font-mono font-semibold text-slate-900 block">{t.transactionId}</span>
-                          <span className="font-mono text-[11px] text-slate-400">{t.orderId || 'Direct'}</span>
+                          <span className="font-mono text-2xs text-slate-400">{t.orderId || 'Direct'}</span>
                         </td>
                         <td className="py-3 px-4">
                           <p className="font-semibold text-slate-800">{t.customerName}</p>
@@ -250,7 +250,7 @@ export const PaymentReconciliation: React.FC = () => {
                           </Badge>
                         </td>
                         <td className="py-3 px-4 font-mono text-xs">
-                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${t.settlementStatus === 'SETTLED' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+                          <span className={`px-2 py-0.5 rounded-full text-2xs font-semibold ${t.settlementStatus === 'SETTLED' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
                             {t.settlementStatus}
                           </span>
                         </td>

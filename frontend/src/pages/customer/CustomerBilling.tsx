@@ -173,7 +173,7 @@ export const CustomerBilling: React.FC = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold ">
                     <th className="py-3 px-4">Invoice #</th>
                     <th className="py-3 px-4">Description</th>
                     <th className="py-3 px-4">Amount</th>
@@ -186,7 +186,7 @@ export const CustomerBilling: React.FC = () => {
                 <tbody className="divide-y divide-slate-100 font-sans">
                   {invoices.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-400 italic">
+                      <td colSpan={7} className="py-8 text-center text-slate-400 ">
                         No past invoices available.
                       </td>
                     </tr>

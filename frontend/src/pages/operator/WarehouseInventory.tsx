@@ -110,8 +110,8 @@ export const WarehouseInventory: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Network Inventory & Spare Stock Warehouse"
-      breadcrumbs={[{ label: 'Hardware Fleet' }, { label: 'Warehouse & Spares' }]}
+      title="Stock"
+      breadcrumbs={[{ label: 'Equipment' }, { label: 'Warehouse & Spares' }]}
       primaryAction={
         <Button
           size="sm"
@@ -174,7 +174,7 @@ export const WarehouseInventory: React.FC = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold ">
                     <th className="py-3 px-4">Item Code / Serial</th>
                     <th className="py-3 px-4">Category</th>
                     <th className="py-3 px-4">Model & Brand</th>
@@ -187,7 +187,7 @@ export const WarehouseInventory: React.FC = () => {
                 <tbody className="divide-y divide-slate-100 font-sans">
                   {items.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-400 italic">
+                      <td colSpan={7} className="py-8 text-center text-slate-400 ">
                         No inventory assets found in warehouse.
                       </td>
                     </tr>
@@ -196,7 +196,7 @@ export const WarehouseInventory: React.FC = () => {
                       <tr key={item._id} className="hover:bg-slate-50">
                         <td className="py-3 px-4">
                           <span className="font-mono font-semibold text-slate-900 block">{item.itemCode}</span>
-                          <span className="font-mono text-[11px] text-slate-400">{item.serialNumber || 'Batch Tracked'}</span>
+                          <span className="font-mono text-2xs text-slate-400">{item.serialNumber || 'Batch Tracked'}</span>
                         </td>
                         <td className="py-3 px-4 font-mono font-semibold text-brand-700">{item.category}</td>
                         <td className="py-3 px-4 font-semibold text-slate-800">{item.brand} {item.modelName}</td>
@@ -218,7 +218,7 @@ export const WarehouseInventory: React.FC = () => {
                                 setSelectedItemForOut(item);
                                 setIsStockOutModalOpen(true);
                               }}
-                              className="h-6 px-2 text-[11px] text-brand-700"
+                              className="h-6 px-2 text-2xs text-brand-700"
                             >
                               <ArrowRightLeft className="w-2.5 h-2.5 mr-1" />
                               Stock Out
@@ -348,9 +348,9 @@ export const WarehouseInventory: React.FC = () => {
                 onChange={(e) => setStockOutForm({ ...stockOutForm, destinationType: e.target.value as any })}
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white font-semibold"
               >
-                <option value="CUSTOMER">Subscriber Premise (Account #)</option>
+                <option value="CUSTOMER">Customer (account number)</option>
                 <option value="TECHNICIAN_VAN">Field Technician Van</option>
-                <option value="NETWORK_NODE">Network OLT/FAT Node</option>
+                <option value="NETWORK_NODE">OLT or fibre box</option>
               </select>
             </div>
 

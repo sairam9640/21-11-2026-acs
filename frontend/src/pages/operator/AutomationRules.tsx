@@ -205,7 +205,7 @@ export const AutomationRules: React.FC = () => {
               value={newRule.action}
               onChange={(e) => setNewRule({ ...newRule, action: e.target.value })}
             >
-              <option value="CREATE_TECHNICIAN_JOB">CREATE_TECHNICIAN_JOB (Auto-Dispatch)</option>
+              <option value="CREATE_TECHNICIAN_JOB">Create a technician job</option>
               <option value="SEND_WHATSAPP_NOTIFICATION">SEND_WHATSAPP_NOTIFICATION (Broadcast)</option>
               <option value="RUN_REMOTE_DIAGNOSTIC">RUN_REMOTE_DIAGNOSTIC (OTDR / Ping)</option>
             </select>

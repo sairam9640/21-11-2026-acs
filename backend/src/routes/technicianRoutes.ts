@@ -6,6 +6,7 @@ import { requireRole } from '../middleware/rbac.js';
 import { TechnicianJob } from '../models/TechnicianJob.js';
 import { Tenant } from '../models/Tenant.js';
 import { Device } from '../models/Device.js';
+import { Ticket } from '../models/Ticket.js';
 import { Incident } from '../models/Incident.js';
 import { recordAuditLog } from '../middleware/audit.js';
 
@@ -166,6 +167,14 @@ technicianRouter.post('/jobs/:id/complete', async (req: AuthenticatedRequest, re
         status: 'resolved',
         resolvedAt: new Date(),
         resolutionSummary: `Resolved by Technician ${req.user!.email}: ${technicianNotes}`,
+      });
+    }
+
+    if (job.ticketId) {
+      await Ticket.updateOne({ _id: job.ticketId, tenantId: job.tenantId }, {
+        status: 'resolved',
+        closedAt: new Date(),
+        resolutionNotes: technicianNotes,
       });
     }
 

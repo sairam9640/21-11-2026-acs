@@ -264,7 +264,7 @@ export const OperatorDashboard: React.FC = () => {
     <Shell
       portalType="operator"
       title="Dashboard"
-      subtitle="Monitor & Manage Your ONT Network in Real-Time"
+      subtitle="Your network now"
       lastUpdated={lastUpdated}
       cwmpOnline={cwmpStats ? cwmpStats.status !== 'offline' : undefined}
       primaryAction={
@@ -292,7 +292,7 @@ export const OperatorDashboard: React.FC = () => {
             icon={Plus}
             onClick={() => navigate('/operator/customers/new')}
           >
-            Provision ONT
+            Set up router
           </Button>
         </div>
       }
@@ -410,7 +410,7 @@ export const OperatorDashboard: React.FC = () => {
 
         {/* ROW 3: ONT Inventory Table (8 cols) + Recent Alerts Feed (4 cols) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] overflow-hidden flex flex-col">
+          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl shadow-card overflow-hidden flex flex-col">
             <div className="px-4 py-3 border-b border-slate-100 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
               <div className="flex items-center space-x-2">
                 <div className="w-7 h-7 rounded-lg bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-600">
@@ -453,7 +453,7 @@ export const OperatorDashboard: React.FC = () => {
                   isLoading={summoningAll}
                   onClick={handleSummonAll}
                 >
-                  Summon
+                  Connect
                 </Button>
               </div>
             </div>
@@ -585,7 +585,7 @@ export const OperatorDashboard: React.FC = () => {
                                 disabled={summoningId === dev._id}
                                 onClick={() => handleSummonDevice(dev)}
                                 className="p-1 text-emerald-600 hover:bg-emerald-50 rounded disabled:opacity-40"
-                                title="Summon ONT (Connection Request)"
+                                title="Ask router to connect"
                               >
                                 <Play className="w-3.5 h-3.5" />
                               </button>
@@ -615,7 +615,7 @@ export const OperatorDashboard: React.FC = () => {
           </div>
 
           {/* Recent Alerts Panel */}
-          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between overflow-hidden">
+          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl shadow-card flex flex-col justify-between overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-500">
@@ -690,7 +690,7 @@ export const OperatorDashboard: React.FC = () => {
         {/* ROW 4: Recent CWMP Tasks (4) + Optical Power Monitoring (4) + Network Topology (4) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           {/* Recent CWMP Tasks */}
-          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 shadow-card flex flex-col justify-between">
             <div className="flex items-center justify-between pb-3">
               <div className="flex items-center space-x-2">
                 <div className="w-7 h-7 rounded-lg bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-600">
@@ -778,12 +778,12 @@ export const OperatorDashboard: React.FC = () => {
 
         {/* ROW 5: OLT Uplink (Optical G1-G4) vs Downlink (Ethernet G5-G8) Live Matrix */}
         {Array.isArray(s.snmpOltSummary) && s.snmpOltSummary.length > 0 && (
-          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center space-x-2">
                 <Radio className="w-4 h-4 text-brand-600" />
                 <h3 className="text-sm font-semibold text-slate-900">
-                  OLT Uplink (Optical) vs Downlink (Ethernet) Live Ports
+                  OLT ports
                 </h3>
               </div>
               <div className="flex items-center space-x-3 text-xs">
@@ -799,7 +799,7 @@ export const OperatorDashboard: React.FC = () => {
                   onClick={() => navigate('/operator/onu-fleet')}
                   className="font-semibold text-emerald-700 hover:underline"
                 >
-                  Open PON &amp; ONU Fleet &rarr;
+                  Open fibre ports
                 </button>
               </div>
             </div>
@@ -823,24 +823,24 @@ export const OperatorDashboard: React.FC = () => {
                       const shortLbl = String(p.name || '').replace(/^ge0\//i, 'G');
                       const utilPct = Math.min(100, Math.round((((p.rxMbps || 0) + (p.txMbps || 0)) / Math.max(100, p.speedMbps || 1000)) * 100));
                       return (
-                        <div key={p.ifIndex} className={`p-3 rounded-xl border transition ${active ? 'bg-white border-[#60A5FA] shadow-2xs' : 'bg-slate-50 border-slate-200 opacity-80'}`}>
+                        <div key={p.ifIndex} className={`p-3 rounded-xl border transition ${active ? 'bg-white border-brand-400 shadow-2xs' : 'bg-slate-50 border-slate-200 opacity-80'}`}>
                           <div className="flex items-center justify-between">
                             <div className="flex items-center space-x-1.5">
                               <span className="px-1.5 py-0.5 rounded bg-brand-600 text-white font-mono text-xs font-semibold">{shortLbl}</span>
                               <span className="font-mono font-semibold text-xs text-slate-900">{p.name}</span>
                             </div>
-                            <span className="text-[11px] font-semibold uppercase text-brand-700">{p.portMedia || 'optical'}</span>
+                            <span className="text-2xs font-semibold text-brand-700">{p.portMedia || 'optical'}</span>
                           </div>
                           <div className="mt-2 grid grid-cols-2 gap-2 font-mono tabular-nums">
                             <div>
-                              <div className="text-[11px] font-sans text-slate-500">Rx Flow</div>
+                              <div className="text-2xs font-sans text-slate-500">Rx Flow</div>
                               <div className="text-lg font-semibold text-emerald-700">↓{Number(p.rxMbps || 0).toFixed(2)}</div>
-                              <div className="text-[11px] font-semibold text-emerald-700">Mbps</div>
+                              <div className="text-2xs font-semibold text-emerald-700">Mbps</div>
                             </div>
                             <div>
-                              <div className="text-[11px] font-sans text-slate-500">Tx Flow</div>
+                              <div className="text-2xs font-sans text-slate-500">Tx Flow</div>
                               <div className="text-lg font-semibold text-brand-700">↑{Number(p.txMbps || 0).toFixed(2)}</div>
-                              <div className="text-[11px] font-semibold text-brand-700">Mbps</div>
+                              <div className="text-2xs font-semibold text-brand-700">Mbps</div>
                             </div>
                           </div>
                           <div className="mt-2 w-full h-1 bg-slate-200 rounded-full overflow-hidden">
@@ -868,7 +868,7 @@ export const OperatorDashboard: React.FC = () => {
                         <div key={p.ifIndex} className={`p-2 rounded-lg border text-xs ${active ? 'bg-white border-[#34D399]' : 'bg-slate-50 border-slate-200'}`}>
                           <div className="flex items-center justify-between font-mono font-semibold text-slate-900">
                             <span>{p.name}</span>
-                            <span className="text-[11px] uppercase text-emerald-700">{p.portMedia || 'ethernet'}</span>
+                            <span className="text-2xs text-emerald-700">{p.portMedia || 'ethernet'}</span>
                           </div>
                           <div className="font-mono text-xs text-slate-700 mt-0.5">
                             ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps

@@ -162,8 +162,8 @@ export const WanConfigurationPage: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="WAN settings"
-      subtitle="TR-069 Logical WAN Interfaces, 802.1Q VLAN Tagging & PPPoE / IPoE Provisioning"
+      title="Internet settings"
+      subtitle="Internet connection, VLAN and PPPoE for each router"
       breadcrumbs={[
         { label: 'TR-069 & Devices', href: '/operator/devices' },
         { label: 'WAN Configuration' },
@@ -178,7 +178,7 @@ export const WanConfigurationPage: React.FC = () => {
             isLoading={isRefreshing}
           >
             <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span>Refresh Fleet</span>
+            <span>Refresh</span>
           </Button>
           {selectedDevice && (
             <Button
@@ -196,10 +196,10 @@ export const WanConfigurationPage: React.FC = () => {
     >
       <div className="space-y-6">
         {/* Fleet-wide WAN KPI Overview */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
             <div>
-              <span className="text-xs font-semibold text-slate-500">Managed ONT Fleet</span>
+              <span className="text-xs font-semibold text-slate-500">Routers</span>
               <div className="flex items-baseline space-x-2 mt-1">
                 <span className="text-2xl font-semibold text-slate-900 tabular-nums">{fleetStats.total}</span>
                 <span className="text-xs font-semibold text-emerald-700">{fleetStats.onlineCount} Online</span>
@@ -225,7 +225,7 @@ export const WanConfigurationPage: React.FC = () => {
 
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
             <div>
-              <span className="text-xs font-semibold text-slate-500">PPPoE Subscribers</span>
+              <span className="text-xs font-semibold text-slate-500">PPPoE customers</span>
               <div className="flex items-baseline space-x-2 mt-1">
                 <span className="text-2xl font-semibold text-slate-900 tabular-nums">{fleetStats.pppoeCount}</span>
                 <span className="text-xs font-semibold text-brand-600">Routed L3</span>
@@ -277,7 +277,7 @@ export const WanConfigurationPage: React.FC = () => {
                 <Wifi className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-slate-900">Select Target ONT for WAN Provisioning</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Choose a router</h3>
                 <p className="text-xs text-slate-500">
                   Choose an ONT to inspect live WAN slots, VLANs, PPPoE credentials, and push TR-069 changes
                 </p>
@@ -365,7 +365,7 @@ export const WanConfigurationPage: React.FC = () => {
                         </p>
                       </div>
 
-                      <Badge variant={isOnline ? 'success' : 'danger'} className="text-[11px] shrink-0">
+                      <Badge variant={isOnline ? 'success' : 'danger'} className="text-2xs shrink-0">
                         {isOnline ? 'ONLINE' : 'OFFLINE'}
                       </Badge>
                     </div>
@@ -405,7 +405,7 @@ export const WanConfigurationPage: React.FC = () => {
                       {selectedDevice.manufacturer || 'ONT'} {selectedDevice.modelName || ''}
                     </span>
                     <span
-                      className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
+                      className={`text-2xs px-2 py-0.5 rounded-full font-semibold ${
                         selectedDevice.status === 'online'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                           : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
@@ -436,7 +436,7 @@ export const WanConfigurationPage: React.FC = () => {
                 onClick={() => navigate(`/operator/devices/${selectedDevice._id}`)}
                 className="bg-white text-slate-900 hover:bg-slate-100 text-xs font-semibold"
               >
-                <span>Open Full ONT Console</span>
+                <span>Open router</span>
                 <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
               </Button>
             </div>

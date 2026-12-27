@@ -34,6 +34,7 @@ import {
   Sparkles,
   RotateCcw,
 } from 'lucide-react';
+import { BrandLogo } from '../../components/device/BrandLogo.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { DataTable, Column } from '../../components/ui/DataTable.js';
@@ -499,10 +500,10 @@ export const ONTList: React.FC = () => {
       ),
     },
     {
-      header: 'Hardware / Serial #',
+      header: 'Router',
       accessor: (d) => (
         <div className="flex items-center space-x-3">
-          <Radio className={`w-4 h-4 shrink-0 ${d.status === 'online' ? 'text-emerald-500 animate-pulse' : 'text-slate-400'}`} />
+          <BrandLogo size="sm" vendor={d.manufacturer} model={d.modelName} serial={d.serialNumber} />
           <div>
             <button
               onClick={(e) => {
@@ -514,22 +515,21 @@ export const ONTList: React.FC = () => {
             >
               {d.serialNumber}
             </button>
-            <p className="text-xs text-slate-500">{d.manufacturer} {d.modelName || 'GPON ONT'}</p>
+            <p className="text-xs text-slate-500">{d.modelName || 'Router'}</p>
           </div>
         </div>
       ),
     },
     {
-      header: 'Protocol / IP',
+      header: 'Internet IP',
       accessor: (d) => (
         <div>
-          <Badge variant={d.protocol === 'TR-369' ? 'purple' : 'info'}>{d.protocol || 'TR-069'}</Badge>
-          <div className="mt-1">
+          <div title={d.protocol || 'TR-069'}>
             {d.ipAddress ? (
-              <p className="text-xs font-mono text-slate-500">{d.ipAddress}</p>
+              <p className="text-sm text-slate-900">{d.ipAddress}</p>
             ) : (
-              <span className="text-[11px] font-mono text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                Unassigned
+              <span className="text-sm text-slate-500">
+                None
               </span>
             )}
           </div>
@@ -537,7 +537,7 @@ export const ONTList: React.FC = () => {
       ),
     },
     {
-      header: 'Subscriber Assignment',
+      header: 'Customer',
       accessor: (d) => (
         <div>
           {d.customerId ? (
@@ -547,9 +547,6 @@ export const ONTList: React.FC = () => {
             </div>
           ) : (
             <div className="flex items-center space-x-2">
-              <span className="text-xs text-amber-700/90 font-medium px-2 py-0.5 bg-amber-50 border border-amber-200 rounded">
-                Unassigned Pool
-              </span>
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -558,7 +555,7 @@ export const ONTList: React.FC = () => {
                 className="px-2 py-0.5 rounded bg-brand-600 hover:bg-brand-500 text-xs text-white font-medium flex items-center space-x-1 transition"
               >
                 <UserPlus className="w-3 h-3" />
-                <span>Assign</span>
+                <span>Link customer</span>
               </button>
             </div>
           )}
@@ -566,7 +563,7 @@ export const ONTList: React.FC = () => {
       ),
     },
     {
-      header: 'RX Optical Power',
+      header: 'Signal',
       accessor: (d) => {
         const pwr = d.opticalRxPower !== undefined && d.opticalRxPower !== null
           ? d.opticalRxPower
@@ -576,8 +573,8 @@ export const ONTList: React.FC = () => {
 
         if (pwr === undefined || pwr === null) {
           return (
-            <span className="text-xs text-slate-400 italic">
-              Unavailable
+            <span className="text-xs text-slate-400 ">
+              Not reported
             </span>
           );
         }
@@ -592,7 +589,7 @@ export const ONTList: React.FC = () => {
       },
     },
     {
-      header: 'Online State & Last Report',
+      header: 'Status',
       accessor: (d) => {
         const liveness = d.livenessInfo;
         const lastInformTime = d.lastInform ? new Date(d.lastInform).getTime() : 0;
@@ -602,15 +599,15 @@ export const ONTList: React.FC = () => {
         const isOnline = liveness ? Boolean(liveness.isOnline) : d.status === 'online';
         const reasonCode = liveness?.offlineReason || d.offlineReason;
         const reasonLabel =
-          reasonCode === 'OPTICAL_LOS' ? 'Optical LOS' :
-          reasonCode === 'DYING_GASP' ? 'Dying Gasp' :
-          reasonCode === 'NEVER_REPORTED' ? 'Never Reported' :
-          reasonCode === 'MISSED_PERIODIC_INFORM' ? `Missed Inform${liveness?.missedInformCount ? ` (${liveness.missedInformCount}x)` : ''}` :
+          reasonCode === 'OPTICAL_LOS' ? 'No light on fibre' :
+          reasonCode === 'DYING_GASP' ? 'Power went off' :
+          reasonCode === 'NEVER_REPORTED' ? 'Never connected' :
+          reasonCode === 'MISSED_PERIODIC_INFORM' ? 'Stopped answering' :
           '';
         const intervalSec = liveness?.periodicIntervalSeconds || d.periodicInformInterval || 300;
         const intervalLabel = intervalSec >= 3600 ? `${Math.round(intervalSec / 3600)}h` : `${Math.round(intervalSec / 60)}m`;
 
-        let elapsedLabel = 'Never reported';
+        let elapsedLabel = 'Never seen';
         if (elapsedSec !== null) {
           if (elapsedSec < 60) elapsedLabel = `${elapsedSec}s ago`;
           else if (elapsedSec < 3600) elapsedLabel = `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s ago`;
@@ -619,29 +616,9 @@ export const ONTList: React.FC = () => {
 
         return (
           <div>
-            <div className="flex items-center flex-wrap gap-1.5">
-              <Badge variant={isOnline ? 'success' : 'danger'} dot>
-                {isOnline ? 'Online' : 'Offline'}
-              </Badge>
-              {!isOnline && reasonLabel && (
-                <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
-                  {reasonLabel}
-                </span>
-              )}
-              {elapsedSec !== null && (
-                <span className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded ${
-                  elapsedSec < 120 ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
-                  elapsedSec <= (liveness?.livenessThresholdSeconds || 7200) ? 'bg-brand-50 text-brand-700 border border-brand-200' :
-                  'bg-slate-100 text-slate-600 border border-slate-200'
-                }`}>
-                  {elapsedLabel}
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-500 font-mono mt-1 flex items-center space-x-1">
-              <Clock className="w-3 h-3 inline text-slate-400 shrink-0" />
-              <span>{d.lastInform ? new Date(d.lastInform).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Never reported'}</span>
-              <span className="text-[11px] text-slate-400">• Every {intervalLabel}</span>
+            <Badge variant={isOnline ? 'success' : 'danger'} dot>{isOnline ? 'Online' : reasonLabel || 'Offline'}</Badge>
+            <p className="mt-1 text-xs text-slate-500" title={`${d.lastInform ? new Date(d.lastInform).toLocaleString('en-IN') : 'Never'}. Checks in every ${intervalLabel}`}>
+              {elapsedLabel}
             </p>
           </div>
         );
@@ -658,26 +635,24 @@ export const ONTList: React.FC = () => {
               e.stopPropagation();
               navigate(`/operator/devices/${d._id}`);
             }}
-            title="Full Workspace Console"
+            title="Open router"
           >
-            <Sliders className="w-3.5 h-3.5 mr-1" />
-            <span>Manage</span>
+            <span>Open</span>
           </Button>
 
           <Button
             size="sm"
             variant="secondary"
-            className="border-amber-300 text-amber-800 hover:bg-amber-50"
             disabled={rebootingDeviceId === d._id || d.status !== 'online'}
             isLoading={rebootingDeviceId === d._id}
             onClick={(e) => {
               e.stopPropagation();
               handleOpenRebootModal(d);
             }}
-            title={d.status === 'online' ? "Reboot ONT Device" : "Device is Offline - Reboot unavailable"}
+            aria-label="Restart router"
+            title={d.status === 'online' ? "Restart router" : "Offline: cannot restart"}
           >
-            <RotateCcw className="w-3.5 h-3.5 mr-1 text-amber-600" />
-            <span>Reboot</span>
+            <RotateCcw className="w-3.5 h-3.5" />
           </Button>
 
           <Button
@@ -689,23 +664,22 @@ export const ONTList: React.FC = () => {
               e.stopPropagation();
               handleRowSummon(d);
             }}
-            title="Summon & Poll Live Device"
+            title="Read this router now" aria-label="Read this router now"
           >
-            <Zap className="w-3.5 h-3.5 mr-1 text-amber-500" />
-            <span>{summoningDeviceId === d._id ? 'Summoning...' : 'Summon'}</span>
+            <Zap className="w-3.5 h-3.5" />
           </Button>
 
           <Button
             size="sm"
-            variant="danger"
-            className="px-2"
+            variant="outline"
+            className="text-rose-600 hover:bg-rose-50"
             onClick={(e) => {
               e.stopPropagation();
               handleOpenDeleteModal(d);
             }}
-            title="Delete ONT from Fleet"
+            title="Delete router" aria-label="Delete router"
           >
-            <Power className="w-3.5 h-3.5" />
+            <Trash2 className="w-3.5 h-3.5" />
           </Button>
         </div>
       ),
@@ -715,8 +689,8 @@ export const ONTList: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Devices"
-      breadcrumbs={[{ label: 'ONT Fleet' }]}
+      title="Routers"
+      breadcrumbs={[{ label: 'Routers' }]}
       primaryAction={
         <div className="flex items-center space-x-2">
           <Button
@@ -725,10 +699,10 @@ export const ONTList: React.FC = () => {
             onClick={handleSyncFleet}
             isLoading={isSyncingFleet}
             className="flex items-center space-x-1.5"
-            title="Auto-reconcile all network-wide CPEs into fleet"
+            title="Adds routers that have contacted the server"
           >
             <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
-            <span>Sync Fleet Discovery</span>
+            <span>Find new routers</span>
           </Button>
         </div>
       }
@@ -749,38 +723,38 @@ export const ONTList: React.FC = () => {
         )}
 
         {/* Fleet Inventory Summary Bar (Enterprise Light KPI Cards) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <StatCard
-            title="Total ONTs in Fleet"
+            title="All routers"
             value={devices.length}
-            subtitle="Provisioned CPE inventory"
+            subtitle="In your company"
             icon={Radio}
             variant="sky"
           />
           <StatCard
-            title="Online ONT Fleet"
+            title="Online"
             value={devices.filter((d) => d.status === 'online').length}
             percentage={
               devices.length > 0
                 ? `${Math.round((devices.filter((d) => d.status === 'online').length / devices.length) * 100)}%`
                 : '0%'
             }
-            subtitle="Active CWMP connections"
+            subtitle="Answering the server"
             icon={Zap}
             variant="emerald"
           />
           <StatCard
-            title="Offline / Unreachable"
+            title="Offline"
             value={devices.filter((d) => d.status !== 'online').length}
-            subtitle="Liveness threshold attention"
+            subtitle="Not answering now"
             icon={Power}
             variant="rose"
           />
           <div className="flex flex-col gap-2">
             <StatCard
-              title="Unassigned Pool"
+              title="Without customer"
               value={devices.filter((d) => !d.customerId).length}
-              subtitle={selectedDeviceIds.length > 0 ? `${selectedDeviceIds.length} row(s) selected` : 'Ready for onboarding'}
+              subtitle={selectedDeviceIds.length > 0 ? `${selectedDeviceIds.length} selected` : 'Ready to be linked'}
               icon={Server}
               variant="purple"
             />
@@ -797,18 +771,78 @@ export const ONTList: React.FC = () => {
           </div>
         </div>
 
+        {/* Filters */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 border border-slate-300 rounded-xl">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              fetchDevices();
+            }}
+            className="w-full sm:w-96"
+          >
+            <Input
+              placeholder="Serial, MAC, PPPoE user or customer"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              icon={Search}
+            />
+          </form>
+
+          <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'online', label: 'Online' },
+              { id: 'offline', label: 'Offline' },
+              { id: 'good_signal', label: 'Good signal' },
+              { id: 'low_signal', label: 'Weak signal' },
+              { id: 'unassigned', label: 'Without customer' },
+            ].map((st) => (
+              <button
+                key={st.id}
+                onClick={() => setStatusFilter(st.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  statusFilter === st.id
+                    ? 'bg-brand-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={handleSummonAll}
+              isLoading={isSummoningAll}
+                            title="Asks every online router for its newest details"
+            >
+              <Zap className="w-3.5 h-3.5 mr-1" />
+              <span>Read all routers</span>
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => fetchDevices(false)}>
+              <RefreshCw className="w-3.5 h-3.5 mr-1" />
+              <span>Refresh</span>
+            </Button>
+          </div>
+        </div>
+
+        <StateWrapper isLoading={isLoading && devices.length === 0} hasData={devices.length > 0} error={error} onRetry={() => fetchDevices(false)}>
+          <DataTable columns={columns} data={devices} keyExtractor={(d) => d._id} isLoading={isLoading} />
+        </StateWrapper>
         {/* Active CWMP ACS Listener Endpoints Strip */}
         {cwmpStats && (
-          <div className="bg-white border border-slate-300 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-xs">
+          <details className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+            <summary className="cursor-pointer text-slate-700">Server addresses to put in a new router</summary>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center space-x-2">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="font-semibold text-slate-900 text-xs">CWMP ACS Listeners Active:</span>
+              <span className="font-semibold text-slate-900 text-xs">Working now, press to copy</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {[
-                { key: '9090', label: 'Port 9090', url: cwmpStats.port9090CwmpUrl, badge: 'LISTENING', cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
-                { key: '7547', label: 'Port 7547', url: cwmpStats.port7547CwmpUrl, badge: 'LISTENING', cls: 'bg-brand-50 border-brand-200 text-brand-800' },
-                { key: '80', label: 'HTTP /tr069 :80', url: cwmpStats.port80CwmpUrl || cwmpStats.cwmpPathUrl, badge: 'PROXIED', cls: 'bg-slate-50 border-slate-200 text-slate-700' },
+                { key: '9090', label: 'Port 9090', url: cwmpStats.port9090CwmpUrl, badge: 'On', cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+                { key: '7547', label: 'Port 7547', url: cwmpStats.port7547CwmpUrl, badge: 'On', cls: 'bg-brand-50 border-brand-200 text-brand-800' },
+                { key: '80', label: 'Port 80', url: cwmpStats.port80CwmpUrl || cwmpStats.cwmpPathUrl, badge: 'Through the website', cls: 'bg-slate-50 border-slate-200 text-slate-700' },
               ].filter((ep) => Boolean(ep.url)).map((ep) => (
                 <button
                   key={ep.key}
@@ -822,83 +856,24 @@ export const ONTList: React.FC = () => {
                   className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border font-mono text-xs hover:opacity-85 transition ${ep.cls}`}
                 >
                   <span className="font-semibold">{ep.label}</span>
-                  <span className="text-[11px] font-semibold px-1 py-0.2 rounded bg-white/80">{ep.badge}</span>
-                  <span className="hidden xl:inline text-[11px] opacity-80 truncate max-w-[200px]">{ep.url}</span>
-                  <span className="text-[11px] font-sans font-semibold underline">
+                  <span className="text-2xs font-semibold px-1 py-0.2 rounded bg-white/80">{ep.badge}</span>
+                  <span className="hidden xl:inline text-2xs opacity-80 truncate max-w-[200px]">{ep.url}</span>
+                  <span className="text-2xs font-sans font-semibold underline">
                     {copiedCwmpUrl === ep.key ? 'Copied!' : 'Copy'}
                   </span>
                 </button>
               ))}
             </div>
           </div>
+          </details>
         )}
-
-        {/* Filters */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 border border-slate-300 rounded-xl">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              fetchDevices();
-            }}
-            className="w-full sm:w-96"
-          >
-            <Input
-              placeholder="Search serial, MAC, PPPoE user, customer..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              icon={Search}
-            />
-          </form>
-
-          <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
-            {[
-              { id: 'all', label: 'All Fleet' },
-              { id: 'online', label: 'Online' },
-              { id: 'offline', label: 'Offline' },
-              { id: 'good_signal', label: 'Good Signal (≥ -27 dBm)' },
-              { id: 'low_signal', label: 'Low Signal (< -27 dBm)' },
-              { id: 'unassigned', label: 'Unassigned' },
-            ].map((st) => (
-              <button
-                key={st.id}
-                onClick={() => setStatusFilter(st.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
-                  statusFilter === st.id
-                    ? 'bg-[#1E56A0] text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {st.label}
-              </button>
-            ))}
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={handleSummonAll}
-              isLoading={isSummoningAll}
-              className="bg-amber-600 hover:bg-amber-500 text-white font-semibold"
-              title="Trigger live TR-069 poll across all ONTs in fleet"
-            >
-              <Zap className="w-3.5 h-3.5 mr-1" />
-              <span>Summon All ONTs</span>
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => fetchDevices(false)}>
-              <RefreshCw className="w-3.5 h-3.5 mr-1" />
-              <span>Refresh</span>
-            </Button>
-          </div>
-        </div>
-
-        <StateWrapper isLoading={isLoading && devices.length === 0} hasData={devices.length > 0} error={error} onRetry={() => fetchDevices(false)}>
-          <DataTable columns={columns} data={devices} keyExtractor={(d) => d._id} isLoading={isLoading} />
-        </StateWrapper>
       </div>
 
       {/* Complete 13-Section ONT Inspection Modal */}
       <Modal
         isOpen={!!inspectDevice}
         onClose={() => { setInspectDevice(null); setInspectData(null); }}
-        title={`ONT Device Inspection — ${inspectDevice?.serialNumber || ''}`}
+        title={`Router ${inspectDevice?.serialNumber || ''}`}
         subtitle={`${inspectDevice?.manufacturer || 'Generic'} ${inspectDevice?.modelName || 'GPON ONT'} | Protocol: ${inspectData?.hardware?.protocol || inspectDevice?.protocol || 'TR-069'}`}
         maxWidth="2xl"
       >
@@ -907,7 +882,7 @@ export const ONTList: React.FC = () => {
             {inspectLoading && (
               <div className="flex items-center justify-center py-12 text-slate-500 text-sm">
                 <RefreshCw className="w-5 h-5 mr-2 animate-spin text-brand-600" />
-                Querying live telemetry from {inspectDevice?.protocol || 'TR-069'} ACS parameter tree...
+                Reading the router…
               </div>
             )}
 
@@ -926,7 +901,7 @@ export const ONTList: React.FC = () => {
                   <div className="flex items-center space-x-2">
                     <Button size="sm" variant="outline" onClick={handleRefreshTelemetry} isLoading={isRefreshing}>
                       <RefreshCw className="w-3.5 h-3.5 mr-1" />
-                      <span>Refresh Telemetry</span>
+                      <span>Read again</span>
                     </Button>
                     <Button
                       size="sm"
@@ -938,7 +913,7 @@ export const ONTList: React.FC = () => {
                       title={inspectDevice?.status === 'online' ? "Reboot ONT Device" : "Device is Offline - Reboot unavailable"}
                     >
                       <RotateCcw className="w-3.5 h-3.5 mr-1 text-amber-600" />
-                      <span>Reboot ONT</span>
+                      <span>Restart router</span>
                     </Button>
                     <Button size="sm" variant="primary" onClick={handleOpenEditConfig}>
                       <Edit3 className="w-3.5 h-3.5 mr-1" />
@@ -955,27 +930,27 @@ export const ONTList: React.FC = () => {
                   </h4>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block font-semibold uppercase">Status</span>
+                      <span className="text-2xs text-slate-500 block font-semibold ">Status</span>
                       <Badge variant={inspectData.deviceStatus === 'online' ? 'success' : 'danger'} dot className="mt-1">
                         {inspectData.deviceStatus === 'online' ? 'Online' : 'Offline'}
                       </Badge>
                     </div>
                     <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block font-semibold uppercase">Manufacturer</span>
+                      <span className="text-2xs text-slate-500 block font-semibold ">Manufacturer</span>
                       <span className="text-xs font-semibold text-slate-800 mt-1 block">
-                        {inspectData.hardware?.manufacturer ?? <span className="text-slate-400 italic">Not available</span>}
+                        {inspectData.hardware?.manufacturer ?? <span className="text-slate-400 ">Not available</span>}
                       </span>
                     </div>
                     <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block font-semibold uppercase">MAC Address</span>
+                      <span className="text-2xs text-slate-500 block font-semibold ">MAC Address</span>
                       <span className="text-xs font-mono text-slate-800 mt-1 block">
-                        {inspectData.hardware?.macAddress ?? <span className="text-slate-400 italic">Not available</span>}
+                        {inspectData.hardware?.macAddress ?? <span className="text-slate-400 ">Not available</span>}
                       </span>
                     </div>
                     <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block font-semibold uppercase">Firmware / Software</span>
+                      <span className="text-2xs text-slate-500 block font-semibold ">Firmware / Software</span>
                       <span className="text-xs font-mono text-slate-800 mt-1 block">
-                        {inspectData.hardware?.firmwareVersion ?? <span className="text-slate-400 italic">Not available</span>}
+                        {inspectData.hardware?.firmwareVersion ?? <span className="text-slate-400 ">Not available</span>}
                       </span>
                     </div>
                   </div>
@@ -986,10 +961,10 @@ export const ONTList: React.FC = () => {
                   <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                     <div className="flex items-center space-x-2">
                       <Signal className="w-4 h-4 text-emerald-700" />
-                      <h4 className="text-xs font-semibold text-slate-900">2. Live Optical Telemetry</h4>
+                      <h4 className="text-xs font-semibold text-slate-900">2. Fibre signal</h4>
                     </div>
                     <div className="flex items-center space-x-2">
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-2xs text-slate-500">
                         Source: <span className="text-brand-600 font-mono font-semibold">{inspectData.telemetry?.source}</span>
                       </span>
                       {inspectData.telemetry?.rxPowerDbm != null ? (
@@ -1006,14 +981,14 @@ export const ONTList: React.FC = () => {
                             : 'Optimal Signal'}
                         </Badge>
                       ) : (
-                        <Badge variant="neutral">Telemetry Unavailable</Badge>
+                        <Badge variant="neutral">Not reported</Badge>
                       )}
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                     {[
-                      { label: 'RX Optical Power', value: inspectData.telemetry?.rxPowerDbm, unit: 'dBm', color: 'text-emerald-700' },
+                      { label: 'Signal', value: inspectData.telemetry?.rxPowerDbm, unit: 'dBm', color: 'text-emerald-700' },
                       { label: 'TX Optical Power', value: inspectData.telemetry?.txPowerDbm, unit: 'dBm', color: 'text-brand-600' },
                       { label: 'Bias Current', value: inspectData.telemetry?.biasCurrentMa, unit: 'mA', color: 'text-amber-700' },
                       { label: 'Optical Voltage', value: inspectData.telemetry?.opticalVoltageV, unit: 'V', color: 'text-violet-800' },
@@ -1026,7 +1001,7 @@ export const ONTList: React.FC = () => {
                             <span className="text-xs text-slate-500 ml-1">{unit}</span>
                           </div>
                         ) : (
-                          <span className="text-xs text-slate-400 italic mt-1 block">Not available</span>
+                          <span className="text-xs text-slate-400 mt-1 block">Not available</span>
                         )}
                       </div>
                     ))}
@@ -1034,21 +1009,21 @@ export const ONTList: React.FC = () => {
 
                   <div className="grid grid-cols-3 gap-3 pt-1">
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block">Temperature:</span>
+                      <span className="text-2xs text-slate-500 block">Temperature:</span>
                       {inspectData.telemetry?.temperatureC != null ? (
                         <span className="text-sm font-mono font-semibold text-slate-800">{inspectData.telemetry.temperatureC} °C</span>
                       ) : (
-                        <span className="text-xs text-slate-400 italic">Not available</span>
+                        <span className="text-xs text-slate-400 ">Not available</span>
                       )}
                     </div>
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block">LOS Status:</span>
+                      <span className="text-2xs text-slate-500 block">LOS Status:</span>
                       <span className={`text-xs font-mono font-semibold ${inspectData.telemetry?.losStatus === 'CRITICAL_LOS' ? 'text-rose-700' : 'text-slate-900'}`}>
                         {inspectData.telemetry?.losStatus === 'NORMAL' ? 'Normal' : inspectData.telemetry?.losStatus === 'CRITICAL_LOS' ? 'Signal lost' : 'Not reported'}
                       </span>
                     </div>
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block">Optical Alarm:</span>
+                      <span className="text-2xs text-slate-500 block">Optical Alarm:</span>
                       <span className="text-xs font-mono text-slate-700">
                         {inspectData.telemetry?.opticalAlarm === 'HIGH_ATTENUATION_ALARM' ? 'Weak signal' : inspectData.telemetry?.opticalAlarm === 'NONE' ? 'None' : 'Not reported'}
                       </span>
@@ -1064,23 +1039,23 @@ export const ONTList: React.FC = () => {
                   </div>
                   <div className="grid grid-cols-3 gap-3">
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block">CPU Utilization:</span>
+                      <span className="text-2xs text-slate-500 block">CPU Utilization:</span>
                       {inspectData.system?.cpuUsagePercent != null ? (
                         <span className="text-sm font-mono font-semibold text-brand-600">{inspectData.system.cpuUsagePercent}%</span>
                       ) : (
-                        <span className="text-xs text-slate-400 italic">Not available</span>
+                        <span className="text-xs text-slate-400 ">Not available</span>
                       )}
                     </div>
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block">Memory (RAM) Usage:</span>
+                      <span className="text-2xs text-slate-500 block">Memory (RAM) Usage:</span>
                       {inspectData.system?.memoryUsagePercent != null ? (
                         <span className="text-sm font-mono font-semibold text-violet-700">{inspectData.system.memoryUsagePercent}%</span>
                       ) : (
-                        <span className="text-xs text-slate-400 italic">Not available</span>
+                        <span className="text-xs text-slate-400 ">Not available</span>
                       )}
                     </div>
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block">Uptime:</span>
+                      <span className="text-2xs text-slate-500 block">Uptime:</span>
                       <span className="text-xs font-mono text-slate-700">
                         {inspectData.system?.uptimeSeconds ? `${Math.floor(inspectData.system.uptimeSeconds / 3600)}h ${Math.floor((inspectData.system.uptimeSeconds % 3600) / 60)}m` : 'Active'}
                       </span>
@@ -1109,8 +1084,8 @@ export const ONTList: React.FC = () => {
                     <div className="space-y-2 text-xs">
                       <div className="p-2.5 bg-white rounded-lg border border-slate-200 flex justify-between items-center">
                         <div>
-                          <span className="text-[11px] text-slate-500 block font-semibold">2.4 GHz SSID:</span>
-                          <span className="font-mono text-slate-800 font-semibold">{inspectData.wifi?.band24?.ssid || <span className="text-slate-400 italic">Not configured</span>}</span>
+                          <span className="text-2xs text-slate-500 block font-semibold">2.4 GHz SSID:</span>
+                          <span className="font-mono text-slate-800 font-semibold">{inspectData.wifi?.band24?.ssid || <span className="text-slate-400 ">Not configured</span>}</span>
                         </div>
                         <Badge variant="info">Ch {inspectData.wifi?.band24?.channel || 6}</Badge>
                       </div>
@@ -1140,8 +1115,8 @@ export const ONTList: React.FC = () => {
                     <div className="space-y-2 text-xs">
                       <div className="p-2.5 bg-white rounded-lg border border-slate-200 flex justify-between items-center">
                         <div>
-                          <span className="text-[11px] text-slate-500 block font-semibold">5.0 GHz SSID:</span>
-                          <span className="font-mono text-slate-800 font-semibold">{inspectData.wifi?.band5g?.ssid || <span className="text-slate-400 italic">Not configured</span>}</span>
+                          <span className="text-2xs text-slate-500 block font-semibold">5.0 GHz SSID:</span>
+                          <span className="font-mono text-slate-800 font-semibold">{inspectData.wifi?.band5g?.ssid || <span className="text-slate-400 ">Not configured</span>}</span>
                         </div>
                         <Badge variant="purple">Ch {inspectData.wifi?.band5g?.channel || 44}</Badge>
                       </div>
@@ -1161,25 +1136,25 @@ export const ONTList: React.FC = () => {
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block font-semibold">WAN IP:</span>
+                      <span className="text-2xs text-slate-500 block font-semibold">WAN IP:</span>
                       <span className="font-mono text-brand-600 font-semibold block mt-0.5">
-                        {inspectData.wan?.wanIp || <span className="text-slate-400 italic">Not available</span>}
+                        {inspectData.wan?.wanIp || <span className="text-slate-400 ">Not available</span>}
                       </span>
                     </div>
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block font-semibold">PPPoE Username:</span>
+                      <span className="text-2xs text-slate-500 block font-semibold">PPPoE Username:</span>
                       <span className="font-mono text-slate-800 font-semibold block mt-0.5">
-                        {inspectData.wan?.pppoeUsername || <span className="text-slate-400 italic">Not available</span>}
+                        {inspectData.wan?.pppoeUsername || <span className="text-slate-400 ">Not available</span>}
                       </span>
                     </div>
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block font-semibold">VLAN ID:</span>
+                      <span className="text-2xs text-slate-500 block font-semibold">VLAN ID:</span>
                       <span className="font-mono text-slate-800 font-semibold block mt-0.5">
                         {vlanLabel(inspectData.wan)}
                       </span>
                     </div>
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                      <span className="text-[11px] text-slate-500 block font-semibold">WAN Connection:</span>
+                      <span className="text-2xs text-slate-500 block font-semibold">WAN Connection:</span>
                       <Badge variant={inspectData.wan?.connectionStatus === 'Connected' ? 'success' : 'warning'} dot className="mt-1">
                         {inspectData.wan?.connectionStatus || 'Connecting'}
                       </Badge>
@@ -1226,7 +1201,7 @@ export const ONTList: React.FC = () => {
                       })}
                     </div>
                   ) : (
-                    <div className="p-3 bg-white rounded-lg text-center text-xs text-slate-400 italic">
+                    <div className="p-3 bg-white rounded-lg text-center text-xs text-slate-400 ">
                       {inspectData.lan?.hostCount ? `${inspectData.lan.hostCount} LAN client(s) online via DHCP` : 'No active LAN clients connected'}
                     </div>
                   )}
@@ -1236,7 +1211,7 @@ export const ONTList: React.FC = () => {
                 <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
                   {inspectData.subscriber ? (
                     <div className="space-y-1">
-                      <span className="text-[11px] text-slate-500 block font-semibold uppercase">Assigned Subscriber:</span>
+                      <span className="text-2xs text-slate-500 block font-semibold ">Customer:</span>
                       <div className="flex items-center space-x-2">
                         <UserCheck className="w-4 h-4 text-emerald-700" />
                         <span className="text-sm font-semibold text-slate-900">{inspectData.subscriber.fullName}</span>
@@ -1246,7 +1221,7 @@ export const ONTList: React.FC = () => {
                     </div>
                   ) : (
                     <div className="space-y-1">
-                      <span className="text-[11px] text-amber-700 block font-semibold uppercase">Unassigned Device:</span>
+                      <span className="text-2xs text-amber-700 block font-semibold ">Unassigned Device:</span>
                       <p className="text-xs text-slate-700">This ONT is currently in the unassigned hardware pool.</p>
                     </div>
                   )}
@@ -1277,7 +1252,7 @@ export const ONTList: React.FC = () => {
                         }}
                       >
                         <UserPlus className="w-3.5 h-3.5 mr-1" />
-                        <span>Assign Subscriber</span>
+                        <span>Link customer</span>
                       </Button>
                     )}
                   </div>
@@ -1302,7 +1277,7 @@ export const ONTList: React.FC = () => {
         isOpen={isConfigOpen}
         onClose={() => setIsConfigOpen(false)}
         title={`Edit ONT Configuration — ${inspectDevice?.serialNumber || ''}`}
-        subtitle="Live CPE TR-069 / TR-369 Parameter Write"
+        subtitle="Change settings on the router"
         maxWidth="lg"
       >
         <form onSubmit={handleSaveConfig} className="space-y-4">
@@ -1459,7 +1434,7 @@ export const ONTList: React.FC = () => {
         isOpen={!!assigningDevice}
         onClose={() => setAssigningDevice(null)}
         title={`Assign Subscriber — ${assigningDevice?.serialNumber || ''}`}
-        subtitle="Bind ONT to a new broadband subscriber with automatic PPPoE & TR-069 provisioning"
+        subtitle="Create a customer for this router and set up their internet"
         maxWidth="xl"
       >
         <form onSubmit={handleAssignSubmit} className="space-y-4">
@@ -1602,7 +1577,7 @@ export const ONTList: React.FC = () => {
       <Modal
         isOpen={Boolean(deviceToDelete)}
         onClose={() => setDeviceToDelete(null)}
-        title="Delete ONT from Network Fleet"
+        title="Delete router"
         subtitle={`Serial: ${deviceToDelete?.serialNumber || ''}`}
         maxWidth="md"
       >
@@ -1612,7 +1587,7 @@ export const ONTList: React.FC = () => {
             <div>
               <p className="text-sm font-semibold text-slate-900">Permanently Remove ONT Device?</p>
               <p className="text-xs text-slate-500 mt-1">
-                This will delete device <code className="font-semibold text-rose-700 font-mono">{deviceToDelete?.serialNumber}</code> from your fleet and unbind it from any subscriber. Real TR-069 Inform logs and history will be cleared.
+                This will delete device <code className="font-semibold text-rose-700 font-mono">{deviceToDelete?.serialNumber}</code> from your routers and unlink it from its customer. Its history will be erased.
               </p>
             </div>
           </div>
@@ -1641,7 +1616,7 @@ export const ONTList: React.FC = () => {
           <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start space-x-3">
             <RotateCcw className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
             <div>
-              <p className="text-sm font-semibold text-slate-900">Dispatch Remote Device Reboot?</p>
+              <p className="text-sm font-semibold text-slate-900">Restart the router?</p>
               <p className="text-xs text-slate-500 mt-1">
                 This will dispatch a graceful reboot command via ACS CWMP/USP to ONT <code className="font-semibold text-amber-800 font-mono">{deviceToReboot?.serialNumber}</code> ({deviceToReboot?.modelName || 'CPE Router'}). The router will restart and re-establish its TR-069 session in 30–60 seconds.
               </p>
@@ -1654,8 +1629,7 @@ export const ONTList: React.FC = () => {
             </Button>
             <Button
               variant="primary"
-              className="bg-amber-600 hover:bg-amber-500 text-white font-semibold"
-              isLoading={rebootSubmitting}
+                            isLoading={rebootSubmitting}
               onClick={handleConfirmReboot}
             >
               <RotateCcw className="w-4 h-4 mr-1.5" />

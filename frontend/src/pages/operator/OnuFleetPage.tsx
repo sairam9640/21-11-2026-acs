@@ -331,8 +331,8 @@ export const OnuFleetPage: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="OLT ports and ONUs"
-      breadcrumbs={[{ label: 'Network' }, { label: 'OLT PON & ONU Fleet' }]}
+      title="OLT ports and routers"
+      breadcrumbs={[{ label: 'Network' }, { label: 'Fibre ports and their routers' }]}
       primaryAction={
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="success" dot>
@@ -506,7 +506,7 @@ export const OnuFleetPage: React.FC = () => {
               {extraMetrics.length > 0 && (
                 <div className="pt-2 border-t border-slate-100">
                   <div className="text-xs font-semibold text-slate-500 mb-1.5">
-                    Discovered OLT Hardware &amp; Enterprise Attributes
+                    OLT hardware
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {extraMetrics.slice(0, 12).map((m, i) => (
@@ -549,12 +549,12 @@ export const OnuFleetPage: React.FC = () => {
                         >
                           <div className="flex items-center justify-between font-mono font-semibold text-slate-900">
                             <span>{p.name}</span>
-                            <span className="text-[11px] uppercase text-brand-700">{p.portMedia}</span>
+                            <span className="text-2xs text-brand-700">{p.portMedia}</span>
                           </div>
                           <div className="text-xs font-mono text-slate-700 mt-1">
                             ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
                           </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
+                          <div className="text-2xs text-slate-500 mt-0.5">
                             {active ? 'ACTIVE / DATA ON' : p.operStatus.toUpperCase()}
                           </div>
                         </div>
@@ -585,12 +585,12 @@ export const OnuFleetPage: React.FC = () => {
                         >
                           <div className="flex items-center justify-between font-mono font-semibold text-slate-900">
                             <span>{p.name}</span>
-                            <span className="text-[11px] uppercase text-emerald-700">{p.portMedia}</span>
+                            <span className="text-2xs text-emerald-700">{p.portMedia}</span>
                           </div>
                           <div className="text-xs font-mono text-slate-700 mt-1">
                             ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
                           </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
+                          <div className="text-2xs text-slate-500 mt-0.5">
                             {active ? 'DATA ON' : p.operStatus.toUpperCase()}
                           </div>
                         </div>
@@ -770,7 +770,7 @@ export const OnuFleetPage: React.FC = () => {
                         <th className="py-2 px-3 text-right">Rx / Tx (dBm)</th>
                         <th className="py-2 px-3 text-right">Distance &amp; Ranging</th>
                         <th className="py-2 px-3 text-right">Live Traffic (Mbps / Data)</th>
-                        <th className="py-2 pl-3">Subscriber &amp; Fiber GIS</th>
+                        <th className="py-2 pl-3">Customer and fibre map</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -825,7 +825,7 @@ export const OnuFleetPage: React.FC = () => {
                               <div className="text-xs text-slate-500">Tx: {onu.txPowerDbm} dBm</div>
                             )}
                             {(onu.opticalTempC != null || onu.opticalVoltageV != null || onu.laserBiasMa != null) && (
-                              <div className="text-[11px] text-slate-500">
+                              <div className="text-2xs text-slate-500">
                                 {onu.opticalTempC != null ? `${onu.opticalTempC}°C ` : ''}
                                 {onu.opticalVoltageV != null ? `${onu.opticalVoltageV}V ` : ''}
                                 {onu.laserBiasMa != null ? `${onu.laserBiasMa}mA` : ''}
@@ -858,7 +858,7 @@ export const OnuFleetPage: React.FC = () => {
                               {onu.txMbps.toFixed(2)} Mbps
                             </div>
                             {((onu.inOctets || 0) > 0 || (onu.outOctets || 0) > 0) && (
-                              <div className="text-[11px] text-slate-500 mt-0.5">
+                              <div className="text-2xs text-slate-500 mt-0.5">
                                 Total: {formatBytesShort(onu.inOctets)} / {formatBytesShort(onu.outOctets)}
                               </div>
                             )}
@@ -872,7 +872,7 @@ export const OnuFleetPage: React.FC = () => {
                                   {onu.customerPhone ? ` (${onu.customerPhone})` : ''}
                                 </span>
                               ) : (
-                                <span className="text-slate-400">Unmapped Subscriber</span>
+                                <span className="text-slate-400">No customer linked</span>
                               )}
                             </div>
                             {(onu.fatBoxName || onu.splitterName || (onu.gpsLat && onu.gpsLng)) && (

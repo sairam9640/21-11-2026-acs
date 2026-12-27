@@ -341,7 +341,7 @@ export const SuperAdminSettings: React.FC = () => {
   return (
     <Shell
       portalType="superadmin"
-      title="Platform Security & Integrations"
+      title="Platform settings"
       breadcrumbs={[{ label: 'Executive Overview', href: '/superadmin/dashboard' }, { label: 'Platform Settings' }]}
     >
       <div className="space-y-6">
@@ -499,9 +499,9 @@ export const SuperAdminSettings: React.FC = () => {
                         className="w-4 h-4 text-amber-500 rounded focus:ring-amber-400"
                       />
                       <div>
-                        <span className="text-xs font-semibold text-slate-800 block">Instant Alert on Unmapped ONT Connection</span>
+                        <span className="text-xs font-semibold text-slate-800 block">Tell me about unknown routers</span>
                         <span className="text-xs text-slate-500 block">
-                          Dispatches an alert immediately whenever an ONT connects without a valid URL slug or subdomain
+                          Sends a message when a router connects and its operator is not known
                         </span>
                       </div>
                     </label>
@@ -882,7 +882,7 @@ export const SuperAdminSettings: React.FC = () => {
                         }`}
                       >
                         <QrCode className="w-4 h-4" />
-                        Option 1: Scan Live QR Code
+                        1. Scan the QR code
                       </button>
                       <button
                         type="button"
@@ -967,7 +967,7 @@ export const SuperAdminSettings: React.FC = () => {
                               <div className="space-y-3">
                                 <span className="text-xs font-semibold text-slate-500">Your 8-Digit Pairing Code</span>
                                 <div className="px-6 py-4 bg-emerald-50 rounded-xl border-2 border-emerald-400 shadow-inner">
-                                  <span className="tabular-nums text-3xl font-semibold text-emerald-800 tracking-widest">
+                                  <span className="tabular-nums text-3xl font-semibold text-emerald-800 ">
                                     {pairingCode}
                                   </span>
                                 </div>
@@ -1074,7 +1074,7 @@ export const SuperAdminSettings: React.FC = () => {
                               </div>
                               <span className="text-xs text-emerald-800 font-semibold flex items-center gap-1.5 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
                                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-                                Live QR Code — Ready to Scan
+                                Scan this QR code
                               </span>
                             </div>
                           ) : (
@@ -1111,7 +1111,7 @@ export const SuperAdminSettings: React.FC = () => {
                     <MessageSquare className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900">Test Operator WhatsApp OTP Dispatch</h3>
+                    <h3 className="text-sm font-semibold text-slate-900">Test the WhatsApp login code</h3>
                     <p className="text-xs text-slate-500">Send an instant test message to any operator phone number</p>
                   </div>
                 </div>

@@ -11,6 +11,8 @@ export type CommandActionType =
   | 'REFRESH_TELEMETRY'
   | 'SET_WIFI_CONFIG'
   | 'SET_WAN_CONFIG'
+  | 'SET_VOICE_CONFIG'
+  | 'READ_ROUTER_SETTINGS'
   | 'SET_PERIODIC_INFORM'
   | 'DELETE_WAN_CONFIG'
   | 'DeleteObject'
@@ -127,6 +129,8 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
         'REFRESH_TELEMETRY',
         'SET_WIFI_CONFIG',
         'SET_WAN_CONFIG',
+        'SET_VOICE_CONFIG',
+        'READ_ROUTER_SETTINGS',
         'SET_PERIODIC_INFORM',
         'DELETE_WAN_CONFIG',
         'DeleteObject',

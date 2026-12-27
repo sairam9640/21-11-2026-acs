@@ -144,7 +144,7 @@ export const OperatorSettings: React.FC = () => {
             <div className="flex items-center space-x-3 pb-3 border-b border-slate-200">
               <Server className="w-5 h-5 text-brand-600" />
               <div>
-                <h3 className="text-base font-semibold text-slate-900">Tenant Identity & Scoped Domain</h3>
+                <h3 className="text-base font-semibold text-slate-900">Company and web address</h3>
                 <p className="text-xs text-slate-500">Operator organization boundaries and CWMP URL binding</p>
               </div>
             </div>
@@ -159,7 +159,7 @@ export const OperatorSettings: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-slate-900 font-semibold block mb-1">Mandatory Tenant Slug</label>
+                <label className="text-slate-900 font-semibold block mb-1">Your company's code</label>
                 <input
                   disabled
                   value={tenant?.slug || 'operator'}
@@ -167,7 +167,7 @@ export const OperatorSettings: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-slate-900 font-semibold block mb-1">Tenant Subdomain URL</label>
+                <label className="text-slate-900 font-semibold block mb-1">Your web address</label>
                 <input
                   disabled
                   value={`http://${tenant?.slug || 'operator'}.${window.location.hostname || 'yourdomain.com'}`}
@@ -184,7 +184,7 @@ export const OperatorSettings: React.FC = () => {
                 <Radio className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-slate-900">TR-069 ACS Connection & CPE Credentials</h3>
+                <h3 className="text-base font-semibold text-slate-900">Router server address and login</h3>
                 <p className="text-xs text-slate-500">Use these exact parameters in your ONT / Router TR-069 configuration page</p>
               </div>
             </div>
@@ -195,7 +195,7 @@ export const OperatorSettings: React.FC = () => {
                 <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5 shadow-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-emerald-800">Primary TR-069 CWMP ACS URL (Port 9090 — Dedicated Listener)</span>
-                    <span className="text-[11px] bg-emerald-200 text-emerald-900 font-semibold px-2 py-0.5 rounded-full">PORT 9090 LISTENING</span>
+                    <span className="text-2xs bg-emerald-200 text-emerald-900 font-semibold px-2 py-0.5 rounded-full">PORT 9090 LISTENING</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-semibold text-sm text-emerald-950 select-all break-all">{cwmpStats?.port9090CwmpUrl || acsUrl}</span>
@@ -215,8 +215,8 @@ export const OperatorSettings: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase text-slate-600">Standard IANA Port 7547</span>
-                      <span className="text-[11px] bg-brand-100 text-brand-800 font-semibold px-1.5 py-0.5 rounded">7547 OPEN</span>
+                      <span className="text-2xs font-semibold text-slate-600">Standard IANA Port 7547</span>
+                      <span className="text-2xs bg-brand-100 text-brand-800 font-semibold px-1.5 py-0.5 rounded">7547 OPEN</span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono font-semibold text-slate-900 text-xs select-all truncate">
@@ -235,8 +235,8 @@ export const OperatorSettings: React.FC = () => {
 
                   <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase text-slate-600">HTTP Port 80 Reverse Proxy</span>
-                      <span className="text-[11px] bg-slate-200 text-slate-800 font-semibold px-1.5 py-0.5 rounded">HTTP /tr069</span>
+                      <span className="text-2xs font-semibold text-slate-600">HTTP Port 80 Reverse Proxy</span>
+                      <span className="text-2xs bg-slate-200 text-slate-800 font-semibold px-1.5 py-0.5 rounded">HTTP /tr069</span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono font-semibold text-slate-900 text-xs select-all truncate">
@@ -258,7 +258,7 @@ export const OperatorSettings: React.FC = () => {
               {/* Username & Password */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl space-y-1">
-                  <span className="text-[11px] font-semibold uppercase text-slate-500">ACS Username</span>
+                  <span className="text-2xs font-semibold text-slate-500">ACS Username</span>
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-semibold text-slate-900 text-sm select-all">{acsUsername}</span>
                     <button
@@ -273,7 +273,7 @@ export const OperatorSettings: React.FC = () => {
                 </div>
 
                 <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl space-y-1">
-                  <span className="text-[11px] font-semibold uppercase text-slate-500">ACS Password</span>
+                  <span className="text-2xs font-semibold text-slate-500">ACS Password</span>
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-semibold text-slate-900 text-sm select-all">
                       {showAcsPassword ? acsPassword : '••••••••••••'}
@@ -303,15 +303,15 @@ export const OperatorSettings: React.FC = () => {
               {/* Advanced Parameters */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl">
-                  <span className="text-[11px] text-emerald-700 font-semibold block">Conn Request User (Auto-Pushed)</span>
+                  <span className="text-2xs text-emerald-700 font-semibold block">Conn Request User (Auto-Pushed)</span>
                   <span className="font-mono font-semibold text-slate-800">{connReqUser}</span>
                 </div>
                 <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl">
-                  <span className="text-[11px] text-emerald-700 font-semibold block">Conn Request Pass (Auto-Pushed)</span>
+                  <span className="text-2xs text-emerald-700 font-semibold block">Conn Request Pass (Auto-Pushed)</span>
                   <span className="font-mono font-semibold text-slate-800">{connReqPass}</span>
                 </div>
                 <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl">
-                  <span className="text-[11px] text-emerald-700 font-semibold block">Periodic Inform (Auto-Synced)</span>
+                  <span className="text-2xs text-emerald-700 font-semibold block">Check-in time</span>
                   <span className="font-mono font-semibold text-emerald-700">{informIntervalSeconds}s (5m) Auto on Connect</span>
                 </div>
               </div>
@@ -424,7 +424,7 @@ export const OperatorSettings: React.FC = () => {
                 <img src={waData.qrCodeDataUrl} alt="WhatsApp Web QR" className="w-64 h-64 mx-auto rounded-lg" />
               </div>
             ) : (
-              <div className="py-8 text-xs text-slate-400 italic">
+              <div className="py-8 text-xs text-slate-400 ">
                 QR code ready. Click below to confirm connection.
               </div>
             )}
@@ -453,7 +453,7 @@ export const OperatorSettings: React.FC = () => {
                   <span className="text-xs text-emerald-800 font-medium block mb-1">
                     Enter this code in WhatsApp (Settings &gt; Linked Devices &gt; Link with phone number):
                   </span>
-                  <span className="text-xl tabular-nums font-semibold tracking-widest text-emerald-700 bg-white px-3 py-1 rounded border border-emerald-300 inline-block">
+                  <span className="text-xl tabular-nums font-semibold text-emerald-700 bg-white px-3 py-1 rounded border border-emerald-300 inline-block">
                     {pairingCode}
                   </span>
                 </div>

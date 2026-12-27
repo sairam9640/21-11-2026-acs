@@ -19,6 +19,8 @@ import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { toast } from '../../components/ui/Feedback.js';
+import { jobState, jobTone } from '../../utils/names.js';
+import { ProblemCheck } from '../../components/device/ProblemCheck.js';
 import { api } from '../../services/api.js';
 
 export const TechnicianJobDetail: React.FC = () => {
@@ -86,7 +88,7 @@ export const TechnicianJobDetail: React.FC = () => {
     setIsSubmitting(false);
 
     if (res.success) {
-      toast.success('Work order successfully closed, verified, and audited.');
+      toast.success('Job closed.');
       navigate('/tech/jobs');
     } else {
       toast.error(res.error || 'Failed to complete job');
@@ -98,7 +100,7 @@ export const TechnicianJobDetail: React.FC = () => {
   const device = data?.device;
 
   return (
-    <MobileShell portalType="technician" title={job ? job.jobNumber : 'Work Order Detail'}>
+    <MobileShell portalType="technician" title={job ? job.jobNumber : 'Job'}>
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchJob}>
         {job && (
           <div className="space-y-4">
@@ -107,23 +109,30 @@ export const TechnicianJobDetail: React.FC = () => {
               <div className="flex justify-between items-start">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">{job.title}</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">{customer?.fullName} • {customer?.phone}</p>
+                  <p className="text-sm text-slate-600 mt-0.5">{customer?.fullName}</p>
+                  <div className="mt-2 flex flex-wrap gap-2 text-sm">
+                    {customer?.phone && <a href={`tel:${customer.phone}`} className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-900">Call {customer.phone}</a>}
+                    {job.location?.address && <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.location.lat && job.location.lng ? `${job.location.lat},${job.location.lng}` : job.location.address)}`} target="_blank" rel="noreferrer" className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-900">Directions</a>}
+                  </div>
+                  {job.location?.address && <p className="mt-2 text-sm text-slate-600">{job.location.address}</p>}
                 </div>
-                <Badge variant={job.status === 'completed' ? 'success' : 'warning'}>
-                  {job.status}
+                <Badge variant={jobTone(job.status)} dot>
+                  {jobState(job.status)}
                 </Badge>
               </div>
 
               <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
-                <span className="text-slate-500">ONT Serial:</span>
+                <span className="text-slate-500">Router serial</span>
                 <span className="font-mono text-slate-800">{device?.serialNumber || 'Not assigned'}</span>
               </div>
             </div>
 
+            {device?._id && <ProblemCheck kind="device" id={device._id} />}
+
             {/* Guided Checklist Steps */}
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
               <h3 className="text-xs font-semibold text-slate-800">
-                Guided Repair Checklist
+                Steps
               </h3>
               <div className="space-y-2">
                 {(job.guidedChecklist || []).map((step: any) => (
@@ -153,16 +162,16 @@ export const TechnicianJobDetail: React.FC = () => {
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
               <h3 className="text-xs font-semibold text-slate-800 flex items-center space-x-2">
                 <Signal className="w-4 h-4 text-emerald-700" />
-                <span>Live Optical Power Measurement</span>
+                <span>Signal measured now</span>
               </h3>
 
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <span className="text-slate-400">Before Repair</span>
+                  <span className="text-slate-400">Before</span>
                   <p className="text-sm font-semibold text-rose-700 mt-1">{job.evidence?.preRxPowerDbm != null ? `${job.evidence.preRxPowerDbm} dBm` : 'Not recorded'}</p>
                 </div>
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <span className="text-slate-400">After Measurement</span>
+                  <span className="text-slate-400">After</span>
                   <p className="text-sm font-semibold text-emerald-700 mt-1">{job.evidence?.postRxPowerDbm != null ? `${job.evidence.postRxPowerDbm} dBm` : 'Not measured'}</p>
                 </div>
               </div>
@@ -177,7 +186,7 @@ export const TechnicianJobDetail: React.FC = () => {
                   className="w-32"
                 />
                 <Button size="sm" variant="secondary" onClick={handleMeasureOptical}>
-                  Verify Signal
+                  Save reading
                 </Button>
               </div>
             </div>
@@ -190,7 +199,7 @@ export const TechnicianJobDetail: React.FC = () => {
               </h3>
 
               <div className="space-y-2">
-                <label className="block text-xs text-slate-500">Technician Resolution Notes</label>
+                <label className="block text-xs text-slate-500">What did you do?</label>
                 <textarea
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500"
                   rows={2}

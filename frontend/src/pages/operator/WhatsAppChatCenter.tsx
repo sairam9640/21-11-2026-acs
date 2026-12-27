@@ -178,7 +178,7 @@ export const WhatsAppChatCenter: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="WhatsApp Self-Service & Live Chat Center"
+      title="WhatsApp chats"
       breadcrumbs={[{ label: 'Operations', href: '/operator/dashboard' }, { label: 'WhatsApp Bot & Chat' }]}
     >
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchThreadsAndLeads}>
@@ -192,7 +192,7 @@ export const WhatsAppChatCenter: React.FC = () => {
               <div>
                 <div className="flex items-center space-x-2">
                   <h2 className="text-sm font-semibold text-slate-900">WhatsApp Operations Hub</h2>
-                  <Badge variant="success" className="text-[11px]">
+                  <Badge variant="success" className="text-2xs">
                     🟢 Bot Active & Listening
                   </Badge>
                 </div>
@@ -301,7 +301,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                 {/* Conversation Threads Scroll List */}
                 <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
                   {filteredThreads.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-slate-400 italic">
+                    <div className="p-8 text-center text-xs text-slate-400 ">
                       No conversations found.
                     </div>
                   ) : (
@@ -322,20 +322,20 @@ export const WhatsAppChatCenter: React.FC = () => {
                               </span>
                               <Badge
                                 variant={th.isCustomer ? 'success' : 'info'}
-                                className="text-[11px] px-1.5 py-0 font-mono"
+                                className="text-2xs px-1.5 py-0 font-mono"
                               >
                                 {th.isCustomer ? 'Subscriber' : 'Lead'}
                               </Badge>
                             </div>
                             <p className="text-xs font-mono text-slate-500 truncate">{th.phone}</p>
                             <p className="text-xs text-slate-600 truncate font-sans">
-                              <span className="font-semibold text-[11px] text-slate-400 font-mono uppercase">
+                              <span className="font-semibold text-2xs text-slate-400 font-mono ">
                                 {th.lastSenderType}:{' '}
                               </span>
                               {th.lastMessage}
                             </p>
                           </div>
-                          <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                          <span className="text-2xs font-mono text-slate-400 shrink-0">
                             {new Date(th.lastTimestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
@@ -355,7 +355,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                     </div>
                     <div>
                       <h3 className="font-semibold text-slate-900 text-xs">{selectedThread?.senderName || 'Select Thread'}</h3>
-                      <p className="text-[11px] font-mono text-slate-500">{selectedPhone || 'No chat selected'}</p>
+                      <p className="text-2xs font-mono text-slate-500">{selectedPhone || 'No chat selected'}</p>
                     </div>
                   </div>
                   {selectedThread?.isCustomer && selectedThread?.customer?._id && (
@@ -375,7 +375,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                       Loading chat history...
                     </div>
                   ) : !activeChatHistory || (activeChatHistory.messages || []).length === 0 ? (
-                    <div className="p-8 text-center text-xs text-slate-400 italic">
+                    <div className="p-8 text-center text-xs text-slate-400 ">
                       No messages exchanged yet.
                     </div>
                   ) : (
@@ -389,10 +389,10 @@ export const WhatsAppChatCenter: React.FC = () => {
                           key={m._id}
                           className={`flex flex-col ${isInbound ? 'items-start' : 'items-end'}`}
                         >
-                          <div className="flex items-center space-x-1 text-[11px] font-mono text-slate-400 mb-0.5 px-1">
+                          <div className="flex items-center space-x-1 text-2xs font-mono text-slate-400 mb-0.5 px-1">
                             <span>{m.senderName || m.senderType}</span>
-                            {isBot && <Badge variant="neutral" className="text-[11px] py-0">BOT</Badge>}
-                            {isOperator && <Badge variant="info" className="text-[11px] py-0">AGENT</Badge>}
+                            {isBot && <Badge variant="neutral" className="text-2xs py-0">BOT</Badge>}
+                            {isOperator && <Badge variant="info" className="text-2xs py-0">AGENT</Badge>}
                           </div>
                           <div
                             className={`p-3 rounded-xl max-w-[85%] text-xs whitespace-pre-wrap leading-relaxed shadow-xs ${
@@ -405,7 +405,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                           >
                             {m.messageText}
                           </div>
-                          <span className="text-[11px] font-mono text-slate-400 mt-0.5 px-1">
+                          <span className="text-2xs font-mono text-slate-400 mt-0.5 px-1">
                             {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
@@ -439,20 +439,20 @@ export const WhatsAppChatCenter: React.FC = () => {
               <Card className="lg:col-span-3 p-4 border border-slate-200 bg-white rounded-xl shadow-xs space-y-4 overflow-y-auto">
                 <h3 className="text-xs font-semibold text-slate-900 flex items-center">
                   <User className="w-3.5 h-3.5 mr-1.5 text-brand-600" />
-                  Subscriber Context
+                  Customer
                 </h3>
 
                 {selectedThread?.isCustomer ? (
                   <div className="space-y-3 text-xs">
                     <div className="p-3 bg-emerald-50 border border-emerald-100 rounded-xl space-y-1">
-                      <span className="text-[11px] font-semibold text-emerald-800 uppercase font-mono">Active Subscriber</span>
+                      <span className="text-2xs font-semibold text-emerald-800 font-mono">Active customer</span>
                       <p className="font-semibold text-slate-900 text-sm">{selectedThread.senderName}</p>
                       <p className="font-mono text-slate-600">Acc: {selectedThread.accountNumber}</p>
                       <p className="font-mono text-slate-600">Plan: {selectedThread.customer?.plan}</p>
                     </div>
 
                     <div className="p-3 bg-slate-50 rounded-xl space-y-1 font-mono text-xs">
-                      <span className="text-[11px] text-slate-400 uppercase font-semibold font-sans">TR-069 CPE Telemetry</span>
+                      <span className="text-2xs text-slate-400 font-semibold font-sans">Router</span>
                       <p className="text-slate-800">Status: {selectedThread.customer?.deviceStatus}</p>
                       <p className="text-emerald-700 font-semibold">
                         RX Power: {selectedThread.customer?.opticalPower != null ? `${selectedThread.customer.opticalPower} dBm` : 'N/A'}
@@ -460,7 +460,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                     </div>
 
                     <div className="space-y-1.5 pt-2">
-                      <span className="text-[11px] text-slate-400 uppercase font-semibold font-mono">Self-Service Actions Triggered:</span>
+                      <span className="text-2xs text-slate-400 font-semibold font-mono">Self-Service Actions Triggered:</span>
                       <ul className="space-y-1 text-xs text-slate-600">
                         <li className="flex items-center space-x-1.5">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
@@ -480,7 +480,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                     {selectedThread.customer?._id && (
                       <Link to={`/operator/customers/${selectedThread.customer._id}/360`} className="block pt-2">
                         <Button size="sm" className="w-full text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white">
-                          Open Customer 360° Workspace
+                          Open customer
                         </Button>
                       </Link>
                     )}
@@ -488,14 +488,14 @@ export const WhatsAppChatCenter: React.FC = () => {
                 ) : selectedThread?.isLead ? (
                   <div className="space-y-3 text-xs">
                     <div className="p-3 bg-brand-50 border border-brand-100 rounded-xl space-y-1">
-                      <span className="text-[11px] font-semibold text-brand-800 uppercase font-mono">Prospective Lead</span>
+                      <span className="text-2xs font-semibold text-brand-800 font-mono">Prospective Lead</span>
                       <p className="font-semibold text-slate-900 text-sm">{selectedThread.lead?.fullName}</p>
                       <p className="font-mono text-slate-600">Ref: {selectedThread.lead?.leadNumber}</p>
-                      <Badge variant="warning" className="text-[11px]">{selectedThread.lead?.status}</Badge>
+                      <Badge variant="warning" className="text-2xs">{selectedThread.lead?.status}</Badge>
                     </div>
 
                     <div className="p-3 bg-slate-50 rounded-xl space-y-1 text-xs">
-                      <span className="text-[11px] text-slate-400 uppercase font-semibold font-mono">Premise Location</span>
+                      <span className="text-2xs text-slate-400 font-semibold font-mono">Premise Location</span>
                       <p className="font-medium text-slate-800">{selectedThread.lead?.address}</p>
                       <p className="font-mono text-slate-500">Pincode: {selectedThread.lead?.pincode}</p>
                     </div>
@@ -510,7 +510,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                     </Button>
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-400 italic">Select a conversation thread to view subscriber details.</p>
+                  <p className="text-xs text-slate-400 ">Select a conversation thread to view subscriber details.</p>
                 )}
               </Card>
             </div>
@@ -535,7 +535,7 @@ export const WhatsAppChatCenter: React.FC = () => {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase">
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold ">
                       <th className="py-3 px-4">Lead #</th>
                       <th className="py-3 px-4">Full Name</th>
                       <th className="py-3 px-4">Mobile Phone</th>
@@ -549,7 +549,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                   <tbody className="divide-y divide-slate-100 font-sans">
                     {leads.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-8 text-center text-slate-400 italic">
+                        <td colSpan={8} className="py-8 text-center text-slate-400 ">
                           No prospective leads captured yet.
                         </td>
                       </tr>

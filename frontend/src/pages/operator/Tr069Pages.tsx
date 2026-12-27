@@ -97,17 +97,17 @@ export const Tr069Overview: React.FC = () => {
     <Shell
       portalType="operator"
       title="ACS overview"
-      subtitle="TR-069 Issue 1 Amendment 1 & Amendment 4 (CWMP v1.0 / v1.1 / v1.2 / v1.3) Engine"
+      subtitle="Works with TR-069 versions 1.0 to 1.3"
       breadcrumbs={[{ label: 'TR-069' }, { label: 'Overview' }]}
       cwmpOnline={cwmpStats ? cwmpStats.status !== 'offline' : undefined}
       primaryAction={
         <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isLoading} onClick={loadData}>
-          Refresh Engine Stats
+          Refresh
         </Button>
       }
     >
       <div className="space-y-5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <StatCard
             title="Managed ONTs"
             value={summary?.totalDevices ?? 0}
@@ -119,7 +119,7 @@ export const Tr069Overview: React.FC = () => {
           <StatCard
             title="Pending CWMP Tasks"
             value={summary?.pendingTasksCount ?? 0}
-            subtitle="Queued / awaiting Inform"
+            subtitle="Waiting for the router"
             icon={Clock}
             variant="purple"
             onClick={() => navigate('/operator/tr069/tasks?status=pending')}
@@ -193,7 +193,7 @@ export const Tr069Overview: React.FC = () => {
                 { label: 'Remote Actions', path: '/operator/tr069/actions', icon: Play },
                 { label: 'Parameter Explorer', path: '/operator/tr069/parameters', icon: Terminal },
                 { label: 'Task History', path: '/operator/tr069/tasks', icon: Clock },
-                { label: 'Inform & Faults', path: '/operator/tr069/informs', icon: Activity },
+                { label: 'Check-ins and errors', path: '/operator/tr069/informs', icon: Activity },
               ].map((item) => {
                 const Icon = item.icon;
                 return (
@@ -298,7 +298,7 @@ export const Tr069RemoteActions: React.FC = () => {
     <Shell
       portalType="operator"
       title="Remote actions"
-      subtitle="Dispatch live CWMP Connection Requests, parameter syncs, diagnostics, reboot, and recovery RPCs"
+      subtitle="Connect to, read, test, restart or reset a router"
       breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Remote Actions' }]}
     >
       <div className="space-y-5">
@@ -364,7 +364,7 @@ export const Tr069RemoteActions: React.FC = () => {
           <Card className="p-4 space-y-3">
             <div className="flex items-center space-x-2">
               <Radio className="w-4 h-4 text-brand-600" />
-              <h3 className="text-sm font-semibold text-slate-900">Summon &amp; Session Wakeup</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Connect to the router</h3>
             </div>
             <p className="text-xs text-slate-500">
               Trigger HTTP Connection Request to wake the ONT immediately for queued CWMP RPCs.
@@ -377,7 +377,7 @@ export const Tr069RemoteActions: React.FC = () => {
               isLoading={busyAction === 'Summon'}
               onClick={() => runAction('Summon', () => api.summonDevice(selectedDevice._id))}
             >
-              Summon ONT Now
+              Connect now
             </Button>
           </Card>
 
@@ -401,14 +401,14 @@ export const Tr069RemoteActions: React.FC = () => {
                 )
               }
             >
-              Sync Full TR-069 Telemetry
+              Read all settings
             </Button>
           </Card>
 
           <Card className="p-4 space-y-3">
             <div className="flex items-center space-x-2">
               <Globe className="w-4 h-4 text-violet-500" />
-              <h3 className="text-sm font-semibold text-slate-900">Sync Live WAN Profiles</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Read internet settings</h3>
             </div>
             <p className="text-xs text-slate-500">
               Query TR-098 / TR-181 WAN connection instances and PPPoE/IPoE/VLAN link parameters.
@@ -448,7 +448,7 @@ export const Tr069RemoteActions: React.FC = () => {
           <Card className="p-4 space-y-3">
             <div className="flex items-center space-x-2">
               <Activity className="w-4 h-4 text-brand-600" />
-              <h3 className="text-sm font-semibold text-slate-900">CPE IPPing Diagnostics</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Ping from the router</h3>
             </div>
             <div className="flex items-center space-x-2">
               <input
@@ -676,7 +676,7 @@ export const Tr069ParameterExplorer: React.FC = () => {
     <Shell
       portalType="operator"
       title="Parameters"
-      subtitle="Browse discovered TR-098 / TR-181 parameter trees without Fault 9005 speculative guessing"
+      subtitle="Every setting each router has, with its value"
       breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Parameter Explorer' }]}
       primaryAction={
         <Button size="sm" variant="primary" icon={RefreshCw} isLoading={isResyncing} onClick={handleResync} disabled={!selectedId}>
@@ -830,7 +830,7 @@ export const Tr069TaskHistory: React.FC = () => {
     <Shell
       portalType="operator"
       title="Tasks and faults"
-      subtitle="Tenant-scoped TR-069 RPC executions, queued provisioning tasks, and fault diagnostics"
+      subtitle="Everything sent to your routers, and the result"
       breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Task History' }]}
       primaryAction={
         <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isLoading} onClick={loadTasks}>
@@ -979,7 +979,7 @@ export const Tr069UnmatchedDevices: React.FC = () => {
           isLoading={busyId === m._id}
           onClick={() => handleClaim(m._id)}
         >
-          Claim to Fleet
+          Add to my routers
         </Button>
       ),
     },
@@ -988,8 +988,8 @@ export const Tr069UnmatchedDevices: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Unmatched devices"
-      subtitle="Pending ONTs awaiting strict MAC/Serial tenant binding (zero PPPoE cross-tenant leakage)"
+      title="Unknown routers"
+      subtitle="New routers whose operator is not known yet"
       breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Unmatched Devices' }]}
       primaryAction={
         <div className="flex items-center space-x-2">
@@ -1108,8 +1108,8 @@ export const Tr069InformLogs: React.FC = () => {
     <Shell
       portalType="operator"
       title="Router sessions"
-      subtitle="Audit live TR-069 SOAP envelopes, Inform event codes, AutonomousTransferComplete, and CWMP faults"
-      breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Inform & Faults' }]}
+      subtitle="Every time a router contacted the server, and any errors"
+      breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Check-ins and errors' }]}
       primaryAction={
         <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isLoading} onClick={loadLogs}>
           Refresh Logs
@@ -1266,8 +1266,8 @@ export const Tr069CrossCheck: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="SNMP and TR-069 cross-check"
-      subtitle="Compare OLT PON Inventory against TR-069 ACS to pinpoint Unmanaged, Unpolled & Disagreed ONTs"
+      title="Compare with OLT"
+      subtitle="Routers the OLT sees but the server does not, and the other way round"
       primaryAction={
         <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isLoading} onClick={loadCrossCheck}>
           Re-Check Now

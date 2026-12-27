@@ -211,6 +211,8 @@ export const CustomerCreateEdit: React.FC = () => {
     setIsLoading(false);
 
     if (res.success && res.customer) {
+      const sent = (res as any).routerUpdate;
+      if (sent) toast.success(sent.queued ? 'Customer saved. The internet login is going to the router.' : `Customer saved. ${sent.reason}`);
       navigate(`/operator/customers/${res.customer._id}`);
     } else {
       toast.error(res.error || 'Failed to provision customer');
@@ -221,7 +223,7 @@ export const CustomerCreateEdit: React.FC = () => {
     <Shell
       portalType="operator"
       title="Customer setup"
-      breadcrumbs={[{ label: 'Customers', href: '/operator/customers' }, { label: 'New Subscriber' }]}
+      breadcrumbs={[{ label: 'Customers', href: '/operator/customers' }, { label: 'New customer' }]}
     >
       <div className="max-w-4xl mx-auto pb-12">
         <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-8 shadow-card">
@@ -231,14 +233,14 @@ export const CustomerCreateEdit: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
                 <User className="w-4 h-4 text-brand-600" />
-                <span>1. Subscriber Profile & Contact Info</span>
+                <span>1. Name and contact</span>
               </h3>
               <Badge variant="info">Primary Info</Badge>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
-                label="Full Name / Subscriber Name"
+                label="Full name"
                 required
                 placeholder="e.g. Kiran Rao"
                 value={formData.fullName}
@@ -401,7 +403,7 @@ export const CustomerCreateEdit: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setIdFrontPreview(null)}
-                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-[11px]"
+                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-2xs"
                     >
                       Remove
                     </button>
@@ -424,7 +426,7 @@ export const CustomerCreateEdit: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setIdBackPreview(null)}
-                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-[11px]"
+                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-2xs"
                     >
                       Remove
                     </button>
@@ -440,14 +442,14 @@ export const CustomerCreateEdit: React.FC = () => {
 
               {/* Customer Live Photo */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-3">
-                <p className="text-xs font-semibold text-slate-700">Subscriber Photo</p>
+                <p className="text-xs font-semibold text-slate-700">Customer photo</p>
                 {photoPreview ? (
                   <div className="relative rounded-lg overflow-hidden border border-emerald-500/40 h-28 bg-white flex items-center justify-center">
                     <img src={photoPreview} alt="Subscriber Photo" className="max-h-full object-contain" />
                     <button
                       type="button"
                       onClick={() => setPhotoPreview(null)}
-                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-[11px]"
+                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-2xs"
                     >
                       Remove
                     </button>
@@ -511,16 +513,16 @@ export const CustomerCreateEdit: React.FC = () => {
                       <div className="flex items-start justify-between gap-2">
                         <p className="font-semibold text-xs">{p.name}</p>
                         {p.code && (
-                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500">
+                          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500">
                             {p.code}
                           </span>
                         )}
                       </div>
                       <p className="text-sm font-semibold text-brand-600 mt-1">
                         ₹{p.price}
-                        <span className="text-[11px] font-normal text-slate-500"> / {p.billingCycleDays || 30}d</span>
+                        <span className="text-2xs font-normal text-slate-500"> / {p.billingCycleDays || 30}d</span>
                       </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
+                      <p className="text-2xs text-slate-500 mt-0.5">
                         {p.downloadSpeedMbps} Mbps Down / {p.uploadSpeedMbps || p.downloadSpeedMbps} Mbps Up •{' '}
                         {p.dataLimitGb && p.dataLimitGb > 0 ? `${p.dataLimitGb} GB` : 'Unlimited'}
                       </p>
@@ -679,40 +681,40 @@ export const CustomerCreateEdit: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span className="text-xs font-semibold text-emerald-900 uppercase">ONT Data Auto-Synced from Device Inventory</span>
+                    <span className="text-xs font-semibold text-emerald-900 ">ONT Data Auto-Synced from Device Inventory</span>
                   </div>
-                  <Badge variant={selectedDevDetails.status === 'online' ? 'success' : 'warning'} className="text-[11px]">
+                  <Badge variant={selectedDevDetails.status === 'online' ? 'success' : 'warning'} className="text-2xs">
                     {selectedDevDetails.status === 'online' ? 'TR-069 Online' : 'Offline'}
                   </Badge>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs font-mono">
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">MAC Address</span>
+                    <span className="text-2xs text-slate-400 font-sans font-semibold block">MAC Address</span>
                     <span className="font-semibold text-slate-800">{selectedDevDetails.macAddress || 'N/A'}</span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Hardware Serial</span>
+                    <span className="text-2xs text-slate-400 font-sans font-semibold block">Hardware Serial</span>
                     <span className="font-semibold text-slate-800">{selectedDevDetails.serialNumber}</span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Wi-Fi 2.4G SSID</span>
+                    <span className="text-2xs text-slate-400 font-sans font-semibold block">Wi-Fi 2.4G SSID</span>
                     <span className="font-semibold text-slate-800 truncate block">{selectedDevDetails.wifi24?.ssid || 'Default SSID'}</span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Optical RX Power</span>
+                    <span className="text-2xs text-slate-400 font-sans font-semibold block">Optical RX Power</span>
                     <span className={`font-semibold ${selectedDevDetails.currentRxPowerDbm != null && selectedDevDetails.currentRxPowerDbm < -27 ? 'text-rose-600' : 'text-emerald-700'}`}>
                       {selectedDevDetails.currentRxPowerDbm != null ? `${Number(selectedDevDetails.currentRxPowerDbm).toFixed(2)} dBm` : 'N/A'}
                     </span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Synced PPPoE</span>
+                    <span className="text-2xs text-slate-400 font-sans font-semibold block">Synced PPPoE</span>
                     <span className="font-semibold text-slate-800 truncate block">
                       {selectedDevDetails.pppoeUsername || selectedDevDetails._resolvedInternetWan?.pppoeUsername || 'Pending'}
                     </span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Synced VLAN</span>
+                    <span className="text-2xs text-slate-400 font-sans font-semibold block">Synced VLAN</span>
                     <span className="font-semibold text-slate-800">
                       {selectedDevDetails._resolvedVlan}
                     </span>
@@ -729,7 +731,7 @@ export const CustomerCreateEdit: React.FC = () => {
             </Button>
             <Button type="submit" variant="primary" isLoading={isLoading}>
               <CheckCircle2 className="w-4 h-4 mr-1.5" />
-              Provision & Activate Subscriber
+              Create customer
             </Button>
           </div>
         </form>

@@ -7,7 +7,7 @@ import {
 } from './nocService.js';
 import { SnmpTarget } from '../models/SnmpTarget.js';
 
-describe('TEEVRA NOC Service Safety & Thresholds', () => {
+describe('NOC Service Safety & Thresholds', () => {
   it('enforces strictly read-only SSH CLI allowlist', () => {
     expect(isCommandSafe('show onu info epon 0/1')).toBe(true);
     expect(isCommandSafe('display ont optical-info 0 all')).toBe(true);

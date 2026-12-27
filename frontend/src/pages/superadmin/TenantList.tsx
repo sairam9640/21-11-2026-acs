@@ -90,9 +90,9 @@ export const TenantList: React.FC = () => {
     supportEmail: '',
     door: '',
     street: '',
-    city: 'Hyderabad',
+    city: '',
     state: 'Telangana',
-    pincode: '500081',
+    pincode: '',
     planTier: 'Growth ISP Plan',
     status: 'active' as 'active' | 'trial' | 'suspended',
   });
@@ -192,9 +192,9 @@ export const TenantList: React.FC = () => {
       supportEmail: t.branding?.supportEmail || t.owner?.email || '',
       door: t.address?.door || '',
       street: t.address?.street || '',
-      city: t.address?.city || 'Hyderabad',
+      city: t.address?.city || '',
       state: t.address?.state || 'Telangana',
-      pincode: t.address?.pincode || '500081',
+      pincode: t.address?.pincode || '',
       planTier: t.plan?.name || 'Growth ISP Plan',
       status: t.status || 'active',
     });
@@ -282,9 +282,9 @@ export const TenantList: React.FC = () => {
       supportEmail: '',
       door: '',
       street: '',
-      city: 'Hyderabad',
+      city: '',
       state: 'Telangana',
-      pincode: '500081',
+      pincode: '',
       planTier: 'Growth ISP Plan',
       status: 'active',
     });
@@ -296,7 +296,7 @@ export const TenantList: React.FC = () => {
 
   const columns: Column<Tenant>[] = [
     {
-      header: 'ISP Tenant & Brand',
+      header: 'Operator',
       accessor: (t) => {
         const host = window.location.hostname || 'localhost';
         const displayDomain = t.subdomain || `${t.slug}.${host}`;
@@ -341,7 +341,7 @@ export const TenantList: React.FC = () => {
       ),
     },
     {
-      header: 'Subscribers & ONTs',
+      header: 'Customers and routers',
       accessor: (t: any) => {
         const subs = t.stats?.subscribers ?? 0;
         const devs = t.stats?.devices ?? 0;
@@ -412,7 +412,7 @@ export const TenantList: React.FC = () => {
               });
               navigate('/operator/dashboard');
             }}
-            title="Enter Operator NOC"
+            title="Open as this operator"
           >
             <ExternalLink className="w-3.5 h-3.5 mr-1 text-brand-600" />
             <span>NOC</span>
@@ -438,8 +438,8 @@ export const TenantList: React.FC = () => {
   return (
     <Shell
       portalType="superadmin"
-      title="ISP Tenant & Operator Multi-Tenant Management"
-      breadcrumbs={[{ label: 'Tenants' }]}
+      title="Operators"
+      breadcrumbs={[{ label: 'Operators' }]}
       primaryAction={
         <Button
           onClick={() => {
@@ -451,13 +451,13 @@ export const TenantList: React.FC = () => {
           className="bg-brand-600 hover:bg-brand-700 text-white font-semibold"
         >
           <Plus className="w-4 h-4 mr-1.5" />
-          <span>Provision New ISP Operator</span>
+          <span>New operator</span>
         </Button>
       }
     >
       <div className="space-y-4">
         {/* Top 4 Enterprise KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <StatCard
             title="Total ISP Operators"
             value={tenants.length.toLocaleString()}
@@ -527,8 +527,8 @@ export const TenantList: React.FC = () => {
           isLoading={isLoading && tenants.length === 0}
           hasData={tenants.length > 0}
           isEmpty={tenants.length === 0}
-          emptyTitle="No ISP Tenants Found"
-          emptyMessage="No tenants matched your search criteria. Provision your first operator tenant to get started."
+          emptyTitle="No operators found"
+          emptyMessage="Nothing matches. Create the first operator, or clear the search."
           emptyActionLabel="Provision First ISP Operator"
           onEmptyAction={() => {
             resetForm();
@@ -551,7 +551,7 @@ export const TenantList: React.FC = () => {
       <Modal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        title="Provision New ISP Operator Tenant"
+        title="New operator"
         subtitle="Complete legal registration, routing subdomain, TR-069 ACS URL, and operator admin assignment."
         maxWidth="2xl"
       >
@@ -614,11 +614,11 @@ export const TenantList: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono pt-1">
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                  <span className="text-slate-500 text-[11px] block font-sans font-semibold">Unified TR-069 CWMP ACS URL (ONT Config):</span>
+                  <span className="text-slate-500 text-2xs block font-sans font-semibold">Unified TR-069 CWMP ACS URL (ONT Config):</span>
                   <span className="text-emerald-700 font-semibold select-all">{previewCwmpPathUrl}</span>
                 </div>
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                  <span className="text-slate-500 text-[11px] block font-sans font-semibold">ACS Username / Password (Auto-Set to Slug):</span>
+                  <span className="text-slate-500 text-2xs block font-sans font-semibold">ACS Username / Password (Auto-Set to Slug):</span>
                   <span className="text-brand-600 font-semibold select-all">{currentSlug} / {currentSlug}</span>
                 </div>
               </div>
@@ -742,7 +742,7 @@ export const TenantList: React.FC = () => {
               Cancel
             </Button>
             <Button type="submit" variant="primary" isLoading={isSubmitting}>
-              Deploy & Provision Operator
+              Create operator
             </Button>
           </div>
         </form>
@@ -937,7 +937,7 @@ export const TenantList: React.FC = () => {
           setIsDeleteModalOpen(false);
           setDeletingTenant(null);
         }}
-        title="Delete ISP Operator Tenant"
+        title="Delete operator"
         subtitle="This action will permanently delete this operator and all associated subscriber and device records."
         maxWidth="md"
       >
@@ -963,7 +963,7 @@ export const TenantList: React.FC = () => {
               Cancel
             </Button>
             <Button type="button" variant="danger" isLoading={isSubmitting} onClick={handleDeleteTenant}>
-              Permanently Delete Tenant
+              Delete operator
             </Button>
           </div>
         </div>

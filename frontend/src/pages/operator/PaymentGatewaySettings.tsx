@@ -257,7 +257,7 @@ export const PaymentGatewaySettings: React.FC = () => {
 
                     {config?.publicMetadata?.keyId && (
                       <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono space-y-1">
-                        <span className="text-slate-400 uppercase text-[11px] block">Merchant / App Key</span>
+                        <span className="text-slate-400 text-2xs block">Merchant / App Key</span>
                         <p className="font-semibold text-slate-800 truncate">{config.publicMetadata.keyId}</p>
                       </div>
                     )}
@@ -267,7 +267,7 @@ export const PaymentGatewaySettings: React.FC = () => {
                     )}
 
                     {config?.webhookEndpointUrl && (
-                      <div className="p-2 bg-brand-50 border border-brand-100 rounded-lg text-[11px] text-brand-800 font-mono truncate">
+                      <div className="p-2 bg-brand-50 border border-brand-100 rounded-lg text-2xs text-brand-800 font-mono truncate">
                         <span className="font-semibold">Webhook:</span> {window.location.origin}{config.webhookEndpointUrl}
                       </div>
                     )}

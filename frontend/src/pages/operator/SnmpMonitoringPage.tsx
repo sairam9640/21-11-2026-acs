@@ -696,7 +696,7 @@ export const SnmpMonitoringPage: React.FC = () => {
         )}
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-500">
@@ -721,12 +721,12 @@ export const SnmpMonitoringPage: React.FC = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <span className="text-xs font-semibold text-slate-500">
-                  Live Aggregate Traffic
+                  Total traffic now
                 </span>
                 <button
                   type="button"
                   onClick={() => setLiveStreamEnabled((v) => !v)}
-                  className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition ${
+                  className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-2xs font-semibold border transition ${
                     liveStreamEnabled
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
                       : 'bg-slate-50 border-slate-300 text-slate-500'
@@ -755,7 +755,7 @@ export const SnmpMonitoringPage: React.FC = () => {
             </div>
             <div className="mt-1 text-xs text-slate-500 flex items-center justify-between">
               <span>Auto-streaming ifHCIn/OutOctets</span>
-              {lastLiveTickAt && <span className="font-mono text-[11px] text-emerald-700">{lastLiveTickAt}</span>}
+              {lastLiveTickAt && <span className="font-mono text-2xs text-emerald-700">{lastLiveTickAt}</span>}
             </div>
           </div>
 
@@ -824,7 +824,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                     key={g.ifIndex}
                     className={`rounded-xl border p-3.5 transition ${
                       active
-                        ? 'border-[#60A5FA] shadow-xs bg-slate-50'
+                        ? 'border-brand-400 shadow-xs bg-slate-50'
                         : 'bg-slate-50 border-slate-200 opacity-80'
                     }`}
                   >
@@ -842,14 +842,14 @@ export const SnmpMonitoringPage: React.FC = () => {
 
                     <div className="mt-3 grid grid-cols-2 gap-2 font-mono tabular-nums">
                       <div>
-                        <div className="text-[11px] font-sans uppercase font-semibold text-slate-500">Download (Rx)</div>
+                        <div className="text-2xs font-sans font-semibold text-slate-500">Download (Rx)</div>
                         <div className="text-xl font-semibold text-emerald-700 leading-tight">
                           ↓ {g.rxMbps.toFixed(2)}
                         </div>
                         <div className="text-xs font-semibold text-emerald-700">Mbps</div>
                       </div>
                       <div>
-                        <div className="text-[11px] font-sans uppercase font-semibold text-slate-500">Upload (Tx)</div>
+                        <div className="text-2xs font-sans font-semibold text-slate-500">Upload (Tx)</div>
                         <div className="text-xl font-semibold text-brand-700 leading-tight">
                           ↑ {g.txMbps.toFixed(2)}
                         </div>
@@ -866,7 +866,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                           style={{ width: `${Math.max(active ? 4 : 0, utilPct)}%` }}
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                      <div className="flex items-center justify-between text-2xs text-slate-500 font-mono">
                         <span>{info.media === 'optical' ? 'Optical SFP' : 'Ethernet'} • {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`}</span>
                         <span>{formatBytesShort(g.inOctets)} / {formatBytesShort(g.outOctets)}</span>
                       </div>
@@ -1152,7 +1152,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                             PON SFP Slots ({groupedInterfaces.pon.length})
                           </div>
                           {groupedInterfaces.pon.length === 0 ? (
-                            <div className="text-xs text-slate-500 italic">No PON ports detected yet.</div>
+                            <div className="text-xs text-slate-500 ">No PON ports detected yet.</div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.pon.map((p) => {
@@ -1180,7 +1180,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                       <span>↓ {p.rxMbps.toFixed(1)}M</span>
                                       <span>↑ {p.txMbps.toFixed(1)}M</span>
                                     </div>
-                                    <div className="mt-1 text-[11px] text-brand-400 font-medium">
+                                    <div className="mt-1 text-2xs text-brand-400 font-medium">
                                       {p.totalOnuCount !== undefined
                                         ? `ONUs: ${p.activeOnuCount ?? 0}/${p.totalOnuCount} Up`
                                         : p.operStatus.toUpperCase()}
@@ -1205,7 +1205,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                             </div>
                           </div>
                           {groupedInterfaces.uplink.length === 0 ? (
-                            <div className="text-xs text-slate-500 italic">No Uplink ports classified yet.</div>
+                            <div className="text-xs text-slate-500 ">No Uplink ports classified yet.</div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.uplink.map((g) => {
@@ -1231,7 +1231,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                     <div className="flex items-center justify-between">
                                       <span className="font-mono text-xs font-semibold text-white">{g.name}</span>
                                       <div className="flex items-center space-x-1.5">
-                                        <span className="px-1.5 py-0.5 rounded bg-brand-600/20 text-brand-300 text-[11px] font-semibold uppercase">
+                                        <span className="px-1.5 py-0.5 rounded bg-brand-600/20 text-brand-300 text-2xs font-semibold ">
                                           {info.media === 'optical' ? 'Optical' : 'Ethernet'}
                                         </span>
                                         <span className={`w-2 h-2 rounded-full ${led}`} />
@@ -1240,7 +1240,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                     <div className="text-xs text-slate-200 mt-1 font-mono">
                                       ↓ {g.rxMbps.toFixed(2)} / ↑ {g.txMbps.toFixed(2)} Mbps
                                     </div>
-                                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
+                                    <div className="flex items-center justify-between text-2xs text-slate-400 mt-1">
                                       <span>
                                         {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`} •{' '}
                                         {dataActive ? 'DATA ON' : g.operStatus.toUpperCase()}
@@ -1274,7 +1274,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                             </div>
                           </div>
                           {groupedInterfaces.downlink.length === 0 ? (
-                            <div className="text-xs text-slate-500 italic">No Downlink Ethernet ports classified yet.</div>
+                            <div className="text-xs text-slate-500 ">No Downlink Ethernet ports classified yet.</div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.downlink.map((g) => {
@@ -1300,7 +1300,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                     <div className="flex items-center justify-between">
                                       <span className="font-mono text-xs font-semibold text-white">{g.name}</span>
                                       <div className="flex items-center space-x-1.5">
-                                        <span className="px-1.5 py-0.5 rounded bg-emerald-600/20 text-emerald-300 text-[11px] font-semibold uppercase">
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-600/20 text-emerald-300 text-2xs font-semibold ">
                                           {info.media === 'optical' ? 'Optical' : 'Ethernet'}
                                         </span>
                                         <span className={`w-2 h-2 rounded-full ${led}`} />
@@ -1309,7 +1309,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                     <div className="text-xs text-slate-200 mt-1 font-mono">
                                       ↓ {g.rxMbps.toFixed(2)} / ↑ {g.txMbps.toFixed(2)} Mbps
                                     </div>
-                                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
+                                    <div className="flex items-center justify-between text-2xs text-slate-400 mt-1">
                                       <span>
                                         {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`} •{' '}
                                         {dataActive ? 'DATA ON' : g.operStatus.toUpperCase()}
@@ -1333,7 +1333,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                         {/* VLAN / Management Sub-Interfaces */}
                         {groupedInterfaces.vlan.length > 0 && (
                           <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800">
-                            <span className="text-xs font-semibold uppercase text-slate-400">VLANs:</span>
+                            <span className="text-xs font-semibold text-slate-400">VLANs:</span>
                             {groupedInterfaces.vlan.map((v) => (
                               <span
                                 key={v.ifIndex}
@@ -1406,7 +1406,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                         <div className="border border-slate-200 rounded-xl p-4 space-y-2">
                           <div className="flex items-center justify-between text-xs">
                             <span className="font-semibold text-slate-500">
-                              Live Throughput History
+                              Traffic history
                             </span>
                             <span className="text-slate-500">
                               {(selectedTarget.trafficHistory || []).length} samples
@@ -1453,7 +1453,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                               onClick={() => setActiveTab('optical')}
                               className="text-brand-600 font-semibold hover:underline"
                             >
-                              View ONU Matrix &rarr;
+                              See routers
                             </button>
                           </div>
                         </div>
@@ -1543,7 +1543,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                           <button
                                             type="button"
                                             onClick={() => handleTogglePortRole(inf.name, isUpRole ? 'uplink' : 'downlink')}
-                                            className="text-[11px] text-brand-600 hover:underline"
+                                            className="text-2xs text-brand-600 hover:underline"
                                             title="Toggle Uplink / Downlink"
                                           >
                                             Switch
@@ -1571,11 +1571,11 @@ export const SnmpMonitoringPage: React.FC = () => {
                                   <td className="py-2.5 px-3 text-xs text-slate-600">{inf.speedMbps} Mbps</td>
                                   <td className="py-2.5 px-3 text-right font-mono">
                                     <div className="font-semibold text-emerald-700">{inf.rxMbps.toFixed(2)} Mbps</div>
-                                    <div className="text-[11px] text-slate-500">{formatBytesShort(inf.inOctets)}</div>
+                                    <div className="text-2xs text-slate-500">{formatBytesShort(inf.inOctets)}</div>
                                   </td>
                                   <td className="py-2.5 px-3 text-right font-mono">
                                     <div className="font-semibold text-brand-700">{inf.txMbps.toFixed(2)} Mbps</div>
-                                    <div className="text-[11px] text-slate-500">{formatBytesShort(inf.outOctets)}</div>
+                                    <div className="text-2xs text-slate-500">{formatBytesShort(inf.outOctets)}</div>
                                   </td>
                                   <td className="py-2.5 pl-3 text-right text-xs text-slate-500">
                                     {inf.rxErrors} / {inf.txErrors}
@@ -1685,7 +1685,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                         <div className="text-emerald-700 font-semibold">↓ {(onu.rxMbps || 0).toFixed(2)} Mbps</div>
                                         <div className="text-brand-700 font-semibold">↑ {(onu.txMbps || 0).toFixed(2)} Mbps</div>
                                         {((onu.inOctets || 0) > 0 || (onu.outOctets || 0) > 0) && (
-                                          <div className="text-[11px] text-slate-500">
+                                          <div className="text-2xs text-slate-500">
                                             {formatBytesShort(onu.inOctets)} / {formatBytesShort(onu.outOctets)}
                                           </div>
                                         )}
@@ -1697,7 +1697,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                             : '—'}
                                         </div>
                                         {onu.expectedAttenuationDb && (
-                                          <div className="text-[11px] text-slate-500">~{onu.expectedAttenuationDb} dB</div>
+                                          <div className="text-2xs text-slate-500">~{onu.expectedAttenuationDb} dB</div>
                                         )}
                                       </td>
                                     </tr>
@@ -2091,7 +2091,7 @@ export const SnmpMonitoringPage: React.FC = () => {
       >
         <div className="space-y-4">
           <div className="bg-brand-50 border border-brand-200 rounded-xl p-3 text-xs text-brand-700 space-y-1">
-            <p className="font-semibold">Quick Start on Local LAN Machine / NOC Server:</p>
+            <p className="font-semibold">Start on a computer in your network:</p>
             <p className="font-mono">
               1. npm install net-snmp &nbsp;|&nbsp; 2. Download {agentModal.filename} &nbsp;|&nbsp; 3. node{' '}
               {agentModal.filename}

@@ -52,7 +52,7 @@ export const AlertsAndIncidents: React.FC = () => {
 
   const columns: Column<any>[] = [
     {
-      header: 'Incident / Outage',
+      header: 'Outage',
       accessor: (inc) => (
         <div>
           <div className="flex items-center space-x-2">
@@ -66,18 +66,18 @@ export const AlertsAndIncidents: React.FC = () => {
       ),
     },
     {
-      header: 'Affected Scope',
+      header: 'Customers affected',
       accessor: (inc) => (
         <span className="text-xs font-semibold text-slate-800">
-          {inc.affectedCustomersCount || 1} Subscribers
+          {inc.affectedCustomersCount ?? 0} customers
         </span>
       ),
     },
     {
-      header: 'Assigned Tech',
+      header: 'Technician',
       accessor: (inc) => (
         <span className="text-xs text-slate-700">
-          {inc.assignedTechnicianId?.fullName || <span className="text-slate-400 italic">Unassigned</span>}
+          {inc.assignedTechnicianId?.fullName || <span className="text-slate-400 ">Unassigned</span>}
         </span>
       ),
     },
@@ -102,7 +102,7 @@ export const AlertsAndIncidents: React.FC = () => {
           }}
         >
           <Wrench className="w-3.5 h-3.5 mr-1" />
-          <span>Dispatch Tech</span>
+          <span>Send technician</span>
         </Button>
       ),
     },
@@ -111,30 +111,30 @@ export const AlertsAndIncidents: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Alerts and incidents"
-      breadcrumbs={[{ label: 'Incidents' }]}
+      title="Outages"
+      breadcrumbs={[{ label: 'Problems' }]}
     >
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchIncidents}>
-        <DataTable columns={columns} data={incidents} keyExtractor={(inc) => inc._id} />
+        <DataTable columns={columns} data={incidents} keyExtractor={(inc) => inc._id} emptyMessage="No outages now." />
       </StateWrapper>
 
       {/* Dispatch Technician Modal */}
       <Modal
         isOpen={isDispatchModalOpen}
         onClose={() => setIsDispatchModalOpen(false)}
-        title="Dispatch Field Technician"
+        title="Send a technician"
         subtitle={`Assign work order for incident: ${selectedIncident?.incidentNumber}`}
       >
         <form onSubmit={handleDispatch} className="space-y-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-slate-700">Select Field Technician</label>
+            <label className="block text-xs font-semibold text-slate-700">Technician</label>
             <select
               required
               className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500"
               value={dispatchTechId}
               onChange={(e) => setDispatchTechId(e.target.value)}
             >
-              <option value="">-- Choose Field Tech --</option>
+              <option value="">Choose</option>
               {technicians.map((t) => (
                 <option key={t._id} value={t._id}>
                   {t.fullName} ({t.phone})
@@ -148,7 +148,7 @@ export const AlertsAndIncidents: React.FC = () => {
               Cancel
             </Button>
             <Button type="submit" variant="primary">
-              Confirm & Dispatch Work Order
+              Send technician
             </Button>
           </div>
         </form>

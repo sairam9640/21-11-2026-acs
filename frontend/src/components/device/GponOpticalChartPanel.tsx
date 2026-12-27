@@ -169,10 +169,10 @@ const RangeTrackCard: React.FC<RangeTrackProps> = ({
       <div className="flex items-start justify-between gap-2">
         <div>
           <span className="text-xs font-semibold text-slate-900 block">{label}</span>
-          <span className="text-[11px] text-slate-500">{helperText}</span>
+          <span className="text-2xs text-slate-500">{helperText}</span>
         </div>
         {hasValue && (
-          <span className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded border shrink-0 ${badgeClass}`}>
+          <span className={`text-2xs font-mono font-semibold px-1.5 py-0.5 rounded border shrink-0 ${badgeClass}`}>
             {badgeText}
           </span>
         )}
@@ -186,7 +186,7 @@ const RangeTrackCard: React.FC<RangeTrackProps> = ({
           <span className="text-xs font-mono text-slate-500">{unit}</span>
         </div>
       ) : (
-        <span className="text-xs text-slate-400 italic block">Not available</span>
+        <span className="text-xs text-slate-400 block">Not available</span>
       )}
 
       {/* ITU-T G.984 Color-Zoned Track (only shown when sensor returns a value) */}
@@ -208,14 +208,14 @@ const RangeTrackCard: React.FC<RangeTrackProps> = ({
               style={{ left: `calc(${pct}% - 6px)` }}
             />
           </div>
-          <div className="flex justify-between text-[11px] font-mono text-slate-500 tabular-nums">
+          <div className="flex justify-between text-2xs font-mono text-slate-500 tabular-nums">
             <span>{min}{unit}</span>
             <span className="font-semibold text-slate-700">Normal: {specLabel}</span>
             <span>{max}{unit}</span>
           </div>
         </div>
       ) : (
-        <div className="pt-1 text-[11px] font-mono text-slate-500">
+        <div className="pt-1 text-2xs font-mono text-slate-500">
           Normal spec: <span className="font-semibold text-slate-700">{specLabel} {unit}</span>
         </div>
       )}
@@ -523,7 +523,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
             )}
           </div>
         </div>
-        <span className={`px-2 py-0.5 rounded-md border font-mono text-[11px] font-semibold shrink-0 ${rxHealth.badgeClass}`}>
+        <span className={`px-2 py-0.5 rounded-md border font-mono text-2xs font-semibold shrink-0 ${rxHealth.badgeClass}`}>
           RX {rxHealth.badgeText}
         </span>
       </div>
@@ -598,11 +598,11 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
               <Activity className="w-3.5 h-3.5 text-brand-600" />
               <span>Optical Power Readings Log</span>
             </span>
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span className="text-2xs font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
               {changeRows.length} change events / {allRows.length} polls
             </span>
             {usingFallbackHistory && (
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+              <span className="text-2xs font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
                 No samples in last {historyFilter}; showing latest {allRows.length}
               </span>
             )}
@@ -663,7 +663,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
 
         {allRows.length === 0 ? (
           <div className="p-6 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-center text-xs text-slate-400">
-            No historical optical samples stored yet. Samples automatically accumulate on Periodic Inform / Live Poll.
+            No signal history yet. It is saved every time the router checks in.
           </div>
         ) : viewMode !== 'graphs' ? (
           <div className="bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
@@ -673,14 +673,14 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                   ? 'Showing line-by-line log only when RX, TX, Voltage, or Bias goes UP or DOWN (newest first).'
                   : 'Showing every recorded optical reading line-by-line (newest first).'}
               </span>
-              <span className="font-mono text-[11px] text-slate-500">
+              <span className="font-mono text-2xs text-slate-500">
                 RX Best: -8..-24.5 dBm • TX Best: +0.5..+5.0 dBm
               </span>
             </div>
 
             <div className="max-h-72 overflow-y-auto overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
-                <thead className="sticky top-0 bg-slate-100 text-[11px] text-slate-600 border-b border-slate-200">
+                <thead className="sticky top-0 bg-slate-100 text-2xs text-slate-600 border-b border-slate-200">
                   <tr>
                     <th className="py-2 px-3 font-semibold">Date &amp; Time</th>
                     <th className="py-2 px-3 font-semibold">RX Power (Receive)</th>
@@ -709,10 +709,10 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                       >
                         <td className="py-2.5 px-3 font-mono whitespace-nowrap">
                           <div className="font-semibold text-slate-900 text-xs">{row.timeStr}</div>
-                          <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                          <div className="text-2xs text-slate-500 flex items-center gap-1.5">
                             <span>{row.dateStr}</span>
                             {row.isLatest && (
-                              <span className="px-1 py-0 rounded bg-slate-900 text-white text-[11px] font-semibold">
+                              <span className="px-1 py-0 rounded bg-slate-900 text-white text-2xs font-semibold">
                                 LATEST
                               </span>
                             )}
@@ -722,12 +722,12 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           <div className="flex items-center gap-1.5 font-mono tabular-nums">
                             <span className="font-semibold text-slate-900 text-xs">{row.rx} dBm</span>
-                            <span className={`text-[11px] px-1.5 py-0.5 rounded border font-semibold ${rowRx.badgeClass}`}>
+                            <span className={`text-2xs px-1.5 py-0.5 rounded border font-semibold ${rowRx.badgeClass}`}>
                               {rowRx.badgeText}
                             </span>
                             {rxDeltaSignificant && row.rxDelta !== null && (
                               <span
-                                className={`inline-flex items-center text-[11px] font-semibold px-1 py-0.5 rounded ${
+                                className={`inline-flex items-center text-2xs font-semibold px-1 py-0.5 rounded ${
                                   row.rxDelta > 0
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : 'bg-rose-100 text-rose-800'
@@ -750,12 +750,12 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                               <span className="font-semibold text-brand-700 text-xs">
                                 {row.tx > 0 ? `+${row.tx}` : row.tx} dBm
                               </span>
-                              <span className={`text-[11px] px-1.5 py-0.5 rounded border font-semibold ${rowTx.badgeClass}`}>
+                              <span className={`text-2xs px-1.5 py-0.5 rounded border font-semibold ${rowTx.badgeClass}`}>
                                 {rowTx.badgeText}
                               </span>
                               {txDeltaSignificant && row.txDelta !== null && (
                                 <span
-                                  className={`inline-flex items-center text-[11px] font-semibold px-1 py-0.5 rounded ${
+                                  className={`inline-flex items-center text-2xs font-semibold px-1 py-0.5 rounded ${
                                     row.txDelta > 0
                                       ? 'bg-brand-100 text-brand-800'
                                       : 'bg-amber-100 text-amber-800'
@@ -817,7 +817,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                       <span
                         key={tick}
                         style={{ top: `${topPct}%` }}
-                        className={`absolute right-1 -translate-y-1/2 text-[11px] font-mono tabular-nums whitespace-nowrap ${
+                        className={`absolute right-1 -translate-y-1/2 text-2xs font-mono tabular-nums whitespace-nowrap ${
                           isCritLimit ? 'text-rose-700 font-semibold' : isWarnLimit ? 'text-amber-700 font-semibold' : 'text-slate-600'
                         }`}
                       >
@@ -872,7 +872,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                             x2="1000"
                             y2={y}
                             vectorEffect="non-scaling-stroke"
-                            stroke={isCritLimit ? '#E11D48' : isWarnLimit ? '#D97706' : '#E2E8F0'}
+                            stroke={isCritLimit ? '#E11D48' : isWarnLimit ? '#D97706' : '#DDE3EC'}
                             strokeDasharray={isCritLimit || isWarnLimit ? '5 4' : '3 3'}
                             strokeWidth={isCritLimit || isWarnLimit ? '1.3' : '1'}
                           />
@@ -886,7 +886,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                           x2={rxLayout.pts[hoverIdx].xPct * 10}
                           y2="100"
                           vectorEffect="non-scaling-stroke"
-                          stroke="#0F172A"
+                          stroke="#111B2E"
                           strokeOpacity="0.3"
                           strokeDasharray="3 3"
                           strokeWidth="1.2"
@@ -908,19 +908,19 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                     {/* Zone Labels */}
                     <span
                       style={{ top: '6%' }}
-                      className="absolute right-2 px-1.5 py-0.5 rounded bg-emerald-50/90 text-emerald-700 text-[11px] font-semibold pointer-events-none"
+                      className="absolute right-2 px-1.5 py-0.5 rounded bg-emerald-50/90 text-emerald-700 text-2xs font-semibold pointer-events-none"
                     >
                       OPTIMAL (-8 to -24.5)
                     </span>
                     <span
                       style={{ top: `${(rxLayout.yWarnStartPct + rxLayout.yCritStartPct) / 2}%` }}
-                      className="absolute right-2 -translate-y-1/2 px-1.5 rounded bg-amber-50/90 text-amber-800 text-[11px] font-semibold pointer-events-none"
+                      className="absolute right-2 -translate-y-1/2 px-1.5 rounded bg-amber-50/90 text-amber-800 text-2xs font-semibold pointer-events-none"
                     >
                       LOW / WARN (-24.5 to -27)
                     </span>
                     <span
                       style={{ bottom: '4%' }}
-                      className="absolute right-2 px-1.5 py-0.5 rounded bg-rose-50/90 text-rose-700 text-[11px] font-semibold pointer-events-none"
+                      className="absolute right-2 px-1.5 py-0.5 rounded bg-rose-50/90 text-rose-700 text-2xs font-semibold pointer-events-none"
                     >
                       CRITICAL (&lt; -27 dBm)
                     </span>
@@ -966,7 +966,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                         <span
                           key={i}
                           style={{ left: `${p.xPct}%` }}
-                          className={`absolute top-0 ${alignClass} text-[11px] font-mono text-slate-500 whitespace-nowrap`}
+                          className={`absolute top-0 ${alignClass} text-2xs font-mono text-slate-500 whitespace-nowrap`}
                         >
                           {p.time}
                         </span>
@@ -993,7 +993,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                       <span
                         key={tick}
                         style={{ top: `${topPct}%` }}
-                        className="absolute right-1 -translate-y-1/2 text-[11px] font-mono tabular-nums text-brand-700 whitespace-nowrap"
+                        className="absolute right-1 -translate-y-1/2 text-2xs font-mono tabular-nums text-brand-700 whitespace-nowrap"
                       >
                         {tick > 0 ? `+${tick}` : tick} dBm
                       </span>
@@ -1014,7 +1014,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                         y={txLayout.yOptTopPct}
                         width="1000"
                         height={Math.max(0, txLayout.yOptBotPct - txLayout.yOptTopPct)}
-                        fill="#2563EB"
+                        fill="#1A52D6"
                         fillOpacity="0.10"
                       />
 
@@ -1028,7 +1028,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                             x2="1000"
                             y2={y}
                             vectorEffect="non-scaling-stroke"
-                            stroke={tick === 0.5 ? '#93C5FD' : '#E2E8F0'}
+                            stroke={tick === 0.5 ? '#8FB3FF' : '#DDE3EC'}
                             strokeDasharray="3 3"
                             strokeWidth="1"
                           />
@@ -1041,7 +1041,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                         x2="1000"
                         y2={txLayout.yOptTopPct}
                         vectorEffect="non-scaling-stroke"
-                        stroke="#93C5FD"
+                        stroke="#8FB3FF"
                         strokeDasharray="4 3"
                         strokeWidth="1"
                       />
@@ -1053,7 +1053,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                           x2={txLayout.pts[hoverIdx].xPct * 10}
                           y2="100"
                           vectorEffect="non-scaling-stroke"
-                          stroke="#0F172A"
+                          stroke="#111B2E"
                           strokeOpacity="0.3"
                           strokeDasharray="3 3"
                           strokeWidth="1.2"
@@ -1063,7 +1063,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                       {txLayout.txLine && txLayout.txLine.includes(' ') && (
                         <polyline
                           fill="none"
-                          stroke="#2563EB"
+                          stroke="#1A52D6"
                           strokeWidth="2.2"
                           vectorEffect="non-scaling-stroke"
                           points={txLayout.txLine}
@@ -1073,7 +1073,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
 
                     <span
                       style={{ top: `${txLayout.yOptTopPct + 4}%` }}
-                      className="absolute right-2 px-1.5 py-0.5 rounded bg-brand-50/90 text-brand-700 text-[11px] font-semibold pointer-events-none"
+                      className="absolute right-2 px-1.5 py-0.5 rounded bg-brand-50/90 text-brand-700 text-2xs font-semibold pointer-events-none"
                     >
                       NORMAL TX (+0.5 to +5.0 dBm)
                     </span>
@@ -1118,7 +1118,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                     <strong className={activeRxHealth.level === 'OPTIMAL' ? 'text-emerald-700' : activeRxHealth.level === 'CRITICAL' ? 'text-rose-700' : 'text-amber-700'}>
                       RX: {activePoint.rx} dBm
                     </strong>
-                    <span className={`text-[11px] px-1.5 py-0.5 rounded border font-semibold ${activeRxHealth.badgeClass}`}>
+                    <span className={`text-2xs px-1.5 py-0.5 rounded border font-semibold ${activeRxHealth.badgeClass}`}>
                       {activeRxHealth.badgeText}
                     </span>
                   </span>
@@ -1128,7 +1128,7 @@ export const GponOpticalChartPanel: React.FC<GponOpticalChartPanelProps> = ({
                       TX: {activePoint.tx != null ? `${activePoint.tx > 0 ? `+${activePoint.tx}` : activePoint.tx} dBm` : '—'}
                     </strong>
                     {activePoint.tx != null && (
-                      <span className={`text-[11px] px-1.5 py-0.5 rounded border font-semibold ${activeTxHealth.badgeClass}`}>
+                      <span className={`text-2xs px-1.5 py-0.5 rounded border font-semibold ${activeTxHealth.badgeClass}`}>
                         {activeTxHealth.badgeText}
                       </span>
                     )}

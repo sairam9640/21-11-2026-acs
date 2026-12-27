@@ -26,11 +26,11 @@ export const WifiPassword: React.FC<{ password?: string | null; source?: string 
   return (
     <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between gap-3">
       <div className="min-w-0">
-        <span className="text-[11px] text-slate-500 block font-medium">Wi-Fi password</span>
+        <span className="text-2xs text-slate-500 block font-medium">Wi-Fi password</span>
         {password ? (
           <>
             <span className="font-mono text-sm font-semibold text-slate-900 break-all">{visible ? password : '••••••••••'}</span>
-            <span className="block text-[11px] text-slate-500 mt-0.5">
+            <span className="block text-2xs text-slate-500 mt-0.5">
               {source === 'router' ? 'Read from the router' : 'Last password set from here. If the customer changed it on the router, it may be different.'}
             </span>
           </>
@@ -39,7 +39,7 @@ export const WifiPassword: React.FC<{ password?: string | null; source?: string 
         ) : (
           <>
             <span className="text-sm font-semibold text-slate-900">Hidden by the router</span>
-            <span className="block text-[11px] text-slate-500 mt-0.5">Set a new password once and it will be shown here.</span>
+            <span className="block text-2xs text-slate-500 mt-0.5">Set a new password once and it will be shown here.</span>
           </>
         )}
       </div>

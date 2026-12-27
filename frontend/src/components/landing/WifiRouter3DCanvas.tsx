@@ -475,7 +475,7 @@ export const WifiRouter3DCanvas: React.FC = () => {
     <div
       ref={containerRef}
       onMouseMove={handleMouseMove}
-      className="relative w-full h-[540px] rounded-3xl bg-gradient-to-b from-white via-[#F8FAFC] to-[#F1F5F9] border border-[#E2E8F0] shadow-xl overflow-hidden select-none flex items-center justify-center"
+      className="relative w-full h-[540px] rounded-3xl bg-gradient-to-b from-white via-[#F8FAFC] to-[#F1F5F9] border border-slate-200 shadow-xl overflow-hidden select-none flex items-center justify-center"
     >
       {/* Background Interactive Canvas */}
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-0" />
@@ -483,13 +483,13 @@ export const WifiRouter3DCanvas: React.FC = () => {
       {/* Top Floating Control Bar */}
       <div className="absolute top-4 left-4 right-4 flex items-center justify-between z-20 pointer-events-auto">
         {/* Live Band Filter Pills */}
-        <div className="flex items-center space-x-1.5 p-1 bg-white/80 backdrop-blur-md border border-[#E2E8F0] rounded-xl shadow-sm">
+        <div className="flex items-center space-x-1.5 p-1 bg-white/80 backdrop-blur-md border border-slate-200 rounded-xl shadow-sm">
           <button
             onClick={() => setActiveBandFilter('ALL')}
             className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all ${
               activeBandFilter === 'ALL'
                 ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-[#64748B] hover:text-[#0F172A]'
+                : 'text-slate-500 hover:text-slate-900'
             }`}
           >
             All Bands (6)
@@ -499,7 +499,7 @@ export const WifiRouter3DCanvas: React.FC = () => {
             className={`px-3 py-1 text-xs font-semibold rounded-lg flex items-center space-x-1 transition-all ${
               activeBandFilter === '5GHz'
                 ? 'bg-cyan-600 text-white shadow-sm'
-                : 'text-[#64748B] hover:text-cyan-600'
+                : 'text-slate-500 hover:text-cyan-600'
             }`}
           >
             <Zap className="w-3 h-3 text-cyan-300" />
@@ -510,7 +510,7 @@ export const WifiRouter3DCanvas: React.FC = () => {
             className={`px-3 py-1 text-xs font-semibold rounded-lg flex items-center space-x-1 transition-all ${
               activeBandFilter === '2.4GHz'
                 ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-[#64748B] hover:text-emerald-600'
+                : 'text-slate-500 hover:text-emerald-600'
             }`}
           >
             <Radio className="w-3 h-3 text-emerald-300" />
@@ -555,11 +555,11 @@ export const WifiRouter3DCanvas: React.FC = () => {
           <div className="w-full flex items-center justify-between pb-2 border-b border-slate-700/60 mb-2.5">
             <div className="flex items-center space-x-1.5">
               <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></div>
-              <span className="text-[11px] font-extrabold tracking-wider text-emerald-400 uppercase">
+              <span className="text-2xs font-extrabold tracking-wider text-emerald-400 uppercase">
                 AI ISP ONT
               </span>
             </div>
-            <span className="text-[9px] font-mono text-slate-400 bg-slate-800/80 px-1.5 py-0.5 rounded border border-slate-700">
+            <span className="text-2xs font-mono text-slate-400 bg-slate-800/80 px-1.5 py-0.5 rounded border border-slate-700">
               Wi-Fi 6 GPON
             </span>
           </div>
@@ -567,12 +567,12 @@ export const WifiRouter3DCanvas: React.FC = () => {
           {/* Center LED Display Panel */}
           <div className="w-full bg-slate-900/90 rounded-xl p-2.5 border border-slate-800 mb-2.5 flex items-center justify-between">
             <div className="text-left">
-              <div className="text-[10px] text-slate-400">Optical Rx Power</div>
+              <div className="text-2xs text-slate-400">Optical Rx Power</div>
               <div className="text-xs font-mono font-bold text-emerald-400">-18.40 dBm</div>
             </div>
             <div className="h-6 w-px bg-slate-700"></div>
             <div className="text-right">
-              <div className="text-[10px] text-slate-400">Total Throughput</div>
+              <div className="text-2xs text-slate-400">Total Throughput</div>
               <div className="text-xs font-mono font-bold text-cyan-400">2.4 Gbps</div>
             </div>
           </div>
@@ -581,27 +581,27 @@ export const WifiRouter3DCanvas: React.FC = () => {
           <div className="w-full grid grid-cols-6 gap-1 text-center">
             <div>
               <span className="block w-2 h-2 mx-auto rounded-full bg-emerald-400 shadow-sm shadow-emerald-400"></span>
-              <span className="text-[8px] text-slate-400">PWR</span>
+              <span className="text-2xs text-slate-400">PWR</span>
             </div>
             <div>
               <span className="block w-2 h-2 mx-auto rounded-full bg-emerald-400 shadow-sm shadow-emerald-400"></span>
-              <span className="text-[8px] text-slate-400">PON</span>
+              <span className="text-2xs text-slate-400">PON</span>
             </div>
             <div>
               <span className="block w-2 h-2 mx-auto rounded-full bg-slate-600"></span>
-              <span className="text-[8px] text-slate-400">LOS</span>
+              <span className="text-2xs text-slate-400">LOS</span>
             </div>
             <div>
               <span className="block w-2 h-2 mx-auto rounded-full bg-cyan-400 shadow-sm shadow-cyan-400 animate-pulse"></span>
-              <span className="text-[8px] text-slate-400">5G</span>
+              <span className="text-2xs text-slate-400">5G</span>
             </div>
             <div>
               <span className="block w-2 h-2 mx-auto rounded-full bg-emerald-400 shadow-sm shadow-emerald-400 animate-pulse"></span>
-              <span className="text-[8px] text-slate-400">2.4G</span>
+              <span className="text-2xs text-slate-400">2.4G</span>
             </div>
             <div>
               <span className="block w-2 h-2 mx-auto rounded-full bg-emerald-400 shadow-sm shadow-emerald-400"></span>
-              <span className="text-[8px] text-slate-400">LAN</span>
+              <span className="text-2xs text-slate-400">LAN</span>
             </div>
           </div>
         </div>
@@ -624,7 +624,7 @@ export const WifiRouter3DCanvas: React.FC = () => {
             }}
           >
             {/* Device Icon Circle */}
-            <div className="w-9 h-9 rounded-full bg-white border border-[#CBD5E1] shadow-md flex items-center justify-center text-[#334155] hover:scale-110 hover:border-emerald-500 hover:text-emerald-600 transition-all">
+            <div className="w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md flex items-center justify-center text-slate-700 hover:scale-110 hover:border-emerald-500 hover:text-emerald-600 transition-all">
               {dev.type === 'laptop' && <Laptop className="w-4 h-4" />}
               {dev.type === 'phone' && <Smartphone className="w-4 h-4" />}
               {dev.type === 'tv' && <Tv className="w-4 h-4" />}
@@ -634,7 +634,7 @@ export const WifiRouter3DCanvas: React.FC = () => {
 
             {/* Micro Badge */}
             <span
-              className={`absolute -bottom-1 -right-1 px-1.5 py-0.2 text-[8px] font-bold rounded-full text-white shadow-sm ${
+              className={`absolute -bottom-1 -right-1 px-1.5 py-0.2 text-2xs font-bold rounded-full text-white shadow-sm ${
                 dev.band === '5GHz' ? 'bg-cyan-600' : 'bg-emerald-600'
               }`}
             >
@@ -647,16 +647,16 @@ export const WifiRouter3DCanvas: React.FC = () => {
       {/* HOVER TOOLTIP CARD */}
       {hoveredNode && (
         <div
-          className="absolute z-30 pointer-events-none w-56 p-3 bg-white/95 backdrop-blur-md border border-[#CBD5E1] rounded-2xl shadow-2xl text-left animate-in fade-in zoom-in-95 duration-100"
+          className="absolute z-30 pointer-events-none w-56 p-3 bg-white/95 backdrop-blur-md border border-slate-300 rounded-2xl shadow-2xl text-left animate-in fade-in zoom-in-95 duration-100"
           style={{
             left: `${Math.min(Math.max(hoveredNode.x, 120), 400)}px`,
             top: `${hoveredNode.y - 70}px`,
           }}
         >
           <div className="flex items-center justify-between pb-1.5 border-b border-[#F1F5F9] mb-1.5">
-            <div className="font-bold text-xs text-[#0F172A] truncate">{hoveredNode.name}</div>
+            <div className="font-bold text-xs text-slate-900 truncate">{hoveredNode.name}</div>
             <span
-              className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
+              className={`text-2xs font-semibold px-1.5 py-0.5 rounded ${
                 hoveredNode.band === '5GHz'
                   ? 'bg-cyan-50 text-cyan-700 border border-cyan-200'
                   : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -666,33 +666,33 @@ export const WifiRouter3DCanvas: React.FC = () => {
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 text-[10px] text-[#64748B]">
-            <div>IP: <span className="font-mono text-[#0F172A]">{hoveredNode.ip}</span></div>
+          <div className="grid grid-cols-2 gap-1 text-2xs text-slate-500">
+            <div>IP: <span className="font-mono text-slate-900">{hoveredNode.ip}</span></div>
             <div>Signal: <span className="font-semibold text-emerald-600">{hoveredNode.signalDbm} dBm</span></div>
             <div>Link: <span className="font-semibold text-cyan-600">{hoveredNode.speedMbps} Mbps</span></div>
-            <div>Traffic: <span className="font-semibold text-[#0F172A]">↓ {hoveredNode.downloadSpeed}</span></div>
+            <div>Traffic: <span className="font-semibold text-slate-900">↓ {hoveredNode.downloadSpeed}</span></div>
           </div>
         </div>
       )}
 
       {/* Bottom Telemetry Legend */}
-      <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-[11px] text-[#64748B] pointer-events-none z-20">
-        <div className="flex items-center space-x-4 bg-white/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-[#E2E8F0] shadow-sm">
+      <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-2xs text-slate-500 pointer-events-none z-20">
+        <div className="flex items-center space-x-4 bg-white/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-200 shadow-sm">
           <div className="flex items-center space-x-1.5">
             <span className="w-2 h-2 rounded-full bg-cyan-500 shadow-sm shadow-cyan-400"></span>
-            <span className="font-medium text-[#334155]">5 GHz High-Bandwidth Sparks</span>
+            <span className="font-medium text-slate-700">5 GHz High-Bandwidth Sparks</span>
           </div>
           <div className="flex items-center space-x-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-sm shadow-emerald-400"></span>
-            <span className="font-medium text-[#334155]">2.4 GHz Wide-Coverage Sparks</span>
+            <span className="font-medium text-slate-700">2.4 GHz Wide-Coverage Sparks</span>
           </div>
           <div className="flex items-center space-x-1.5">
             <span className="w-2 h-2 rounded-full bg-purple-500 shadow-sm shadow-purple-400"></span>
-            <span className="font-medium text-[#334155]">Uplink Feedback</span>
+            <span className="font-medium text-slate-700">Uplink Feedback</span>
           </div>
         </div>
 
-        <div className="hidden md:flex items-center space-x-1 bg-white/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-[#E2E8F0] shadow-sm">
+        <div className="hidden md:flex items-center space-x-1 bg-white/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-200 shadow-sm">
           <Sparkles className="w-3.5 h-3.5 text-emerald-600 mr-1" />
           <span>Move mouse to tilt 3D perspective</span>
         </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   PhoneCall,
   User,
@@ -48,6 +48,10 @@ import {
   Pause,
   Play,
 } from 'lucide-react';
+import { ticketState } from '../../utils/names.js';
+import { BrandLogo } from '../../components/device/BrandLogo.js';
+import { ProblemCheck } from '../../components/device/ProblemCheck.js';
+import { Tabs } from '../../components/ui/Tabs.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Card } from '../../components/ui/Card.js';
@@ -59,8 +63,12 @@ import { api } from '../../services/api.js';
 import { knownVlan, vlanFields, vlanInput, vlanLabel } from '../../utils/vlan.js';
 import { formatDbm } from '../../utils/format.js';
 
+const statusName = (s?: string) =>
+  ({ active: 'Active', suspended: 'Suspended', pending_install: 'Waiting for installation', churned: 'Left', inactive: 'Not active' } as Record<string, string>)[s || ''] || (s ? s.replace(/_/g, ' ') : 'Not known');
+
 export const Customer360: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -469,107 +477,11 @@ export const Customer360: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Customer details"
-      breadcrumbs={[{ label: 'Customers', href: '/operator/customers' }, { label: customer?.fullName || 'Customer Profile' }]}
+      title="Customer"
+      breadcrumbs={[{ label: 'Customers', href: '/operator/customers' }, { label: customer?.fullName || 'Customer' }]}
     >
       <StateWrapper isLoading={isLoading && !data} hasData={Boolean(data)} error={error} onRetry={() => fetch360Data(false)}>
         <div className="space-y-5 max-w-7xl mx-auto pb-16 font-sans">
-          {/* TOP QUICK ACTION TOOLBAR */}
-          <div className="p-3 bg-white border border-slate-200 rounded-xl shadow-xs flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center space-x-2">
-              <div className="w-8 h-8 rounded-lg bg-brand-600 text-white flex items-center justify-center font-semibold text-xs shadow-xs">
-                <PhoneCall className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-[11px] font-semibold text-slate-400 block">Support Cockpit</span>
-                <span className="text-xs font-semibold text-slate-900">{customer?.fullName} ({customer?.accountNumber})</span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleSummonOnt}
-                disabled={actionLoading || !device}
-                className="h-7 text-xs font-semibold text-brand-700 bg-brand-50 border-brand-200 hover:bg-brand-100"
-              >
-                <RefreshCw className="w-3 h-3 mr-1" />
-                Poll ONT
-              </Button>
-
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setIsBindModalOpen(true)}
-                className="h-7 text-xs font-semibold text-brand-700 bg-brand-50 border-brand-200 hover:bg-brand-100"
-              >
-                <Radio className="w-3 h-3 mr-1" />
-                {device ? 'Swap / Rebind ONT' : 'Bind ONT (MAC/Serial)'}
-              </Button>
-
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleRebootOnt}
-                disabled={actionLoading || !device}
-                className="h-7 text-xs font-semibold text-rose-700 bg-rose-50 border-rose-200 hover:bg-rose-100"
-              >
-                <RotateCcw className="w-3 h-3 mr-1" />
-                Reboot ONT
-              </Button>
-
-              <Button
-                size="sm"
-                onClick={() => setIsRenewModalOpen(true)}
-                className="h-7 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
-              >
-                <CreditCard className="w-3 h-3 mr-1" />
-                Renew Plan
-              </Button>
-
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setIsWhatsAppModalOpen(true)}
-                className="h-7 text-xs font-semibold text-emerald-800 bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
-              >
-                <MessageSquare className="w-3 h-3 mr-1" />
-                WhatsApp Ping
-              </Button>
-
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setIsTicketModalOpen(true)}
-                className="h-7 text-xs font-semibold text-amber-800 bg-amber-50 border-amber-200 hover:bg-amber-100"
-              >
-                <Ticket className="w-3 h-3 mr-1" />
-                Log Ticket
-              </Button>
-
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setIsDocModalOpen(true)}
-                className="h-7 text-xs font-semibold text-brand-700 bg-brand-50 border-brand-200 hover:bg-brand-100"
-              >
-                <Camera className="w-3 h-3 mr-1" />
-                Add Photo/Doc
-              </Button>
-
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleToggleUnmask}
-                className="h-7 text-xs font-semibold text-slate-700 bg-slate-100 border-slate-300 hover:bg-slate-200"
-              >
-                {isUnmasked ? <EyeOff className="w-3 h-3 mr-1" /> : <Eye className="w-3 h-3 mr-1" />}
-                {isUnmasked ? 'Mask PII' : 'Unmask PII'}
-              </Button>
-            </div>
-          </div>
-
           {feedback && (
             <div
               className={`p-3 rounded-xl flex items-center justify-between border text-xs ${
@@ -580,60 +492,61 @@ export const Customer360: React.FC = () => {
                 {feedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertTriangle className="w-4 h-4 text-rose-600" />}
                 <span className="font-medium">{feedback.message}</span>
               </div>
-              <button onClick={() => setFeedback(null)} className="underline font-mono text-xs">Dismiss</button>
+              <button onClick={() => setFeedback(null)} className="underline text-xs">Dismiss</button>
             </div>
           )}
 
-          {/* TOP VITALS SUMMARY CARD (Enterprise Light) */}
-          <Card className="p-5 bg-white border border-slate-200 text-slate-900 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              {/* Subscriber Info */}
-              <div className="space-y-1 md:border-r border-slate-100 pr-3">
-                <span className="text-[11px] font-semibold text-brand-600">Subscriber Identity</span>
-                <h2 className="text-lg font-semibold text-slate-900 truncate">{customer?.fullName}</h2>
-                <div className="text-xs font-mono text-slate-600 space-y-0.5">
-                  <p>Acc #: {customer?.accountNumber}</p>
-                  <p>Phone: {customer?.phone}</p>
-                  <p className="truncate">Area: {customer?.address?.area}, {customer?.address?.city}</p>
+          {/* Who, which plan, which router, and the everyday actions */}
+          <div className="rounded-xl border border-slate-200 bg-white">
+            <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-start lg:justify-between">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h2 className="text-lg font-semibold text-slate-900">{customer?.fullName}</h2>
+                  <Badge variant={customer?.status === 'active' ? 'success' : customer?.status === 'suspended' ? 'danger' : 'warning'} dot>{statusName(customer?.status)}</Badge>
+                </div>
+                <p className="mt-1 text-sm text-slate-600">
+                  {[customer?.accountNumber, customer?.phone, [customer?.address?.area, customer?.address?.city].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" onClick={() => setIsRenewModalOpen(true)}><CreditCard className="w-3.5 h-3.5 mr-1.5" />Renew plan</Button>
+                <Button size="sm" variant="secondary" onClick={() => setIsTicketModalOpen(true)}><Ticket className="w-3.5 h-3.5 mr-1.5" />New complaint</Button>
+                <Button size="sm" variant="secondary" onClick={() => setIsWhatsAppModalOpen(true)}><MessageSquare className="w-3.5 h-3.5 mr-1.5" />WhatsApp</Button>
+                <Button size="sm" variant="secondary" onClick={() => setIsDocModalOpen(true)}><Camera className="w-3.5 h-3.5 mr-1.5" />Add photo</Button>
+                <Button size="sm" variant="secondary" onClick={handleToggleUnmask}>
+                  {isUnmasked ? <EyeOff className="w-3.5 h-3.5 mr-1.5" /> : <Eye className="w-3.5 h-3.5 mr-1.5" />}
+                  {isUnmasked ? 'Hide private details' : 'Show private details'}
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-px border-t border-slate-200 bg-slate-200 lg:grid-cols-3">
+              <div className="bg-white px-5 py-4 lg:rounded-bl-xl">
+                <p className="text-xs text-slate-500">Plan</p>
+                <p className="mt-1 text-sm font-semibold text-slate-900">{plan?.name || 'No plan'}</p>
+                <p className="text-sm text-slate-700">₹{plan?.price || plan?.monthlyFee || 0} a month</p>
+                <p className={`mt-1 text-sm ${isExpired ? 'text-rose-700' : remainingDays <= 3 ? 'text-amber-800' : 'text-slate-600'}`}>
+                  {!plan?.endDate ? 'No end date' : isExpired ? `Ended ${Math.abs(remainingDays)} days ago (${new Date(plan.endDate).toLocaleDateString('en-IN')})` : `${remainingDays} days left, until ${new Date(plan.endDate).toLocaleDateString('en-IN')}`}
+                </p>
+              </div>
+              <div className="bg-white px-5 py-4">
+                <p className="text-xs text-slate-500">Router</p>
+                {device ? (
+                  <div className="mt-1.5 flex items-start gap-3">
+                    <BrandLogo vendor={device.manufacturer || device.vendor} model={device.modelName} serial={device.serialNumber} />
+                    <div className="min-w-0">
+                      <button type="button" onClick={() => navigate(`/operator/devices/${device._id}`)} className="block max-w-full truncate text-left text-sm font-semibold text-brand-700 hover:underline">{device.modelName || 'Router'}</button>
+                      <p className="truncate text-xs text-slate-600">{device.serialNumber}</p>
+                      <Badge variant={device.status === 'online' ? 'success' : 'danger'} dot className="mt-1">{device.status === 'online' ? 'Online' : 'Offline'}</Badge>
+                    </div>
+                  </div>
+                ) : <p className="mt-1 text-sm font-semibold text-slate-900">No router linked</p>}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {device && <Button size="sm" variant="secondary" onClick={handleSummonOnt} disabled={actionLoading}><RefreshCw className="w-3.5 h-3.5 mr-1.5" />Read</Button>}
+                  {device && <Button size="sm" variant="secondary" onClick={handleRebootOnt} disabled={actionLoading}><RotateCcw className="w-3.5 h-3.5 mr-1.5" />Restart</Button>}
+                  <Button size="sm" variant="secondary" onClick={() => setIsBindModalOpen(true)}><Radio className="w-3.5 h-3.5 mr-1.5" />{device ? 'Change router' : 'Link router'}</Button>
                 </div>
               </div>
-
-              {/* Plan & Expiry */}
-              <div className="space-y-1 md:border-r border-slate-100 pr-3">
-                <span className="text-[11px] font-semibold text-emerald-600">Subscribed Plan</span>
-                <h3 className="text-sm font-semibold text-slate-900 truncate">{plan?.name}</h3>
-                <div className="flex items-baseline space-x-2">
-                  <span className="text-2xl font-semibold tabular-nums text-emerald-700">₹{plan?.price || plan?.monthlyFee}</span>
-                  <span className="text-xs text-slate-500">/mo</span>
-                </div>
-                <div className="flex items-center space-x-2 text-xs font-mono">
-                  <Badge variant={isExpired ? 'danger' : remainingDays <= 3 ? 'warning' : 'success'} className="text-[11px]">
-                    {isExpired ? `Expired (${Math.abs(remainingDays)}d ago)` : `${remainingDays} Days Left`}
-                  </Badge>
-                  <span className="text-slate-500 text-xs">
-                    Exp: {plan?.endDate ? new Date(plan.endDate).toLocaleDateString() : 'N/A'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Live Optical Signal */}
-              <div className="space-y-1 md:border-r border-slate-100 pr-3">
-                <span className="text-[11px] font-semibold text-brand-600">Live Optical Power</span>
-                <div className="flex items-baseline space-x-2">
-                  <span className={`text-2xl font-semibold tabular-nums ${rxPower == null ? 'text-slate-500' : rxPower < -27 ? 'text-rose-600' : rxPower < -24.5 ? 'text-amber-500' : 'text-emerald-700'}`}>
-                    {rxPower != null ? `${rxPower.toFixed(2)} dBm` : 'N/A'}
-                  </span>
-                  <Badge variant={device?.status === 'online' ? 'success' : 'neutral'} className="text-[11px]">
-                    {device?.status === 'online' ? 'TR-069 Online' : 'Offline'}
-                  </Badge>
-                </div>
-                <div className="text-xs text-slate-500 font-mono space-y-0.5">
-                  <p>TX Power: {device?.currentTxPowerDbm != null ? `${device.currentTxPowerDbm} dBm` : 'N/A'}</p>
-                  <p>Serial: {device?.serialNumber || 'No ONT Bound'}</p>
-                </div>
-              </div>
-
-              {/* WAN & PPPoE */}
               {(() => {
                 const customerInternetWan = (device?.wanProfiles || []).find((p: any) => {
                   const svc = `${p.name || ''} ${p.serviceType || ''} ${p.bearerService || ''}`.toUpperCase();
@@ -643,164 +556,58 @@ export const Customer360: React.FC = () => {
                 const resolvedPass = data?.wanCredentials?.pppoePassword || customerInternetWan?.pppoePassword || customer?.wanConfig?.pppoePassword || device?.pppoePassword || '';
 
                 return (
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-semibold text-violet-500">WAN &amp; IP Session</span>
-                    <p className="text-xs font-mono font-semibold text-slate-900 truncate">
-                      {customerInternetWan?.pppoeUsername || data?.wanCredentials?.pppoeUsername || customerInternetWan?.username || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || 'Not reported'}
-                    </p>
-                    <div className="text-xs text-slate-600 font-mono space-y-0.5">
-                      <p>PPPoE Pass: {isUnmasked ? (resolvedPass || 'Not Reported by CPE') : '••••••••'}</p>
-                      <p>VLAN: {vlanLabel(customerInternetWan, customer?.wanConfig)} • IP: {customerInternetWan?.ipAddress || device?.externalIpAddress || 'No IP Assigned'}</p>
-                    </div>
-                  </div>
+                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] content-start gap-x-4 gap-y-1.5 bg-white px-5 py-4 text-sm lg:rounded-br-xl">
+                    <dt className="text-slate-500">Signal</dt>
+                    <dd className={`font-semibold ${rxPower == null ? 'text-slate-600' : rxPower < -27 ? 'text-rose-700' : rxPower < -25 ? 'text-amber-800' : 'text-slate-900'}`}>
+                      {rxPower != null ? `${rxPower.toFixed(1)} dBm` : 'Not reported'}
+                      {device?.currentTxPowerDbm != null && <span className="font-normal text-slate-500"> (sends {device.currentTxPowerDbm} dBm)</span>}
+                    </dd>
+                    <dt className="text-slate-500">PPPoE user</dt>
+                    <dd className="break-all font-semibold text-slate-900">{customerInternetWan?.pppoeUsername || data?.wanCredentials?.pppoeUsername || customerInternetWan?.username || device?.pppoeUsername || customer?.wanConfig?.pppoeUsername || 'Not set'}</dd>
+                    <dt className="text-slate-500">Password</dt>
+                    <dd className="break-all text-slate-900">
+                      {isUnmasked ? (resolvedPass || 'Not known: the router hides it') : (
+                        <button type="button" onClick={handleToggleUnmask} className="text-brand-700 hover:underline">Show</button>
+                      )}
+                    </dd>
+                    <dt className="text-slate-500">VLAN</dt>
+                    <dd className="text-slate-900">{vlanLabel(customerInternetWan, customer?.wanConfig)}</dd>
+                    <dt className="text-slate-500">Internet IP</dt>
+                    <dd className="text-slate-900">{customerInternetWan?.ipAddress || device?.externalIpAddress || 'None'}</dd>
+                  </dl>
                 );
               })()}
             </div>
-          </Card>
-
-          {/* HYBRIDNET-STYLE HEALTH SCORE + SIDE-BY-SIDE OLT VS TR-069 OPTICS + PON NEIGHBOURS */}
-          {healthCheck && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              {/* Health Score (0-100) */}
-              <Card>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-slate-500">Subscriber Health Score</span>
-                  <Badge variant={healthCheck.healthScore >= 80 ? 'success' : healthCheck.healthScore >= 50 ? 'warning' : 'danger'}>
-                    {healthCheck.healthScore}/100 • {healthCheck.grade}
-                  </Badge>
-                </div>
-                <div className="space-y-1.5">
-                  {(healthCheck.checks || []).map((c: any, idx: number) => (
-                    <div key={idx} className="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-0">
-                      <span className="flex items-center gap-1.5 text-slate-700 font-medium">
-                        <span className={`w-2 h-2 rounded-full ${c.ok ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-                        {c.label}
-                      </span>
-                      <span className="text-xs font-mono text-slate-500 truncate max-w-[160px]">{c.detail}</span>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-
-              {/* Side-by-Side OLT SNMP vs TR-069 Optics */}
-              <Card>
-                <span className="text-xs font-semibold text-slate-500 block mb-2">
-                  Side-by-Side Optics (OLT vs TR-069)
-                </span>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                    <p className="text-[11px] font-semibold uppercase text-violet-600 mb-1">OLT (SNMP)</p>
-                    {healthCheck.oltOptics ? (
-                      <>
-                        <p className="font-semibold text-slate-900">{healthCheck.oltOptics.oltName}</p>
-                        <p className="text-xs font-mono text-slate-600">PON: {healthCheck.oltOptics.ponPort}</p>
-                        <p className="text-xs font-mono text-slate-800 mt-1">
-                          Rx: {healthCheck.oltOptics.rxPowerDbm ?? 'N/A'} dBm
-                        </p>
-                        <p className="text-xs font-mono text-slate-600">
-                          Tx: {healthCheck.oltOptics.txPowerDbm ?? 'N/A'} dBm
-                        </p>
-                      </>
-                    ) : (
-                      <p className="text-xs text-slate-400">Not matched on OLT</p>
-                    )}
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                    <p className="text-[11px] font-semibold uppercase text-brand-600 mb-1">TR-069 (ACS)</p>
-                    {healthCheck.tr069Optics ? (
-                      <>
-                        <p className="font-mono font-semibold text-slate-900 truncate">{healthCheck.tr069Optics.serialNumber}</p>
-                        <p className="text-xs font-mono text-slate-600">Status: {healthCheck.tr069Optics.status}</p>
-                        <p className="text-xs font-mono text-slate-800 mt-1">
-                          Rx: {healthCheck.tr069Optics.rxPowerDbm ?? 'N/A'} dBm
-                        </p>
-                        <p className="text-xs font-mono text-slate-600">
-                          Tx: {healthCheck.tr069Optics.txPowerDbm ?? 'N/A'} dBm
-                        </p>
-                      </>
-                    ) : (
-                      <p className="text-xs text-slate-400">No ONT bound</p>
-                    )}
-                  </div>
-                </div>
-              </Card>
-
-              {/* PON Neighbours */}
-              <Card>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-slate-500">PON Neighbours</span>
-                  <span className="text-xs font-mono text-slate-500">
-                    {(healthCheck.ponNeighbours || []).length} ONU(s)
-                  </span>
-                </div>
-                {(healthCheck.ponNeighbours || []).length === 0 ? (
-                  <p className="text-xs text-slate-400 py-4 text-center">No sibling ONUs matched on same PON port.</p>
-                ) : (
-                  <div className="max-h-[150px] overflow-y-auto space-y-1.5 pr-1">
-                    {healthCheck.ponNeighbours.map((n: any, idx: number) => (
-                      <div
-                        key={idx}
-                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs border ${
-                          n.isCurrent ? 'bg-brand-50 border-brand-200 font-semibold' : 'bg-slate-50 border-slate-200'
-                        }`}
-                      >
-                        <span className="font-mono text-slate-800 truncate max-w-[130px]">
-                          {n.serialNumber} {n.isCurrent ? '(This)' : ''}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-slate-600">{n.rxPowerDbm !== null ? `${n.rxPowerDbm} dBm` : '—'}</span>
-                          <span className={`w-2 h-2 rounded-full ${n.status === 'online' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-            </div>
-          )}
-
-          {/* 10 NAVIGATION TABS */}
-          <div className="flex items-center space-x-1 border-b border-slate-200 overflow-x-auto pb-0.5 scrollbar-thin text-xs">
-            {[
-              { id: 'cockpit', label: 'Call Cockpit', icon: PhoneCall },
-              { id: 'fiber', label: 'Fiber GIS Route', icon: MapPin },
-              { id: 'optical', label: 'Optical & WAN', icon: Radio },
-              { id: 'assets', label: `Assigned Assets (${assets?.warehouseItems?.length || 0})`, icon: Layers },
-              { id: 'documents', label: `Documents (${data?.documents?.length || 0})`, icon: FileText },
-              { id: 'timeline', label: `Timeline (${data?.timeline?.length || 0})`, icon: Clock },
-              { id: 'whatsapp', label: `WhatsApp Logs (${data?.messageHistory?.length || 0})`, icon: MessageSquare },
-              { id: 'tickets', label: `Tickets (${data?.openTickets?.length || 0})`, icon: Ticket },
-              { id: 'billing', label: `Invoices (${data?.billingHistory?.length || 0})`, icon: CreditCard },
-              { id: 'reports', label: 'Subscriber Reports', icon: TrendingUp },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id as any)}
-                  className={`flex items-center space-x-1.5 px-3 py-2 rounded-t-xl font-semibold whitespace-nowrap transition-all ${
-                    isActive
-                      ? 'bg-white border-t-2 border-brand-600 text-brand-700 shadow-xs border-x border-slate-200 -mb-px'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100/60'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
           </div>
+
+          <Tabs
+            activeTab={activeTab}
+            onChange={(t) => setActiveTab(t as any)}
+            tabs={[
+              { id: 'cockpit', label: 'Overview' },
+              { id: 'optical', label: 'Internet and signal' },
+              { id: 'billing', label: 'Bills', count: data?.billingHistory?.length || 0 },
+              { id: 'tickets', label: 'Complaints', count: data?.openTickets?.length || 0 },
+              { id: 'whatsapp', label: 'Messages', count: data?.messageHistory?.length || 0 },
+              { id: 'fiber', label: 'Fibre route' },
+              { id: 'assets', label: 'Equipment', count: assets?.warehouseItems?.length || 0 },
+              { id: 'documents', label: 'Documents', count: data?.documents?.length || 0 },
+              { id: 'timeline', label: 'History', count: data?.timeline?.length || 0 },
+              { id: 'reports', label: 'Reports' },
+            ]}
+          />
+
+          {activeTab === 'cockpit' && id && <ProblemCheck kind="customer" id={id} refreshKey={data} />}
 
           {/* TAB 1: CALL COCKPIT */}
           {activeTab === 'cockpit' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               {/* AI Diagnostic Brief */}
-              <Card className="p-5 bg-white border border-slate-200 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] space-y-3">
+              <Card className="p-5 bg-white border border-slate-200 rounded-xl shadow-card space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold text-brand-900 flex items-center">
                     <Sparkles className="w-4 h-4 mr-1.5 text-brand-600" />
-                    AI Support Diagnostics
+                    Advice
                   </h3>
                   <Badge variant={data?.aiDiagnosticBrief?.healthScore >= 80 ? 'success' : 'warning'}>
                     Score: {data?.aiDiagnosticBrief?.healthScore ?? 0}/100
@@ -808,7 +615,7 @@ export const Customer360: React.FC = () => {
                 </div>
 
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold text-slate-800">Root Cause Analysis:</p>
+                  <p className="text-xs font-semibold text-slate-800">What we see</p>
                   <ul className="space-y-1.5">
                     {(data?.aiDiagnosticBrief?.insights || []).map((ins: string, idx: number) => (
                       <li key={idx} className="text-xs text-slate-700 flex items-start space-x-2 bg-white/80 p-2 rounded-lg border border-brand-100">
@@ -820,7 +627,7 @@ export const Customer360: React.FC = () => {
                 </div>
 
                 <div className="space-y-2 pt-1">
-                  <p className="text-xs font-semibold text-slate-800">Recommended Support Steps:</p>
+                  <p className="text-xs font-semibold text-slate-800">What to do</p>
                   <ul className="space-y-1.5">
                     {(data?.aiDiagnosticBrief?.suggestedActions || []).map((act: string, idx: number) => (
                       <li key={idx} className="text-xs text-slate-800 font-semibold flex items-start space-x-2 bg-white p-2 rounded-lg border border-brand-200">
@@ -836,36 +643,36 @@ export const Customer360: React.FC = () => {
               <Card className="p-5 border border-slate-200 bg-white rounded-xl shadow-xs space-y-3">
                 <h3 className="text-xs font-semibold text-slate-800 flex items-center">
                   <Radio className="w-3.5 h-3.5 mr-1.5 text-brand-600" />
-                  CPE Hardware Diagnostics
+                  Router details
                 </h3>
 
-                <div className="space-y-2 text-xs font-mono">
+                <div className="space-y-2 text-xs">
                   <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
-                    <span className="text-slate-500 font-sans">Device Model:</span>
-                    <span className="font-semibold text-slate-900">{`${device?.vendor || ''} ${device?.modelName || ''}`.trim() || 'No ONT Bound'}</span>
+                    <span className="text-slate-500 font-sans">Model</span>
+                    <span className="font-semibold text-slate-900">{`${device?.vendor || ''} ${device?.modelName || ''}`.trim() || 'No router linked'}</span>
                   </div>
                   <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
-                    <span className="text-slate-500 font-sans">Serial Number:</span>
+                    <span className="text-slate-500 font-sans">Serial number</span>
                     <span className="font-semibold text-slate-900">{device?.serialNumber || 'N/A'}</span>
                   </div>
                   <div className="flex justify-between items-center p-2 bg-slate-50 rounded-lg">
-                    <span className="text-slate-500 font-sans">MAC Address:</span>
+                    <span className="text-slate-500 font-sans">MAC address</span>
                     <div className="flex items-center space-x-2">
                       <span className="font-semibold text-slate-900">{device?.macAddress || 'N/A'}</span>
                       {device && (
                         <button
                           type="button"
                           onClick={handleUnbindDevice}
-                          className="text-[11px] text-rose-600 hover:text-rose-800 font-semibold px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 transition"
-                          title="Unbind this ONT router from subscriber"
+                          className="text-2xs text-rose-600 hover:text-rose-800 font-semibold px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 transition"
+                          title="Unlink this router from the customer"
                         >
-                          Unbind MAC
+                          Unlink
                         </button>
                       )}
                     </div>
                   </div>
                   <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
-                    <span className="text-slate-500 font-sans">Firmware Version:</span>
+                    <span className="text-slate-500 font-sans">Firmware</span>
                     <span className="font-semibold text-slate-900">{device?.softwareVersion || 'N/A'}</span>
                   </div>
                   <div className="p-2.5 bg-slate-50 rounded-lg space-y-1">
@@ -876,21 +683,21 @@ export const Customer360: React.FC = () => {
                       </span>
                     </div>
                     <div className="flex justify-between items-center text-xs text-slate-600">
-                      <span className="text-slate-400 font-sans">2.4G Key:</span>
+                      <span className="text-slate-400 font-sans">Password</span>
                       <div className="flex items-center space-x-1.5">
-                        <span className="font-mono font-semibold text-slate-800">
-                          {(isUnmasked || showWifiDirect['24'])
-                            ? (device?.wifi24?.password || (device?.wifi24?.passwordConfigured ? '••••••••' : 'Not Configured'))
+                        <span className="font-semibold text-slate-800">
+                          {(isUnmasked || showWifiDirect['24'] || !device?.wifi24?.password)
+                            ? (device?.wifi24?.password || 'Not known: the router hides it')
                             : '••••••••'}
                         </span>
-                        <button
+                        {device?.wifi24?.password && <button
                           type="button"
                           onClick={() => setShowWifiDirect((prev) => ({ ...prev, '24': !prev['24'] }))}
                           className="p-1 rounded text-slate-400 hover:text-slate-700 transition"
                           title={showWifiDirect['24'] ? 'Hide Password' : 'Show Password'}
                         >
                           {showWifiDirect['24'] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                        </button>
+                        </button>}
                         {device?.wifi24?.password && (
                           <button
                             type="button"
@@ -918,21 +725,21 @@ export const Customer360: React.FC = () => {
                         </span>
                       </div>
                       <div className="flex justify-between items-center text-xs text-slate-600">
-                        <span className="text-slate-400 font-sans">5G Key:</span>
+                        <span className="text-slate-400 font-sans">Password</span>
                         <div className="flex items-center space-x-1.5">
-                          <span className="font-mono font-semibold text-slate-800">
-                            {(isUnmasked || showWifiDirect['5g'])
-                              ? (device?.wifi5g?.password || (device?.wifi5g?.passwordConfigured ? '••••••••' : 'Not Configured'))
+                          <span className="font-semibold text-slate-800">
+                            {(isUnmasked || showWifiDirect['5g'] || !device?.wifi5g?.password)
+                              ? (device?.wifi5g?.password || 'Not known: the router hides it')
                               : '••••••••'}
                           </span>
-                          <button
+                          {device?.wifi5g?.password && <button
                             type="button"
                             onClick={() => setShowWifiDirect((prev) => ({ ...prev, '5g': !prev['5g'] }))}
                             className="p-1 rounded text-slate-400 hover:text-slate-700 transition"
                             title={showWifiDirect['5g'] ? 'Hide Password' : 'Show Password'}
                           >
                             {showWifiDirect['5g'] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                          </button>
+                          </button>}
                           {device?.wifi5g?.password && (
                             <button
                               type="button"
@@ -953,7 +760,7 @@ export const Customer360: React.FC = () => {
                   )}
 
                   <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
-                    <span className="text-slate-500 font-sans">Connected Clients:</span>
+                    <span className="text-slate-500 font-sans">Connected devices</span>
                     <span className="font-semibold text-slate-900">
                       {(device?.connectedClients || []).filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline').length} Active
                       {' • '}
@@ -967,14 +774,14 @@ export const Customer360: React.FC = () => {
                       <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
                         <span className="flex items-center space-x-1">
                           <Wifi className="w-3 h-3 text-emerald-600" />
-                          <span>Active Connected Devices</span>
+                          <span>Connected now</span>
                         </span>
                         <button
                           type="button"
                           onClick={() => setActiveTab('optical')}
-                          className="text-[11px] text-brand-600 hover:underline"
+                          className="text-2xs text-brand-600 hover:underline"
                         >
-                          View Full Details &rarr;
+                          See all
                         </button>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -985,7 +792,7 @@ export const Customer360: React.FC = () => {
                             return (
                               <span
                                 key={`act-${i}`}
-                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-white border border-emerald-200 text-slate-800 shadow-2xs"
+                                className="inline-flex items-center px-2 py-0.5 rounded-md text-2xs font-medium bg-white border border-emerald-200 text-slate-800 shadow-2xs"
                                 title={`MAC: ${c.mac || 'N/A'} | IP: ${c.ip || 'N/A'}`}
                               >
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5"></span>
@@ -996,7 +803,7 @@ export const Customer360: React.FC = () => {
                       </div>
                       {(device?.connectedClients || []).some((c: any) => c.connected === false || c.active === false || c.status === 'Offline') && (
                         <>
-                          <div className="text-[11px] font-semibold text-slate-500 pt-1">Previously Connected / Inactive</div>
+                          <div className="text-2xs font-semibold text-slate-500 pt-1">Seen before</div>
                           <div className="flex flex-wrap gap-1.5">
                             {(device?.connectedClients || [])
                               .filter((c: any) => c.connected === false || c.active === false || c.status === 'Offline')
@@ -1006,7 +813,7 @@ export const Customer360: React.FC = () => {
                                 return (
                                   <span
                                     key={`inact-${i}`}
-                                    className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 border border-slate-200 text-slate-500"
+                                    className="inline-flex items-center px-2 py-0.5 rounded-md text-2xs font-medium bg-slate-100 border border-slate-200 text-slate-500"
                                     title={`Offline • MAC: ${c.mac || 'N/A'}`}
                                   >
                                     <span className="w-1.5 h-1.5 rounded-full bg-slate-400 mr-1.5"></span>
@@ -1026,31 +833,132 @@ export const Customer360: React.FC = () => {
               <Card className="p-5 border border-slate-200 bg-white rounded-xl shadow-xs space-y-3">
                 <h3 className="text-xs font-semibold text-slate-800 flex items-center">
                   <User className="w-3.5 h-3.5 mr-1.5 text-violet-600" />
-                  Subscriber Profile & Installation
+                  Address and fibre
                 </h3>
 
                 <div className="space-y-2 text-xs font-sans">
                   <div className="p-2.5 bg-slate-50 rounded-xl space-y-1">
-                    <span className="text-[11px] text-slate-400 uppercase font-semibold font-mono">Physical Installation Address</span>
+                    <span className="text-2xs text-slate-400 font-semibold">Address</span>
                     <p className="font-semibold text-slate-800">
-                      {customer?.address?.street}, {customer?.address?.area}, {customer?.address?.city} - {customer?.address?.pincode}
+                      {[customer?.address?.street, customer?.address?.area, customer?.address?.city, customer?.address?.pincode || customer?.address?.zipCode].filter(Boolean).join(', ') || 'Not recorded'}
                     </p>
                   </div>
 
-                  <div className="p-2.5 bg-slate-50 rounded-xl space-y-1 font-mono text-xs">
-                    <span className="text-[11px] text-slate-400 uppercase font-semibold font-sans">Fiber Path Terminal</span>
+                  <div className="p-2.5 bg-slate-50 rounded-xl space-y-1 text-xs">
+                    <span className="text-2xs text-slate-400 font-semibold font-sans">Fibre box</span>
                     <p className="text-slate-800 font-semibold">{assets?.fiberTermination?.fatBoxName ? `${assets.fiberTermination.fatBoxName}${assets.fiberTermination.fatPortNumber ? `, port ${assets.fiberTermination.fatPortNumber}` : ''}` : 'Not linked on the fiber map'}</p>
                     <p className="text-slate-500">Drop cable: {assets?.fiberTermination?.dropCableLengthMeters ? `${assets.fiberTermination.dropCableLengthMeters} m` : 'not recorded'}</p>
                   </div>
 
                   <div className="p-2.5 bg-emerald-50 border border-emerald-100 rounded-xl flex items-center justify-between text-xs">
                     <div>
-                      <span className="text-[11px] font-semibold text-emerald-800 uppercase font-mono">Lifetime Billing</span>
-                      <p className="font-semibold font-mono text-emerald-900 text-sm">₹{(reports?.lifetimeValue ?? 0).toLocaleString('en-IN')}</p>
+                      <span className="text-2xs font-semibold text-emerald-800">Paid so far</span>
+                      <p className="font-semibold text-emerald-900 text-sm">₹{(reports?.lifetimeValue ?? 0).toLocaleString('en-IN')}</p>
                     </div>
-                    <Badge variant={customer?.status === 'active' ? 'success' : 'warning'}>{customer?.status || 'unknown'}</Badge>
+                    <Badge variant={customer?.status === 'active' ? 'success' : 'warning'}>{statusName(customer?.status)}</Badge>
                   </div>
                 </div>
+              </Card>
+            </div>
+          )}
+
+          {/* HYBRIDNET-STYLE HEALTH SCORE + SIDE-BY-SIDE OLT VS TR-069 OPTICS + PON NEIGHBOURS */}
+          {activeTab === 'cockpit' && healthCheck && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* Health Score (0-100) */}
+              <Card className="p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-500">Health score</span>
+                  <Badge variant={healthCheck.healthScore >= 80 ? 'success' : healthCheck.healthScore >= 50 ? 'warning' : 'danger'}>
+                    {healthCheck.healthScore}/100 • {healthCheck.grade}
+                  </Badge>
+                </div>
+                <div className="space-y-1.5">
+                  {(healthCheck.checks || []).map((c: any, idx: number) => (
+                    <div key={idx} className="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-0">
+                      <span className="flex items-center gap-1.5 text-slate-700 font-medium">
+                        <span className={`w-2 h-2 rounded-full ${c.ok ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                        {c.label}
+                      </span>
+                      <span className="text-xs text-slate-500 truncate max-w-[160px]">{c.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+
+              {/* Side-by-Side OLT SNMP vs TR-069 Optics */}
+              <Card className="p-5">
+                <span className="text-xs font-semibold text-slate-500 block mb-2">
+                  Signal at both ends
+                </span>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-2xs font-semibold text-violet-600 mb-1">At the OLT</p>
+                    {healthCheck.oltOptics ? (
+                      <>
+                        <p className="font-semibold text-slate-900">{healthCheck.oltOptics.oltName}</p>
+                        <p className="text-xs text-slate-600">PON: {healthCheck.oltOptics.ponPort}</p>
+                        <p className="text-xs text-slate-800 mt-1">
+                          Rx: {healthCheck.oltOptics.rxPowerDbm ?? 'N/A'} dBm
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          Tx: {healthCheck.oltOptics.txPowerDbm ?? 'N/A'} dBm
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-slate-400">Not found on the OLT</p>
+                    )}
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-2xs font-semibold text-brand-600 mb-1">At the router</p>
+                    {healthCheck.tr069Optics ? (
+                      <>
+                        <p className="font-semibold text-slate-900 truncate">{healthCheck.tr069Optics.serialNumber}</p>
+                        <p className="text-xs text-slate-600">Status: {healthCheck.tr069Optics.status}</p>
+                        <p className="text-xs text-slate-800 mt-1">
+                          Rx: {healthCheck.tr069Optics.rxPowerDbm ?? 'N/A'} dBm
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          Tx: {healthCheck.tr069Optics.txPowerDbm ?? 'N/A'} dBm
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-slate-400">No router linked</p>
+                    )}
+                  </div>
+                </div>
+              </Card>
+
+              {/* Others on the same fibre port */}
+              <Card className="p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-500">Others on the same fibre port</span>
+                  <span className="text-xs text-slate-500">
+                    {(healthCheck.ponNeighbours || []).length} routers
+                  </span>
+                </div>
+                {(healthCheck.ponNeighbours || []).length === 0 ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">No other routers found on this port.</p>
+                ) : (
+                  <div className="max-h-[150px] overflow-y-auto space-y-1.5 pr-1">
+                    {healthCheck.ponNeighbours.map((n: any, idx: number) => (
+                      <div
+                        key={idx}
+                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs border ${
+                          n.isCurrent ? 'bg-brand-50 border-brand-200 font-semibold' : 'bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        <span className="text-slate-800 truncate max-w-[130px]">
+                          {n.serialNumber} {n.isCurrent ? '(this one)' : ''}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-slate-600">{n.rxPowerDbm !== null ? `${n.rxPowerDbm} dBm` : '—'}</span>
+                          <span className={`w-2 h-2 rounded-full ${n.status === 'online' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </Card>
             </div>
           )}
@@ -1061,7 +969,7 @@ export const Customer360: React.FC = () => {
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="font-semibold text-slate-900 text-sm">Passive Optical Network (PON) Fiber Path</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Carrier-grade optical signal path from Central OLT to Customer ONT</p>
+                  <p className="text-xs text-slate-500 mt-0.5">The fibre path from the OLT to this customer</p>
                 </div>
                 {fiberPath.length > 0 && (
                   <Badge variant="info" className="text-xs tabular-nums">
@@ -1105,27 +1013,27 @@ export const Customer360: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-semibold text-slate-800 flex items-center">
                       <Radio className="w-3.5 h-3.5 mr-1.5 text-brand-600" />
-                      Optical Transceiver Telemetry
+                      Fibre signal
                     </h3>
-                    <Badge variant={rxPower != null ? 'info' : 'neutral'} className="text-[11px] font-mono">
+                    <Badge variant={rxPower != null ? 'info' : 'neutral'} className="text-2xs">
                       {rxPower != null ? 'TR-069 Live PON' : 'Ethernet / Router Mode'}
                     </Badge>
                   </div>
-                  <div className="grid grid-cols-2 gap-3 text-xs font-mono">
+                  <div className="grid grid-cols-2 gap-3 text-xs">
                     <div className="p-3 bg-slate-50 rounded-xl space-y-1">
-                      <span className="text-[11px] text-slate-400 uppercase font-sans">RX Optical Power</span>
+                      <span className="text-2xs text-slate-400 font-sans">RX Optical Power</span>
                       <p className={`text-xl font-semibold ${opticalColor}`}>{rxPower != null ? `${rxPower.toFixed(2)} dBm` : 'N/A'}</p>
                     </div>
                     <div className="p-3 bg-slate-50 rounded-xl space-y-1">
-                      <span className="text-[11px] text-slate-400 uppercase font-sans">TX Optical Power</span>
+                      <span className="text-2xs text-slate-400 font-sans">TX Optical Power</span>
                       <p className="text-xl font-semibold text-slate-800">{device?.currentTxPowerDbm != null ? `${device.currentTxPowerDbm.toFixed(2)} dBm` : 'N/A'}</p>
                     </div>
                     <div className="p-3 bg-slate-50 rounded-xl space-y-1">
-                      <span className="text-[11px] text-slate-400 uppercase font-sans">Laser Bias Current</span>
+                      <span className="text-2xs text-slate-400 font-sans">Laser Bias Current</span>
                       <p className="text-lg font-semibold text-slate-800">{device?.biasCurrentMa != null ? `${device.biasCurrentMa} mA` : 'N/A'}</p>
                     </div>
                     <div className="p-3 bg-slate-50 rounded-xl space-y-1">
-                      <span className="text-[11px] text-slate-400 uppercase font-sans">ONT Temperature</span>
+                      <span className="text-2xs text-slate-400 font-sans">ONT Temperature</span>
                       <p className="text-lg font-semibold text-slate-800">{device?.temperatureC != null ? `${device.temperatureC} °C` : 'N/A'}</p>
                     </div>
                   </div>
@@ -1137,7 +1045,7 @@ export const Customer360: React.FC = () => {
                         <span className="text-xs font-semibold text-slate-700 font-sans">
                           Optical Power Shifts (Last 20 Changes)
                         </span>
-                        <span className="text-[11px] text-slate-400 font-mono">12-Hour AM/PM Log</span>
+                        <span className="text-2xs text-slate-400">12-Hour AM/PM Log</span>
                       </div>
                       <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-100">
                         <table className="w-full text-left text-xs">
@@ -1150,7 +1058,7 @@ export const Customer360: React.FC = () => {
                               <th className="py-1.5 px-2.5 text-right">Status</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-100 font-mono">
+                          <tbody className="divide-y divide-slate-100">
                             {[...(device.rxPowerHistory || [])].reverse().map((h: any, hIdx: number) => {
                               const d = new Date(h.timestamp);
                               const dateStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -1189,25 +1097,25 @@ export const Customer360: React.FC = () => {
                   {data?.snmpOltContext && (
                     <div className="pt-3 border-t border-slate-100 space-y-2.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold uppercase text-slate-600">
+                        <span className="text-xs font-semibold text-slate-600">
                           OLT SNMP Context ({data.snmpOltContext.oltName})
                         </span>
-                        <Badge variant="info" className="text-[11px]">
+                        <Badge variant="info" className="text-2xs">
                           {data.snmpOltContext.matchedOnu
                             ? `${data.snmpOltContext.matchedOnu.ponPort} / ONU-${data.snmpOltContext.matchedOnu.onuIndex}`
                             : data.snmpOltContext.vendor}
                         </Badge>
                       </div>
                       {data.snmpOltContext.matchedOnu && (
-                        <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                        <div className="grid grid-cols-2 gap-2 text-xs">
                           <div className="p-2 bg-slate-50 rounded-lg">
-                            <span className="text-[11px] text-slate-400 uppercase font-sans block">ONU MAC / Serial</span>
+                            <span className="text-2xs text-slate-400 font-sans block">ONU MAC / Serial</span>
                             <span className="font-semibold text-slate-800">
                               {data.snmpOltContext.matchedOnu.macAddress || data.snmpOltContext.matchedOnu.serialNumber || 'Unavailable'}
                             </span>
                           </div>
                           <div className="p-2 bg-slate-50 rounded-lg">
-                            <span className="text-[11px] text-slate-400 uppercase font-sans block">Fiber Distance (OLT)</span>
+                            <span className="text-2xs text-slate-400 font-sans block">Fiber Distance (OLT)</span>
                             <span className="font-semibold text-slate-800">
                               {data.snmpOltContext.matchedOnu.distanceMeters
                                 ? `${data.snmpOltContext.matchedOnu.distanceMeters} m`
@@ -1215,14 +1123,14 @@ export const Customer360: React.FC = () => {
                             </span>
                           </div>
                           <div className="p-2 bg-slate-50 rounded-lg">
-                            <span className="text-[11px] text-slate-400 uppercase font-sans block">OLT Rx / Tx</span>
+                            <span className="text-2xs text-slate-400 font-sans block">OLT Rx / Tx</span>
                             <span className="font-semibold text-slate-800">
                               {data.snmpOltContext.matchedOnu.rxPowerDbm != null ? `${data.snmpOltContext.matchedOnu.rxPowerDbm} dBm` : 'N/A'} /{' '}
                               {data.snmpOltContext.matchedOnu.txPowerDbm != null ? `${data.snmpOltContext.matchedOnu.txPowerDbm} dBm` : 'N/A'}
                             </span>
                           </div>
                           <div className="p-2 bg-slate-50 rounded-lg">
-                            <span className="text-[11px] text-slate-400 uppercase font-sans block">ONU Live Traffic</span>
+                            <span className="text-2xs text-slate-400 font-sans block">Internet use now</span>
                             <span className="font-semibold text-emerald-700">
                               ↓{Number(data.snmpOltContext.matchedOnu.rxMbps || 0).toFixed(2)} / ↑{Number(data.snmpOltContext.matchedOnu.txMbps || 0).toFixed(2)} Mbps
                             </span>
@@ -1231,16 +1139,16 @@ export const Customer360: React.FC = () => {
                       )}
                       <div className="grid grid-cols-2 gap-2 text-xs">
                         <div className="p-2 rounded-lg border border-brand-200 bg-brand-50/40">
-                          <div className="font-semibold text-brand-700 uppercase">Optical Uplinks (G1–G4)</div>
-                          <div className="font-mono text-slate-700 mt-0.5">
+                          <div className="font-semibold text-brand-700 ">Optical Uplinks (G1–G4)</div>
+                          <div className="text-slate-700 mt-0.5">
                             {data.snmpOltContext.totals?.uplink?.up || 0}/{data.snmpOltContext.totals?.uplink?.total || 0} Up • ↓
                             {Number(data.snmpOltContext.totals?.uplink?.rxMbps || 0).toFixed(1)} ↑
                             {Number(data.snmpOltContext.totals?.uplink?.txMbps || 0).toFixed(1)} Mbps
                           </div>
                         </div>
                         <div className="p-2 rounded-lg border border-emerald-200 bg-emerald-50/40">
-                          <div className="font-semibold text-emerald-700 uppercase">Ethernet Downlinks (G5–G8)</div>
-                          <div className="font-mono text-slate-700 mt-0.5">
+                          <div className="font-semibold text-emerald-700 ">Ethernet Downlinks (G5–G8)</div>
+                          <div className="text-slate-700 mt-0.5">
                             {data.snmpOltContext.totals?.downlink?.activeWithData || 0}/{data.snmpOltContext.totals?.downlink?.total || 0} Active • ↓
                             {Number(data.snmpOltContext.totals?.downlink?.rxMbps || 0).toFixed(1)} ↑
                             {Number(data.snmpOltContext.totals?.downlink?.txMbps || 0).toFixed(1)} Mbps
@@ -1284,7 +1192,7 @@ export const Customer360: React.FC = () => {
                           )}
                         </div>
                       </div>
-                      <div className="space-y-2 text-xs font-mono">
+                      <div className="space-y-2 text-xs">
                         <div className="flex justify-between p-2 bg-slate-50 rounded-lg">
                           <span className="text-slate-500 font-sans">Mode / Type:</span>
                           <span className="font-semibold text-slate-900">
@@ -1385,14 +1293,14 @@ export const Customer360: React.FC = () => {
                             <p className="text-xs font-semibold text-slate-900 truncate max-w-[200px]">
                               {client.name || client.hostname || `Device (${client.mac?.slice(-5) || idx + 1})`}
                             </p>
-                            <span className="text-[11px] font-mono text-slate-400 font-normal">
+                            <span className="text-2xs text-slate-400 font-normal">
                               {client.hostname || (client.isBlocked ? 'Paused' : isOnline ? 'Active Host' : 'Last Seen')}
                               {!isOnline && client.lastSeen ? ` • ${new Date(client.lastSeen).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}` : ''}
                             </span>
                           </div>
                         </td>
                         <td className="py-3 px-4 font-sans">
-                          <Badge variant={isWifi5G ? 'info' : isEthernet ? 'warning' : 'success'} className="text-[11px]">
+                          <Badge variant={isWifi5G ? 'info' : isEthernet ? 'warning' : 'success'} className="text-2xs">
                             {isWifi5G ? '5 GHz Wi-Fi' : isEthernet ? 'LAN Ethernet' : '2.4 GHz Wi-Fi'}
                           </Badge>
                         </td>
@@ -1401,19 +1309,19 @@ export const Customer360: React.FC = () => {
                             <span className="text-xs text-slate-500">Wired Link</span>
                           ) : hasRssi ? (
                             <div className="flex items-center space-x-1.5">
-                              <span className={`font-mono font-semibold text-xs ${
+                              <span className={`font-semibold text-xs ${
                                 client.signalDbm >= -55 ? 'text-emerald-700' : client.signalDbm >= -70 ? 'text-amber-700' : 'text-rose-700'
                               }`}>
                                 {client.signalDbm} dBm
                               </span>
                               {client.signalRange && (
-                                <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                <span className="text-2xs px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
                                   {client.signalRange}
                                 </span>
                               )}
                             </div>
                           ) : (
-                            <span className="text-xs text-slate-400 italic">N/A</span>
+                            <span className="text-xs text-slate-400 ">N/A</span>
                           )}
                         </td>
                         <td className="py-3 px-4 text-slate-700 font-semibold">
@@ -1426,7 +1334,7 @@ export const Customer360: React.FC = () => {
                           {client.mac || 'N/A'}
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold font-sans ${
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold font-sans ${
                             client.isBlocked
                               ? 'bg-rose-100 text-rose-800'
                               : isOnline
@@ -1474,8 +1382,8 @@ export const Customer360: React.FC = () => {
                           <Network className="w-4 h-4 text-emerald-600" />
                           <div>
                             <h3 className="font-semibold text-slate-900 text-sm">
-                              1. Active Connected Devices
-                              <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-800 font-mono">
+                              1. Connected now
+                              <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-800">
                                 {activeClientsList.length} Active Now
                               </span>
                             </h3>
@@ -1506,7 +1414,7 @@ export const Customer360: React.FC = () => {
                       </div>
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
+                          <thead className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-semibold text-2xs">
                             <tr>
                               <th className="py-3 px-4">Device Hostname</th>
                               <th className="py-3 px-4">Band / Interface</th>
@@ -1518,7 +1426,7 @@ export const Customer360: React.FC = () => {
                               <th className="py-3 px-4 text-right">Access</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-100 font-mono">
+                          <tbody className="divide-y divide-slate-100">
                             {renderClientRows(
                               activeClientsList,
                               'No active connected devices right now',
@@ -1535,8 +1443,8 @@ export const Customer360: React.FC = () => {
                           <Clock className="w-4 h-4 text-slate-500" />
                           <div>
                             <h3 className="font-semibold text-slate-900 text-sm">
-                              2. Previously Connected / Inactive Devices
-                              <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-slate-200 text-slate-700 font-mono">
+                              2. Seen before Devices
+                              <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-slate-200 text-slate-700">
                                 {inactiveClientsList.length} Offline History
                               </span>
                             </h3>
@@ -1546,7 +1454,7 @@ export const Customer360: React.FC = () => {
                       </div>
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
+                          <thead className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-semibold text-2xs">
                             <tr>
                               <th className="py-3 px-4">Device Hostname</th>
                               <th className="py-3 px-4">Band / Interface</th>
@@ -1558,7 +1466,7 @@ export const Customer360: React.FC = () => {
                               <th className="py-3 px-4 text-right">Access</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-100 font-mono">
+                          <tbody className="divide-y divide-slate-100">
                             {renderClientRows(
                               inactiveClientsList,
                               'No previously disconnected devices recorded yet',
@@ -1579,7 +1487,7 @@ export const Customer360: React.FC = () => {
             <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
               <div className="p-4 border-b border-slate-100 flex items-center justify-between">
                 <div>
-                  <h3 className="font-semibold text-slate-900 text-sm">Physical Hardware Assets Assigned to Subscriber</h3>
+                  <h3 className="font-semibold text-slate-900 text-sm">Equipment given to this customer</h3>
                   <p className="text-xs text-slate-500 mt-0.5">Track serial numbers, warranties, and warehouse stock records</p>
                 </div>
                 <Button size="sm" onClick={() => setIsAssetModalOpen(true)} className="text-xs bg-brand-600 hover:bg-brand-700 text-white font-semibold">
@@ -1592,28 +1500,28 @@ export const Customer360: React.FC = () => {
                 {/* ONT Card */}
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-semibold text-brand-700">OPTICAL NETWORK TERMINAL (ONT)</span>
+                    <span className="font-semibold text-brand-700">OPTICAL NETWORK TERMINAL (ONT)</span>
                     <Badge variant={device?.status === 'online' ? 'success' : 'neutral'}>
                       {device?.status === 'online' ? 'Online' : 'Active'}
                     </Badge>
                   </div>
                   <p className="font-semibold text-slate-900 text-sm">{assets?.ont?.brand || device?.vendor || ''} {assets?.ont?.model || device?.modelName || 'Premise ONT'}</p>
-                  <p className="font-mono text-slate-600">Serial: {assets?.ont?.serialNumber || device?.serialNumber || 'N/A'}</p>
-                  <p className="font-mono text-slate-600">MAC: {assets?.ont?.macAddress || device?.macAddress || 'N/A'}</p>
-                  <p className="font-mono text-xs text-slate-500">Warranty Exp: {assets?.ont?.warrantyExpiry ? new Date(assets.ont.warrantyExpiry).toLocaleDateString() : 'Active'}</p>
+                  <p className="text-slate-600">Serial: {assets?.ont?.serialNumber || device?.serialNumber || 'N/A'}</p>
+                  <p className="text-slate-600">MAC: {assets?.ont?.macAddress || device?.macAddress || 'N/A'}</p>
+                  <p className="text-xs text-slate-500">Warranty Exp: {assets?.ont?.warrantyExpiry ? new Date(assets.ont.warrantyExpiry).toLocaleDateString() : 'Active'}</p>
                 </div>
 
                 {/* Secondary Router Card */}
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-semibold text-violet-700">SECONDARY ROUTER / MESH</span>
+                    <span className="font-semibold text-violet-700">SECONDARY ROUTER / MESH</span>
                     <Badge variant={assets?.secondaryRouter ? 'success' : 'neutral'}>
                       {assets?.secondaryRouter ? 'Assigned' : 'None'}
                     </Badge>
                   </div>
                   <p className="font-semibold text-slate-900 text-sm">{assets?.secondaryRouter ? `${assets?.secondaryRouter?.brand} ${assets?.secondaryRouter?.model}` : 'Not Assigned'}</p>
-                  <p className="font-mono text-slate-600">Serial: {assets?.secondaryRouter?.serialNumber || 'None'}</p>
-                  <p className="font-mono text-xs text-slate-500">Status: {assets?.secondaryRouter ? 'Active' : 'Optional'}</p>
+                  <p className="text-slate-600">Serial: {assets?.secondaryRouter?.serialNumber || 'None'}</p>
+                  <p className="text-xs text-slate-500">Status: {assets?.secondaryRouter ? 'Active' : 'Optional'}</p>
                 </div>
 
                 {/* SFP Transceiver & Fiber Drop */}
@@ -1623,9 +1531,9 @@ export const Customer360: React.FC = () => {
                     
                   </div>
                   <p className="font-semibold text-slate-900 text-sm">{assets?.sfpModule?.model || 'No SFP assigned'}</p>
-                  <p className="font-mono text-slate-600">FAT box: {assets?.fiberTermination?.fatBoxName || 'not linked'}</p>
-                  <p className="font-mono text-slate-600">Port: {assets?.fiberTermination?.fatPortNumber || 'not recorded'}</p>
-                  <p className="font-mono text-xs text-slate-500">Drop cable: {assets?.fiberTermination?.dropCableLengthMeters ? `${assets.fiberTermination.dropCableLengthMeters} m` : 'not recorded'}</p>
+                  <p className="text-slate-600">FAT box: {assets?.fiberTermination?.fatBoxName || 'not linked'}</p>
+                  <p className="text-slate-600">Port: {assets?.fiberTermination?.fatPortNumber || 'not recorded'}</p>
+                  <p className="text-xs text-slate-500">Drop cable: {assets?.fiberTermination?.dropCableLengthMeters ? `${assets.fiberTermination.dropCableLengthMeters} m` : 'not recorded'}</p>
                 </div>
               </div>
             </Card>
@@ -1636,7 +1544,7 @@ export const Customer360: React.FC = () => {
             <Card className="p-5 border border-slate-200 bg-white rounded-xl shadow-xs space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="font-semibold text-slate-900 text-sm">Subscriber Document Vault & Photos</h3>
+                  <h3 className="font-semibold text-slate-900 text-sm">Documents and photos</h3>
                   <p className="text-xs text-slate-500 mt-0.5">Aadhaar, CAF forms, and premise installation photo proofs</p>
                 </div>
                 <Button size="sm" onClick={() => setIsDocModalOpen(true)} className="text-xs bg-brand-600 hover:bg-brand-700 text-white font-semibold">
@@ -1647,7 +1555,7 @@ export const Customer360: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
                 {(data?.documents || []).length === 0 ? (
-                  <p className="text-xs text-slate-400 italic col-span-3 py-6 text-center">No documents or photos uploaded yet.</p>
+                  <p className="text-xs text-slate-400 col-span-3 py-6 text-center">No documents or photos uploaded yet.</p>
                 ) : (
                   data.documents.map((doc: any) => (
                     <div key={doc.documentId} className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50 space-y-2 group">
@@ -1662,7 +1570,7 @@ export const Customer360: React.FC = () => {
                       </div>
                       <div className="p-3 space-y-1.5">
                         <div className="flex items-center justify-between">
-                          <Badge variant="neutral" className="text-[11px] font-mono">{doc.category}</Badge>
+                          <Badge variant="neutral" className="text-2xs">{doc.category}</Badge>
                           <button
                             onClick={() => handleDeleteDocument(doc.documentId)}
                             className="text-rose-500 hover:text-rose-700 p-1"
@@ -1672,7 +1580,7 @@ export const Customer360: React.FC = () => {
                           </button>
                         </div>
                         <h4 className="font-semibold text-slate-900 text-xs truncate">{doc.name}</h4>
-                        <p className="text-[11px] text-slate-400 font-mono">
+                        <p className="text-2xs text-slate-400">
                           {new Date(doc.uploadedAt).toLocaleDateString()} • Verified
                         </p>
                       </div>
@@ -1698,7 +1606,7 @@ export const Customer360: React.FC = () => {
                     <button
                       key={flt}
                       onClick={() => setTimelineFilter(flt)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold font-mono transition-all ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
                         timelineFilter === flt ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                       }`}
                     >
@@ -1710,22 +1618,22 @@ export const Customer360: React.FC = () => {
 
               <div className="relative border-l-2 border-slate-200 ml-4 pl-6 space-y-5 py-2">
                 {filteredTimeline.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic py-6 text-center">No timeline events found for this filter.</p>
+                  <p className="text-xs text-slate-400 py-6 text-center">No timeline events found for this filter.</p>
                 ) : (
                   filteredTimeline.map((evt: any) => (
                     <div key={evt.id} className="relative bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-start justify-between">
                       <div className="absolute -left-[31px] top-4 w-3.5 h-3.5 rounded-full bg-slate-400 border-2 border-white shadow-xs"></div>
                       <div className="space-y-1">
                         <div className="flex items-center space-x-2">
-                          <Badge variant={evt.severity || 'info'} className="text-[11px] font-mono">
+                          <Badge variant={evt.severity || 'info'} className="text-2xs">
                             {evt.type}
                           </Badge>
                           <span className="font-semibold text-slate-900 text-xs">{evt.title}</span>
                         </div>
                         <p className="text-xs text-slate-600 font-sans">{evt.subtitle}</p>
-                        <span className="text-[11px] text-slate-400 font-mono block">Actor: {evt.actor || 'System'}</span>
+                        <span className="text-2xs text-slate-400 block">Actor: {evt.actor || 'System'}</span>
                       </div>
-                      <span className="text-xs font-mono text-slate-400 whitespace-nowrap">
+                      <span className="text-xs text-slate-400 whitespace-nowrap">
                         {new Date(evt.timestamp).toLocaleString()}
                       </span>
                     </div>
@@ -1740,7 +1648,7 @@ export const Customer360: React.FC = () => {
             <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
               <div className="p-4 border-b border-slate-100 flex items-center justify-between">
                 <div>
-                  <h3 className="font-semibold text-slate-900 text-sm">Outbound WhatsApp Notification Dispatches</h3>
+                  <h3 className="font-semibold text-slate-900 text-sm">WhatsApp messages sent</h3>
                   <p className="text-xs text-slate-500 mt-0.5">Receipts, expiry reminders, and payment confirmations</p>
                 </div>
                 <Button size="sm" onClick={() => setIsWhatsAppModalOpen(true)} className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
@@ -1752,29 +1660,29 @@ export const Customer360: React.FC = () => {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase">
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold ">
                       <th className="py-3 px-4">Template / Event</th>
                       <th className="py-3 px-4">Recipient Phone</th>
                       <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Dispatched Date</th>
+                      <th className="py-3 px-4">Sent on</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-sans">
                     {(data?.messageHistory || []).length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="py-6 text-center text-slate-400 italic">No WhatsApp notifications dispatched yet.</td>
+                        <td colSpan={4} className="py-6 text-center text-slate-400 ">No WhatsApp notifications dispatched yet.</td>
                       </tr>
                     ) : (
                       data.messageHistory.map((msg: any) => (
                         <tr key={msg._id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-mono font-semibold text-slate-900">{msg.templateName || msg.type || 'NOTIFICATION'}</td>
-                          <td className="py-3 px-4 font-mono text-slate-700">{msg.recipient?.identifier || customer?.phone}</td>
+                          <td className="py-3 px-4 font-semibold text-slate-900">{msg.templateName || msg.type || 'NOTIFICATION'}</td>
+                          <td className="py-3 px-4 text-slate-700">{msg.recipient?.identifier || customer?.phone}</td>
                           <td className="py-3 px-4">
                             <Badge variant={msg.status === 'DELIVERED' || msg.status === 'SENT' ? 'success' : 'danger'}>
                               {msg.status}
                             </Badge>
                           </td>
-                          <td className="py-3 px-4 font-mono text-slate-500 text-xs">
+                          <td className="py-3 px-4 text-slate-500 text-xs">
                             {new Date(msg.createdAt).toLocaleString()}
                           </td>
                         </tr>
@@ -1791,7 +1699,7 @@ export const Customer360: React.FC = () => {
             <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
               <div className="p-4 border-b border-slate-100 flex items-center justify-between">
                 <div>
-                  <h3 className="font-semibold text-slate-900 text-sm">Subscriber Complaints & Support Tickets</h3>
+                  <h3 className="font-semibold text-slate-900 text-sm">Complaints</h3>
                   <p className="text-xs text-slate-500 mt-0.5">Active incident timeline and resolution SLAs</p>
                 </div>
                 <Button size="sm" onClick={() => setIsTicketModalOpen(true)} className="text-xs bg-amber-600 hover:bg-amber-700 text-white font-semibold">
@@ -1803,7 +1711,7 @@ export const Customer360: React.FC = () => {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase">
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold ">
                       <th className="py-3 px-4">Ticket Reference</th>
                       <th className="py-3 px-4">Subject & Category</th>
                       <th className="py-3 px-4">Priority</th>
@@ -1815,24 +1723,24 @@ export const Customer360: React.FC = () => {
                   <tbody className="divide-y divide-slate-100 font-sans">
                     {(data?.openTickets || []).length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-6 text-center text-slate-400 italic">No support tickets recorded for this customer.</td>
+                        <td colSpan={6} className="py-6 text-center text-slate-400 ">No support tickets recorded for this customer.</td>
                       </tr>
                     ) : (
                       data.openTickets.map((t: any) => (
                         <tr key={t._id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-mono font-semibold text-slate-900">{t.ticketNumber || t._id.slice(-6)}</td>
+                          <td className="py-3 px-4 font-semibold text-slate-900">{t.ticketNumber || t._id.slice(-6)}</td>
                           <td className="py-3 px-4">
                             <p className="font-semibold text-slate-800">{t.title || t.subject}</p>
-                            <span className="text-xs text-slate-400 font-mono">{t.category}</span>
+                            <span className="text-xs text-slate-400">{t.category}</span>
                           </td>
-                          <td className="py-3 px-4 font-mono font-semibold text-rose-700">{t.priority}</td>
+                          <td className="py-3 px-4 font-semibold text-rose-700">{t.priority}</td>
                           <td className="py-3 px-4">
                             <Badge variant={t.status === 'resolved' || t.status === 'closed' ? 'success' : 'warning'}>
-                              {t.status}
+                              {ticketState(t.status)}
                             </Badge>
                           </td>
                           <td className="py-3 px-4 text-slate-700">{t.assignedToUserId?.fullName || 'NOC Queue'}</td>
-                          <td className="py-3 px-4 font-mono text-slate-500 text-xs">
+                          <td className="py-3 px-4 text-slate-500 text-xs">
                             {new Date(t.createdAt).toLocaleDateString()}
                           </td>
                         </tr>
@@ -1849,7 +1757,7 @@ export const Customer360: React.FC = () => {
             <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
               <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="font-semibold text-slate-900 text-sm">Tax Invoices & Payment Ledger</h3>
+                  <h3 className="font-semibold text-slate-900 text-sm">Bills and payments</h3>
                   <p className="text-xs text-slate-500 mt-0.5">Official GST receipts and subscription payments</p>
                 </div>
                 <div className="flex items-center space-x-2">
@@ -1872,7 +1780,7 @@ export const Customer360: React.FC = () => {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase">
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold ">
                       <th className="py-3 px-4">Reference #</th>
                       <th className="py-3 px-4">Description</th>
                       <th className="py-3 px-4">Amount</th>
@@ -1885,7 +1793,7 @@ export const Customer360: React.FC = () => {
                   <tbody className="divide-y divide-slate-100 font-sans">
                     {(data?.billingHistory || []).length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-6 text-center text-slate-400 italic">No payment invoices recorded.</td>
+                        <td colSpan={7} className="py-6 text-center text-slate-400 ">No payment invoices recorded.</td>
                       </tr>
                     ) : (
                       data.billingHistory.map((b: any, idx: number) => {
@@ -1893,14 +1801,14 @@ export const Customer360: React.FC = () => {
                         const invoiceTarget = b.invoiceId || b.referenceNumber;
                         return (
                           <tr key={idx} className="hover:bg-slate-50">
-                            <td className="py-3 px-4 font-mono font-semibold text-slate-900">{b.invoiceNumber || b.referenceNumber}</td>
+                            <td className="py-3 px-4 font-semibold text-slate-900">{b.invoiceNumber || b.referenceNumber}</td>
                             <td className="py-3 px-4 font-semibold text-slate-800">{b.description}</td>
-                            <td className="py-3 px-4 font-mono font-semibold text-emerald-700">₹{b.amount}</td>
-                            <td className="py-3 px-4 text-slate-600 font-mono">{b.paymentMode}</td>
+                            <td className="py-3 px-4 font-semibold text-emerald-700">₹{b.amount}</td>
+                            <td className="py-3 px-4 text-slate-600">{b.paymentMode}</td>
                             <td className="py-3 px-4">
                               <Badge variant={isPaid ? 'success' : 'warning'}>{b.invoiceStatus || b.status || 'Unknown'}</Badge>
                             </td>
-                            <td className="py-3 px-4 font-mono text-slate-500 text-xs">
+                            <td className="py-3 px-4 text-slate-500 text-xs">
                               {new Date(b.date).toLocaleDateString()}
                             </td>
                             <td className="py-3 px-4 text-right space-x-2">
@@ -1955,23 +1863,23 @@ export const Customer360: React.FC = () => {
               <Card className="p-5 border border-slate-200 bg-white rounded-xl shadow-xs space-y-3">
                 <h3 className="text-xs font-semibold text-slate-800 flex items-center">
                   <TrendingUp className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
-                  Subscriber Lifetime Value & SLA Performance
+                  Payments and service quality
                 </h3>
-                <div className="grid grid-cols-2 gap-3 text-xs font-mono">
+                <div className="grid grid-cols-2 gap-3 text-xs">
                   <div className="p-3 bg-slate-50 rounded-xl space-y-1">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans">Customer Lifetime Value (LTV)</span>
+                    <span className="text-2xs text-slate-400 font-sans">Customer Lifetime Value (LTV)</span>
                     <p className="text-xl font-semibold text-emerald-700">₹{(reports?.lifetimeValue ?? 0).toLocaleString('en-IN')}</p>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl space-y-1">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans">Average Monthly Spend</span>
+                    <span className="text-2xs text-slate-400 font-sans">Average Monthly Spend</span>
                     <p className="text-xl font-semibold text-slate-800">₹{(reports?.averageMonthlyRevenue ?? 0).toLocaleString('en-IN')}</p>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl space-y-1">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans">Total Lifetime Complaints</span>
+                    <span className="text-2xs text-slate-400 font-sans">Total Lifetime Complaints</span>
                     <p className="text-lg font-semibold text-slate-800">{reports?.totalTicketsCount || 0}</p>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl space-y-1">
-                    <span className="text-[11px] text-slate-400 uppercase font-sans">Average MTTR Resolution</span>
+                    <span className="text-2xs text-slate-400 font-sans">Average time to fix</span>
                     <p className="text-lg font-semibold text-brand-700">{reports?.averageResolutionHours != null ? `${reports.averageResolutionHours} hrs` : 'No resolved tickets'}</p>
                   </div>
                 </div>
@@ -1986,10 +1894,10 @@ export const Customer360: React.FC = () => {
                   {(data?.auditHistory || []).map((a: any) => (
                     <div key={a._id} className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
                       <div>
-                        <span className="font-semibold text-slate-900 font-mono">{a.action}</span>
-                        <span className="text-[11px] text-slate-500 block">By {a.actor?.email || a.actor?.role}</span>
+                        <span className="font-semibold text-slate-900">{a.action}</span>
+                        <span className="text-2xs text-slate-500 block">By {a.actor?.email || a.actor?.role}</span>
                       </div>
-                      <span className="font-mono text-slate-400 text-[11px]">{new Date(a.timestamp).toLocaleDateString()}</span>
+                      <span className="text-slate-400 text-2xs">{new Date(a.timestamp).toLocaleDateString()}</span>
                     </div>
                   ))}
                 </div>
@@ -2034,7 +1942,7 @@ export const Customer360: React.FC = () => {
                 required
                 value={renewForm.paymentAmount}
                 onChange={(e) => setRenewForm({ ...renewForm, paymentAmount: Number(e.target.value) })}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono font-semibold"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-semibold"
               />
             </div>
           </div>
@@ -2062,7 +1970,7 @@ export const Customer360: React.FC = () => {
                 placeholder="e.g. UPI-9920199"
                 value={renewForm.paymentReference}
                 onChange={(e) => setRenewForm({ ...renewForm, paymentReference: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
               />
             </div>
           </div>
@@ -2083,7 +1991,7 @@ export const Customer360: React.FC = () => {
         isOpen={isTicketModalOpen}
         onClose={() => setIsTicketModalOpen(false)}
         title="Log Support Complaint Ticket"
-        subtitle="Dispatches ticket to NOC queue and field technicians."
+        subtitle="The office and technicians will see it."
       >
         <form onSubmit={handleCreateTicket} className="space-y-4">
           <div>
@@ -2124,7 +2032,7 @@ export const Customer360: React.FC = () => {
                 <option value="low">Low Priority</option>
                 <option value="medium">Medium Priority</option>
                 <option value="high">High Priority</option>
-                <option value="critical">Critical (SLA 2h)</option>
+                <option value="critical">Urgent (within 2 hours)</option>
               </select>
             </div>
           </div>
@@ -2155,7 +2063,7 @@ export const Customer360: React.FC = () => {
       <Modal
         isOpen={isDocModalOpen}
         onClose={() => setIsDocModalOpen(false)}
-        title="Upload Subscriber Document / Photo"
+        title="Add document or photo"
         subtitle="Attach KYC proofs, CAF forms, or installation site photos."
       >
         <form onSubmit={handleUploadDocument} className="space-y-4">
@@ -2194,7 +2102,7 @@ export const Customer360: React.FC = () => {
               required
               value={docForm.url}
               onChange={(e) => setDocForm({ ...docForm, url: e.target.value })}
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
             />
           </div>
 
@@ -2203,7 +2111,7 @@ export const Customer360: React.FC = () => {
               Cancel
             </Button>
             <Button type="submit" className="text-xs bg-brand-600 hover:bg-brand-700 text-white font-semibold">
-              Save to Subscriber Vault
+              Save
             </Button>
           </div>
         </form>
@@ -2239,7 +2147,7 @@ export const Customer360: React.FC = () => {
                 placeholder="e.g. GNXS-2026-991"
                 value={assetForm.serialNumber}
                 onChange={(e) => setAssetForm({ ...assetForm, serialNumber: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono font-semibold"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-semibold"
               />
             </div>
           </div>
@@ -2305,7 +2213,7 @@ export const Customer360: React.FC = () => {
               Cancel
             </Button>
             <Button type="submit" className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
-              Dispatch WhatsApp Alert
+              Send WhatsApp message
             </Button>
           </div>
         </form>
@@ -2326,7 +2234,7 @@ export const Customer360: React.FC = () => {
                 type="text"
                 value={editWanForm.name}
                 onChange={(e) => setEditWanForm({ ...editWanForm, name: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
               />
             </div>
             <div>
@@ -2352,7 +2260,7 @@ export const Customer360: React.FC = () => {
                   type="text"
                   value={editWanForm.pppoeUsername}
                   onChange={(e) => setEditWanForm({ ...editWanForm, pppoeUsername: e.target.value })}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                 />
               </div>
               <div>
@@ -2362,7 +2270,7 @@ export const Customer360: React.FC = () => {
                   placeholder="••••••••"
                   value={editWanForm.pppoePassword}
                   onChange={(e) => setEditWanForm({ ...editWanForm, pppoePassword: e.target.value })}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                 />
               </div>
             </div>
@@ -2376,7 +2284,7 @@ export const Customer360: React.FC = () => {
                   type="text"
                   value={editWanForm.ipAddress}
                   onChange={(e) => setEditWanForm({ ...editWanForm, ipAddress: e.target.value })}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                 />
               </div>
               <div>
@@ -2385,7 +2293,7 @@ export const Customer360: React.FC = () => {
                   type="text"
                   value={editWanForm.subnetMask}
                   onChange={(e) => setEditWanForm({ ...editWanForm, subnetMask: e.target.value })}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                 />
               </div>
               <div>
@@ -2394,7 +2302,7 @@ export const Customer360: React.FC = () => {
                   type="text"
                   value={editWanForm.gateway}
                   onChange={(e) => setEditWanForm({ ...editWanForm, gateway: e.target.value })}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                 />
               </div>
             </div>
@@ -2421,7 +2329,7 @@ export const Customer360: React.FC = () => {
                 disabled={!editWanForm.vlanEnabled}
                 value={editWanForm.vlanId}
                 onChange={(e) => setEditWanForm({ ...editWanForm, vlanId: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono disabled:bg-slate-100"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg disabled:bg-slate-100"
               />
             </div>
             <div>
@@ -2432,7 +2340,7 @@ export const Customer360: React.FC = () => {
                 max={1500}
                 value={editWanForm.mtu}
                 onChange={(e) => setEditWanForm({ ...editWanForm, mtu: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
               />
             </div>
             <label className="flex items-center space-x-2 text-xs font-semibold text-slate-700 pb-2">
@@ -2455,7 +2363,7 @@ export const Customer360: React.FC = () => {
                 placeholder="8.8.8.8"
                 value={editWanForm.primaryDns}
                 onChange={(e) => setEditWanForm({ ...editWanForm, primaryDns: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
               />
             </div>
             <div>
@@ -2465,7 +2373,7 @@ export const Customer360: React.FC = () => {
                 placeholder="1.1.1.1"
                 value={editWanForm.secondaryDns}
                 onChange={(e) => setEditWanForm({ ...editWanForm, secondaryDns: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
               />
             </div>
           </div>
@@ -2499,7 +2407,7 @@ export const Customer360: React.FC = () => {
               placeholder="e.g. 70:2E:22:AA:BB:CC or GNXS2026991"
               value={bindMacOrSerial}
               onChange={(e) => setBindMacOrSerial(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono font-semibold"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-semibold"
             />
             <p className="text-xs text-slate-500 mt-1">
               Enter the replacement router's MAC address printed on the ONT sticker. Any existing lock will be cleanly unlinked and subscriber credentials preserved.
@@ -2527,7 +2435,7 @@ export const Customer360: React.FC = () => {
             <img src={selectedPhoto} alt="Preview" className="max-w-full max-h-[85vh] object-contain rounded-xl" />
             <button
               onClick={() => setSelectedPhoto(null)}
-              className="absolute top-4 right-4 bg-white/20 hover:bg-white/40 text-white rounded-full p-2 text-xs font-semibold font-mono"
+              className="absolute top-4 right-4 bg-white/20 hover:bg-white/40 text-white rounded-full p-2 text-xs font-semibold"
             >
               ✕ Close
             </button>

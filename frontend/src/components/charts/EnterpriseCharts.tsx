@@ -80,7 +80,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
   const hovered = hoverIdx !== null && displayData[hoverIdx] ? displayData[hoverIdx] : null;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between h-full">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card flex flex-col justify-between h-full">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2">
         <div className="flex items-center space-x-2">
           <div className="w-7 h-7 rounded-lg bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-600">
@@ -153,7 +153,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
           <Activity className="w-6 h-6 text-slate-400 mb-1.5" />
           <p className="text-xs font-medium text-slate-700">No CWMP telemetry recorded yet</p>
           <p className="text-xs text-slate-500 mt-0.5">
-            Real Inform, RPC execution, and session latency series will render automatically as CPEs check in.
+            The chart fills up as routers check in.
           </p>
         </div>
       ) : (
@@ -182,7 +182,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                     x={pad.left - 8}
                     y={y + 3}
                     textAnchor="end"
-                    className="fill-slate-400 text-[11px] tabular-nums"
+                    className="fill-slate-400 text-2xs tabular-nums"
                   >
                     {countVal}
                   </text>
@@ -190,7 +190,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                     x={width - pad.right + 8}
                     y={y + 3}
                     textAnchor="start"
-                    className="fill-slate-400 text-[11px] tabular-nums"
+                    className="fill-slate-400 text-2xs tabular-nums"
                   >
                     {latVal}
                   </text>
@@ -206,7 +206,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                   x={getX(idx)}
                   y={height - 6}
                   textAnchor="middle"
-                  className="fill-slate-500 text-[11px] tabular-nums"
+                  className="fill-slate-500 text-2xs tabular-nums"
                 >
                   {d.label}
                 </text>
@@ -218,7 +218,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                 <path
                   d={buildPath((d) => d.informs, getYCount)}
                   fill="none"
-                  stroke="#2563EB"
+                  stroke="#1A52D6"
                   strokeWidth="2.2"
                   strokeLinejoin="round"
                 />
@@ -228,7 +228,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                     cx={getX(idx)}
                     cy={getYCount(d.informs)}
                     r={hoverIdx === idx ? 4.5 : 2.5}
-                    fill="#2563EB"
+                    fill="#1A52D6"
                     stroke="#FFFFFF"
                     strokeWidth="1"
                   />
@@ -288,7 +288,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                 y1={pad.top}
                 x2={getX(hoverIdx)}
                 y2={pad.top + plotH}
-                stroke="#CBD5E1"
+                stroke="#C3CDDB"
                 strokeDasharray="3 3"
               />
             )}
@@ -355,7 +355,7 @@ export const DeviceHealthDonutChart: React.FC<DeviceHealthDonutProps> = ({
   let cumulativeOffset = 0;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between h-full">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card flex flex-col justify-between h-full">
       <div className="flex items-center space-x-2 pb-2">
         <span className="w-6 h-6 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 text-xs font-semibold">
           ♥
@@ -457,7 +457,7 @@ export const OpticalPowerGauge: React.FC<OpticalPowerGaugeProps> = ({
   const strokeDash = clamped !== null ? `${(ratio * arcLen).toFixed(1)} ${arcLen}` : `0 ${arcLen}`;
   const arcColor =
     clamped === null
-      ? '#CBD5E1'
+      ? '#C3CDDB'
       : clamped >= -24.5
       ? '#10B981'
       : clamped >= -27
@@ -465,7 +465,7 @@ export const OpticalPowerGauge: React.FC<OpticalPowerGaugeProps> = ({
       : '#EF4444';
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between h-full">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card flex flex-col justify-between h-full">
       <div className="flex items-center justify-between pb-2">
         <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
           <span className="inline-flex items-end space-x-0.5 text-emerald-600">
@@ -494,7 +494,7 @@ export const OpticalPowerGauge: React.FC<OpticalPowerGaugeProps> = ({
             <path
               d="M 16 84 A 66 66 0 0 1 148 84"
               fill="none"
-              stroke="#E2E8F0"
+              stroke="#DDE3EC"
               strokeWidth="14"
               strokeLinecap="round"
             />
@@ -591,7 +591,7 @@ export const NetworkTopologyChain: React.FC<NetworkTopologyChainProps> = ({
   const extraOlts = olts && olts.length > 1 ? olts.length - 1 : 0;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between h-full">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card flex flex-col justify-between h-full">
       <div className="flex items-center justify-between pb-2">
         <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
           <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
@@ -615,7 +615,7 @@ export const NetworkTopologyChain: React.FC<NetworkTopologyChainProps> = ({
             <Globe className="w-6 h-6" />
           </div>
           <p className="text-xs font-semibold text-slate-900 mt-2 truncate w-full">{tenantName}</p>
-          <p className="text-[11px] text-slate-500">Core ACS</p>
+          <p className="text-2xs text-slate-500">Core ACS</p>
         </div>
 
         <ArrowRight className="w-4 h-4 text-brand-600 shrink-0" />
@@ -632,7 +632,7 @@ export const NetworkTopologyChain: React.FC<NetworkTopologyChainProps> = ({
           <p className="text-xs font-semibold text-slate-900 mt-2 truncate w-full">
             {primaryOlt ? primaryOlt.name : 'No OLT Added'}
           </p>
-          <p className="text-[11px] text-slate-500 font-mono truncate w-full">
+          <p className="text-2xs text-slate-500 font-mono truncate w-full">
             {primaryOlt?.ipAddress
               ? `(${primaryOlt.ipAddress})${extraOlts > 0 ? ` +${extraOlts}` : ''}`
               : 'Add in Network'}
@@ -649,7 +649,7 @@ export const NetworkTopologyChain: React.FC<NetworkTopologyChainProps> = ({
           <p className="text-xs font-semibold text-slate-900 mt-2">
             ONTs ({totalOnts.toLocaleString()})
           </p>
-          <p className="text-[11px] text-emerald-600 font-medium tabular-nums">
+          <p className="text-2xs text-emerald-600 font-medium tabular-nums">
             {onlineOnts.toLocaleString()} online
           </p>
         </div>

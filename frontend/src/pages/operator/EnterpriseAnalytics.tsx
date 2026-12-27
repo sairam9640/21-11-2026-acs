@@ -66,9 +66,9 @@ export const EnterpriseAnalytics: React.FC = () => {
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchAnalytics}>
         <div className="space-y-6 max-w-7xl mx-auto pb-12">
           {/* Executive KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <Card className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Collected this month</span>
+              <span className="text-2xs font-semibold text-slate-400">Collected this month</span>
               <p className="text-3xl font-semibold text-emerald-700 tabular-nums">
                 ₹{revenue?.mrr?.toLocaleString() || 0}
               </p>
@@ -76,7 +76,7 @@ export const EnterpriseAnalytics: React.FC = () => {
             </Card>
 
             <Card className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Collected per customer</span>
+              <span className="text-2xs font-semibold text-slate-400">Collected per customer</span>
               <p className="text-3xl font-semibold text-brand-700 tabular-nums">
                 ₹{revenue?.arpu ?? 0}
               </p>
@@ -84,7 +84,7 @@ export const EnterpriseAnalytics: React.FC = () => {
             </Card>
 
             <Card className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Customers retained</span>
+              <span className="text-2xs font-semibold text-slate-400">Customers retained</span>
               <p className="text-3xl font-semibold text-violet-700 tabular-nums">
                 {churn?.totalSubscribers ? `${churn.retentionRatePercent}%` : 'No data'}
               </p>
@@ -92,7 +92,7 @@ export const EnterpriseAnalytics: React.FC = () => {
             </Card>
 
             <Card className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Average repair time</span>
+              <span className="text-2xs font-semibold text-slate-400">Average repair time</span>
               <p className="text-3xl font-semibold text-amber-700 tabular-nums">
                 {avgRepairHours != null ? `${avgRepairHours} h` : 'No data'}
               </p>
@@ -110,7 +110,7 @@ export const EnterpriseAnalytics: React.FC = () => {
               </h3>
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {areaComplaints.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic py-4 text-center">No area complaint data logged.</p>
+                  <p className="text-xs text-slate-400 py-4 text-center">No area complaint data logged.</p>
                 ) : (
                   areaComplaints.map((a: any) => (
                     <div key={a.area} className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
@@ -120,7 +120,7 @@ export const EnterpriseAnalytics: React.FC = () => {
                       </div>
                       <div className="text-right">
                         <span className="font-mono font-semibold text-slate-900">{a.totalTickets} Complaints</span>
-                        <span className="text-[11px] text-amber-600 block font-semibold">{a.openTickets} Open</span>
+                        <span className="text-2xs text-amber-600 block font-semibold">{a.openTickets} Open</span>
                       </div>
                     </div>
                   ))
@@ -132,11 +132,11 @@ export const EnterpriseAnalytics: React.FC = () => {
             <Card className="p-5 border border-slate-200 bg-white rounded-xl shadow-xs space-y-3">
               <h3 className="text-xs font-semibold text-slate-800 flex items-center">
                 <Wrench className="w-3.5 h-3.5 mr-1.5 text-brand-600" />
-                Technician MTTR & SLA Leaderboard
+                Technicians: time to fix
               </h3>
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {technicians.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic py-4 text-center">No technician records found.</p>
+                  <p className="text-xs text-slate-400 py-4 text-center">No technician records found.</p>
                 ) : (
                   technicians.map((t: any) => (
                     <div key={t.technicianId} className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
@@ -146,7 +146,7 @@ export const EnterpriseAnalytics: React.FC = () => {
                       </div>
                       <div className="text-right">
                         <span className="font-mono font-semibold text-emerald-700">{t.slaAchievementPercent != null ? `${t.slaAchievementPercent}% on time` : 'No jobs yet'}</span>
-                        <span className="text-[11px] text-slate-400 block font-mono">{t.mttrHours != null ? `${t.mttrHours} h average` : ''}</span>
+                        <span className="text-2xs text-slate-400 block font-mono">{t.mttrHours != null ? `${t.mttrHours} h average` : ''}</span>
                       </div>
                     </div>
                   ))

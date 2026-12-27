@@ -28,8 +28,8 @@ import { useAuth } from '../../context/AuthContext.js';
 
 const AVAILABLE_ROLES = [
   { value: 'super_admin', label: 'Super Administrator (Global Plane)', isGlobal: true },
-  { value: 'operator_admin', label: 'Operator Administrator (ISP Tenant)', isGlobal: false },
-  { value: 'noc_operator', label: 'NOC Network Engineer', isGlobal: false },
+  { value: 'operator_admin', label: 'Operator admin', isGlobal: false },
+  { value: 'noc_operator', label: 'Network engineer', isGlobal: false },
   { value: 'fiber_planner', label: 'Fiber GIS Planner', isGlobal: false },
   { value: 'technician', label: 'Field Technician', isGlobal: false },
   { value: 'customer', label: 'End Customer', isGlobal: false },
@@ -255,7 +255,7 @@ export const UsersAndRoles: React.FC = () => {
       header: 'Full Name / Email',
       accessor: (u) => (
         <div className="flex items-center space-x-3">
-          <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-300 flex items-center justify-center text-slate-700 shrink-0 font-semibold text-xs uppercase">
+          <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-300 flex items-center justify-center text-slate-700 shrink-0 font-semibold text-xs ">
             {u.fullName?.charAt(0) || 'U'}
           </div>
           <div>
@@ -275,7 +275,7 @@ export const UsersAndRoles: React.FC = () => {
       ),
     },
     {
-      header: 'Tenant Context',
+      header: 'Operator',
       accessor: (u) => (
         <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-brand-50 border border-brand-200 text-brand-600">
           {u.tenantId?.displayName || (u.role === 'super_admin' ? 'Global Super Admin' : 'None')}
@@ -350,7 +350,7 @@ export const UsersAndRoles: React.FC = () => {
   return (
     <Shell
       portalType="superadmin"
-      title="Global Users & Access Control"
+      title="Users and roles"
       breadcrumbs={[{ label: 'Executive Overview', href: '/superadmin/dashboard' }, { label: 'Users & Roles' }]}
       primaryAction={
         <Button onClick={openCreateModal} variant="primary">
@@ -493,14 +493,14 @@ export const UsersAndRoles: React.FC = () => {
 
           {formData.role !== 'super_admin' && (
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">Assigned ISP Tenant Context</label>
+              <label className="block text-xs font-semibold text-slate-700">Operator</label>
               <select
                 value={formData.tenantId}
                 onChange={(e) => setFormData({ ...formData, tenantId: e.target.value })}
                 className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
                 required
               >
-                <option value="">Select Tenant...</option>
+                <option value="">Choose operator</option>
                 {tenants.map((t) => (
                   <option key={t._id} value={t._id}>
                     {t.displayName} ({t.slug})
@@ -611,13 +611,13 @@ export const UsersAndRoles: React.FC = () => {
 
           {formData.role !== 'super_admin' && (
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">Assigned ISP Tenant Context</label>
+              <label className="block text-xs font-semibold text-slate-700">Operator</label>
               <select
                 value={formData.tenantId}
                 onChange={(e) => setFormData({ ...formData, tenantId: e.target.value })}
                 className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
               >
-                <option value="">Select Tenant...</option>
+                <option value="">Choose operator</option>
                 {tenants.map((t) => (
                   <option key={t._id} value={t._id}>
                     {t.displayName} ({t.slug})

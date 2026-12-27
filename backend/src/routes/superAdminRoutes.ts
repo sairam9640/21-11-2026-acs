@@ -64,6 +64,13 @@ const readPlatformHealth = async () => {
   };
 };
 
+/** Only what routers really reported: a router that never sent a light reading is counted as neither good nor weak. */
+const HAS_PPPOE = { 'wanProfiles.connectionType': 'PPPoE' };
+const HAS_IPOE_ONLY = { 'wanProfiles.connectionType': { $in: ['IPoE_DHCP', 'IPoE', 'DHCP', 'Static'], $ne: 'PPPoE' } };
+const GOOD_LIGHT = { currentRxPowerDbm: { $gte: -27 } };
+const WEAK_LIGHT = { currentRxPowerDbm: { $lt: -27 } };
+const LOW_LIGHT = { currentRxPowerDbm: { $lt: -24.5, $gte: -27 } };
+
 superAdminRouter.use(authenticateToken);
 superAdminRouter.use(requireRole(['super_admin']));
 
@@ -101,34 +108,11 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         Customer.countDocuments({ tenantId: selectedTenant._id }),
         Device.countDocuments({ tenantId: selectedTenant._id }),
         Device.countDocuments({ tenantId: selectedTenant._id, status: 'online' }),
-        Device.countDocuments({ tenantId: selectedTenant._id, $or: [{ 'wan.mode': 'pppoe' }, { 'config.connectionType': 'PPPoE' }, { 'network.wanType': 'PPPoE' }] }),
-        Device.countDocuments({ tenantId: selectedTenant._id, $or: [{ 'wan.mode': { $in: ['ipoe', 'dhcp', 'static'] } }, { 'config.connectionType': { $in: ['IPoE', 'DHCP', 'Static'] } }, { 'network.wanType': { $in: ['IPoE', 'DHCP', 'Static'] } }] }),
-        Device.countDocuments({
-          tenantId: selectedTenant._id,
-          $or: [
-            { currentRxPowerDbm: { $gte: -27 } },
-            { opticalRxPower: { $gte: -27 } },
-            { opticalPowerDbm: { $gte: -27 } },
-            { opticalStatus: 'normal' },
-          ],
-        }),
-        Device.countDocuments({
-          tenantId: selectedTenant._id,
-          $or: [
-            { currentRxPowerDbm: { $lt: -27 } },
-            { opticalRxPower: { $lt: -27 } },
-            { opticalPowerDbm: { $lt: -27 } },
-            { opticalStatus: { $in: ['critical', 'warning', 'loss_of_signal'] } },
-          ],
-        }),
-        Device.countDocuments({
-          tenantId: selectedTenant._id,
-          $or: [
-            { currentRxPowerDbm: { $lt: -24.5, $gte: -27 } },
-            { opticalRxPower: { $lt: -24.5, $gte: -27 } },
-            { opticalPowerDbm: { $lt: -24.5, $gte: -27 } },
-          ],
-        }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...HAS_PPPOE }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...HAS_IPOE_ONLY }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...GOOD_LIGHT }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...WEAK_LIGHT }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...LOW_LIGHT }),
         Incident.countDocuments({ tenantId: selectedTenant._id, severity: 'critical', status: { $ne: 'resolved' } }),
         Incident.countDocuments({ tenantId: selectedTenant._id, status: { $ne: 'resolved' } }),
         Device.find({ tenantId: selectedTenant._id, status: 'online' }).sort({ lastInform: -1 }).limit(10),
@@ -136,7 +120,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
       ]);
 
       const offlineDevices = Math.max(0, totalDevices - onlineDevices);
-      const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 100;
+      const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 0;
 
       const systemMetrics = await readSystemMetrics();
 
@@ -156,7 +140,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
           id: t._id.toString(),
           name: t.name,
           displayName: t.displayName || t.name,
-          slug: t.slug,
+          slug: t.slug, status: t.status,
         })),
         kpis: {
           totalTenants: 1,
@@ -165,7 +149,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
           totalDevices,
           onlineDevices,
           offlineDevices,
-          goodOpticalPower: goodOpticalPower > 0 ? goodOpticalPower : Math.max(0, onlineDevices - badOpticalPower),
+          goodOpticalPower,
           badOpticalPower,
           warningOpticalPower,
           pppoeDevices,
@@ -178,6 +162,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         reportingDevices,
         failedReportingDevices: failedDevices.map((d) => ({
           _id: d._id,
+          tenantId: d.tenantId,
           serialNumber: d.serialNumber,
           modelName: d.modelName,
           manufacturer: d.manufacturer,
@@ -215,31 +200,11 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
       Customer.countDocuments(),
       Device.countDocuments(),
       Device.countDocuments({ status: 'online' }),
-      Device.countDocuments({ $or: [{ 'wan.mode': 'pppoe' }, { 'config.connectionType': 'PPPoE' }, { 'network.wanType': 'PPPoE' }] }),
-      Device.countDocuments({ $or: [{ 'wan.mode': { $in: ['ipoe', 'dhcp', 'static'] } }, { 'config.connectionType': { $in: ['IPoE', 'DHCP', 'Static'] } }, { 'network.wanType': { $in: ['IPoE', 'DHCP', 'Static'] } }] }),
-      Device.countDocuments({
-        $or: [
-          { currentRxPowerDbm: { $gte: -27 } },
-          { opticalRxPower: { $gte: -27 } },
-          { opticalPowerDbm: { $gte: -27 } },
-          { opticalStatus: 'normal' },
-        ],
-      }),
-      Device.countDocuments({
-        $or: [
-          { currentRxPowerDbm: { $lt: -27 } },
-          { opticalRxPower: { $lt: -27 } },
-          { opticalPowerDbm: { $lt: -27 } },
-          { opticalStatus: { $in: ['critical', 'warning', 'loss_of_signal'] } },
-        ],
-      }),
-      Device.countDocuments({
-        $or: [
-          { currentRxPowerDbm: { $lt: -24.5, $gte: -27 } },
-          { opticalRxPower: { $lt: -24.5, $gte: -27 } },
-          { opticalPowerDbm: { $lt: -24.5, $gte: -27 } },
-        ],
-      }),
+      Device.countDocuments({ ...HAS_PPPOE }),
+      Device.countDocuments({ ...HAS_IPOE_ONLY }),
+      Device.countDocuments({ ...GOOD_LIGHT }),
+      Device.countDocuments({ ...WEAK_LIGHT }),
+      Device.countDocuments({ ...LOW_LIGHT }),
       Incident.countDocuments({ severity: 'critical', status: { $ne: 'resolved' } }),
       Incident.countDocuments({ status: { $ne: 'resolved' } }),
       Tenant.find().sort({ createdAt: -1 }),
@@ -270,7 +235,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
           totalDevices: devices,
           onlineDevices: onlineCount,
           offlineDevices: offlineCount,
-          reportingRatioPercent: devices > 0 ? Number(((onlineCount / devices) * 100).toFixed(1)) : 100,
+          reportingRatioPercent: devices > 0 ? Number(((onlineCount / devices) * 100).toFixed(1)) : 0,
           lastSuccessfulCommunication: lastInformDev?.lastInform || null,
           activeIncidents: incidentCount,
         };
@@ -282,7 +247,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
       .filter((t: any) => t.status === 'active')
       .reduce((sum: number, t: any) => sum + Number(t.plan?.monthlyFee || 0), 0);
     const arr = mrr * 12;
-    const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 100;
+    const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 0;
 
     const systemMetrics = await readSystemMetrics();
 
@@ -296,7 +261,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         totalDevices,
         onlineDevices,
         offlineDevices,
-        goodOpticalPower: goodOpticalPower > 0 ? goodOpticalPower : Math.max(0, onlineDevices - badOpticalPower),
+        goodOpticalPower,
         badOpticalPower,
         warningOpticalPower,
         pppoeDevices,
@@ -314,12 +279,13 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         id: t._id.toString(),
         name: t.name,
         displayName: t.displayName || t.name,
-        slug: t.slug,
+        slug: t.slug, status: t.status,
       })),
       operatorBreakdown,
       reportingDevices: globalOnlineList || [],
       failedReportingDevices: globalOfflineList.map((d: any) => ({
         _id: d._id,
+        tenantId: d.tenantId,
         serialNumber: d.serialNumber,
         modelName: d.modelName,
         manufacturer: d.manufacturer,

@@ -143,17 +143,17 @@ export const NocAlertsThresholdsView: React.FC<{ olts: any[]; canWrite: boolean 
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-semibold text-slate-900">{a.eventType}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[11px]">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-2xs">
                         {a.targetName} {a.ponPort ? `• ${a.ponPort}` : ''}
                       </span>
                       {a.customerName && (
-                        <span className="px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 font-semibold text-[11px]">
+                        <span className="px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 font-semibold text-2xs">
                           {a.customerName}
                         </span>
                       )}
                     </div>
                     <p className="text-slate-600 mt-0.5 break-words">{a.message}</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">{fmtDateTime(a.createdAt)}</p>
+                    <p className="text-2xs text-slate-400 mt-0.5">{fmtDateTime(a.createdAt)}</p>
                   </div>
                 </div>
                 {!a.acknowledged ? (
@@ -381,8 +381,8 @@ export const NocHistoryView: React.FC<{ olts: any[] }> = ({ olts }) => {
             </div>
           ) : (
             <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-44">
-              <line x1={pad} x2={W - 12} y1={20} y2={20} stroke="#E2E8F0" strokeDasharray="3 3" />
-              <line x1={pad} x2={W - 12} y1={H - 24} y2={H - 24} stroke="#E2E8F0" strokeDasharray="3 3" />
+              <line x1={pad} x2={W - 12} y1={20} y2={20} stroke="#DDE3EC" strokeDasharray="3 3" />
+              <line x1={pad} x2={W - 12} y1={H - 24} y2={H - 24} stroke="#DDE3EC" strokeDasharray="3 3" />
               <path
                 d={oltSnaps
                   .map((s, idx) => {
@@ -395,10 +395,10 @@ export const NocHistoryView: React.FC<{ olts: any[] }> = ({ olts }) => {
                 stroke="#0B4EC9"
                 strokeWidth="2.5"
               />
-              <text x={4} y={24} fontSize="10" fill="#64748B">
+              <text x={4} y={24} fontSize="10" fill="#5B6B82">
                 {maxRx.toFixed(0)} dBm
               </text>
-              <text x={4} y={H - 22} fontSize="10" fill="#64748B">
+              <text x={4} y={H - 22} fontSize="10" fill="#5B6B82">
                 {minRx.toFixed(0)} dBm
               </text>
             </svg>
@@ -442,7 +442,7 @@ export const NocExcelReportsView: React.FC<{ olts: any[] }> = ({ olts }) => {
   const [toast, setToast] = useState('');
 
   const reports = [
-    { id: 'complete', title: 'Complete NOC Workbook (7 Sheets)', desc: 'OLT Summary, PON Summary, All 22-Col ONTs, Optical Power, Offline, Critical & Events.' },
+    { id: 'complete', title: 'Full report (7 sheets)', desc: 'OLT Summary, PON Summary, All 22-Col ONTs, Optical Power, Offline, Critical & Events.' },
     { id: 'pon', title: 'PON-Wise Report', desc: 'PON ports filtered workbook including PON averages & min/max RX.' },
     { id: 'ont', title: 'Complete ONT Inventory', desc: 'All registered & auto-discovered ONTs with customer mapping.' },
     { id: 'optical', title: 'Optical Power Diagnostics', desc: 'Directional ONT RX/TX, OLT RX/TX, distance, temp & voltage.' },
@@ -751,7 +751,7 @@ export const NocVendorProfilesView: React.FC<{ canWrite: boolean }> = ({ canWrit
               <span className="font-semibold text-slate-900">
                 {v.vendor} — {v.modelPattern}
               </span>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-brand-50 text-brand-600 border border-brand-200">
+              <span className="px-2 py-0.5 rounded-full text-2xs font-semibold bg-brand-50 text-brand-600 border border-brand-200">
                 {v.technology}
               </span>
             </div>
@@ -759,7 +759,7 @@ export const NocVendorProfilesView: React.FC<{ canWrite: boolean }> = ({ canWrit
             {v.notes && <p className="text-xs text-slate-600">{v.notes}</p>}
             {Array.isArray(v.sshReadCommands) && v.sshReadCommands.length > 0 && (
               <div className="pt-1 border-t border-slate-100">
-                <span className="text-[11px] font-semibold text-slate-500 uppercase">Read-Only SSH CLI:</span>
+                <span className="text-2xs font-semibold text-slate-500 ">Read-Only SSH CLI:</span>
                 <p className="text-xs font-mono text-emerald-700 truncate">{v.sshReadCommands.join(' • ')}</p>
               </div>
             )}
@@ -792,7 +792,7 @@ export const NocCollectionLogsView: React.FC<{ olts: any[] }> = ({ olts }) => {
       <div className="bg-brand-700 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center space-x-2">
           <Shield className="w-4 h-4 text-brand-300" />
-          <h3 className="text-xs sm:text-sm font-semibold">Telemetry Collection Audit Logs (SNMP / SSH / TR-069)</h3>
+          <h3 className="text-xs sm:text-sm font-semibold">Reading log (SNMP, SSH, TR-069)</h3>
         </div>
         <div className="flex items-center space-x-2">
           <select
@@ -825,7 +825,7 @@ export const NocCollectionLogsView: React.FC<{ olts: any[] }> = ({ olts }) => {
 
       <div className="overflow-x-auto">
         <table className="w-full text-xs text-left">
-          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px]">
+          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 text-2xs">
             <tr>
               <th className="px-3 py-2.5">Timestamp</th>
               <th className="px-3 py-2.5">OLT</th>
@@ -853,7 +853,7 @@ export const NocCollectionLogsView: React.FC<{ olts: any[] }> = ({ olts }) => {
                   <td className="px-3 py-2">{l.jobType}</td>
                   <td className="px-3 py-2">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                      className={`px-2 py-0.5 rounded-full text-2xs font-semibold ${
                         l.status === 'SUCCESS'
                           ? 'bg-emerald-50 text-emerald-700'
                           : l.status === 'PARTIAL'

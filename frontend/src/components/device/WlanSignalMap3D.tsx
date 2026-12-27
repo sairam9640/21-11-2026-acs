@@ -793,11 +793,11 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           <div>
             <h3 className="text-sm font-bold text-slate-100 flex items-center space-x-2">
               <span>WLAN 3D Signal Map</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+              <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                 {stats.totalActive} ONLINE
               </span>
             </h3>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-2xs text-slate-400">
               Stable view • Drag to rotate anytime • Green center = strong signal • Click any device for dBm details
             </p>
           </div>
@@ -818,7 +818,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => applyPreset(item.id)}
-                  className={`inline-flex items-center space-x-1 px-2 py-1 rounded-md text-[11px] font-semibold transition ${
+                  className={`inline-flex items-center space-x-1 px-2 py-1 rounded-md text-2xs font-semibold transition ${
                     preset === item.id ? 'bg-sky-500 text-white' : 'text-slate-300 hover:text-white'
                   }`}
                 >
@@ -834,7 +834,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
               key={b}
               type="button"
               onClick={() => setBandFilter(b)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition border ${
+              className={`px-2.5 py-1 rounded-lg text-2xs font-semibold transition border ${
                 bandFilter === b
                   ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold'
                   : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
@@ -853,7 +853,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           <button
             type="button"
             onClick={() => setShowInactive((v) => !v)}
-            className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition border inline-flex items-center space-x-1 ${
+            className={`px-2 py-1 rounded-lg text-2xs font-semibold transition border inline-flex items-center space-x-1 ${
               showInactive
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                 : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-slate-200'
@@ -872,7 +872,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="px-1.5 text-[11px] font-mono font-semibold text-sky-300 min-w-[42px] text-center">
+            <span className="px-1.5 text-2xs font-mono font-semibold text-sky-300 min-w-[42px] text-center">
               {Math.round(zoom * 100)}%
             </span>
             <button
@@ -943,7 +943,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
             }}
           />
 
-          <div className="pointer-events-none absolute left-3 bottom-3 px-2.5 py-1 rounded-lg bg-slate-950/75 border border-slate-800 text-[10px] font-mono text-slate-400">
+          <div className="pointer-events-none absolute left-3 bottom-3 px-2.5 py-1 rounded-lg bg-slate-950/75 border border-slate-800 text-2xs font-mono text-slate-400">
             Drag to rotate • Scroll to zoom ({Math.round(zoom * 100)}%) • Shift+Drag to pan
           </div>
 
@@ -970,11 +970,11 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-white truncate">{activeNode.label}</p>
-                    <p className="text-[11px] font-mono text-slate-400 truncate">{activeNode.ip}</p>
+                    <p className="text-2xs font-mono text-slate-400 truncate">{activeNode.ip}</p>
                   </div>
                 </div>
                 <span
-                  className="text-[10px] font-mono px-2 py-0.5 rounded-md font-bold shrink-0"
+                  className="text-2xs font-mono px-2 py-0.5 rounded-md font-bold shrink-0"
                   style={{ backgroundColor: `${activeNode.color}22`, color: activeNode.color }}
                 >
                   {activeNode.bandLabel}
@@ -995,7 +995,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
                       : 'Not Reported'}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-[11px] font-mono text-slate-300">
+                <div className="flex items-center justify-between text-2xs font-mono text-slate-300">
                   <span className="text-slate-400">MAC Address:</span>
                   <span>{activeNode.mac}</span>
                 </div>
@@ -1010,7 +1010,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
               {(() => {
                 const diag = calculateSignalDiagnostics(activeNode);
                 return (
-                  <div className="p-2.5 rounded-lg bg-slate-950/90 border border-slate-800 space-y-1.5 text-[11px]">
+                  <div className="p-2.5 rounded-lg bg-slate-950/90 border border-slate-800 space-y-1.5 text-2xs">
                     <div className="flex items-center justify-between">
                       <span className="text-slate-400">Est. Speedtest Rate:</span>
                       <span className="font-mono font-bold text-emerald-400">{diag.estimatedMbps}</span>
@@ -1027,7 +1027,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
                         />
                       </div>
                     )}
-                    <p className="text-[10px] font-medium pt-0.5" style={{ color: activeNode.color }}>
+                    <p className="text-2xs font-medium pt-0.5" style={{ color: activeNode.color }}>
                       {diag.verdict}
                     </p>
                   </div>
@@ -1042,7 +1042,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
 
           {/* Quick Select List */}
           <div className="space-y-1.5 max-h-[210px] overflow-y-auto pr-1">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <p className="text-2xs font-bold uppercase tracking-wider text-slate-400">
               Mapped Devices ({positionedNodes.length})
             </p>
             {positionedNodes.map((n) => (
@@ -1060,7 +1060,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
                   <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: n.color }} />
                   <span className="text-xs font-medium text-slate-200 truncate">{n.label}</span>
                 </div>
-                <span className="text-[10px] font-mono shrink-0 ml-2" style={{ color: n.color }}>
+                <span className="text-2xs font-mono shrink-0 ml-2" style={{ color: n.color }}>
                   {n.bandLabel} • {n.rssi !== null ? `${n.rssi} dBm` : n.band === 'ETH' ? 'LAN' : 'N/A'}
                 </span>
               </button>
@@ -1070,7 +1070,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
       </div>
 
       {/* Bottom Signal Ring Legend */}
-      <div className="px-4 py-2.5 bg-slate-950/90 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+      <div className="px-4 py-2.5 bg-slate-950/90 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-2xs text-slate-400">
         <div className="flex flex-wrap items-center gap-3.5">
           <span className="inline-flex items-center space-x-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
@@ -1089,7 +1089,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
             <span>&lt;-78 dBm (Weak)</span>
           </span>
         </div>
-        <div className="flex items-center space-x-1.5 font-mono text-[10px]">
+        <div className="flex items-center space-x-1.5 font-mono text-2xs">
           <Shield className="w-3 h-3 text-violet-400" />
           <span>Top: 5 GHz • Mid: 2.4 GHz • Base: LAN</span>
         </div>

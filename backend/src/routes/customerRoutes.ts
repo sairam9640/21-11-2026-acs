@@ -565,8 +565,24 @@ customerRouter.get('/tickets', async (req: AuthenticatedRequest, res: Response) 
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.json({ success: true, tickets: [] });
 
-    const tickets = await Ticket.find({ customerId: customer._id }).sort({ createdAt: -1 });
-    return res.json({ success: true, tickets });
+    const tickets = await Ticket.find({ customerId: customer._id }).sort({ createdAt: -1 }).lean();
+    // Notes for staff and staff e-mail addresses are not for the customer
+    return res.json({
+      success: true,
+      tickets: tickets.map((t: any) => ({
+        _id: t._id,
+        ticketNumber: t.ticketNumber,
+        subject: t.subject,
+        description: t.description,
+        category: t.category,
+        status: t.status,
+        createdAt: t.createdAt,
+        closedAt: t.closedAt,
+        comments: (t.comments || [])
+          .filter((c: any) => !c.isInternalOnly)
+          .map((c: any) => ({ message: c.message, createdAt: c.createdAt, fromCustomer: c.authorRole === 'customer' })),
+      })),
+    });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -574,9 +590,15 @@ customerRouter.get('/tickets', async (req: AuthenticatedRequest, res: Response) 
 
 customerRouter.post('/tickets', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { subject, description, category } = req.body;
+    const subject = String(req.body?.subject || '').trim().slice(0, 150);
+    const description = String(req.body?.description || '').trim().slice(0, 2000);
+    const category = ['NO_INTERNET', 'SLOW_SPEED', 'WIFI_ISSUE', 'BILLING', 'RELOCATION', 'GENERAL'].includes(req.body?.category) ? req.body.category : 'GENERAL';
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(400).json({ success: false, error: 'Customer not found' });
+    if (!subject) return res.status(400).json({ success: false, error: 'Write what the problem is.' });
+    if ((await Ticket.countDocuments({ customerId: customer._id, status: { $nin: ['resolved', 'closed'] } })) >= 5) {
+      return res.status(409).json({ success: false, error: 'You already have 5 open complaints. We are working on them.' });
+    }
 
     const ticketNumber = `TICK-${Math.floor(100000 + Math.random() * 900000)}`;
     const ticket = await Ticket.create({
@@ -585,8 +607,8 @@ customerRouter.post('/tickets', async (req: AuthenticatedRequest, res: Response)
       customerId: customer._id,
       subject,
       description,
-      category: category || 'NO_INTERNET',
-      priority: 'medium',
+      category,
+      priority: category === 'NO_INTERNET' ? 'high' : 'medium',
       status: 'open',
       slaDueDate: new Date(Date.now() + 24 * 3600 * 1000),
     });

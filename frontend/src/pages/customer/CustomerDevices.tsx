@@ -36,7 +36,7 @@ export const CustomerDevices: React.FC = () => {
   const blockedDevices = devices.filter((d) => Boolean(d.isBlocked));
 
   return (
-    <MobileShell portalType="customer" title="Connected Home Devices">
+    <MobileShell portalType="customer" title="Devices">
       <StateWrapper isLoading={isLoading} isEmpty={devices.length === 0} emptyTitle="No Devices Connected">
         <div className="space-y-4">
           <WlanSignalMap3D clients={devices} compact routerLabel="Home Wi-Fi Router" />
@@ -58,7 +58,7 @@ export const CustomerDevices: React.FC = () => {
                 <div>
                   <div className="flex items-center flex-wrap gap-1.5">
                     <p className="text-xs font-semibold text-slate-900">{d.hostname || d.name || 'Connected Device'}</p>
-                    <span className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded ${
+                    <span className={`text-2xs font-mono font-semibold px-1.5 py-0.5 rounded ${
                       (d.band || d.interfaceType) === '5GHz'
                         ? 'bg-violet-50 text-violet-700 border border-violet-200'
                         : (d.band || d.interfaceType) === 'Ethernet'
@@ -68,7 +68,7 @@ export const CustomerDevices: React.FC = () => {
                       {d.band || d.interfaceType || '2.4GHz'}
                     </span>
                     {d.rssiSupported && d.signalDbm != null && (
-                      <span className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded ${
+                      <span className={`text-2xs font-mono font-semibold px-1.5 py-0.5 rounded ${
                         d.signalDbm >= -55
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                           : d.signalDbm >= -70
@@ -79,7 +79,7 @@ export const CustomerDevices: React.FC = () => {
                       </span>
                     )}
                     {d.linkSpeedMbps != null && d.linkSpeedMbps > 0 && (
-                      <span className="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                      <span className="text-2xs font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
                         {d.linkSpeedMbps} Mbps
                       </span>
                     )}
@@ -127,7 +127,7 @@ export const CustomerDevices: React.FC = () => {
                     <div>
                       <div className="flex items-center space-x-2">
                         <p className="text-xs font-semibold text-slate-900">{d.hostname || d.name || 'Paused Device'}</p>
-                        <span className="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                        <span className="text-2xs font-mono font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
                           BLOCKED
                         </span>
                       </div>

@@ -75,7 +75,7 @@ export const GlobalAudit: React.FC = () => {
   return (
     <Shell
       portalType="superadmin"
-      title="Tamper-Evident Security Audit Log"
+      title="Activity log"
       breadcrumbs={[{ label: 'Audit Log' }]}
     >
       <div className="space-y-4">

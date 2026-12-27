@@ -108,8 +108,8 @@ export const TenantDetail: React.FC = () => {
   return (
     <Shell
       portalType="superadmin"
-      title={tenant ? `${tenant.displayName} Control Profile` : 'Tenant Detail'}
-      breadcrumbs={[{ label: 'Tenants', href: '/superadmin/tenants' }, { label: tenant?.displayName || 'Detail' }]}
+      title={tenant ? `${tenant.displayName}` : 'Operator'}
+      breadcrumbs={[{ label: 'Operators', href: '/superadmin/tenants' }, { label: tenant?.displayName || 'Detail' }]}
       primaryAction={
         <div className="flex items-center space-x-2">
           <Button
@@ -132,7 +132,7 @@ export const TenantDetail: React.FC = () => {
             }}
           >
             <ExternalLink className="w-3.5 h-3.5 mr-1" />
-            <span>Impersonate NOC</span>
+            <span>Open as this operator</span>
           </Button>
           <Button
             variant={tenant?.status === 'active' ? 'danger' : 'success'}
@@ -172,7 +172,7 @@ export const TenantDetail: React.FC = () => {
                     <p className="font-semibold text-slate-800">{tenant.plan?.name || 'Enterprise'}</p>
                     <button
                       onClick={() => setIsPlanModalOpen(true)}
-                      className="text-[11px] text-violet-600 hover:text-violet-800 font-semibold underline cursor-pointer"
+                      className="text-2xs text-violet-600 hover:text-violet-800 font-semibold underline cursor-pointer"
                     >
                       Change
                     </button>
@@ -191,12 +191,12 @@ export const TenantDetail: React.FC = () => {
 
             {/* Plan Usage Bars */}
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-              <h3 className="text-sm font-semibold text-slate-900">Subscription Quotas & Fleet Capacity</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Plan and limits</h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {/* Customers Bar */}
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
                   <div className="flex justify-between text-xs">
-                    <span className="text-slate-500">Subscribers</span>
+                    <span className="text-slate-500">Customers</span>
                     <span className="font-semibold text-slate-800">
                       {usage.customers?.current || 0} / {usage.customers?.limit || 5000}
                     </span>
@@ -266,7 +266,7 @@ export const TenantDetail: React.FC = () => {
                     <Radio className="w-4 h-4 text-emerald-700" />
                     <span>TR-069 CWMP & ACS Gateway Endpoint</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Configure this direct URL on customer ONT / CPE hardware for cloud management</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Put this address in the customers' routers</p>
                 </div>
                 <Badge variant="success" dot>Live Gateway</Badge>
               </div>
@@ -281,7 +281,7 @@ export const TenantDetail: React.FC = () => {
                   <span className="text-brand-600 font-semibold select-all text-sm">{data?.acsCredentials?.acsUsername || tenant.slug} / {data?.acsCredentials?.acsPassword || tenant.slug}</span>
                 </div>
                 <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl">
-                  <span className="text-emerald-700 block text-xs mb-1 font-sans font-semibold">Auto-Pushed CPE Conn Request Credentials</span>
+                  <span className="text-emerald-700 block text-xs mb-1 font-sans font-semibold">Login used to call the routers</span>
                   <span className="text-emerald-800 font-semibold select-all text-sm">
                     {data?.acsCredentials?.connectionRequestUsername || `cpe_${tenant.slug}`} / {data?.acsCredentials?.connectionRequestPassword || `${tenant.slug}_cpe`} (300s Inform)
                   </span>
@@ -295,7 +295,7 @@ export const TenantDetail: React.FC = () => {
 
             {/* Audit Trail for this Tenant */}
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
-              <h3 className="text-sm font-semibold text-slate-900">Recent Security & Governance Audits</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Recent activity</h3>
               <div className="space-y-2 text-xs">
                 {(data?.recentAuditLogs || []).map((log: any) => (
                   <div
@@ -308,7 +308,7 @@ export const TenantDetail: React.FC = () => {
                     </div>
                     <div className="text-right">
                       <Badge variant={log.result === 'SUCCESS' ? 'success' : 'danger'}>{log.result}</Badge>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
+                      <p className="text-2xs text-slate-400 mt-0.5">
                         {new Date(log.timestamp).toLocaleString()}
                       </p>
                     </div>
@@ -350,7 +350,7 @@ export const TenantDetail: React.FC = () => {
                   <span>Starter</span>
                   <span className="font-mono font-semibold">₹1,999/m</span>
                 </div>
-                <span className="text-[11px] text-slate-500 block">1,000 ONT Devices</span>
+                <span className="text-2xs text-slate-500 block">1,000 ONT Devices</span>
               </button>
 
               <button
@@ -366,7 +366,7 @@ export const TenantDetail: React.FC = () => {
                   <span>Growth</span>
                   <span className="font-mono font-semibold">₹4,999/m</span>
                 </div>
-                <span className="text-[11px] text-slate-500 block">5,000 ONT Devices</span>
+                <span className="text-2xs text-slate-500 block">5,000 ONT Devices</span>
               </button>
 
               <button
@@ -382,7 +382,7 @@ export const TenantDetail: React.FC = () => {
                   <span>Enterprise</span>
                   <span className="font-mono font-semibold">₹14,999/m</span>
                 </div>
-                <span className="text-[11px] text-slate-500 block">25,000 ONT Devices</span>
+                <span className="text-2xs text-slate-500 block">25,000 ONT Devices</span>
               </button>
 
               <button
@@ -398,7 +398,7 @@ export const TenantDetail: React.FC = () => {
                   <span>Carrier Pro</span>
                   <span className="font-mono font-semibold">₹39,999/m</span>
                 </div>
-                <span className="text-[11px] text-slate-500 block">100,000 ONT Devices</span>
+                <span className="text-2xs text-slate-500 block">100,000 ONT Devices</span>
               </button>
             </div>
           </div>
@@ -428,7 +428,7 @@ export const TenantDetail: React.FC = () => {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">Max Subscribers</label>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">Customer limit</label>
                 <input
                   type="number"
                   value={planForm.maxCustomers}

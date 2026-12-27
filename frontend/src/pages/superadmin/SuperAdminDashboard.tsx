@@ -7,7 +7,6 @@ import {
   Server,
   Activity,
   DollarSign,
-  Bot,
   ArrowUpRight,
   Power,
   Cpu,
@@ -27,6 +26,7 @@ import {
 import { Shell } from '../../components/layout/Shell.js';
 import { StatCard } from '../../components/ui/StatCard.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
+import { ServerTraffic } from '../../components/superadmin/ServerTraffic.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
@@ -41,7 +41,6 @@ export const SuperAdminDashboard: React.FC = () => {
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [selectedTenantSlug, setSelectedTenantSlug] = useState<string>('');
   const [isPaused, setIsPaused] = useState(false);
-  const [selectedInterface, setSelectedInterface] = useState('ens1f0');
   const [timeFilter, setTimeFilter] = useState('24h');
   const [isHitsModalOpen, setIsHitsModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -89,9 +88,11 @@ export const SuperAdminDashboard: React.FC = () => {
   const warningOpticalPower = kpis.warningOpticalPower ?? 0;
   const pppoeCount = kpis.pppoeDevices ?? 0;
   const ipoeCount = kpis.ipoeDevices ?? 0;
-  const natCount = data?.cwmpStats?.totalHits ?? (totalOnline > 0 ? totalOnline * 36 : 0);
-  const pppoePct = totalOnline > 0 ? pppoeCount / totalOnline : 0;
-  const ipoePct = totalOnline > 0 ? ipoeCount / totalOnline : 0;
+  const noReading = Math.max(0, totalDevices - goodOpticalPower - badOpticalPower);
+  const share = (n: number) => (totalDevices > 0 ? Math.round((n / totalDevices) * 100) : 0);
+  const mixTotal = pppoeCount + ipoeCount;
+  const pppoePct = mixTotal > 0 ? pppoeCount / mixTotal : 0;
+  const ipoePct = mixTotal > 0 ? ipoeCount / mixTotal : 0;
 
   const activeHost = window.location.hostname || 'localhost';
   const activeCwmpUrl = `http://${activeHost}:7547/tr069${selectedTenantSlug ? `/${selectedTenantSlug}` : ''}`;
@@ -105,8 +106,8 @@ export const SuperAdminDashboard: React.FC = () => {
   return (
     <Shell
       portalType="superadmin"
-      title="Global Super Admin SaaS & NOC Command Center"
-      breadcrumbs={[{ label: 'Executive SaaS & NOC Overview' }]}
+      title="All operators"
+      breadcrumbs={[{ label: 'Overview' }]}
       primaryAction={
         <div className="flex items-center space-x-2">
           {/* Tenant / Operator Quick Filter */}
@@ -132,7 +133,7 @@ export const SuperAdminDashboard: React.FC = () => {
             size="sm"
             className="bg-brand-600 hover:bg-brand-700 text-white font-semibold"
           >
-            <span>+ Provision Tenant</span>
+            <span>New operator</span>
             <ArrowUpRight className="w-4 h-4 ml-1.5" />
           </Button>
         </div>
@@ -155,8 +156,8 @@ export const SuperAdminDashboard: React.FC = () => {
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
                 </span>
-                <span className="text-xs font-semibold text-emerald-600">Live Platform</span>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span className="text-xs font-semibold text-emerald-600">Working now</span>
+                <span className="px-2 py-0.5 rounded-full text-2xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   AUTO-SYNC (5s)
                 </span>
               </div>
@@ -195,57 +196,37 @@ export const SuperAdminDashboard: React.FC = () => {
           </div>
 
           {/* SECTION 1: SAAS EXECUTIVE HIGHLIGHTS (MRR, TENANTS, SUBSCRIBERS, FLEET RATIO) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <StatCard
-              title="Total ISP Tenants"
+              title="Operators"
               value={<AnimatedCounter value={kpis.totalTenants || 0} />}
-              subtitle={`${kpis.activeTenants || 0} active subscriptions`}
+              subtitle={`${kpis.activeTenants || 0} active`}
               icon={Building2}
               variant="sky"
-              trend={{ value: 'Multi-tenant Active', isPositive: true }}
               onClick={() => navigate('/superadmin/tenants')}
             />
             <StatCard
-              title="Total Active Subscribers"
+              title="Active customers"
               value={<AnimatedCounter value={kpis.totalCustomers || 0} />}
-              subtitle="Aggregated across operator fleets"
+              subtitle="All operators together"
               icon={Users}
               variant="purple"
-              trend={{ value: 'Live billing database', isPositive: true }}
             />
             <StatCard
-              title="Managed ONTs / CPEs"
+              title="Routers"
               value={<AnimatedCounter value={kpis.totalDevices || 0} />}
-              subtitle={`${kpis.onlineRatio != null ? kpis.onlineRatio : 100}% fleet operational ratio`}
+              subtitle={`${kpis.onlineRatio ?? 0}% online`}
               icon={Radio}
               variant="emerald"
             />
             <StatCard
-              title="Monthly Recurring Revenue"
+              title="Monthly income from ISPs"
               value={<AnimatedCounter value={kpis.mrr || 0} formatter={(v) => '₹' + v.toLocaleString()} />}
-              subtitle={`ARR: ₹${(kpis.arr || 0).toLocaleString()}`}
+              subtitle={`₹${(kpis.arr || 0).toLocaleString()} a year`}
               icon={DollarSign}
               variant="amber"
-              trend={{ value: 'SaaS Platform Revenue', isPositive: true }}
               onClick={() => navigate('/superadmin/plans')}
             />
-          </div>
-
-          {/* AI Platform Synthesis & Executive Summary Banner */}
-          <div className="p-4 bg-white border border-brand-200 rounded-xl flex items-start space-x-3.5 shadow-xs">
-            <div className="p-2 rounded-lg bg-brand-50 text-brand-600 shrink-0">
-              <Bot className="w-5 h-5" />
-            </div>
-            <div className="flex-1">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900">AI Platform Synthesis & Executive Summary</h3>
-                <Badge variant="info">Realtime Telecom Diagnostics</Badge>
-              </div>
-              <p className="text-xs text-slate-700 mt-1 leading-relaxed">
-                {data?.aiExecutiveSummary ||
-                  'Global multi-tenant network operating optimally. Zero cross-tenant anomalies detected across Baileys WhatsApp sockets and CWMP listeners.'}
-              </p>
-            </div>
           </div>
 
           {/* SECTION 2: CPE CONNECTIONS & OPTICAL POWER HEALTH (GOOD VS BAD POWER, REPORTED, OFFLINE) */}
@@ -254,52 +235,52 @@ export const SuperAdminDashboard: React.FC = () => {
               <div className="flex items-center space-x-2">
                 <Signal className="w-4 h-4 text-emerald-600" />
                 <h3 className="text-sm font-semibold text-slate-900">
-                  CPE Connection Status & Optical Power Diagnostics {selectedTenantSlug ? `(${selectedTenantSlug})` : '(All Networks)'}
+                  Routers and fibre signal {selectedTenantSlug ? `(${selectedTenantSlug})` : '(All Networks)'}
                 </h3>
               </div>
               <div className="flex items-center space-x-2 text-xs font-semibold text-slate-500">
-                <span className="text-emerald-700">Healthy Light: ≥ -27.0 dBm</span>
+                <span className="text-emerald-700">Good: -27 dBm or better</span>
                 <span>·</span>
-                <span className="text-rose-600">Bad / Low Light: &lt; -27.0 dBm</span>
+                <span className="text-rose-600">Weak: below -27 dBm</span>
               </div>
             </div>
 
             {/* 5 Prominent Enterprise Light KPI Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
               <StatCard
-                title="Total Connections"
+                title="All routers"
                 value={totalDevices.toLocaleString()}
-                subtitle="Provisioned CPEs"
+                subtitle="On this platform"
                 icon={Radio}
                 variant="sky"
               />
               <StatCard
-                title="Reported / Online"
+                title="Online"
                 value={totalOnline.toLocaleString()}
                 percentage={totalDevices > 0 ? `${Math.round((totalOnline / totalDevices) * 100)}%` : '0%'}
-                subtitle="Active fleet"
+                subtitle="Of all routers"
                 icon={Zap}
                 variant="emerald"
               />
               <StatCard
-                title="Offline / Unreachable"
+                title="Offline"
                 value={offlineDevices.toLocaleString()}
-                subtitle="Heartbeat lost"
+                subtitle="Not reporting"
                 icon={Power}
                 variant="rose"
               />
               <StatCard
-                title="Good Power (≥ -27 dBm)"
+                title="Good signal"
                 value={goodOpticalPower.toLocaleString()}
-                subtitle="Click to inspect fleet"
+                subtitle="See the list"
                 icon={Signal}
                 variant="teal"
                 onClick={() => navigate('/operator/devices?opticalStatus=good')}
               />
               <StatCard
-                title="Bad Power (< -27 dBm)"
+                title="Weak signal"
                 value={badOpticalPower.toLocaleString()}
-                subtitle="Needs splice repair"
+                subtitle="Fibre needs a check"
                 icon={AlertTriangle}
                 variant="amber"
                 onClick={() => navigate('/operator/devices?opticalStatus=critical')}
@@ -311,15 +292,15 @@ export const SuperAdminDashboard: React.FC = () => {
               <div className="flex justify-between text-xs font-semibold text-slate-700">
                 <span className="flex items-center space-x-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                  <span>Optimal Signal: {totalDevices > 0 ? Math.round((goodOpticalPower / totalDevices) * 100) : 0}%</span>
+                  <span>Good signal {share(goodOpticalPower)}%</span>
                 </span>
                 <span className="flex items-center space-x-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                  <span>High Loss / Marginal: {totalDevices > 0 ? Math.round((badOpticalPower / totalDevices) * 100) : 0}%</span>
+                  <span>Weak signal {share(badOpticalPower)}%</span>
                 </span>
                 <span className="flex items-center space-x-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-                  <span>Offline / Dark: {totalDevices > 0 ? Math.round((offlineDevices / totalDevices) * 100) : 0}%</span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
+                  <span>No reading {share(noReading)}%</span>
                 </span>
               </div>
               <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden flex">
@@ -334,9 +315,9 @@ export const SuperAdminDashboard: React.FC = () => {
                   title="Bad Optical Signal"
                 />
                 <div
-                  style={{ width: `${totalDevices > 0 ? (offlineDevices / totalDevices) * 100 : 0}%` }}
-                  className="bg-rose-500 h-full transition-all"
-                  title="Offline Devices"
+                  style={{ width: `${totalDevices > 0 ? (noReading / totalDevices) * 100 : 0}%` }}
+                  className="bg-slate-400 h-full transition-all"
+                  title="No reading"
                 />
               </div>
             </div>
@@ -347,37 +328,37 @@ export const SuperAdminDashboard: React.FC = () => {
             <div className="flex items-center justify-between mb-2.5">
               <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
                 <Activity className="w-4 h-4 text-brand-600" />
-                <span>NOC Core Fleet Telemetry {selectedTenantSlug ? `(${selectedTenantSlug})` : '(Global Fleet)'}</span>
+                <span>Connections {selectedTenantSlug ? `(${selectedTenantSlug})` : '(Global Fleet)'}</span>
               </h3>
-              <span className="text-xs font-medium text-slate-500">Real database counts</span>
+              <span className="text-xs font-medium text-slate-500"></span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               <StatCard
-                title="Total Online"
+                title="Online now"
                 value={totalOnline.toLocaleString()}
-                subtitle={kpis.onlineRatio != null ? `${kpis.onlineRatio}% operational` : 'Fleet active'}
+                subtitle={kpis.onlineRatio != null ? `${kpis.onlineRatio}% of all` : ''}
                 icon={Users}
                 variant="sky"
               />
               <StatCard
-                title="Total PPPoE"
+                title="PPPoE"
                 value={pppoeCount.toLocaleString()}
-                subtitle={totalOnline > 0 ? `${Math.round(pppoePct * 100)}% of online` : '0% of online'}
+                subtitle={`${Math.round(pppoePct * 100)}% of connections`}
                 icon={Radio}
                 variant="teal"
               />
               <StatCard
-                title="Total IPoE"
+                title="IPoE or static"
                 value={ipoeCount.toLocaleString()}
-                subtitle={totalOnline > 0 ? `${Math.round(ipoePct * 100)}% of online` : '0% of online'}
+                subtitle={`${Math.round(ipoePct * 100)}% of connections`}
                 icon={Server}
                 variant="emerald"
               />
               <StatCard
-                title="Total Sessions & Hits"
-                value={natCount.toLocaleString()}
-                subtitle="CWMP informs & conntrack"
+                title="ACS sessions"
+                value={(health.acs?.activeSessions ?? 0).toLocaleString()}
+                subtitle="Open now"
                 icon={Activity}
                 variant="amber"
               />
@@ -385,9 +366,9 @@ export const SuperAdminDashboard: React.FC = () => {
           </div>
 
           {/* SECTION 3: SERVER RESOURCE GAUGES (CLEAN LIGHT CARDS) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {/* Sub-card 1: CPU USAGE */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center space-x-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center space-x-3.5 shadow-card">
               <div className="relative w-12 h-12 shrink-0">
                 <svg className="w-12 h-12 transform -rotate-90" viewBox="0 0 36 36">
                   <path
@@ -407,17 +388,17 @@ export const SuperAdminDashboard: React.FC = () => {
                     d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                   />
                 </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-slate-900 tabular-nums">{sys.cpuPercent}%</span>
+                <span className="absolute inset-0 flex items-center justify-center text-2xs font-semibold text-slate-900 tabular-nums">{sys.cpuPercent}%</span>
               </div>
               <div className="text-xs leading-tight">
-                <p className="font-semibold text-xs text-slate-500">CPU Usage</p>
+                <p className="font-semibold text-xs text-slate-500">Processor</p>
                 <p className="text-slate-900 font-semibold mt-0.5">{sys.cpuCores} cores</p>
-                <p className="text-[11px] text-slate-500 font-mono mt-0.5">load {sys.loadAvg}</p>
+                <p className="text-2xs text-slate-500 font-mono mt-0.5">load {sys.loadAvg}</p>
               </div>
             </div>
 
             {/* Sub-card 2: MEMORY */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center space-x-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center space-x-3.5 shadow-card">
               <div className="relative w-12 h-12 shrink-0">
                 <svg className="w-12 h-12 transform -rotate-90" viewBox="0 0 36 36">
                   <path
@@ -437,17 +418,17 @@ export const SuperAdminDashboard: React.FC = () => {
                     d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                   />
                 </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-slate-900 tabular-nums">{sys.memoryPercent}%</span>
+                <span className="absolute inset-0 flex items-center justify-center text-2xs font-semibold text-slate-900 tabular-nums">{sys.memoryPercent}%</span>
               </div>
               <div className="text-xs leading-tight">
                 <p className="font-semibold text-xs text-slate-500">Memory</p>
                 <p className="text-slate-900 font-semibold mt-0.5 font-mono">{sys.memoryUsedGb} GB</p>
-                <p className="text-[11px] text-slate-500 font-mono mt-0.5">of {sys.memoryTotalGb} GB ({sys.memoryFreeGb} GB free)</p>
+                <p className="text-2xs text-slate-500 font-mono mt-0.5">of {sys.memoryTotalGb} GB ({sys.memoryFreeGb} GB free)</p>
               </div>
             </div>
 
             {/* Sub-card 3: DISK */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center space-x-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center space-x-3.5 shadow-card">
               <div className="relative w-12 h-12 shrink-0">
                 <svg className="w-12 h-12 transform -rotate-90" viewBox="0 0 36 36">
                   <path
@@ -467,23 +448,23 @@ export const SuperAdminDashboard: React.FC = () => {
                     d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                   />
                 </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-slate-900 tabular-nums">{sys.diskPercent != null ? `${sys.diskPercent}%` : '—'}</span>
+                <span className="absolute inset-0 flex items-center justify-center text-2xs font-semibold text-slate-900 tabular-nums">{sys.diskPercent != null ? `${sys.diskPercent}%` : '—'}</span>
               </div>
               <div className="text-xs leading-tight">
                 <p className="font-semibold text-xs text-slate-500">Disk</p>
                 <p className="text-slate-900 font-semibold mt-0.5 font-mono">{sys.diskUsedGb != null ? `${sys.diskUsedGb} GB` : 'Not reported'}</p>
-                <p className="text-[11px] text-slate-500 font-mono mt-0.5">of {sys.diskTotalGb} GB ({sys.diskFreeGb} GB free)</p>
+                <p className="text-2xs text-slate-500 font-mono mt-0.5">of {sys.diskTotalGb} GB ({sys.diskFreeGb} GB free)</p>
               </div>
             </div>
 
             {/* Sub-card 4: LAST REBOOT / UPTIME */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center justify-between shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center justify-between shadow-card">
               <div className="text-xs leading-tight space-y-1">
-                <p className="font-semibold text-xs text-slate-500">Last Reboot / Uptime</p>
+                <p className="font-semibold text-xs text-slate-500">Server running for</p>
                 <p className="text-slate-900 font-semibold text-sm">{sys.uptimeFormatted}</p>
-                <p className="text-[11px] text-slate-500">{sys.bootDate}</p>
+                <p className="text-2xs text-slate-500">{sys.bootDate}</p>
               </div>
-              <div className="w-10 h-10 rounded-full bg-amber-50 border border-[#FCD34D] flex items-center justify-center text-amber-500 shrink-0">
+              <div className="w-10 h-10 rounded-full bg-amber-50 border border-amber-300 flex items-center justify-center text-amber-500 shrink-0">
                 <Clock className="w-5 h-5" />
               </div>
             </div>
@@ -491,112 +472,13 @@ export const SuperAdminDashboard: React.FC = () => {
 
           {/* SECTION 4: INTERFACE BANDWIDTH & SESSION MIX */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* LEFT 65%: INTERFACE BANDWIDTH CHART */}
-            <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center space-x-2">
-                  <Activity className="w-4 h-4 text-brand-600" />
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Platform Interface Bandwidth {selectedTenantSlug ? `(${selectedTenantSlug})` : '(Global Ingress/Egress)'}
-                  </h3>
-                </div>
-
-                <div className="flex items-center space-x-2">
-                  <select
-                    value={selectedInterface}
-                    onChange={(e) => setSelectedInterface(e.target.value)}
-                    className="bg-slate-50 border border-slate-200 text-xs font-mono font-semibold rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                  >
-                    <option value="ens1f0">ens1f0 (WAN)</option>
-                    <option value="ens1f1">ens1f1 (LAN)</option>
-                    <option value="vlan100">vlan100 (TR-069)</option>
-                    <option value="trunk0">trunk0 (Core)</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    className="px-3 py-1.5 text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white rounded-lg shadow-xs transition"
-                  >
-                    Set Default
-                  </button>
-                </div>
-              </div>
-
-              {/* Live Chart Area */}
-              <div className="relative w-full h-56 pt-2">
-                <div className="absolute inset-0 flex flex-col justify-between text-[11px] font-mono text-slate-400 pointer-events-none select-none pb-6">
-                  <div className="border-b border-slate-100 flex justify-between pr-2">
-                    <span>4.00 Gbps</span>
-                  </div>
-                  <div className="border-b border-slate-100 flex justify-between pr-2">
-                    <span>3.00 Gbps</span>
-                  </div>
-                  <div className="border-b border-slate-100 flex justify-between pr-2">
-                    <span>2.00 Gbps</span>
-                  </div>
-                  <div className="border-b border-slate-100 flex justify-between pr-2">
-                    <span>1.00 Gbps</span>
-                  </div>
-                  <div className="border-b border-slate-100 flex justify-between pr-2">
-                    <span>0 bps</span>
-                  </div>
-                </div>
-
-                <svg className="w-full h-48 pl-16 pr-4 overflow-visible" preserveAspectRatio="none" viewBox="0 0 600 200">
-                  <defs>
-                    <linearGradient id="saRxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                      <stop offset="0%" stopColor="#334155" stopOpacity="0.15" />
-                      <stop offset="100%" stopColor="#334155" stopOpacity="0.0" />
-                    </linearGradient>
-                    <linearGradient id="saTxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                      <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.25" />
-                      <stop offset="100%" stopColor="#0EA5E9" stopOpacity="0.0" />
-                    </linearGradient>
-                  </defs>
-
-                  <path
-                    d="M 0,45 Q 150,42 300,55 T 600,48 L 600,200 L 0,200 Z"
-                    fill="url(#saRxGrad)"
-                  />
-                  <path
-                    d="M 0,45 Q 150,42 300,55 T 600,48"
-                    fill="none"
-                    stroke="#334155"
-                    strokeWidth="2.5"
-                  />
-                  <path
-                    d="M 0,185 Q 150,182 300,188 T 600,184"
-                    fill="none"
-                    stroke="#0EA5E9"
-                    strokeWidth="2.5"
-                  />
-                </svg>
-
-                <div className="flex justify-between pl-16 pr-4 text-[11px] font-mono text-slate-400 mt-2">
-                  {[5, 4, 3, 2, 1, 0].map((sec) => {
-                    const d = new Date(lastUpdated.getTime() - sec * 2000);
-                    return <span key={sec}>{d.toLocaleTimeString('en-GB')}</span>;
-                  })}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-center space-x-6 text-xs font-semibold text-slate-600 pt-3 border-t border-slate-100">
-                <div className="flex items-center space-x-2">
-                  <span className="w-3 h-3 rounded-full bg-slate-700" />
-                  <span>Received ({totalOnline > 0 ? `${(totalOnline * 1.85).toFixed(1)} Mbps` : '0.00 Gbps'})</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <span className="w-3 h-3 rounded-full bg-[#0EA5E9]" />
-                  <span>Transmitted ({totalOnline > 0 ? `${(totalOnline * 0.45).toFixed(1)} Mbps` : '0.00 Gbps'})</span>
-                </div>
-              </div>
-            </div>
+            <ServerTraffic network={sys.network} />
 
             {/* RIGHT 35%: SESSION MIX DONUT */}
             <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4 flex flex-col justify-between">
               <div className="flex items-center space-x-2">
                 <Layers className="w-4 h-4 text-emerald-600" />
-                <h3 className="text-sm font-semibold text-slate-900">Session Mix</h3>
+                <h3 className="text-sm font-semibold text-slate-900">PPPoE and IPoE</h3>
               </div>
 
               <div className="relative flex items-center justify-center py-4">
@@ -605,7 +487,7 @@ export const SuperAdminDashboard: React.FC = () => {
                     cx="50"
                     cy="50"
                     r="38"
-                    stroke="#E2E8F0"
+                    stroke="#DDE3EC"
                     strokeWidth="14"
                     fill="none"
                   />
@@ -615,7 +497,7 @@ export const SuperAdminDashboard: React.FC = () => {
                     r="38"
                     stroke="#1877F2"
                     strokeWidth="14"
-                    strokeDasharray={`${totalOnline > 0 ? Math.round(pppoePct * 239) : 0} 240`}
+                    strokeDasharray={`${Math.round(pppoePct * 239)} 240`}
                     fill="none"
                     strokeLinecap="butt"
                   />
@@ -625,31 +507,31 @@ export const SuperAdminDashboard: React.FC = () => {
                     r="38"
                     stroke="#10B981"
                     strokeWidth="14"
-                    strokeDasharray={`${totalOnline > 0 ? Math.round(ipoePct * 239) : 0} 240`}
-                    strokeDashoffset={`-${totalOnline > 0 ? Math.round(pppoePct * 239) : 0}`}
+                    strokeDasharray={`${Math.round(ipoePct * 239)} 240`}
+                    strokeDashoffset={`-${Math.round(pppoePct * 239)}`}
                     fill="none"
                     strokeLinecap="butt"
                   />
                 </svg>
 
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
-                  <span className="text-xl font-semibold text-slate-900">{totalOnline.toLocaleString()}</span>
-                  <span className="text-[11px] uppercase font-semibold text-slate-400">Total Live</span>
+                  <span className="text-xl font-semibold text-slate-900">{mixTotal.toLocaleString()}</span>
+                  <span className="text-2xs font-semibold text-slate-400">connections</span>
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2 text-center pt-3 border-t border-slate-100">
                 <div className="p-2 rounded-xl bg-brand-50/60">
                   <span className="block text-base font-semibold text-brand-600">{pppoeCount.toLocaleString()}</span>
-                  <span className="text-[11px] font-semibold text-slate-600 uppercase">PPPoE ({totalOnline > 0 ? Math.round(pppoePct * 100) : 0}%)</span>
+                  <span className="text-2xs font-semibold text-slate-600 ">PPPoE ({Math.round(pppoePct * 100)}%)</span>
                 </div>
                 <div className="p-2 rounded-xl bg-emerald-50/60">
                   <span className="block text-base font-semibold text-emerald-700">{ipoeCount.toLocaleString()}</span>
-                  <span className="text-[11px] font-semibold text-slate-600 uppercase">IPoE ({totalOnline > 0 ? Math.round(ipoePct * 100) : 0}%)</span>
+                  <span className="text-2xs font-semibold text-slate-600 ">IPoE ({Math.round(ipoePct * 100)}%)</span>
                 </div>
                 <div className="p-2 rounded-xl bg-slate-50">
                   <span className="block text-base font-semibold text-slate-800">{totalOnline.toLocaleString()}</span>
-                  <span className="text-[11px] font-semibold text-slate-500 uppercase">Online</span>
+                  <span className="text-2xs font-semibold text-slate-500 ">Online</span>
                 </div>
               </div>
             </div>
@@ -690,13 +572,13 @@ export const SuperAdminDashboard: React.FC = () => {
               <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                 <div className="flex items-center space-x-2">
                   <Building2 className="w-4 h-4 text-brand-600" />
-                  <h3 className="text-sm font-semibold text-slate-900">Operator Tenant Portals</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">Operators</h3>
                 </div>
                 <button
                   onClick={() => navigate('/superadmin/tenants')}
                   className="text-xs text-brand-600 hover:text-brand-700 font-semibold flex items-center space-x-1"
                 >
-                  <span>Manage All Tenants</span>
+                  <span>All operators</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -714,12 +596,12 @@ export const SuperAdminDashboard: React.FC = () => {
                   >
                     <div>
                       <p className="text-xs font-semibold text-slate-800">{t.displayName || t.name}</p>
-                      <p className="text-xs text-slate-500 font-mono">slug: {t.slug}</p>
+                      <p className="text-xs text-slate-500 font-mono">{t.slug}</p>
                     </div>
                     <div className="flex items-center space-x-2">
-                      <Badge variant="success">Active</Badge>
+                      <Badge variant={!t.status || t.status === 'active' ? 'success' : t.status === 'trial' ? 'info' : 'danger'}>{t.status === 'trial' ? 'Trial' : !t.status || t.status === 'active' ? 'Active' : 'Suspended'}</Badge>
                       <span className="text-xs text-brand-600 font-semibold">
-                        {selectedTenantSlug === t.slug ? '✓ Scoped' : 'Filter Fleet →'}
+                        {selectedTenantSlug === t.slug ? 'Showing' : 'Show only this'}
                       </span>
                     </div>
                   </div>
@@ -736,10 +618,9 @@ export const SuperAdminDashboard: React.FC = () => {
                 <div className="flex items-center space-x-2">
                   <Radio className="w-4 h-4 text-emerald-700 animate-pulse" />
                   <h3 className="text-sm font-semibold text-slate-900">
-                    Live Reporting ONT / CPE Fleet ({totalOnline})
+                    Online routers ({totalOnline})
                   </h3>
                 </div>
-                <Badge variant="success" dot>Active Fleet</Badge>
               </div>
 
               {data?.reportingDevices && data.reportingDevices.length > 0 ? (
@@ -752,14 +633,14 @@ export const SuperAdminDashboard: React.FC = () => {
                           <Badge variant="success" dot>Online</Badge>
                         </div>
                         <p className="text-xs text-slate-500">
-                          Operator: <span className="font-semibold text-brand-600">{(typeof d?.tenantId === 'object' ? d?.tenantId?.displayName : d?.tenantSlug) || 'Global'}</span> · {d?.manufacturer} {d?.modelName || 'GPON ONT'}
+                          Operator: <span className="font-semibold text-brand-600">{(typeof d?.tenantId === 'object' ? d?.tenantId?.displayName : d?.tenantSlug) || 'No operator'}</span> · {d?.manufacturer} {d?.modelName || ''}
                         </p>
                       </div>
                       <div className="text-right">
                         <span className="text-xs font-mono font-semibold text-emerald-700">
                           {d?.currentRxPowerDbm != null ? `${d.currentRxPowerDbm} dBm` : 'Online'}
                         </span>
-                        <p className="text-[11px] text-slate-400 font-mono">
+                        <p className="text-2xs text-slate-400 font-mono">
                           {d?.lastInform ? new Date(d.lastInform).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live'}
                         </p>
                       </div>
@@ -767,8 +648,8 @@ export const SuperAdminDashboard: React.FC = () => {
                   ))}
                 </div>
               ) : (
-                <div className="py-8 text-center text-xs text-slate-400 italic">
-                  No active reporting ONTs online at this moment.
+                <div className="py-8 text-center text-xs text-slate-400 ">
+                  No router is online now.
                 </div>
               )}
             </div>
@@ -779,7 +660,7 @@ export const SuperAdminDashboard: React.FC = () => {
                 <div className="flex items-center space-x-2">
                   <Power className="w-4 h-4 text-rose-700" />
                   <h3 className="text-sm font-semibold text-slate-900">
-                    Offline / Unreachable Fleet ({kpis.offlineDevices || 0})
+                    Offline routers ({kpis.offlineDevices || 0})
                   </h3>
                 </div>
                 <Badge variant="danger" dot>Offline</Badge>
@@ -795,7 +676,7 @@ export const SuperAdminDashboard: React.FC = () => {
                           <Badge variant="danger" dot>Offline</Badge>
                         </div>
                         <p className="text-xs text-slate-500">
-                          Operator: <span className="font-semibold text-brand-600">{(typeof d?.tenantId === 'object' ? d?.tenantId?.displayName : d?.tenantSlug) || 'Global'}</span> · {d?.manufacturer} {d?.modelName || 'GPON ONT'}
+                          Operator: <span className="font-semibold text-brand-600">{(typeof d?.tenantId === 'object' ? d?.tenantId?.displayName : d?.tenantSlug) || 'No operator'}</span> · {d?.manufacturer} {d?.modelName || ''}
                         </p>
                       </div>
                       <div className="text-right">
@@ -807,8 +688,8 @@ export const SuperAdminDashboard: React.FC = () => {
                   ))}
                 </div>
               ) : (
-                <div className="py-8 text-center text-xs text-slate-400 italic">
-                  No devices are offline across the platform.
+                <div className="py-8 text-center text-xs text-slate-400 ">
+                  No router is offline.
                 </div>
               )}
             </div>
@@ -820,13 +701,13 @@ export const SuperAdminDashboard: React.FC = () => {
       <Modal
         isOpen={isHitsModalOpen}
         onClose={() => setIsHitsModalOpen(false)}
-        title="TR-069 CWMP Gateway Configuration (Super Admin Global)"
-        subtitle="Telecom listener parameters and endpoint mapping across all operators."
+        title="ACS server address"
+        subtitle="Put this address in the routers."
         maxWidth="lg"
       >
         <div className="space-y-4 text-xs font-sans">
           <div className="p-3 bg-brand-50 border border-brand-200 rounded-xl space-y-1">
-            <span className="text-[11px] font-semibold uppercase text-brand-700">Dedicated TR-069 ACS URL</span>
+            <span className="text-2xs font-semibold text-brand-700">ACS address</span>
             <div className="flex items-center justify-between">
               <span className="font-mono font-semibold text-brand-900 select-all">{activeCwmpUrl}</span>
               <Button size="sm" variant="secondary" onClick={handleCopyUrl} className="h-7 text-xs">
@@ -838,12 +719,12 @@ export const SuperAdminDashboard: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="p-3 border border-slate-200 rounded-xl bg-slate-50">
-              <span className="text-[11px] text-slate-500 font-semibold block">CWMP Informs Received</span>
-              <span className="text-base font-semibold text-slate-900 tabular-nums">{natCount}</span>
+              <span className="text-2xs text-slate-500 font-semibold block">ACS sessions open</span>
+              <span className="text-base font-semibold text-slate-900 tabular-nums">{health.acs?.activeSessions ?? 0}</span>
             </div>
             <div className="p-3 border border-slate-200 rounded-xl bg-slate-50">
-              <span className="text-[11px] text-slate-500 font-semibold block">Listening Port</span>
-              <span className="text-base font-semibold text-emerald-600 tabular-nums">Port 7547 TCP</span>
+              <span className="text-2xs text-slate-500 font-semibold block">Port</span>
+              <span className="text-base font-semibold text-emerald-600 tabular-nums">7547</span>
             </div>
           </div>
 

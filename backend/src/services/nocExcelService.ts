@@ -131,7 +131,7 @@ export class NocExcelService {
     ]);
 
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'AI ISP OS TEEVRA NOC';
+    wb.creator = 'AI ISP OS';
     wb.created = new Date();
 
     // Sheet 1: OLT Summary
@@ -371,7 +371,7 @@ export class NocExcelService {
 
     const arrBuf = await wb.xlsx.writeBuffer();
     const buffer = Buffer.from(arrBuf);
-    const filename = `teevra_noc_${rt}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const filename = `network_report_${rt}_${new Date().toISOString().slice(0, 10)}.xlsx`;
     return { buffer, filename };
   }
 }

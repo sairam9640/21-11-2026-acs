@@ -59,11 +59,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (token) {
         api.setToken(token);
-        const res = await api.getMe();
+        let res = await api.getMe();
+        // A server that is restarting says nothing about this sign-in: wait for it instead of signing the person out.
+        for (let i = 0; i < 20 && !res.success && (!res.status || res.status >= 500 || res.status === 429); i++) {
+          await new Promise((done) => setTimeout(done, 3000));
+          res = await api.getMe();
+        }
         if (res.success && res.user) {
           setUser(res.user);
           if (res.tenant) setTenant(res.tenant);
-        } else {
+        } else if (res.status === 401 || res.status === 403 || res.status === 404) {
           api.setToken(null);
         }
       }

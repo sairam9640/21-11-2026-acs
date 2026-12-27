@@ -4,6 +4,8 @@ import { MobileShell } from '../../components/layout/MobileShell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
+import { dateTime, TICKET_KINDS, ticketState, ticketTone } from '../../utils/names.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 
 export const CustomerSupport: React.FC = () => {
@@ -16,6 +18,21 @@ export const CustomerSupport: React.FC = () => {
     },
   ]);
   const [isChatLoading, setIsChatLoading] = useState(false);
+  const [kind, setKind] = useState('NO_INTERNET');
+  const [text, setText] = useState('');
+  const [isSending, setIsSending] = useState(false);
+
+  const sendComplaint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSending(true);
+    const name = TICKET_KINDS.find(([id]) => id === kind)?.[1] || 'Help';
+    const res = await api.createCustomerTicket({ subject: name, description: text.trim(), category: kind });
+    setIsSending(false);
+    if (!res.success) return toast.error(res.error || 'Your complaint was not sent');
+    toast.success('We got your complaint.');
+    setText('');
+    fetchTickets();
+  };
 
   const fetchTickets = async () => {
     const res = await api.getCustomerTickets();
@@ -85,26 +102,39 @@ export const CustomerSupport: React.FC = () => {
           </form>
         </div>
 
+        <form onSubmit={sendComplaint} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          <h3 className="text-sm font-semibold text-slate-900">Send a complaint</h3>
+          <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="What is wrong" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+            {TICKET_KINDS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={2000} required minLength={5} placeholder="Tell us what happened" aria-label="Tell us what happened" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          <Button type="submit" className="w-full" isLoading={isSending}>Send</Button>
+        </form>
+
         {/* Existing Tickets Card */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-card">
           <div className="flex justify-between items-center border-b border-slate-200 pb-2">
             <h3 className="text-xs font-semibold text-slate-900 flex items-center space-x-2">
               <Ticket className="w-4 h-4 text-emerald-700" />
-              <span>Service Tickets</span>
+              <span>Your complaints</span>
             </h3>
           </div>
 
           <div className="space-y-2">
             {tickets.length === 0 ? (
-              <p className="text-xs text-slate-400 py-3 text-center">No active service tickets.</p>
+              <p className="text-xs text-slate-400 py-3 text-center">You have not sent any.</p>
             ) : (
               tickets.map((t) => (
                 <div key={t._id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
                   <div className="flex justify-between items-start">
                     <p className="text-xs font-semibold text-slate-800">{t.subject}</p>
-                    <Badge variant={t.status === 'resolved' ? 'success' : 'info'}>{t.status}</Badge>
+                    <Badge variant={ticketTone(t.status)} dot>{ticketState(t.status)}</Badge>
                   </div>
-                  <p className="text-xs text-slate-500 font-mono">{t.ticketNumber}</p>
+                  {t.description && <p className="text-sm text-slate-700">{t.description}</p>}
+                  <p className="text-xs text-slate-500">{t.ticketNumber}, {dateTime(t.createdAt)}</p>
+                  {(t.comments || []).map((c: any, i: number) => (
+                    <p key={i} className="rounded-lg bg-white px-3 py-2 text-sm text-slate-800">{c.message}<span className="block text-2xs text-slate-500">{dateTime(c.createdAt)}</span></p>
+                  ))}
                 </div>
               ))
             )}

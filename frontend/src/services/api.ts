@@ -113,6 +113,7 @@ class ApiService {
           error: response.ok
             ? 'Server returned non-JSON response'
             : `Server Error (${response.status}): Service temporarily unavailable`,
+          status: response.status,
           correlationId: response.headers.get('x-correlation-id') || correlationId,
         };
       }
@@ -124,6 +125,7 @@ class ApiService {
         return {
           success: false,
           error: data.error || `HTTP error ${response.status}`,
+          status: response.status,
           correlationId: response.headers.get('x-correlation-id') || correlationId,
         };
       }
@@ -280,6 +282,10 @@ class ApiService {
   }
 
   /** Generic PUT — for calling arbitrary authenticated endpoints */
+  async patch(endpoint: string, body?: any) {
+    return this.request(endpoint, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined });
+  }
+
   async put(endpoint: string, body?: any) {
     return this.request(endpoint, {
       method: 'PUT',
@@ -1623,7 +1629,7 @@ class ApiService {
   }
 
   // =========================================================================
-  // TEEVRA-Style NOC Monitoring APIs (/api/v1/operator/noc/* & /api/v1/noc/*)
+  // NOC Monitoring APIs (/api/v1/operator/noc/* & /api/v1/noc/*)
   // =========================================================================
 
   async getNocDashboard(targetId?: string) {

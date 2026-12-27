@@ -49,14 +49,11 @@ export const StateWrapper: React.FC<StateWrapperProps> = ({
   // 1. Initial Loading State — Only block the screen if there is no data at all yet
   if (isLoading && !hasExistingData) {
     return (
-      <div className="w-full p-8 flex flex-col items-center justify-center min-h-[300px] space-y-4 bg-white border border-slate-200 rounded-xl shadow-xs animate-fadeIn">
-        <Loader2 className="w-8 h-8 text-brand-600 animate-spin" />
-        <p className="text-slate-500 text-sm font-medium animate-pulse">Loading…</p>
-        <div className="w-full max-w-md space-y-3 pt-4">
-          <div className="h-4 bg-slate-100 rounded animate-pulse w-3/4"></div>
-          <div className="h-4 bg-slate-100 rounded animate-pulse w-full"></div>
-          <div className="h-4 bg-slate-100 rounded animate-pulse w-5/6"></div>
-        </div>
+      <div className="w-full space-y-4 rounded-xl border border-slate-200 bg-white p-6 animate-fadeIn" role="status" aria-label="Loading">
+        <div className="h-5 w-48 animate-pulse rounded bg-slate-100" />
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="h-10 animate-pulse rounded-lg bg-slate-100" style={{ opacity: 1 - i * 0.17 }} />
+        ))}
       </div>
     );
   }
@@ -157,7 +154,7 @@ export const StateWrapper: React.FC<StateWrapperProps> = ({
       {lastUpdated && (
         <div className="flex items-center justify-end space-x-2 text-xs text-slate-500 mb-2">
           <Clock className="w-3.5 h-3.5 text-slate-400" />
-          <span>Last synchronized: {new Date(lastUpdated).toLocaleTimeString()}</span>
+          <span>Updated {new Date(lastUpdated).toLocaleTimeString()}</span>
           {onRefresh && (
             <button
               onClick={onRefresh}

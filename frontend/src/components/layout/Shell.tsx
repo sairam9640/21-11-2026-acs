@@ -1,45 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import {
-  LayoutDashboard,
-  Users,
-  Radio,
-  Server,
-  AlertTriangle,
-  Ticket,
-  Settings,
-  Bell,
-  LogOut,
-  Building2,
-  Shield,
-  Activity,
-  ChevronRight,
-  ChevronDown,
-  Menu,
-  X,
-  Eye,
-  ArrowLeft,
-  CreditCard,
-  TrendingUp,
-  BarChart3,
-  Cpu,
-  Tv,
-  HelpCircle,
-  CheckSquare,
-  DownloadCloud,
-  CheckCircle2,
-  Clock,
-  Sliders,
-  Home,
-  Network,
-  MapPin,
-  User as UserIcon,
-} from 'lucide-react';
+import { ArrowLeft, Bell, ChevronRight, Eye, LogOut, Menu, Search, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
-import { Button } from '../ui/Button.js';
 import { api } from '../../services/api.js';
 import { canOpenOperatorPage } from '../../config/access.js';
+import { CUSTOMER_AREAS, OPERATOR_AREAS, SUPERADMIN_AREAS, pageMatch, type NavArea } from '../../config/navigation.js';
+import { QuickSearch } from './QuickSearch.js';
 
 export interface ShellProps {
   children: React.ReactNode;
@@ -52,851 +19,370 @@ export interface ShellProps {
   cwmpOnline?: boolean | null;
 }
 
-interface NavChild {
-  label: string;
-  path: string;
-  matchPrefixes?: string[];
-  exact?: boolean;
-}
+const HOME = { superadmin: '/superadmin/dashboard', operator: '/operator/dashboard', customer: '/customer/home', technician: '/tech/jobs' };
+const LOGIN = { superadmin: '/superadmin/login', operator: '/operator/login', customer: '/customer/login', technician: '/tech/login' };
+const ROLE_TE: Record<string, string> = {
+  super_admin: 'సూపర్ అడ్మిన్', operator_admin: 'ఆపరేటర్ అడ్మిన్', noc_operator: 'నెట్‌వర్క్ సిబ్బంది', support_agent: 'సపోర్ట్ సిబ్బంది',
+  fiber_planner: 'ఫైబర్ ప్లానర్', accountant: 'అకౌంటెంట్', technician: 'టెక్నీషియన్', customer: 'కస్టమర్',
+};
 
-interface NavSection {
-  id: string;
-  label: string;
-  path?: string;
-  icon: React.ComponentType<{ className?: string }>;
-  children?: NavChild[];
-}
-
-export const Shell: React.FC<ShellProps> = ({
-  children,
-  portalType,
-  title,
-  subtitle,
-  breadcrumbs = [],
-  primaryAction,
-  lastUpdated,
-  cwmpOnline,
-}) => {
-  const location = useLocation();
+export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subtitle, breadcrumbs = [], primaryAction, lastUpdated, cwmpOnline }) => {
+  const { pathname } = useLocation();
   const navigate = useNavigate();
   const { user, tenant, isImpersonating, exitImpersonation, logout } = useAuth();
   const { lang, setLang, t } = useLanguage();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [cwmpActive, setCwmpActive] = useState<boolean | null>(
-    typeof cwmpOnline === 'boolean' ? cwmpOnline : null
-  );
-  const [syncStamp, setSyncStamp] = useState<Date>(() =>
-    lastUpdated ? new Date(lastUpdated) : new Date()
-  );
+  const te = lang === 'te';
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [acsOn, setAcsOn] = useState<boolean | null>(typeof cwmpOnline === 'boolean' ? cwmpOnline : null);
 
   useEffect(() => {
     if (typeof cwmpOnline === 'boolean') {
-      setCwmpActive(cwmpOnline);
+      setAcsOn(cwmpOnline);
+      return;
     }
-  }, [cwmpOnline]);
-
-  useEffect(() => {
-    if (lastUpdated) {
-      setSyncStamp(new Date(lastUpdated));
-    }
-  }, [lastUpdated]);
-
-  // Single lightweight CWMP status fetch on mount if caller didn't provide it
-  useEffect(() => {
-    if (portalType !== 'operator' || typeof cwmpOnline === 'boolean') return;
-    let cancelled = false;
+    if (portalType !== 'operator') return;
+    let gone = false;
     api
       .getCwmpStatus()
-      .then((res) => {
-        if (!cancelled && res?.success) {
-          setCwmpActive(res.status !== 'offline');
-          setSyncStamp(new Date());
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setCwmpActive(null);
-      });
+      .then((res) => !gone && res?.success && setAcsOn(res.status !== 'offline'))
+      .catch(() => !gone && setAcsOn(null));
     return () => {
-      cancelled = true;
+      gone = true;
     };
   }, [portalType, cwmpOnline]);
 
-  const operatorNav: NavSection[] = useMemo(
-    () => [
-      {
-        id: 'dashboard',
-        label: t('navNoc'),
-        path: '/operator/dashboard',
-        icon: LayoutDashboard,
-      },
-      {
-        id: 'tr069',
-        label: t('navTr069'),
-        icon: Cpu,
-        children: [
-          { label: 'Overview', path: '/operator/tr069/overview' },
-          { label: t('navDevices'), path: '/operator/devices', matchPrefixes: ['/operator/devices', '/operator/fleet'] },
-          { label: t('navWan'), path: '/operator/wan', matchPrefixes: ['/operator/wan', '/operator/tr069/wan'] },
-          { label: 'Remote Actions', path: '/operator/tr069/actions' },
-          { label: 'Parameter Explorer', path: '/operator/tr069/parameters' },
-          { label: 'Task History', path: '/operator/tr069/tasks' },
-          { label: 'Unmatched Devices', path: '/operator/tr069/unmatched' },
-          { label: 'SNMP Cross-Check', path: '/operator/tr069/cross-check' },
-          { label: 'Inform & Faults', path: '/operator/tr069/informs' },
-        ],
-      },
-      {
-        id: 'noc-monitoring',
-        label: 'NOC Monitoring',
-        icon: Activity,
-        children: [
-          { label: 'NOC Dashboard', path: '/operator/noc', exact: true },
-          { label: 'OLT Management', path: '/operator/noc/olts' },
-          { label: 'PON Monitoring', path: '/operator/noc/pon' },
-          { label: 'ONT Monitoring', path: '/operator/noc/onts', matchPrefixes: ['/operator/noc/onts', '/operator/noc/ont'] },
-          { label: 'Optical Power', path: '/operator/noc/optical' },
-          { label: 'Network Alerts', path: '/operator/noc/alerts' },
-          { label: 'Historical Reports', path: '/operator/noc/history' },
-          { label: 'Excel Reports', path: '/operator/noc/reports' },
-          { label: 'SNMP Configuration', path: '/operator/noc/snmp-config' },
-          { label: 'Vendor Profiles', path: '/operator/noc/vendors' },
-          { label: 'Collection Logs', path: '/operator/noc/logs' },
-        ],
-      },
-      {
-        id: 'fiber-gis',
-        label: t('navGis'),
-        path: '/operator/gis',
-        icon: MapPin,
-      },
-      {
-        id: 'network',
-        label: t('navNetwork'),
-        icon: Server,
-        children: [
-          { label: 'SNMP & OLT Monitor', path: '/operator/snmp' },
-          { label: 'OLT PON & ONU Fleet', path: '/operator/onu-fleet' },
-          { label: t('navGis'), path: '/operator/gis' },
-          { label: t('navIncidents'), path: '/operator/incidents', matchPrefixes: ['/operator/incidents', '/operator/tickets'] },
-        ],
-      },
-      {
-        id: 'customers',
-        label: t('navCustomers'),
-        path: '/operator/customers',
-        icon: Users,
-      },
-      {
-        id: 'billing',
-        label: t('navBilling'),
-        icon: CreditCard,
-        children: [
-          { label: t('navPlans'), path: '/operator/plans' },
-          { label: t('navGateways'), path: '/operator/payments/gateways' },
-          { label: t('navReconciliation'), path: '/operator/payments/reconciliation' },
-        ],
-      },
-      {
-        id: 'iptv',
-        label: t('navIptv'),
-        path: '/operator/iptv',
-        icon: Tv,
-      },
-      {
-        id: 'reports',
-        label: t('navReports'),
-        icon: TrendingUp,
-        children: [
-          { label: 'Operator Reports', path: '/operator/reports' },
-          { label: t('navAnalytics'), path: '/operator/analytics' },
-        ],
-      },
-      {
-        id: 'firmware',
-        label: t('navFirmware'),
-        path: '/operator/firmware',
-        icon: DownloadCloud,
-      },
-      {
-        id: 'tasks',
-        label: t('navTasks'),
-        icon: CheckSquare,
-        children: [
-          { label: 'CWMP Task Queue', path: '/operator/tr069/tasks' },
-          { label: t('navAutomation'), path: '/operator/automation' },
-          { label: t('navApprovals'), path: '/operator/approvals' },
-          { label: t('navTechs'), path: '/operator/technicians' },
-        ],
-      },
-      {
-        id: 'administration',
-        label: t('navAdmin'),
-        icon: Sliders,
-        children: [
-          { label: 'Inventory', path: '/operator/inventory' },
-          { label: t('navWarehouse'), path: '/operator/inventory/warehouse' },
-          { label: t('navAi'), path: '/operator/ai' },
-          { label: t('navWhatsapp'), path: '/operator/whatsapp-chat', matchPrefixes: ['/operator/whatsapp', '/operator/leads'] },
-        ],
-      },
-      {
-        id: 'settings',
-        label: t('navSettings'),
-        path: '/operator/settings',
-        icon: Settings,
-      },
-      {
-        id: 'help',
-        label: t('navHelp'),
-        path: '/operator/help',
-        icon: HelpCircle,
-      },
-    ],
-    [t]
-  );
-
-  const superAdminNav: NavSection[] = useMemo(
-    () => [
-      { id: 'sa-dash', label: lang === 'te' ? 'ఎగ్జిక్యూటివ్ డ్యాష్‌బోర్డ్' : 'Executive Dashboard', path: '/superadmin/dashboard', icon: LayoutDashboard },
-      { id: 'sa-map', label: lang === 'te' ? 'పెండింగ్ ఆపరేటర్ మ్యాపింగ్' : 'Pending Operator Mapping', path: '/superadmin/pending-mappings', icon: Radio },
-      { id: 'sa-tenants', label: lang === 'te' ? 'టెనెంట్ నిర్వహణ' : 'Tenant Management', path: '/superadmin/tenants', icon: Building2 },
-      { id: 'sa-users', label: lang === 'te' ? 'యూజర్లు & గ్లోబల్ రోల్స్' : 'Users & Global Roles', path: '/superadmin/users', icon: Users },
-      { id: 'sa-plans', label: lang === 'te' ? 'ప్లాన్లు & రాబడి' : 'Plans & Revenue', path: '/superadmin/plans', icon: BarChart3 },
-      { id: 'sa-health', label: lang === 'te' ? 'సిస్టమ్ ఆరోగ్యం & క్యూలు' : 'System Health & Queues', path: '/superadmin/health', icon: Activity },
-      { id: 'sa-inc', label: lang === 'te' ? 'గ్లోబల్ సమస్యలు' : 'Global Incidents', path: '/superadmin/incidents', icon: AlertTriangle },
-      { id: 'sa-audit', label: lang === 'te' ? 'ఆడిట్ లాగ్ ఎక్స్‌ప్లోరర్' : 'Audit Log Explorer', path: '/superadmin/audit', icon: Shield },
-      { id: 'sa-set', label: lang === 'te' ? 'ప్లాట్‌ఫారమ్ సెట్టింగులు' : 'Platform Settings', path: '/superadmin/settings', icon: Settings },
-    ],
-    [lang]
-  );
-
-  const customerNav: NavSection[] = useMemo(
-    () => [
-      { id: 'c-home', label: 'My Fiber Home', path: '/customer/home', icon: LayoutDashboard },
-      { id: 'c-bill', label: 'My Billing & Invoices', path: '/customer/billing', icon: CreditCard },
-      { id: 'c-wifi', label: 'Wi-Fi Settings', path: '/customer/wifi', icon: Radio },
-      { id: 'c-dev', label: 'Connected Devices', path: '/customer/devices', icon: Users },
-      { id: 'c-sup', label: 'Helpdesk & Tickets', path: '/customer/support', icon: Ticket },
-    ],
-    []
-  );
-
-  const navSections =
-    portalType === 'superadmin'
-      ? superAdminNav
-      : portalType === 'customer'
-      ? customerNav
-      : operatorNav
-          .map((section) => ({
-            ...section,
-            children: section.children?.filter((c) => isImpersonating || canOpenOperatorPage(user?.role, c.path)),
-          }))
-          .filter((section) =>
-            section.path ? isImpersonating || canOpenOperatorPage(user?.role, section.path) : section.children?.length
-          );
-
-  const isChildActive = (child: NavChild) => {
-    if (child.exact) {
-      return location.pathname === child.path;
-    }
-    if (location.pathname === child.path || location.pathname.startsWith(`${child.path}/`)) {
-      return true;
-    }
-    if (child.matchPrefixes) {
-      return child.matchPrefixes.some(
-        (prefix) => location.pathname === prefix || location.pathname.startsWith(`${prefix}/`)
-      );
-    }
-    return false;
-  };
-
-  // Determine initially expanded accordion group based on current route
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = { tr069: true };
-    return initial;
-  });
-
   useEffect(() => {
-    navSections.forEach((section) => {
-      if (section.children && section.children.some((c) => isChildActive(c))) {
-        setExpandedGroups((prev) => ({ ...prev, [section.id]: true }));
+    if (portalType !== 'operator') return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(true);
       }
-    });
-  }, [location.pathname]);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [portalType]);
 
-  const toggleGroup = (id: string) => {
-    setExpandedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
+  useEffect(() => setMenuOpen(false), [pathname]);
 
-  const handleLogout = () => {
+  // Only what this person's role may open
+  const areas = useMemo<NavArea[]>(() => {
+    if (portalType === 'superadmin') return SUPERADMIN_AREAS;
+    if (portalType === 'customer') return CUSTOMER_AREAS;
+    const may = (path: string) => isImpersonating || canOpenOperatorPage(user?.role, path);
+    return OPERATOR_AREAS.map((area) => ({
+      ...area,
+      groups: area.groups.map((g) => ({ ...g, pages: g.pages.filter((p) => may(p.path)) })).filter((g) => g.pages.length > 0),
+    })).filter((area) => area.groups.length > 0);
+  }, [portalType, user?.role, isImpersonating]);
+
+  const pages = useMemo(() => areas.flatMap((a) => a.groups.flatMap((g) => g.pages)), [areas]);
+  const openPage = useMemo(() => {
+    const best = pages.map((p) => [pageMatch(p, pathname), p] as const).sort((a, b) => b[0] - a[0])[0];
+    return best && best[0] > 0 ? best[1] : undefined;
+  }, [pages, pathname]);
+  const openArea = areas.find((a) => a.groups.some((g) => g.pages.includes(openPage!)));
+  const areaPages = openArea ? openArea.groups.reduce((n, g) => n + g.pages.length, 0) : 0;
+
+  const signOut = () => {
     logout();
-    navigate(
-      portalType === 'superadmin'
-        ? '/superadmin/login'
-        : portalType === 'customer'
-        ? '/customer/login'
-        : '/operator/login'
-    );
+    navigate(LOGIN[portalType]);
   };
+  const company = portalType === 'superadmin' ? 'AI ISP OS' : tenant?.displayName || tenant?.name || 'AI ISP OS';
+  const initials = (user?.fullName || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const roleKey = isImpersonating ? 'super_admin' : user?.role || '';
+  const roleName = te && ROLE_TE[roleKey] ? ROLE_TE[roleKey] : roleKey.replace(/_/g, ' ');
+  const updated = lastUpdated
+    ? new Date(lastUpdated).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : null;
+  const mayOpen = (path: string) => portalType === 'operator' && (isImpersonating || canOpenOperatorPage(user?.role, path));
+  const alertsPath = portalType === 'superadmin' ? '/superadmin/incidents' : pathname.startsWith('/operator/noc') ? '/operator/noc/alerts' : '/operator/incidents';
 
-  const handleExitImpersonation = () => {
-    exitImpersonation();
-    navigate('/superadmin/tenants');
-  };
+  const pageLink = (p: (typeof pages)[number], tall = false) => (
+    <Link
+      key={p.path}
+      to={p.path}
+      aria-current={p === openPage ? 'page' : undefined}
+      className={`block rounded-lg px-3 ${tall ? 'py-2.5' : 'py-[7px]'} text-sm transition-colors ${
+        p === openPage ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+      }`}
+    >
+      {p.label[lang]}
+    </Link>
+  );
 
-  const formattedSync = syncStamp.toLocaleString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-
-  const derivedSubtitle =
-    subtitle ||
-    (portalType === 'superadmin'
-      ? 'Multi-Tenant ACS Control Plane'
-      : `Tenant: ${tenant?.displayName || tenant?.slug || 'ISP Network'}`);
+  const languages = (
+    <div className="flex rounded-lg border border-slate-200 p-0.5" role="group" aria-label="Language">
+      {(['en', 'te'] as const).map((code) => (
+        <button
+          key={code}
+          type="button"
+          onClick={() => setLang(code)}
+          aria-pressed={lang === code}
+          className={`rounded-md px-2 py-1 text-xs font-medium ${lang === code ? 'bg-ink-900 text-white' : 'text-slate-500 hover:text-slate-900'}`}
+        >
+          {code === 'en' ? 'EN' : 'తెలుగు'}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
-    <div className="flex flex-col h-screen bg-slate-50 text-slate-900 overflow-hidden font-sans">
-      {/* Super Admin Active Impersonation Top Banner */}
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-50 font-sans text-slate-900">
       {isImpersonating && (
-        <div className="bg-amber-500 text-slate-950 px-4 py-1.5 text-xs font-medium flex items-center justify-between z-50 shrink-0 border-b border-amber-600">
-          <div className="flex items-center space-x-2">
-            <Eye className="w-4 h-4 shrink-0" />
-            <span>
-              <strong>Super Admin Impersonation Active:</strong> Viewing tenant{' '}
-              <span className="font-semibold underline">{tenant?.displayName || 'Tenant'}</span> (
-              <code className="bg-black/10 px-1.5 py-0.5 rounded font-mono">{tenant?.slug}</code>).
+        <div className="z-50 flex shrink-0 items-center justify-between gap-3 bg-amber-400 px-4 py-1.5 text-xs text-slate-950">
+          <span className="flex min-w-0 items-center gap-2">
+            <Eye className="h-4 w-4 shrink-0" />
+            <span className="truncate">
+              {te ? 'సూపర్ అడ్మిన్‌గా మీరు చూస్తున్న సంస్థ: ' : 'You are viewing this company as super admin: '}
+              <strong>{tenant?.displayName || tenant?.slug}</strong>
             </span>
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="bg-white text-slate-900 hover:bg-slate-50 font-semibold text-xs py-1 px-3 border-0"
-            onClick={handleExitImpersonation}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              exitImpersonation();
+              navigate('/superadmin/tenants');
+            }}
+            className="flex shrink-0 items-center gap-1.5 rounded-md bg-slate-950 px-2.5 py-1 font-medium text-white"
           >
-            <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-            <span>Exit Impersonation</span>
-          </Button>
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {te ? 'తిరిగి వెళ్ళండి' : 'Go back'}
+          </button>
         </div>
       )}
 
-      <div className="flex-1 flex overflow-hidden">
-        {/* Mobile Backdrop */}
-        {sidebarOpen && (
-          <div
-            onClick={() => setSidebarOpen(false)}
-            className="fixed inset-0 z-30 bg-slate-900/25 lg:hidden"
-          />
-        )}
-
-        {/* Crisp Enterprise Light Sidebar */}
-        <aside
-          className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:translate-x-0 ${
-            sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-          } ${isImpersonating ? 'top-[33px]' : ''}`}
-        >
-          {/* Top Brand Lockup */}
-          <div className="h-16 px-4 border-b border-slate-100 flex items-center justify-between bg-white shrink-0">
-            <Link
-              to={portalType === 'superadmin' ? '/superadmin/dashboard' : '/operator/dashboard'}
-              className="flex items-center space-x-2.5"
-            >
-              <div className="w-9 h-9 rounded-xl flex items-center justify-center shadow-xs shrink-0 bg-brand-600">
-                <svg className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" opacity="0.85" />
-                  <path
-                    d="M4.5 13.5C7.5 10 11 10 14 12.5C16.2 14.3 18.2 13.8 19.8 11.8"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </div>
-              <div className="leading-tight">
-                <h2 className="text-sm font-semibold tracking-tight text-slate-900">
-                  AI ISP OS
-                </h2>
-                <p className="text-xs font-medium text-slate-500">
-                  {portalType === 'superadmin' ? 'Platform admin' : 'ISP management'}
-                </p>
-              </div>
-            </Link>
-            <button
-              onClick={() => setSidebarOpen(false)}
-              className="lg:hidden p-1 text-slate-500 hover:text-slate-900 rounded-md"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-
-          {/* Expandable Navigation Menu */}
-          <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto bg-white">
-            {navSections.map((section) => {
-              const Icon = section.icon;
-              if (section.children && section.children.length > 0) {
-                const hasActiveChild = section.children.some((c) => isChildActive(c));
-                const isExpanded = Boolean(expandedGroups[section.id]);
-                return (
-                  <div key={section.id} className="space-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => toggleGroup(section.id)}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition ${
-                        hasActiveChild
-                          ? 'bg-brand-50 text-brand-600 font-semibold'
-                          : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
-                      }`}
-                    >
-                      <span className="flex items-center space-x-2.5 truncate">
-                        <Icon
-                          className={`w-4 h-4 shrink-0 ${
-                            hasActiveChild ? 'text-brand-600' : 'text-slate-500'
-                          }`}
-                        />
-                        <span className="truncate">{section.label}</span>
-                      </span>
-                      {isExpanded ? (
-                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      ) : (
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      )}
-                    </button>
-
-                    {isExpanded && (
-                      <div className="pl-5 pr-1 py-0.5 space-y-0.5">
-                        {section.children.map((child) => {
-                          const active = isChildActive(child);
-                          return (
-                            <Link
-                              key={`${section.id}-${child.path}-${child.label}`}
-                              to={child.path}
-                              onClick={() => setSidebarOpen(false)}
-                              className={`flex items-center space-x-2.5 px-3 py-1.5 rounded-lg text-xs transition ${
-                                active
-                                  ? 'text-brand-600 font-semibold bg-brand-50'
-                                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                              }`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  active ? 'bg-brand-600' : 'bg-transparent'
-                                }`}
-                              />
-                              <span className="truncate">{child.label}</span>
-                            </Link>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              }
-
-              const active =
-                section.path &&
-                (location.pathname === section.path ||
-                  location.pathname.startsWith(`${section.path}/`));
-
+      <div className="flex min-h-0 flex-1">
+        {/* Areas */}
+        <nav aria-label={te ? 'విభాగాలు' : 'Areas'} className="hidden w-[84px] shrink-0 flex-col bg-ink-900 lg:flex">
+          <Link to={HOME[portalType]} className="flex h-14 shrink-0 items-center justify-center" title={company}>
+            <Logo />
+          </Link>
+          <div className="flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1 [scrollbar-width:none]">
+            {areas.map((area) => {
+              const on = area === openArea;
               return (
                 <Link
-                  key={section.id}
-                  to={section.path || '/'}
-                  onClick={() => setSidebarOpen(false)}
-                  className={`flex items-center space-x-2.5 px-3 py-2 rounded-lg text-sm font-medium transition ${
-                    active
-                      ? 'bg-brand-600 text-white font-semibold shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                  key={area.id}
+                  to={area.groups[0].pages[0].path}
+                  aria-current={on ? 'true' : undefined}
+                  className={`flex flex-col items-center gap-1 rounded-lg px-1 py-2 text-center text-2xs leading-tight transition-colors ${
+                    on ? 'bg-white/[0.13] font-medium text-white' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'
                   }`}
                 >
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-500'}`}
-                  />
-                  <span className="truncate">{section.label}</span>
+                  <area.icon className="h-5 w-5" />
+                  <span className="max-w-full break-words">{area.label[lang]}</span>
                 </Link>
               );
             })}
-          </nav>
+          </div>
+        </nav>
 
-          {/* Sidebar Footer: Tenant Card + User Card + Logout */}
-          <div className="p-3 border-t border-slate-100 space-y-2.5 bg-white shrink-0">
-            <div className="relative overflow-hidden rounded-xl text-white px-3.5 py-3 shadow-xs bg-brand-600">
-              <div className="relative z-10">
-                <p className="text-xs font-semibold truncate">
-                  {portalType === 'superadmin'
-                    ? 'Global SaaS Core'
-                    : tenant?.displayName || tenant?.name || 'ISP Network'}
-                </p>
-                <p className="text-[11px] text-brand-200 mt-0.5 font-medium truncate">
-                  {portalType === 'superadmin'
-                    ? 'Multi-Tenant ACS Authority'
-                    : tenant?.slug
-                    ? `Active Tenant · ${tenant.slug}`
-                    : 'Active Tenant Network'}
-                </p>
-              </div>
-              <div className="absolute -right-4 -bottom-4 w-16 h-16 rounded-full bg-white/10 pointer-events-none" />
-            </div>
-
-            <div className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="flex items-center space-x-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-brand-50 border border-brand-200 flex items-center justify-center font-semibold text-xs text-brand-600 shrink-0">
-                  {user?.fullName?.charAt(0)?.toUpperCase() || 'U'}
+        {/* Pages of the open area */}
+        {openArea && areaPages > 1 && (
+          <aside className="hidden w-[216px] shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
+            <p className="flex h-14 shrink-0 items-center border-b border-slate-200 px-5 text-base font-semibold">{openArea.label[lang]}</p>
+            <div className="flex-1 overflow-y-auto px-2 py-3">
+              {openArea.groups.map((g, i) => (
+                <div key={i} className={i > 0 ? 'mt-4' : ''}>
+                  {g.title && <p className="px-3 pb-1 text-xs text-slate-500">{g.title[lang]}</p>}
+                  <div className="space-y-0.5">{g.pages.map((p) => pageLink(p))}</div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-900 truncate">
-                    {user?.fullName || 'Operator'}
-                  </p>
-                  <p className="text-[11px] text-slate-500 capitalize truncate">
-                    {isImpersonating
-                      ? 'Super Admin'
-                      : user?.role?.replace(/_/g, ' ') || 'Operator'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  navigate(
-                    portalType === 'superadmin' ? '/superadmin/settings' : '/operator/settings'
-                  )
-                }
-                className="p-1 text-slate-400 hover:text-brand-600 rounded-md"
-                title="Settings"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+              ))}
             </div>
+          </aside>
+        )}
 
+        {/* Phone and tablet menu: everything in one list */}
+        {menuOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <aside className="flex h-full w-[86%] max-w-sm flex-col bg-white shadow-elevated">
+              <div className="flex h-14 shrink-0 items-center justify-between bg-ink-900 px-4 text-white">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Logo />
+                  <span className="truncate text-sm font-semibold">{company}</span>
+                </span>
+                <button type="button" onClick={() => setMenuOpen(false)} aria-label={te ? 'మెనూ మూసేయండి' : 'Close menu'} className="rounded-md p-1.5 hover:bg-white/10">
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3">
+                {areas.map((area) => (
+                  <div key={area.id} className="mb-3">
+                    <p className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-500">
+                      <area.icon className="h-4 w-4" />
+                      {area.label[lang]}
+                    </p>
+                    {area.groups.flatMap((g) => g.pages).map((p) => pageLink(p, true))}
+                  </div>
+                ))}
+              </div>
+              <div className="flex shrink-0 items-center justify-between border-t border-slate-200 p-3">
+                {languages}
+                <button type="button" onClick={signOut} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100">
+                  <LogOut className="h-4 w-4" />
+                  {t('signOut')}
+                </button>
+              </div>
+            </aside>
+            <button type="button" aria-label={te ? 'మెనూ మూసేయండి' : 'Close menu'} onClick={() => setMenuOpen(false)} className="flex-1 bg-ink-950/45" />
+          </div>
+        )}
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-slate-200 bg-white px-3 sm:px-5">
             <button
               type="button"
-              onClick={handleLogout}
-              className="w-full flex items-center justify-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition"
+              onClick={() => setMenuOpen(true)}
+              aria-label={te ? 'మెనూ' : 'Menu'}
+              className="rounded-lg p-2 text-slate-700 hover:bg-slate-100 lg:hidden"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>{t('signOut')}</span>
+              <Menu className="h-5 w-5" />
             </button>
-          </div>
-        </aside>
-
-        {/* Main Workspace Container */}
-        <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
-          {/* Mobile / App Cobalt Blue Top Header for NOC App Views */}
-          {portalType === 'operator' && location.pathname.startsWith('/operator/noc') ? (
-            <>
-              <header className="lg:hidden text-white px-4 py-3 flex items-center justify-between shadow-card shrink-0 bg-brand-600">
-                <div className="flex items-center space-x-3 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setSidebarOpen(true)}
-                    className="p-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded-lg transition"
-                    aria-label="Open menu"
-                  >
-                    <Menu className="w-6 h-6" />
-                  </button>
-                  <div className="min-w-0">
-                    <h1 className="text-base font-semibold tracking-tight leading-tight truncate">
-                      AI ISP OS
-                    </h1>
-                    <p className="text-xs text-brand-100/90 font-medium truncate">
-                      Smart Network • Smart Care
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center space-x-2.5 shrink-0">
-                  <Link
-                    to="/operator/noc/alerts"
-                    className="relative p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition"
-                    title="Network Alerts"
-                  >
-                    <Bell className="w-5 h-5" />
-                  </Link>
-                  <Link
-                    to="/operator/noc/snmp-config"
-                    className="w-9 h-9 rounded-full bg-brand-700 border border-white/40 flex items-center justify-center font-semibold text-xs text-white shadow-sm"
-                    title="NOC Settings & Profile"
-                  >
-                    {(user?.fullName || '?')
-                      .split(/\s+/)
-                      .map((p) => p[0])
-                      .join('')
-                      .slice(0, 2)
-                      .toUpperCase()}
-                  </Link>
-                </div>
-              </header>
-
-              {/* Desktop Enterprise Top Navbar */}
-              <header className="hidden lg:flex h-16 border-b border-slate-200 bg-white px-6 items-center justify-between gap-4 shrink-0">
-                <div className="min-w-0">
-                  <h1 className="text-lg font-semibold text-slate-900 truncate leading-tight">
-                    {title}
-                  </h1>
-                  <p className="text-xs text-slate-500 truncate">{derivedSubtitle}</p>
-                </div>
-
-                <div className="flex items-center space-x-2.5 shrink-0">
-                  <Link
-                    to="/operator/tr069/overview"
-                    className={`hidden md:inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition ${
-                      cwmpActive === false
-                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{cwmpActive === false ? 'ACS off' : 'ACS on'}</span>
-                  </Link>
-
-                  <div className="hidden xl:flex items-center space-x-1.5 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg tabular-nums">
-                    <Clock className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Updated {formattedSync}</span>
-                  </div>
-
-                  <div className="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => setLang('en')}
-                      className={`px-2 py-1 text-xs font-semibold rounded-md transition ${
-                        lang === 'en' ? 'bg-white text-brand-600 shadow-2xs' : 'text-slate-500 hover:text-slate-900'
-                      }`}
-                    >
-                      EN
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLang('te')}
-                      className={`px-2 py-1 text-xs font-semibold rounded-md transition ${
-                        lang === 'te' ? 'bg-brand-600 text-white shadow-2xs' : 'text-slate-500 hover:text-slate-900'
-                      }`}
-                    >
-                      తెలుగు
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => navigate('/operator/noc/alerts')}
-                    className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition relative border border-slate-200"
-                    title="Network Events & Alerts"
-                  >
-                    <Bell className="w-4 h-4" />
-                  </button>
-
-                  <div className="flex items-center space-x-2 pl-2 border-l border-slate-200">
-                    <div className="w-8 h-8 rounded-full bg-brand-600 text-white flex items-center justify-center font-semibold text-xs">
-                      {(user?.fullName || '?')
-                        .split(/\s+/)
-                        .map((p) => p[0])
-                        .join('')
-                        .slice(0, 2)
-                        .toUpperCase()}
-                    </div>
-                    <div className="leading-tight text-left">
-                      <p className="text-xs font-semibold text-slate-900 max-w-[110px] truncate">
-                        {user?.fullName || 'admin'}
-                      </p>
-                      <p className="text-[11px] text-slate-500 capitalize">
-                        {user?.role?.replace(/_/g, ' ') || 'Operator'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </header>
-            </>
-          ) : (
-            <header className="h-16 border-b border-slate-200 bg-white px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
-            <div className="flex items-center space-x-3 min-w-0">
+            {portalType === 'operator' ? (
               <button
                 type="button"
-                onClick={() => setSidebarOpen(true)}
-                className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 rounded-lg border border-slate-200"
+                onClick={() => setSearchOpen(true)}
+                className="flex min-w-0 max-w-md flex-1 items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-[7px] text-left text-sm text-slate-500 hover:border-slate-300"
               >
-                <Menu className="w-5 h-5" />
+                <Search className="h-4 w-4 shrink-0" />
+                <span className="truncate">{te ? 'కస్టమర్, రూటర్ లేదా పేజీ వెతకండి' : 'Find a customer, router or page'}</span>
+                <kbd className="ml-auto hidden shrink-0 rounded border border-slate-200 bg-white px-1.5 text-2xs text-slate-500 md:block">Ctrl K</kbd>
               </button>
-              <div className="min-w-0">
-                <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate leading-tight">
-                  {title}
-                </h1>
-                <p className="text-xs text-slate-500 truncate">{derivedSubtitle}</p>
-              </div>
-            </div>
+            ) : (
+              <p className="min-w-0 flex-1 truncate text-sm font-semibold">{company}</p>
+            )}
 
-            <div className="flex items-center space-x-2.5 shrink-0">
-              {portalType === 'operator' && (
+            <div className="ml-auto flex shrink-0 items-center gap-2.5">
+              {portalType === 'operator' && mayOpen('/operator/tr069/overview') && (
                 <Link
                   to="/operator/tr069/overview"
-                  className={`hidden md:inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition ${
-                    cwmpActive === false
-                      ? 'bg-amber-50 text-amber-700 border-amber-200'
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  }`}
+                  title={acsOn === false ? 'ACS off' : 'ACS on'}
+                  className="hidden items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100 md:flex"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{cwmpActive === false ? 'ACS off' : 'ACS on'}</span>
+                  <span className={`h-2 w-2 rounded-full ${acsOn === null ? 'bg-slate-300' : acsOn ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                  {te ? (acsOn === false ? 'ACS ఆగింది' : 'ACS పనిచేస్తోంది') : acsOn === false ? 'ACS off' : 'ACS on'}
                 </Link>
               )}
-
-              <div className="hidden xl:flex items-center space-x-1.5 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg tabular-nums">
-                <Clock className="w-3.5 h-3.5 text-slate-500" />
-                <span>Updated {formattedSync}</span>
-              </div>
-
-              {/* Language Switcher Pill */}
-              <div className="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setLang('en')}
-                  className={`px-2 py-1 text-xs font-semibold rounded-md transition ${
-                    lang === 'en'
-                      ? 'bg-white text-brand-600 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  EN
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLang('te')}
-                  className={`px-2 py-1 text-xs font-semibold rounded-md transition ${
-                    lang === 'te'
-                      ? 'bg-brand-600 text-white shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  తెలుగు
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() =>
-                  navigate(
-                    portalType === 'superadmin' ? '/superadmin/incidents' : '/operator/incidents'
-                  )
+              <div className="hidden sm:block">{languages}</div>
+              {(portalType === 'superadmin' || mayOpen(alertsPath)) && (
+                <Link to={alertsPath} title={te ? 'హెచ్చరికలు' : 'Alerts'} aria-label={te ? 'హెచ్చరికలు' : 'Alerts'} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100">
+                  <Bell className="h-[18px] w-[18px]" />
+                </Link>
+              )}
+              <Account
+                name={user?.fullName || ''}
+                initials={initials}
+                role={roleName}
+                company={company}
+                settings={
+                  portalType === 'superadmin'
+                    ? { path: '/superadmin/settings', label: te ? 'సెట్టింగ్స్' : 'Settings' }
+                    : mayOpen('/operator/settings')
+                    ? { path: '/operator/settings', label: te ? 'సెట్టింగ్స్' : 'Settings' }
+                    : undefined
                 }
-                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition relative border border-slate-200"
-                title="Network Events & Alerts"
-              >
-                <Bell className="w-4 h-4" />
-              </button>
-
-              <div className="hidden sm:flex items-center space-x-2 pl-2 border-l border-slate-200">
-                <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-semibold text-xs">
-                  {user?.fullName?.charAt(0)?.toUpperCase() || 'A'}
-                </div>
-                <div className="leading-tight text-left">
-                  <p className="text-xs font-semibold text-slate-900 max-w-[110px] truncate">
-                    {user?.fullName || 'admin'}
-                  </p>
-                  <p className="text-[11px] text-slate-500 capitalize">
-                    {user?.role?.replace(/_/g, ' ') || 'Operator'}
-                  </p>
-                </div>
-              </div>
+                signOutLabel={t('signOut')}
+                onSignOut={signOut}
+              />
             </div>
           </header>
-          )}
 
-          {/* Main Workspace Canvas */}
-          <main className={`flex-1 p-3 sm:p-6 overflow-y-auto bg-slate-50 ${portalType === 'operator' && location.pathname.startsWith('/operator/noc') ? 'pb-24 lg:pb-6' : ''}`}>
-            <div className="max-w-[1440px] mx-auto space-y-5">
-              {(breadcrumbs.length > 0 || primaryAction) && (
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div className="flex items-center space-x-1.5 text-xs text-slate-500">
-                    <Link
-                      to={
-                        portalType === 'superadmin'
-                          ? '/superadmin/dashboard'
-                          : '/operator/dashboard'
-                      }
-                      className="hover:text-brand-600 font-medium"
-                    >
-                      {portalType === 'superadmin' ? 'Platform admin' : 'Dashboard'}
-                    </Link>
-                    {breadcrumbs.map((b, i) => (
-                      <React.Fragment key={i}>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                        {b.href ? (
-                          <Link to={b.href} className="hover:text-brand-600 font-medium">
-                            {b.label}
-                          </Link>
-                        ) : (
-                          <span className="text-slate-900 font-semibold">{b.label}</span>
-                        )}
-                      </React.Fragment>
-                    ))}
-                  </div>
-                  {primaryAction && <div className="flex items-center gap-2">{primaryAction}</div>}
+          <main className="flex-1 overflow-y-auto">
+            <div className="mx-auto max-w-[1480px] px-4 pb-10 pt-4 sm:px-6 sm:pt-5">
+              <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div className="min-w-0">
+                  {breadcrumbs.length > 1 && (
+                    <div className="mb-1 flex flex-wrap items-center gap-1 text-xs text-slate-500">
+                      {breadcrumbs.slice(0, -1).map((b, i) => (
+                        <React.Fragment key={i}>
+                          {i > 0 && <ChevronRight className="h-3.5 w-3.5 text-slate-400" />}
+                          {b.href ? (
+                            <Link to={b.href} className="hover:text-brand-600">
+                              {b.label}
+                            </Link>
+                          ) : (
+                            <span>{b.label}</span>
+                          )}
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  )}
+                  <h1 className="text-xl font-semibold leading-snug">{title}</h1>
+                  {(subtitle || updated) && (
+                    <p className="mt-0.5 text-sm text-slate-500">
+                      {[subtitle, updated && (te ? `తాజా సమాచారం: ${updated}` : `Updated ${updated}`)].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
                 </div>
-              )}
-
-              {children}
+                {primaryAction && <div className="flex flex-wrap items-center gap-2">{primaryAction}</div>}
+              </div>
+              <div className="space-y-5">{children}</div>
             </div>
           </main>
-
-          {/* Mobile App Bottom Navigation Bar for NOC Views */}
-          {portalType === 'operator' && location.pathname.startsWith('/operator/noc') && (
-            <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#06327C] text-white border-t border-[#1D54B5] grid grid-cols-4 h-16 shadow-[0_-4px_16px_rgba(6,50,124,0.28)]">
-              {[
-                {
-                  label: 'Home',
-                  path: '/operator/noc',
-                  icon: Home,
-                  active: location.pathname === '/operator/noc',
-                },
-                {
-                  label: 'Network',
-                  path: '/operator/noc/olts',
-                  icon: Network,
-                  active:
-                    location.pathname.startsWith('/operator/noc/olts') ||
-                    location.pathname.startsWith('/operator/noc/pon') ||
-                    location.pathname.startsWith('/operator/noc/ont'),
-                },
-                {
-                  label: 'Reports',
-                  path: '/operator/noc/reports',
-                  icon: BarChart3,
-                  active:
-                    location.pathname.startsWith('/operator/noc/reports') ||
-                    location.pathname.startsWith('/operator/noc/history') ||
-                    location.pathname.startsWith('/operator/noc/optical') ||
-                    location.pathname.startsWith('/operator/noc/logs'),
-                },
-                {
-                  label: 'Profile',
-                  path: '/operator/noc/snmp-config',
-                  icon: UserIcon,
-                  active:
-                    location.pathname.startsWith('/operator/noc/snmp-config') ||
-                    location.pathname.startsWith('/operator/noc/vendors') ||
-                    location.pathname.startsWith('/operator/noc/alerts'),
-                },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.label}
-                    to={item.path}
-                    className={`relative flex flex-col items-center justify-center space-y-0.5 text-xs font-semibold transition ${
-                      item.active ? 'text-brand-400' : 'text-brand-100/80 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-5 h-5" />
-                    <span>{item.label}</span>
-                    {item.active && (
-                      <span className="absolute bottom-1 w-10 h-0.5 rounded-full bg-brand-400" />
-                    )}
-                  </Link>
-                );
-              })}
-            </nav>
-          )}
         </div>
       </div>
+      <QuickSearch
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        pages={pages}
+        lang={lang}
+        canCustomers={mayOpen('/operator/customers')}
+        canRouters={mayOpen('/operator/devices')}
+      />
+    </div>
+  );
+};
+
+/** A light pulse on a fibre strand */
+export const Logo: React.FC<{ className?: string }> = ({ className = 'h-8 w-8' }) => (
+  <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+    <rect width="32" height="32" rx="8" fill="#2f68ee" />
+    <path d="M6 20c4.5 0 5-8.5 10-8.5S21.500 20 26 20" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
+    <circle cx="16" cy="11.500" r="3" fill="#fff" />
+  </svg>
+);
+
+const Account: React.FC<{
+  name: string;
+  initials: string;
+  role: string;
+  company: string;
+  settings?: { path: string; label: string };
+  signOutLabel: string;
+  onSignOut: () => void;
+}> = ({ name, initials, role, company, settings, signOutLabel, onSignOut }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOpen(false)}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label={name || 'Account'}
+        className="flex h-8 w-8 items-center justify-center rounded-full bg-ink-800 text-2xs font-semibold text-white"
+      >
+        {initials}
+      </button>
+      {open && (
+        <div className="absolute right-0 top-11 z-40 w-60 rounded-xl border border-slate-200 bg-white p-1.5 shadow-elevated">
+          <div className="border-b border-slate-100 px-3 pb-2.5 pt-2">
+            <p className="truncate text-sm font-medium">{name}</p>
+            <p className="truncate text-xs capitalize text-slate-500">{role}</p>
+            <p className="mt-1 truncate text-xs text-slate-500">{company}</p>
+          </div>
+          {settings && (
+            <Link to={settings.path} className="mt-1 block rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100">
+              {settings.label}
+            </Link>
+          )}
+          <button type="button" onClick={onSignOut} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100">
+            <LogOut className="h-4 w-4" />
+            {signOutLabel}
+          </button>
+        </div>
+      )}
     </div>
   );
 };

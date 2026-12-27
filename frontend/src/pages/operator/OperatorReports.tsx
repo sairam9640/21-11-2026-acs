@@ -82,10 +82,10 @@ export const OperatorReports: React.FC = () => {
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchReports}>
         <div className="space-y-6">
           {/* Key Metrics Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="bg-white border border-slate-300 rounded-xl p-5 shadow-xs">
               <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-                <span>Active Subscribers</span>
+                <span>Active customers</span>
                 <Users className="w-4 h-4 text-brand-600" />
               </div>
               <p className="text-2xl font-semibold text-slate-900 mt-2 tabular-nums">
@@ -93,13 +93,13 @@ export const OperatorReports: React.FC = () => {
               </p>
               <div className="flex items-center space-x-1.5 mt-2 text-xs text-emerald-700 font-semibold">
                 <TrendingUp className="w-3.5 h-3.5" />
-                <span>Real-Time Subscriber DB</span>
+                <span>Customers now</span>
               </div>
             </div>
 
             <div className="bg-white border border-slate-300 rounded-xl p-5 shadow-xs">
               <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-                <span>Fleet Availability</span>
+                <span>Routers online</span>
                 <Radio className="w-4 h-4 text-emerald-700" />
               </div>
               <p className="text-2xl font-semibold text-slate-900 mt-2 tabular-nums">{onlineRatio}%</p>
@@ -110,7 +110,7 @@ export const OperatorReports: React.FC = () => {
 
             <div className="bg-white border border-slate-300 rounded-xl p-5 shadow-xs">
               <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-                <span>SLA Resolution Rate</span>
+                <span>Fixed in time</span>
                 <ShieldCheck className="w-4 h-4 text-violet-700" />
               </div>
               <p className="text-2xl font-semibold text-slate-900 mt-2 tabular-nums">{slaCompliance}%</p>
@@ -164,7 +164,7 @@ export const OperatorReports: React.FC = () => {
             </div>
 
             <div className="bg-white border border-slate-300 rounded-xl p-6 space-y-4 shadow-xs">
-              <h3 className="text-sm font-semibold text-slate-900">Real-Time Incident & Field Statistics</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Problems and technicians</h3>
               <div className="space-y-3 text-xs">
                 <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl flex items-center justify-between">
                   <div>
@@ -223,7 +223,7 @@ export const OperatorReports: React.FC = () => {
                         {(data.reports.oltTelemetry.uplinks || []).map((p: any, idx: number) => (
                           <tr key={`${p.oltName}-${p.name}-${idx}`}>
                             <td className="py-1.5 font-semibold text-slate-900">{p.name}</td>
-                            <td className="py-1.5 uppercase text-brand-700">{p.portMedia || 'optical'}</td>
+                            <td className="py-1.5 text-brand-700">{p.portMedia || 'optical'}</td>
                             <td className="py-1.5">
                               <Badge variant={p.operStatus === 'up' || p.hasLiveTraffic ? 'success' : 'neutral'}>
                                 {p.hasLiveTraffic ? 'ACTIVE' : String(p.operStatus || 'unknown').toUpperCase()}
@@ -261,7 +261,7 @@ export const OperatorReports: React.FC = () => {
                         {(data.reports.oltTelemetry.downlinks || []).map((p: any, idx: number) => (
                           <tr key={`${p.oltName}-${p.name}-${idx}`}>
                             <td className="py-1.5 font-semibold text-slate-900">{p.name}</td>
-                            <td className="py-1.5 uppercase text-emerald-700">{p.portMedia || 'ethernet'}</td>
+                            <td className="py-1.5 text-emerald-700">{p.portMedia || 'ethernet'}</td>
                             <td className="py-1.5">
                               <Badge variant={p.operStatus === 'up' || p.hasLiveTraffic ? 'success' : 'neutral'}>
                                 {p.hasLiveTraffic ? 'DATA ON' : String(p.operStatus || 'unknown').toUpperCase()}

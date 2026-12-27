@@ -965,14 +965,14 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                       <div className="flex items-center space-x-1.5">
                         <span className="font-mono font-semibold text-xs text-slate-900 truncate">{prof.name}</span>
                         {prof.isDefault && (
-                          <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0">
+                          <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-2xs font-semibold px-1.5 py-0.5 rounded shrink-0">
                             Default
                           </span>
                         )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                        <span className="bg-brand-50 text-brand-600 border border-brand-200 text-[11px] font-semibold px-2 py-0.5 rounded">
+                        <span className="bg-brand-50 text-brand-600 border border-brand-200 text-2xs font-semibold px-2 py-0.5 rounded">
                           {prof.mode === 'Bridge'
                             ? 'Bridge'
                             : prof.linkMode === 'IP'
@@ -981,22 +981,22 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                               : 'DHCP'
                             : 'PPPoE'}
                         </span>
-                        <span className="bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono font-semibold px-2 py-0.5 rounded tabular-nums">
+                        <span className="bg-slate-100 text-slate-700 border border-slate-200 text-2xs font-mono font-semibold px-2 py-0.5 rounded tabular-nums">
                           {vlanLabel(prof)}
                         </span>
-                        <span className="bg-slate-900 text-white text-[11px] font-semibold px-1.5 py-0.5 rounded">
+                        <span className="bg-slate-900 text-white text-2xs font-semibold px-1.5 py-0.5 rounded">
                           {prof.bearerService || prof.serviceType || 'INTERNET'}
                         </span>
                         {prof.enableWan === false ? (
-                          <span className="bg-slate-200 text-slate-700 text-[11px] font-semibold px-1.5 py-0.5 rounded">
+                          <span className="bg-slate-200 text-slate-700 text-2xs font-semibold px-1.5 py-0.5 rounded">
                             Disabled
                           </span>
                         ) : prof.status === 'Provisioning' || prof.status === 'Connecting' ? (
-                          <span className="bg-amber-100 text-amber-800 text-[11px] font-semibold px-1.5 py-0.5 rounded">
+                          <span className="bg-amber-100 text-amber-800 text-2xs font-semibold px-1.5 py-0.5 rounded">
                             {prof.status}
                           </span>
                         ) : prof.status === 'Disconnected' && prof.lastError ? (
-                          <span className="bg-rose-100 text-rose-800 text-[11px] font-semibold px-1.5 py-0.5 rounded" title={prof.lastError}>
+                          <span className="bg-rose-100 text-rose-800 text-2xs font-semibold px-1.5 py-0.5 rounded" title={prof.lastError}>
                             ONT Rejected
                           </span>
                         ) : null}
@@ -1028,13 +1028,13 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   )}
 
                   <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between">
-                    <span className="text-[11px] font-mono text-slate-400 truncate max-w-[160px]">
+                    <span className="text-2xs font-mono text-slate-400 truncate max-w-[160px]">
                       {prof.cpeObjectPath ? prof.cpeObjectPath.replace('InternetGatewayDevice.WANDevice.1.', 'IGD.WAN1.') : 'New Instance'}
                     </span>
 
                     <div className="flex items-center space-x-1">
                       {isProtectedMgmt ? (
-                        <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded flex items-center">
+                        <span className="text-2xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded flex items-center">
                           <Lock className="w-3 h-3 mr-1 text-amber-700" />
                           <span>Protected</span>
                         </span>
@@ -1167,7 +1167,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                       </p>
                     </div>
                   </div>
-                  <Badge variant="warning" className="text-[11px] font-semibold shrink-0">
+                  <Badge variant="warning" className="text-2xs font-semibold shrink-0">
                     Protected
                   </Badge>
                 </div>
@@ -1211,9 +1211,9 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                     <span className="text-xs font-semibold text-brand-400 flex items-center space-x-1.5">
                       <FileCode className="w-3.5 h-3.5" />
-                      <span>Live TR-069 CWMP Parameter Mapping</span>
+                      <span>TR-069 names of these settings</span>
                     </span>
-                    <span className="text-[11px] font-mono text-slate-400">
+                    <span className="text-2xs font-mono text-slate-400">
                       {activeForm.cpeObjectPath || 'Auto-assigned on ONT commit'}
                     </span>
                   </div>
@@ -1332,7 +1332,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                       <label className="text-xs font-semibold text-slate-700">
                         Port &amp; Wi-Fi SSID Binding ({availableLanPorts.length}-Port Hardware)
                       </label>
-                      <span className="text-[11px] font-mono text-slate-500">
+                      <span className="text-2xs font-mono text-slate-500">
                         Detected: {availableLanPorts.map((p) => p.label).join(' • ')}
                       </span>
                     </div>
@@ -1432,7 +1432,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-brand-600 flex items-center space-x-1.5">
                         <Lock className="w-3.5 h-3.5" />
-                        <span>PPPoE Subscriber Authentication</span>
+                        <span>PPPoE login</span>
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1452,13 +1452,13 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           <label className="text-xs font-semibold text-slate-700">
                             PPPoE Password
                             {!activeForm.pppoePassword && activeForm.passwordConfigured && (
-                              <span className="ml-1.5 text-[11px] font-normal text-amber-700">(Saved on ONT — masked by router)</span>
+                              <span className="ml-1.5 text-2xs font-normal text-amber-700">(Saved on ONT — masked by router)</span>
                             )}
                           </label>
                           <button
                             type="button"
                             onClick={() => setShowPassword((v) => !v)}
-                            className="inline-flex items-center space-x-1 text-[11px] font-semibold text-brand-600 hover:underline"
+                            className="inline-flex items-center space-x-1 text-2xs font-semibold text-brand-600 hover:underline"
                           >
                             {showPassword ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                             <span>{showPassword ? 'Hide' : 'Show'}</span>
@@ -1757,7 +1757,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           <button
                             type="button"
                             onClick={() => setShowAcsPassword((v) => !v)}
-                            className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                            className="text-2xs font-semibold text-emerald-700 hover:underline"
                           >
                             {showAcsPassword ? 'Hide' : 'Show'}
                           </button>
@@ -1815,7 +1815,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           <button
                             type="button"
                             onClick={() => setShowVoipPassword((v) => !v)}
-                            className="text-[11px] font-semibold text-amber-800 hover:underline"
+                            className="text-2xs font-semibold text-amber-800 hover:underline"
                           >
                             {showVoipPassword ? 'Hide' : 'Show'}
                           </button>
@@ -1912,7 +1912,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                       <td className="p-2.5 font-sans">
                         <div className="font-semibold text-slate-900">{d.label}</div>
                         {d.tr069Path && (
-                          <div className="text-[11px] font-mono text-slate-500 truncate max-w-[230px]">{d.tr069Path}</div>
+                          <div className="text-2xs font-mono text-slate-500 truncate max-w-[230px]">{d.tr069Path}</div>
                         )}
                       </td>
                       <td className="p-2.5 text-slate-400 line-through">{d.oldValue}</td>
@@ -1953,7 +1953,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                 Profile Name: <strong>{deleteConfirmProfile?.name}</strong>
               </div>
               <div>
-                CPE Object: <strong>{deleteConfirmProfile?.cpeObjectPath || 'Allocated Slot on ONT'}</strong>
+                In the router: <strong>{deleteConfirmProfile?.cpeObjectPath || 'Allocated Slot on ONT'}</strong>
               </div>
               <div>
                 Service:{' '}

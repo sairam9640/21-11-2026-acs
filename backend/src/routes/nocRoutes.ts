@@ -40,7 +40,7 @@ nocRouter.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => 
 
 /**
  * GET /api/v1/noc/dashboard
- * Full TEEVRA NOC KPIs + Live Charts from database records & real timestamps (Mobile + Web ready).
+ * NOC KPIs + Live Charts from database records & real timestamps (Mobile + Web ready).
  */
 nocRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Response) => {
   try {

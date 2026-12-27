@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Radio,
   RefreshCw,
@@ -60,6 +60,7 @@ import {
   MoreHorizontal,
   Download,
   UploadCloud,
+  Phone,
 } from 'lucide-react';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
@@ -72,6 +73,11 @@ import { WanManagementSuite } from '../../components/device/WanManagementSuite.j
 import { WlanSignalMap3D } from '../../components/device/WlanSignalMap3D.js';
 import { GponOpticalChartPanel } from '../../components/device/GponOpticalChartPanel.js';
 import { WifiPassword, wifiSecurityName } from '../../components/device/WifiPassword.js';
+import { BrandLogo } from '../../components/device/BrandLogo.js';
+import { ProblemCheck } from '../../components/device/ProblemCheck.js';
+import { RouterSettingsForm, Note } from '../../components/device/RouterSettingsForm.js';
+import { InternetConnections, Segments } from '../../components/device/InternetConnections.js';
+import { Tabs } from '../../components/ui/Tabs.js';
 import { WanSlideOverDrawer } from '../../components/device/WanSlideOverDrawer.js';
 import { RouterTests } from '../../components/device/RouterTests.js';
 import { runRouterTest } from '../../utils/routerTest.js';
@@ -80,6 +86,7 @@ type TabType =
   | 'analysis'
   | 'wifi'
   | 'wan'
+  | 'voice'
   | 'connected'
   | 'signal_map'
   | 'survey'
@@ -94,412 +101,9 @@ type TabType =
   | 'audit'
   | 'queue';
 
-interface ModelSpecificOntGraphicProps {
-  model?: string;
-  vendor?: string;
-  oui?: string;
-  productClass?: string;
-  hardwareVersion?: string;
-  softwareVersion?: string;
-  serialNumber?: string;
-  isOnline?: boolean;
-  rxPower?: number | null;
-  className?: string;
-}
-
-// In-Memory & LocalStorage Caching Layer for ONT Hardware Visual Profiles
-const ontGraphicMemoryCache = new Map<string, any>();
-
-const getCachedHardwareProfile = (vendor: string, model: string, oui: string, hwVer: string, pClass: string) => {
-  const cacheKey = `ont_vis_spec_${vendor}_${model}_${oui}_${hwVer}_${pClass}`.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
-  
-  // 1. Check in-memory cache
-  if (ontGraphicMemoryCache.has(cacheKey)) {
-    return ontGraphicMemoryCache.get(cacheKey);
-  }
-
-  // 2. Check localStorage cache
-  try {
-    const localCached = localStorage.getItem(cacheKey);
-    if (localCached) {
-      const parsed = JSON.parse(localCached);
-      ontGraphicMemoryCache.set(cacheKey, parsed);
-      return parsed;
-    }
-  } catch (_) {}
-
-  // 3. Resolve profile from TR-069 metadata
-  const vendorUpper = String(vendor || '').toUpperCase();
-  const modelUpper = String(model || '').toUpperCase();
-  const ouiUpper = String(oui || '').toUpperCase();
-  const hwUpper = String(hwVer || '').toUpperCase();
-  const classUpper = String(pClass || '').toUpperCase();
-
-  let profileType = 'GENERIC_NEUTRAL';
-  let displayName = `${vendor || 'ONT'} ${model || 'Optical Terminal'}`;
-  let subTitle = `${pClass || 'FTTH ONT'} | HW: ${hwVer || 'V1.0'}`;
-  let antennaCount = 2;
-  let bandType = 'Dual-Band AC1200';
-  let chassisColor = 'slate';
-
-  // Match GENEXIS
-  if (vendorUpper.includes('GENEXIS') || ouiUpper.includes('00259E') || modelUpper.includes('EARTH') || modelUpper.includes('2022') || modelUpper.includes('GX4410') || modelUpper.includes('PLATINUM-4410')) {
-    if (modelUpper.includes('PLATINUM') || modelUpper.includes('4410')) {
-      profileType = 'GENEXIS_PLATINUM_4410';
-      displayName = 'GENEXIS Platinum-4410';
-      subTitle = 'AC1200 Gigabit Dual-Band GPON ONT';
-      antennaCount = 4;
-      bandType = 'Dual-Band 2.4G & 5G';
-      chassisColor = 'black';
-    } else if (modelUpper.includes('TITANIUM') || modelUpper.includes('2122')) {
-      profileType = 'GENEXIS_TITANIUM_2122A';
-      displayName = 'GENEXIS Titanium-2122A';
-      subTitle = 'Gigabit XPON Dual-Band Router';
-      antennaCount = 2;
-      bandType = 'Dual-Band 2.4G & 5G';
-      chassisColor = 'charcoal';
-    } else if (modelUpper.includes('EARTH') || modelUpper.includes('2022')) {
-      profileType = 'GENEXIS_EARTH_2022';
-      displayName = 'GENEXIS EARTH-2022';
-      subTitle = 'Eco GPON Wi-Fi Terminal';
-      antennaCount = 2;
-      bandType = 'Single-Band 2.4G';
-      chassisColor = 'pearl';
-    } else if (modelUpper.includes('PURE') || modelUpper.includes('ED500')) {
-      profileType = 'GENEXIS_PURE_ED500';
-      displayName = 'GENEXIS Pure-ED500';
-      subTitle = 'Optical Bridge Media Converter';
-      antennaCount = 0;
-      bandType = 'Gigabit Ethernet SFU';
-      chassisColor = 'white';
-    } else {
-      profileType = 'GENEXIS_GENERIC';
-      displayName = `GENEXIS ${model || 'GPON ONT'}`;
-      subTitle = `${pClass || 'XPON Terminal'} | HW: ${hwVer || 'V1.0'}`;
-    }
-  }
-  // Match HUAWEI
-  else if (vendorUpper.includes('HUAWEI') || ouiUpper.includes('001018') || ouiUpper.includes('001FCE') || modelUpper.startsWith('HG8') || modelUpper.startsWith('EG8')) {
-    if (modelUpper.includes('8145') || modelUpper.includes('HG8145V5') || modelUpper.includes('EG8145V5')) {
-      profileType = 'HUAWEI_HG8145V5';
-      displayName = `Huawei EchoLife ${model || 'HG8145V5'}`;
-      subTitle = 'Dual-Band GPON Routing ONT';
-      antennaCount = 2;
-      bandType = 'Dual-Band 2.4G & 5G';
-      chassisColor = 'white';
-    } else if (modelUpper.includes('8546') || modelUpper.includes('HG8546M')) {
-      profileType = 'HUAWEI_HG8546M';
-      displayName = `Huawei EchoLife ${model || 'HG8546M'}`;
-      subTitle = 'Single-Band 2.4G FTTH ONT';
-      antennaCount = 2;
-      bandType = 'Single-Band 2.4G';
-      chassisColor = 'white';
-    } else if (modelUpper.includes('8010') || modelUpper.includes('8310') || antennaCount === 0) {
-      profileType = 'HUAWEI_HG8010H';
-      displayName = `Huawei EchoLife ${model || 'HG8010H'}`;
-      subTitle = '1GE Bridge GPON SFU Terminal';
-      antennaCount = 0;
-      bandType = '1x Gigabit Bridge';
-      chassisColor = 'white';
-    } else {
-      profileType = 'HUAWEI_GENERIC';
-      displayName = `Huawei ${model || 'EchoLife ONT'}`;
-      subTitle = `${pClass || 'Optical Terminal'} | HW: ${hwVer || 'V1.0'}`;
-    }
-  }
-  // Match ZTE
-  else if (vendorUpper.includes('ZTE') || ouiUpper.includes('001E73') || ouiUpper.includes('286ED4') || modelUpper.startsWith('F6') || modelUpper.startsWith('ZXHN')) {
-    if (modelUpper.includes('670') || modelUpper.includes('F670L')) {
-      profileType = 'ZTE_ZXHN_F670L';
-      displayName = `ZTE ${model || 'ZXHN F670L'}`;
-      subTitle = 'AC1200 Dual-Band GPON Gateway';
-      antennaCount = 4;
-      bandType = 'Dual-Band 2.4G & 5G';
-      chassisColor = 'white';
-    } else if (modelUpper.includes('660') || modelUpper.includes('F660')) {
-      profileType = 'ZTE_ZXHN_F660';
-      displayName = `ZTE ${model || 'ZXHN F660'}`;
-      subTitle = 'XPON Home Gateway Terminal';
-      antennaCount = 2;
-      bandType = 'Single-Band 2.4G';
-      chassisColor = 'white';
-    } else {
-      profileType = 'ZTE_GENERIC';
-      displayName = `ZTE ${model || 'XPON ONT'}`;
-      subTitle = `${pClass || 'Optical Terminal'} | HW: ${hwVer || 'V1.0'}`;
-    }
-  }
-  // Match SYROTECH / REALTEK
-  else if (vendorUpper.includes('SYROTECH') || vendorUpper.includes('REALTEK') || modelUpper.includes('SY-GPON') || modelUpper.includes('1110') || modelUpper.includes('2010')) {
-    profileType = 'SYROTECH_GPON_1110';
-    displayName = `SYROTECH ${model || 'SY-GPON-1110'}`;
-    subTitle = 'High-Gain Dual-Band XPON Terminal';
-    antennaCount = 2;
-    bandType = 'High-Gain Dual-Band';
-    chassisColor = 'white';
-  }
-  // Match HGU RH821
-  else if (modelUpper.includes('RH821') || modelUpper.includes('HGU')) {
-    profileType = 'HGU_RH821';
-    displayName = `HGU ${model || 'RH821GWV-DG'}`;
-    subTitle = 'Dual-Band Realtek HGU Gateway';
-    antennaCount = 4;
-    bandType = 'Dual-Band 2.4G & 5G';
-    chassisColor = 'black';
-  }
-  // Match TP-LINK
-  else if (vendorUpper.includes('TP-LINK') || modelUpper.includes('XC220') || modelUpper.includes('XR500')) {
-    profileType = 'TPLINK_XC220';
-    displayName = `TP-Link ${model || 'XC220-G3v'}`;
-    subTitle = 'AC1200 Wireless VoIP GPON Router';
-    antennaCount = 2;
-    bandType = 'Dual-Band 2.4G & 5G';
-    chassisColor = 'black';
-  }
-  // Match NOKIA / ALCATEL
-  else if (vendorUpper.includes('NOKIA') || vendorUpper.includes('ALCATEL') || modelUpper.startsWith('G-140') || modelUpper.startsWith('G-240')) {
-    profileType = 'NOKIA_G140W';
-    displayName = `Nokia ${model || 'G-140W-ME'}`;
-    subTitle = 'Gigabit Dual-Band Optical Terminal';
-    antennaCount = 2;
-    bandType = 'Dual-Band 2.4G & 5G';
-    chassisColor = 'white';
-  }
-  // Match NETLINK / DIGISOL / D-LINK
-  else if (vendorUpper.includes('NETLINK') || vendorUpper.includes('DIGISOL') || vendorUpper.includes('D-LINK') || modelUpper.includes('V2801') || modelUpper.includes('HG323')) {
-    profileType = 'NETLINK_XPON';
-    displayName = `${vendor} ${model || 'Gigabit XPON'}`;
-    subTitle = 'FTTH Dual-Band Optical Router';
-    antennaCount = 2;
-    bandType = 'Dual-Band 2.4G & 5G';
-    chassisColor = 'black';
-  }
-
-  const result = {
-    profileType,
-    displayName,
-    subTitle,
-    antennaCount,
-    bandType,
-    chassisColor,
-    vendor: vendor || 'GENERIC',
-    model: model || 'ONT',
-    productClass: pClass || 'ONT',
-    hardwareVersion: hwVer || 'V1.0',
-    oui: oui || '00259E',
-  };
-
-  // Cache result
-  ontGraphicMemoryCache.set(cacheKey, result);
-  try {
-    localStorage.setItem(cacheKey, JSON.stringify(result));
-  } catch (_) {}
-
-  return result;
-};
-
-const ModelSpecificOntGraphic: React.FC<ModelSpecificOntGraphicProps> = ({
-  model = '',
-  vendor = '',
-  oui = '',
-  productClass = 'ONT',
-  hardwareVersion = 'V1.0',
-  softwareVersion = '',
-  serialNumber = '',
-  isOnline = true,
-  rxPower = null,
-  className = '',
-}) => {
-  const profile = getCachedHardwareProfile(vendor, model, oui, hardwareVersion, productClass);
-  const pwrColor = isOnline ? '#10B981' : '#64748B';
-  const ponColor = isOnline && (rxPower == null || rxPower > -29.0) ? '#10B981' : isOnline ? '#F59E0B' : '#64748B';
-  const losColor = isOnline && (rxPower == null || rxPower > -29.0) ? '#10B981' : isOnline && rxPower != null && rxPower <= -29.0 ? '#EF4444' : '#EF4444';
-  const wifiColor = isOnline ? '#38BDF8' : '#64748B';
-  const lanColor = isOnline ? '#10B981' : '#64748B';
-
-  // 1. GENEXIS PLATINUM-4410 (4 External Antennas, Crisp Enterprise Light Framing)
-  if (profile.profileType === 'GENEXIS_PLATINUM_4410') {
-    return (
-      <div className={`flex flex-col items-center justify-center p-3 bg-slate-50 rounded-xl border border-slate-200 shadow-2xs text-center ${className}`}>
-        <svg viewBox="0 0 280 185" className="w-full max-w-[210px] h-auto drop-shadow-2xl" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M25 15 L35 15 L45 90 L35 90 Z" fill="#334155" stroke="#475569" strokeWidth="1.5" />
-          <line x1="30" y1="25" x2="38" y2="85" stroke="#0EA5E9" strokeWidth="1.5" strokeOpacity="0.7" />
-          <rect x="75" y="10" width="10" height="95" rx="5" fill="#1E293B" stroke="#475569" strokeWidth="1.5" />
-          <rect x="195" y="10" width="10" height="95" rx="5" fill="#1E293B" stroke="#475569" strokeWidth="1.5" />
-          <path d="M255 15 L245 15 L235 90 L245 90 Z" fill="#334155" stroke="#475569" strokeWidth="1.5" />
-          <line x1="250" y1="25" x2="242" y2="85" stroke="#0EA5E9" strokeWidth="1.5" strokeOpacity="0.7" />
-          <rect x="42" y="82" width="196" height="85" rx="10" fill="#0F172A" stroke="#334155" strokeWidth="2.5" />
-          <rect x="52" y="90" width="176" height="69" rx="8" fill="#1E293B" />
-          <line x1="58" y1="120" x2="222" y2="120" stroke="#334155" strokeWidth="1" strokeDasharray="3 3" />
-          <rect x="105" y="96" width="70" height="16" rx="4" fill="#0284C7" />
-          <text x="140" y="108" fill="#FFFFFF" fontSize="9" fontWeight="bold" fontFamily="monospace" textAnchor="middle">GENEXIS</text>
-          {/* Status LEDs */}
-          <circle cx="70" cy="144" r="3" fill={pwrColor} />
-          <circle cx="88" cy="144" r="3" fill={ponColor} />
-          <circle cx="106" cy="144" r="3" fill={losColor} />
-          <circle cx="124" cy="144" r="3" fill={lanColor} />
-          <circle cx="142" cy="144" r="3" fill={wifiColor} />
-          <circle cx="160" cy="144" r="3" fill={wifiColor} />
-          <circle cx="178" cy="144" r="3" fill={pwrColor} />
-          <rect x="62" y="167" width="22" height="6" rx="3" fill="#334155" />
-          <rect x="196" y="167" width="22" height="6" rx="3" fill="#334155" />
-        </svg>
-        <div className="mt-2 space-y-0.5">
-          <span className="text-xs font-semibold text-slate-900 font-mono block">{profile.displayName}</span>
-          <span className="text-[11px] text-slate-500 font-medium block">{profile.subTitle}</span>
-        </div>
-      </div>
-    );
-  }
-
-  // 2. GENEXIS TITANIUM-2122A (Dual External Antennas, Crisp Enterprise Light Framing)
-  if (profile.profileType === 'GENEXIS_TITANIUM_2122A') {
-    return (
-      <div className={`flex flex-col items-center justify-center p-3 bg-slate-50 rounded-xl border border-slate-200 shadow-2xs text-center ${className}`}>
-        <svg viewBox="0 0 260 185" className="w-full max-w-[195px] h-auto drop-shadow-2xl" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect x="30" y="12" width="10" height="115" rx="5" fill="#1E293B" stroke="#475569" strokeWidth="1.8" />
-          <rect x="33" y="22" width="4" height="95" rx="2" fill="#0284C7" />
-          <rect x="220" y="12" width="10" height="115" rx="5" fill="#1E293B" stroke="#475569" strokeWidth="1.8" />
-          <rect x="223" y="22" width="4" height="95" rx="2" fill="#0284C7" />
-          <rect x="42" y="78" width="176" height="82" rx="10" fill="#0F172A" stroke="#334155" strokeWidth="2.5" />
-          <rect x="50" y="85" width="160" height="68" rx="8" fill="#1E293B" />
-          <path d="M50 85 L130 92 L210 85 L210 102 L130 110 L50 102 Z" fill="#0F172A" opacity="0.6" />
-          <text x="130" y="104" fill="#38BDF8" fontSize="10" fontWeight="bold" fontFamily="monospace" textAnchor="middle">Titanium-2122A</text>
-          {/* Status LEDs */}
-          <circle cx="68" cy="138" r="3" fill={pwrColor} />
-          <circle cx="86" cy="138" r="3" fill={ponColor} />
-          <circle cx="104" cy="138" r="3" fill={losColor} />
-          <circle cx="122" cy="138" r="3" fill={wifiColor} />
-          <circle cx="140" cy="138" r="3" fill={wifiColor} />
-          <rect x="60" y="160" width="20" height="6" rx="3" fill="#475569" />
-          <rect x="180" y="160" width="20" height="6" rx="3" fill="#475569" />
-        </svg>
-        <div className="mt-2 space-y-0.5">
-          <span className="text-xs font-semibold text-slate-900 font-mono block">{profile.displayName}</span>
-          <span className="text-[11px] text-slate-500 font-medium block">{profile.subTitle}</span>
-        </div>
-      </div>
-    );
-  }
-
-  // 3. HUAWEI ECHOLIFE HG8145V5 / EG8145V5 (Glossy White Dual-Antenna Gateway)
-  if (profile.profileType === 'HUAWEI_HG8145V5' || profile.profileType === 'HUAWEI_HG8546M') {
-    return (
-      <div className={`flex flex-col items-center justify-center p-3 rounded-xl border border-slate-300 shadow-card text-center bg-slate-50 ${className}`}>
-        <svg viewBox="0 0 260 185" className="w-full max-w-[195px] h-auto drop-shadow-md" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect x="32" y="12" width="10" height="115" rx="5" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="2" />
-          <line x1="37" y1="20" x2="37" y2="105" stroke="#E2E8F0" strokeWidth="1.5" />
-          <rect x="218" y="12" width="10" height="115" rx="5" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="2" />
-          <line x1="223" y1="20" x2="223" y2="105" stroke="#E2E8F0" strokeWidth="1.5" />
-          <rect x="44" y="76" width="172" height="84" rx="10" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="2" />
-          <rect x="52" y="84" width="156" height="68" rx="8" fill="#F8FAFC" />
-          <rect x="95" y="90" width="70" height="14" rx="3" fill="#DC2626" />
-          <text x="130" y="100" fill="#FFFFFF" fontSize="8" fontWeight="bold" fontFamily="monospace" textAnchor="middle">HUAWEI</text>
-          {/* Status LEDs */}
-          <circle cx="70" cy="132" r="3" fill={pwrColor} />
-          <circle cx="88" cy="132" r="3" fill={ponColor} />
-          <circle cx="106" cy="132" r="3" fill={losColor} />
-          <circle cx="124" cy="132" r="3" fill={lanColor} />
-          <circle cx="142" cy="132" r="3" fill={wifiColor} />
-          <circle cx="160" cy="132" r="3" fill={wifiColor} />
-          <rect x="62" y="160" width="18" height="6" rx="2" fill="#CBD5E1" />
-          <rect x="180" y="160" width="18" height="6" rx="2" fill="#CBD5E1" />
-        </svg>
-        <div className="mt-2 space-y-0.5">
-          <span className="text-xs font-semibold text-slate-800 font-mono block">{profile.displayName}</span>
-          <span className="text-[11px] text-slate-500 font-medium block">{profile.subTitle}</span>
-        </div>
-      </div>
-    );
-  }
-
-  // 4. ZTE ZXHN F670L (4-Antenna Chassis, Crisp Enterprise Light Framing)
-  if (profile.profileType === 'ZTE_ZXHN_F670L' || profile.profileType === 'HGU_RH821') {
-    return (
-      <div className={`flex flex-col items-center justify-center p-3 bg-slate-50 rounded-xl border border-slate-200 shadow-2xs text-center ${className}`}>
-        <svg viewBox="0 0 280 185" className="w-full max-w-[200px] h-auto drop-shadow-2xl" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect x="35" y="12" width="8" height="100" rx="4" fill="#334155" stroke="#475569" strokeWidth="1.5" />
-          <rect x="75" y="10" width="8" height="100" rx="4" fill="#334155" stroke="#475569" strokeWidth="1.5" />
-          <rect x="197" y="10" width="8" height="100" rx="4" fill="#334155" stroke="#475569" strokeWidth="1.5" />
-          <rect x="237" y="12" width="8" height="100" rx="4" fill="#334155" stroke="#475569" strokeWidth="1.5" />
-          <rect x="45" y="78" width="190" height="84" rx="10" fill="#0F172A" stroke="#334155" strokeWidth="2.5" />
-          <text x="140" y="105" fill="#E2E8F0" fontSize="9" fontWeight="bold" fontFamily="monospace" textAnchor="middle">{profile.displayName}</text>
-          {/* Status LEDs */}
-          <circle cx="75" cy="140" r="3" fill={pwrColor} />
-          <circle cx="95" cy="140" r="3" fill={ponColor} />
-          <circle cx="115" cy="140" r="3" fill={losColor} />
-          <circle cx="135" cy="140" r="3" fill={lanColor} />
-          <circle cx="155" cy="140" r="3" fill={wifiColor} />
-          <circle cx="175" cy="140" r="3" fill={wifiColor} />
-          <rect x="65" y="162" width="20" height="6" rx="3" fill="#334155" />
-          <rect x="195" y="162" width="20" height="6" rx="3" fill="#334155" />
-        </svg>
-        <div className="mt-2 space-y-0.5">
-          <span className="text-xs font-semibold text-slate-900 font-mono block">{profile.displayName}</span>
-          <span className="text-[11px] text-slate-500 font-medium block">{profile.subTitle}</span>
-        </div>
-      </div>
-    );
-  }
-
-  // 5. SYROTECH / REALTEK (High-Gain Pure White ONT)
-  if (profile.profileType === 'SYROTECH_GPON_1110' || profile.profileType === 'GENEXIS_EARTH_2022') {
-    return (
-      <div className={`flex flex-col items-center justify-center p-3 rounded-xl border border-slate-300 shadow-card text-center bg-slate-50 ${className}`}>
-        <svg viewBox="0 0 250 180" className="w-full max-w-[190px] h-auto drop-shadow-md" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect x="32" y="14" width="9" height="110" rx="4.5" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="2" />
-          <line x1="36" y1="26" x2="36" y2="105" stroke="#38BDF8" strokeWidth="1.5" />
-          <rect x="209" y="14" width="9" height="110" rx="4.5" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="2" />
-          <line x1="213" y1="26" x2="213" y2="105" stroke="#38BDF8" strokeWidth="1.5" />
-          <rect x="42" y="74" width="166" height="78" rx="8" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="2" />
-          <rect x="50" y="82" width="150" height="62" rx="6" fill="#F8FAFC" />
-          <rect x="95" y="88" width="60" height="14" rx="3" fill="#0284C7" />
-          <text x="125" y="98" fill="#FFFFFF" fontSize="8" fontWeight="bold" fontFamily="monospace" textAnchor="middle">{profile.vendor}</text>
-          {/* Status LEDs */}
-          <circle cx="68" cy="126" r="3" fill={pwrColor} />
-          <circle cx="84" cy="126" r="3" fill={ponColor} />
-          <circle cx="100" cy="126" r="3" fill={losColor} />
-          <circle cx="116" cy="126" r="3" fill={lanColor} />
-          <circle cx="132" cy="126" r="3" fill={wifiColor} />
-          <rect x="58" y="152" width="18" height="6" rx="2" fill="#CBD5E1" />
-          <rect x="174" y="152" width="18" height="6" rx="2" fill="#CBD5E1" />
-        </svg>
-        <div className="mt-2 space-y-0.5">
-          <span className="text-xs font-semibold text-brand-800 font-mono block">{profile.displayName}</span>
-          <span className="text-[11px] text-slate-500 font-medium block">{profile.subTitle}</span>
-        </div>
-      </div>
-    );
-  }
-
-  // 6. DEFAULT / NEUTRAL PROFESSIONAL HARDWARE PLACEHOLDER
-  // Unrecognized models display a clean, neutral hardware chassis with real TR-069 LED telemetry
-  return (
-    <div className={`flex flex-col items-center justify-center p-3 rounded-xl border border-slate-300 shadow-xs text-center bg-slate-50 ${className}`}>
-      <svg viewBox="0 0 240 180" className="w-full max-w-[185px] h-auto drop-shadow-sm" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <rect x="28" y="10" width="10" height="120" rx="5" fill="#E2E8F0" stroke="#CBD5E1" strokeWidth="2" />
-        <rect x="31" y="20" width="4" height="100" rx="2" fill="#94A3B8" />
-        <rect x="202" y="10" width="10" height="120" rx="5" fill="#E2E8F0" stroke="#CBD5E1" strokeWidth="2" />
-        <rect x="205" y="20" width="4" height="100" rx="2" fill="#94A3B8" />
-        <rect x="38" y="80" width="164" height="75" rx="8" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="2" />
-        <rect x="44" y="86" width="152" height="63" rx="6" fill="#F8FAFC" />
-        <text x="120" y="112" fill="#0F172A" fontSize="9" fontWeight="bold" fontFamily="monospace" textAnchor="middle">{profile.displayName}</text>
-        {/* Status LEDs */}
-        <circle cx="60" cy="132" r="3" fill={pwrColor} />
-        <circle cx="72" cy="132" r="3" fill={ponColor} />
-        <circle cx="84" cy="132" r="3" fill={losColor} />
-        <circle cx="96" cy="132" r="3" fill={lanColor} />
-        <circle cx="108" cy="132" r="3" fill={wifiColor} />
-        <rect x="52" y="153" width="18" height="6" rx="2" fill="#CBD5E1" />
-        <rect x="170" y="153" width="18" height="6" rx="2" fill="#CBD5E1" />
-      </svg>
-      <div className="mt-2 space-y-0.5">
-        <span className="text-xs font-semibold text-slate-900 font-mono block">{profile.displayName}</span>
-        <span className="text-[11px] text-slate-500 font-medium block">{profile.subTitle}</span>
-      </div>
-    </div>
-  );
-};
+const commandName = (action: string) =>
+  ({ SET_WAN_CONFIG: 'Changing internet settings', SET_WIFI_CONFIG: 'Changing Wi-Fi', SET_VOICE_CONFIG: 'Changing phone settings', READ_ROUTER_SETTINGS: 'Reading settings', REBOOT: 'Restarting' } as Record<string, string>)[action]
+  || String(action || '').replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
 
 const CircularGauge: React.FC<{ score: number | null; quality: string }> = ({ score, quality }) => {
   const radius = 40;
@@ -510,10 +114,10 @@ const CircularGauge: React.FC<{ score: number | null; quality: string }> = ({ sc
 
   return (
     <div className="flex flex-col items-center justify-center">
-      <span className="text-xs font-semibold text-slate-500 mb-2">SLA Health Index</span>
+      <span className="text-xs font-semibold text-slate-500 mb-2">Health score</span>
       <div className="relative w-28 h-28 flex items-center justify-center">
         <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-          <circle cx="50" cy="50" r={radius} stroke="#E2E8F0" strokeWidth="8" fill="transparent" />
+          <circle cx="50" cy="50" r={radius} stroke="#DDE3EC" strokeWidth="8" fill="transparent" />
           <circle
             cx="50"
             cy="50"
@@ -531,8 +135,8 @@ const CircularGauge: React.FC<{ score: number | null; quality: string }> = ({ sc
           <span className="text-xl font-semibold tabular-nums text-slate-900">
             {score != null ? score.toFixed(1) : 'N/A'}
           </span>
-          <span className="text-[11px] font-mono text-slate-500">/ 100</span>
-          <span className={`text-[11px] font-semibold mt-0.5 ${clamped >= 80 ? 'text-emerald-700' : clamped >= 60 ? 'text-amber-700' : 'text-rose-700'}`}>
+          <span className="text-2xs font-mono text-slate-500">/ 100</span>
+          <span className={`text-2xs font-semibold mt-0.5 ${clamped >= 80 ? 'text-emerald-700' : clamped >= 60 ? 'text-amber-700' : 'text-rose-700'}`}>
             {quality}
           </span>
         </div>
@@ -545,7 +149,10 @@ export const DeviceDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState<TabType>('analysis');
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<TabType>((searchParams.get('tab') as TabType) || 'analysis');
+  const [wanView, setWanView] = useState<'router' | 'suite'>('router');
+  const [wanPath, setWanPath] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1680,76 +1287,58 @@ export const DeviceDetail: React.FC = () => {
     (c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline'
   ).length;
 
-  const tabs: { key: TabType; label: string; icon: any }[] = [
-    { key: 'analysis', label: 'Overview', icon: Home },
-    { key: 'wifi', label: 'Wi-Fi & Radio', icon: Wifi },
-    { key: 'wan', label: 'WAN & PPPoE', icon: Globe },
-    { key: 'connected', label: `Connected Clients (${activeClientsCount})`, icon: Monitor },
-    { key: 'diagnostics', label: 'Diagnostics', icon: Zap },
-    { key: 'logs', label: 'TR-069 RPC Logs', icon: FileText },
-    { key: 'queue', label: pendingCmdCount > 0 ? `Firmware & Tasks (${pendingCmdCount})` : 'Firmware & Tasks', icon: ListOrdered },
+  const busyWithRouter = !isOnline || workspace?.activeCommand?.exists || isSummoning || isFetchingParams || isRefreshing || isOverlayActive;
+  const offlineWhy = (() => {
+    const r = workspace?.livenessInfo?.offlineReason || workspace?.header?.offlineReason;
+    if (!r) return '';
+    if (r === 'OPTICAL_LOS') return 'No light on the fibre';
+    if (r === 'DYING_GASP') return 'Power went off';
+    if (r === 'NEVER_REPORTED') return 'Has never connected';
+    if (r === 'MISSED_PERIODIC_INFORM') return 'Stopped answering';
+    return String(r).replace(/_/g, ' ').toLowerCase();
+  })();
+
+  const tabs = [
+    { id: 'analysis', label: 'Overview', icon: Home },
+    { id: 'wan', label: 'Internet', icon: Globe },
+    { id: 'wifi', label: 'Wi-Fi', icon: Wifi },
+    { id: 'voice', label: 'Phone', icon: Phone },
+    { id: 'connected', label: 'Devices', icon: Monitor, count: activeClientsCount },
+    { id: 'diagnostics', label: 'Tests', icon: Zap },
+    { id: 'logs', label: 'History', icon: FileText },
+    { id: 'queue', label: 'Tasks and firmware', icon: ListOrdered, ...(pendingCmdCount > 0 ? { count: pendingCmdCount } : {}) },
   ];
 
   return (
     <Shell
       portalType="operator"
-      title="Device details"
+      title="Router"
       breadcrumbs={[
-        { label: 'ONT Fleet', href: '/operator/devices' },
-        { label: workspace?.header?.serialNumber || 'Device Workspace' },
+        { label: 'Routers', href: '/operator/devices' },
+        { label: workspace?.header?.serialNumber || 'Router' },
       ]}
     >
       <StateWrapper isLoading={isLoading && !workspace} hasData={Boolean(workspace)} error={error} onRetry={() => fetchWorkspace(id, false)}>
         {workspace && (
           <div className="space-y-5">
-            {/* Enterprise NOC Region / Broker Strip + Breadcrumb & Action Bar */}
-            <div className="bg-white border border-slate-200 rounded-xl shadow-card overflow-visible">
-              <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 rounded-t-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center space-x-2 text-slate-500">
-                  <span className="inline-flex items-center space-x-1.5 font-mono font-semibold text-slate-900">
-                    <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
-                    <span>NOC Broker: TR-069 / TR-369 ACS</span>
-                  </span>
-                  <span>•</span>
-                  <nav className="flex items-center space-x-1.5 font-medium">
-                    <button type="button" onClick={() => navigate('/operator/devices')} className="hover:text-brand-600 transition">
-                      Network Inventory
-                    </button>
-                    <span>/</span>
-                    <span className="font-mono text-slate-700">
-                      {workspace.location?.oltName && workspace.location?.oltName !== 'Unmapped'
-                        ? `${workspace.location.oltName}${workspace.location?.ponPort ? `-${workspace.location.ponPort}` : ''}`
-                        : workspace.header?.vendor || 'ONT'}
-                    </span>
-                    <span>/</span>
-                    <span className="font-mono font-semibold text-slate-900 tabular-nums">{workspace.header.serialNumber}</span>
-                  </nav>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <span className="font-mono text-slate-500">
-                    Model: <strong className="text-slate-900">{workspace.header.model}</strong>
-                  </span>
-                  <span>•</span>
-                  <span className="font-mono text-slate-500">
-                    FW: <strong className="text-slate-900">{workspace.header.firmwareVersion}</strong>
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
-                <div className="flex items-center space-x-3.5">
-                  <button
-                    onClick={() => navigate('/operator/devices')}
-                    className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-900 transition"
-                    title="Back to Network Inventory"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <div>
-                    <div className="flex items-center space-x-2 flex-wrap gap-y-1.5">
-                      <h2 className="text-lg font-semibold text-slate-900 tabular-nums tracking-tight">
-                        {workspace.header.serialNumber}
-                      </h2>
+            {/* Which router, whose, and is it working */}
+            <div className="rounded-xl border border-slate-200 bg-white">
+              <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex min-w-0 items-center gap-4">
+                  <BrandLogo size="lg" vendor={workspace.header.vendor} model={workspace.header.model} serial={workspace.header.serialNumber} className="max-sm:h-12 max-sm:w-24" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <h2 className="text-lg font-semibold text-slate-900">{workspace.header.model}</h2>
+                      <Badge variant={isOnline ? 'success' : 'danger'} dot>{isOnline ? 'Online' : 'Offline'}</Badge>
+                      {!isOnline && offlineWhy && <span className="text-sm text-rose-700">{offlineWhy}</span>}
+                      {(isSummoning || isUpdatingInterval) ? (
+                        <Badge variant="warning" dot>Connecting</Badge>
+                      ) : (workspace.sessionTracker?.isSessionActive || workspace.sessionTracker?.isSessionOpened) ? (
+                        <Badge variant="info" dot>Talking to the server now</Badge>
+                      ) : null}
+                    </div>
+                    <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-slate-600">
+                      <span className="font-medium text-slate-900">{workspace.header.serialNumber}</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -1757,124 +1346,87 @@ export const DeviceDetail: React.FC = () => {
                           setSerialCopied(true);
                           setTimeout(() => setSerialCopied(false), 1800);
                         }}
-                        className="p-1.5 rounded-lg bg-slate-50 hover:bg-brand-50 border border-slate-200 text-slate-600 hover:text-brand-600 transition"
-                        title="Copy Serial Number"
+                        className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                        title="Copy serial number"
+                        aria-label="Copy serial number"
                       >
                         {serialCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
-
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold tracking-wide border ${
-                          isOnline
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                            : 'bg-rose-50 text-rose-800 border-rose-200'
-                        }`}
-                      >
-                        <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
-                        {isOnline ? 'ONLINE • CWMP READY' : 'OFFLINE'}
-                      </span>
-
-                      {!isOnline && (workspace.livenessInfo?.offlineReason || workspace.header?.offlineReason) && (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-800 border border-rose-200">
-                          <AlertTriangle className="w-3 h-3 mr-1 text-rose-600" />
-                          {(() => {
-                            const r = workspace.livenessInfo?.offlineReason || workspace.header?.offlineReason;
-                            const missed = workspace.livenessInfo?.missedInformCount || workspace.header?.missedInformCount || 0;
-                            if (r === 'OPTICAL_LOS') return 'Optical LOS';
-                            if (r === 'DYING_GASP') return 'Dying Gasp';
-                            if (r === 'NEVER_REPORTED') return 'Never Reported';
-                            if (r === 'MISSED_PERIODIC_INFORM') return `Missed Inform${missed > 0 ? ` (${missed}x)` : ''}`;
-                            return String(r);
-                          })()}
-                        </span>
-                      )}
-
-                      {(isSummoning || isUpdatingInterval) ? (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-300 animate-pulse">
-                          ● OPENING SESSION...
-                        </span>
-                      ) : (workspace.sessionTracker?.isSessionActive || workspace.sessionTracker?.isSessionOpened) ? (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 animate-pulse">
-                          SESSION LIVE
-                        </span>
-                      ) : null}
-
-                      <Badge variant={workspace.header.protocol.includes('TR-369') ? 'purple' : 'info'}>
-                        {workspace.header.protocol}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Subscriber: <span className="font-semibold text-slate-900">{workspace.location?.subscriberName || 'Unassigned'}</span>
-                      {workspace.header?.wanIp && (
-                        <span className="ml-2 font-mono text-brand-600 tabular-nums">• WAN {workspace.header.wanIp}</span>
+                      <span aria-hidden>·</span>
+                      {workspace.location?.customerId ? (
+                        <button type="button" onClick={() => navigate(`/operator/customers/${workspace.location.customerId}`)} className="font-medium text-brand-700 hover:underline">
+                          {workspace.location.subscriberName}
+                        </button>
+                      ) : (
+                        <span>No customer linked</span>
                       )}
                     </p>
                   </div>
                 </div>
 
-                {/* Cohesive NOC Toolbar + Overflow Menu */}
-                <div className="flex items-center space-x-2 flex-wrap gap-y-2 relative">
+                <div className="relative flex flex-wrap items-center gap-2">
                   {workspace.activeCommand?.exists && (
-                    <div className="flex items-center space-x-1.5 px-2.5 py-1.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs font-semibold">
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-700" />
-                      <span>{workspace.activeCommand.action}</span>
-                    </div>
+                    <span className="flex items-center gap-1.5 text-sm text-slate-600">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      {commandName(workspace.activeCommand.action)}
+                    </span>
                   )}
-
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleRefreshTelemetry}
-                    isLoading={isRefreshing || isFetchingParams}
-                    disabled={!isOnline || workspace.activeCommand?.exists || isSummoning || isFetchingParams || isRefreshing || isOverlayActive}
-                    title="Trigger 30s live WAN, Wi-Fi & optical telemetry sync"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${(isRefreshing || isFetchingParams) ? 'animate-spin' : ''}`} />
-                    <span>Refresh Telemetry</span>
+                  <Button size="sm" variant="secondary" onClick={() => setActionConfirm({ action: 'reboot', label: 'Restart router', danger: false })} disabled={!isOnline}>
+                    <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                    <span>Restart</span>
                   </Button>
-
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const primaryProfile = (workspace.wan?.profiles || [])[0] || null;
-                      setWanDrawerProfile(primaryProfile);
-                      setWanDrawerOpen(true);
-                    }}
-                  >
-                    <Globe className="w-3.5 h-3.5 mr-1.5 text-brand-600" />
-                    <span>WAN Profiles</span>
+                  <Button size="sm" variant="primary" onClick={handleRefreshTelemetry} isLoading={isRefreshing || isFetchingParams} disabled={busyWithRouter} title="Get the newest details from the router (up to 30 seconds)">
+                    <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                    <span>Read router</span>
                   </Button>
-
-                  <Button size="sm" variant="outline" onClick={handleExportAudit} title="Download full NOC JSON snapshot & audit">
-                    <Download className="w-3.5 h-3.5 mr-1.5" />
-                    <span>Export Audit</span>
-                  </Button>
-
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={handleSummonDevice}
-                    isLoading={isSummoning}
-                    disabled={!isOnline || workspace.activeCommand?.exists || isSummoning || isFetchingParams || isRefreshing || isOverlayActive}
-                    className="bg-brand-600 hover:bg-brand-700 text-white font-semibold"
-                  >
-                    <Zap className="w-3.5 h-3.5 mr-1.5" />
-                    <span>{isSummoning ? 'Connecting...' : 'Connection Request'}</span>
-                  </Button>
-
-                  {/* ... Overflow Menu */}
                   <div className="relative">
                     <button
                       type="button"
                       onClick={() => setOverflowMenuOpen((v) => !v)}
-                      className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition"
-                      aria-label="More device actions"
+                      className="rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50"
+                      aria-label="More actions"
+                      aria-expanded={overflowMenuOpen}
                     >
                       <MoreHorizontal className="w-4 h-4" />
                     </button>
                     {overflowMenuOpen && (
-                      <div className="absolute right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-elevated z-40 py-1 text-xs">
+                      <div className="absolute right-0 z-40 mt-1.5 w-60 rounded-xl border border-slate-200 bg-white py-1 text-sm shadow-elevated max-lg:left-0 max-lg:right-auto">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverflowMenuOpen(false);
+                            handleSummonDevice();
+                          }}
+                          disabled={busyWithRouter}
+                          className="w-full px-3.5 py-2.5 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2 disabled:opacity-40"
+                        >
+                          <Zap className="w-3.5 h-3.5 text-slate-600" />
+                          <span>Ask router to connect now</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverflowMenuOpen(false);
+                            setWanDrawerProfile((workspace.wan?.profiles || [])[0] || null);
+                            setWanDrawerOpen(true);
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2"
+                        >
+                          <Globe className="w-3.5 h-3.5 text-slate-600" />
+                          <span>Quick edit of internet</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverflowMenuOpen(false);
+                            handleExportAudit();
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2"
+                          title="All details of this router in one file"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-600" />
+                          <span>Download full report</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -1882,10 +1434,10 @@ export const DeviceDetail: React.FC = () => {
                             handleFetchParameters();
                           }}
                           disabled={!isOnline}
-                          className="w-full px-3.5 py-2 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2 disabled:opacity-40"
+                          className="w-full px-3.5 py-2.5 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2 disabled:opacity-40"
                         >
                           <Cpu className="w-3.5 h-3.5 text-brand-600" />
-                          <span>Full Tree Sync (GPN/GPV)</span>
+                          <span>Read all settings</span>
                         </button>
                         <button
                           type="button"
@@ -1894,35 +1446,35 @@ export const DeviceDetail: React.FC = () => {
                             handleOpenEditConfig();
                           }}
                           disabled={!isOnline}
-                          className="w-full px-3.5 py-2 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2 disabled:opacity-40"
+                          className="w-full px-3.5 py-2.5 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2 disabled:opacity-40"
                         >
                           <Edit3 className="w-3.5 h-3.5 text-slate-600" />
-                          <span>Quick Wi-Fi &amp; WAN Modal</span>
+                          <span>Quick Wi-Fi and internet</span>
                         </button>
                         <div className="my-1 border-t border-slate-100" />
                         <button
                           type="button"
                           onClick={() => {
                             setOverflowMenuOpen(false);
-                            setActionConfirm({ action: 'reboot', label: 'Reboot ONT', danger: false });
+                            setActionConfirm({ action: 'reboot', label: 'Restart router', danger: false });
                           }}
                           disabled={!isOnline}
-                          className="w-full px-3.5 py-2 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2 disabled:opacity-40"
+                          className="w-full px-3.5 py-2.5 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2 disabled:opacity-40"
                         >
                           <RotateCcw className="w-3.5 h-3.5 text-amber-600" />
-                          <span>Reboot ONT</span>
+                          <span>Restart router</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => {
                             setOverflowMenuOpen(false);
-                            setActionConfirm({ action: 'reset', label: 'Factory Reset', danger: true });
+                            setActionConfirm({ action: 'reset', label: 'Factory reset', danger: true });
                           }}
                           disabled={!isOnline}
-                          className="w-full px-3.5 py-2 text-left text-rose-700 hover:bg-rose-50 flex items-center space-x-2 disabled:opacity-40"
+                          className="w-full px-3.5 py-2.5 text-left text-rose-700 hover:bg-rose-50 flex items-center space-x-2 disabled:opacity-40"
                         >
                           <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>Factory Reset</span>
+                          <span>Factory reset</span>
                         </button>
                         <button
                           type="button"
@@ -1930,84 +1482,69 @@ export const DeviceDetail: React.FC = () => {
                             setOverflowMenuOpen(false);
                             setDeleteConfirmOpen(true);
                           }}
-                          className="w-full px-3.5 py-2 text-left text-rose-700 hover:bg-rose-50 flex items-center space-x-2 font-semibold"
+                          className="w-full px-3.5 py-2.5 text-left text-rose-700 hover:bg-rose-50 flex items-center space-x-2 font-semibold"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete ONT</span>
+                          <span>Delete router</span>
                         </button>
                       </div>
                     )}
                   </div>
                 </div>
               </div>
-            </div>
 
-            {/* UNIFIED CWMP SESSION & ENDPOINT BAR */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card space-y-3">
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-                <div className="flex items-center space-x-3">
-                  <div
-                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                      workspace.sessionTracker?.isSessionActive
-                        ? 'bg-emerald-50 text-emerald-600 border-emerald-200 animate-pulse'
-                        : isOnline
-                        ? 'bg-brand-50 text-brand-600 border-brand-200'
-                        : 'bg-rose-50 text-rose-500 border-rose-200'
-                    }`}
-                  >
-                    <Radio className="w-5 h-5" />
+              <dl className="grid grid-cols-2 gap-px border-t border-slate-200 bg-slate-200 md:grid-cols-3 xl:grid-cols-6">
+                {[
+                  { k: 'Fibre signal', v: workspace.optical?.rxPowerDbm != null ? `${Number(workspace.optical.rxPowerDbm).toFixed(1)} dBm` : 'Not reported',
+                    bad: workspace.optical?.rxPowerDbm != null && workspace.optical.rxPowerDbm < -27 },
+                  { k: 'Internet IP', v: workspace.header.wanIp && workspace.header.wanIp !== 'Unassigned' ? workspace.header.wanIp : 'None', bad: isOnline && (!workspace.header.wanIp || workspace.header.wanIp === 'Unassigned') },
+                  { k: 'Internet VLAN', v: vlanLabel(workspace.wan) },
+                  { k: 'Devices connected', v: String(activeClientsCount) },
+                  { k: 'Running for', v: workspace.header.uptime && workspace.header.uptime !== 'N/A' ? workspace.header.uptime : 'Not reported' },
+                  { k: 'Last check-in', v: workspace.header.lastInform ? new Date(workspace.header.lastInform).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never' },
+                ].map((f, i, all) => (
+                  <div key={f.k} className={`bg-white px-5 py-3 ${i >= all.length - 2 ? 'xl:last:rounded-br-xl' : ''} ${i === 0 ? 'xl:rounded-bl-xl' : ''}`}>
+                    <dt className="text-xs text-slate-500">{f.k}</dt>
+                    <dd className={`mt-0.5 break-words text-sm font-semibold ${f.bad ? 'text-rose-700' : 'text-slate-900'}`}>{f.v}</dd>
                   </div>
-                  <div>
-                    <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                      <span className="text-xs font-semibold text-slate-900">
-                        Unified CWMP Session &amp; Endpoints
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold font-mono tabular-nums border ${
-                          (isSummoning || isUpdatingInterval || isOverlayActive)
-                            ? 'bg-amber-50 text-amber-800 border-amber-300 animate-pulse'
-                            : (workspace.sessionTracker?.isSessionActive || workspace.sessionTracker?.isSessionOpened)
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                            : isOnline
-                            ? 'bg-brand-50 text-brand-700 border-brand-200'
-                            : 'bg-rose-50 text-rose-700 border-rose-200'
-                        }`}
-                      >
-                        {(isSummoning || isUpdatingInterval || isOverlayActive)
-                          ? `LIVE CONNECTION • ${overlaySecondsLeft}s`
-                          : isOnline
-                          ? `NEXT INFORM ${formatCountdownMMSS(liveCountdownSec ?? workspace.sessionTracker?.secondsUntilNextInform ?? null)}`
-                          : `OFFLINE • ${workspace.livenessInfo?.offlineReason || 'UNREACHABLE'}`}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                      Last Inform: <strong className="text-slate-900">{workspace.sessionTracker?.lastInformAt ? new Date(workspace.sessionTracker.lastInformAt).toLocaleTimeString('en-IN') : 'Never'}</strong>
-                      {' • '}Interval: <strong className="text-slate-900">{workspace.sessionTracker?.periodicIntervalSeconds || 300}s</strong>
-                      {workspace.header?.cwmpNamespace && ` • ${workspace.header.cwmpNamespace.split(':').pop()}`}
-                    </p>
+                ))}
+              </dl>
+
+              {(isOverlayActive || isSummoning || isUpdatingInterval || workspace.activeCommand?.exists) && (
+                <div className="border-t border-slate-200 px-5 py-3" role="status">
+                  <div className="flex justify-between text-xs text-slate-600">
+                    <span>{overlayTitle || 'Working with the router…'}</span>
+                    {isOverlayActive && <span>{overlaySecondsLeft} s</span>}
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div className="h-full rounded-full bg-brand-600 transition-all duration-500" style={{ width: isOverlayActive ? `${Math.max(8, Math.round(((30 - overlaySecondsLeft) / 30) * 100))}%` : '65%' }} />
                   </div>
                 </div>
+              )}
 
-                {/* Live Countdown + Inline Interval Selector + Copyable Endpoints */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="px-3 py-1.5 bg-brand-50 border border-brand-200 rounded-xl flex items-center space-x-2 tabular-nums">
-                    <Clock className="w-3.5 h-3.5 text-brand-600" />
-                    <span className="text-xs font-mono font-semibold text-brand-900">
-                      {formatCountdownMMSS(liveCountdownSec ?? workspace.sessionTracker?.secondsUntilNextInform ?? null)}
-                    </span>
-                  </div>
-
+              <details className="group border-t border-slate-200">
+                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-sm text-slate-600 hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
+                  <span>
+                    Connection to the server: {isOnline
+                      ? `next check-in in ${formatCountdownMMSS(liveCountdownSec ?? workspace.sessionTracker?.secondsUntilNextInform ?? null)}`
+                      : `last seen ${workspace.sessionTracker?.lastInformAt ? new Date(workspace.sessionTracker.lastInformAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'never'}`}
+                  </span>
+                  <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="space-y-3 px-5 pb-4 pt-1 text-sm">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-slate-600">Check in every</span>
                   <div className="flex items-center space-x-1.5 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-xl">
                     <select
                       value={selectedInformInterval}
                       onChange={(e) => setSelectedInformInterval(Number(e.target.value))}
-                      className="text-xs font-mono font-semibold text-slate-900 bg-transparent focus:outline-none"
-                      aria-label="Select Periodic Inform Interval"
+                      className="text-xs font-semibold text-slate-900 bg-transparent focus:outline-none"
+                      aria-label="Check in every"
                     >
-                      <option value={30}>30s</option>
-                      <option value={60}>60s</option>
-                      <option value={300}>300s</option>
-                      <option value={900}>900s</option>
+                      <option value={30}>30 seconds</option>
+                      <option value={60}>1 minute</option>
+                      <option value={300}>5 minutes</option>
+                      <option value={900}>15 minutes</option>
                     </select>
                     <Button
                       size="sm"
@@ -2022,8 +1559,8 @@ export const DeviceDetail: React.FC = () => {
                   </div>
 
                   {cwmpStats && [
-                    { k: 'primary', label: 'Primary :9090', url: cwmpStats.port9090CwmpUrl, cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
-                    { k: 'legacy', label: 'Legacy :7547', url: cwmpStats.port7547CwmpUrl, cls: 'bg-slate-50 border-slate-200 text-slate-700' },
+                    { k: 'primary', label: 'Address 1 (port 9090)', url: cwmpStats.port9090CwmpUrl, cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+                    { k: 'legacy', label: 'Address 2 (port 7547)', url: cwmpStats.port7547CwmpUrl, cls: 'bg-slate-50 border-slate-200 text-slate-700' },
                   ].filter((ep) => Boolean(ep.url)).map((ep) => (
                     <button
                       key={ep.k}
@@ -2034,91 +1571,30 @@ export const DeviceDetail: React.FC = () => {
                         setTimeout(() => setCopiedCwmpUrl(null), 1800);
                       }}
                       title={`Copy ${ep.url}`}
-                      className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-mono hover:opacity-85 transition ${ep.cls}`}
+                      className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border text-xs hover:opacity-85 transition ${ep.cls}`}
                     >
                       <span className="font-semibold">{ep.label}</span>
                       {copiedCwmpUrl === ep.k ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 opacity-70" />}
                     </button>
                   ))}
-                </div>
-              </div>
-
-              {/* Live Connection Request Progress Bar */}
-              {(isOverlayActive || isSummoning || isUpdatingInterval || workspace.activeCommand?.exists) && (
-                <div className="pt-1 space-y-1">
-                  <div className="flex justify-between text-[11px] font-mono text-brand-600 tabular-nums">
-                    <span>{overlayTitle || 'Executing TR-069 Connection Request session...'}</span>
-                    <span>{isOverlayActive ? `${overlaySecondsLeft}s window` : 'Active'}</span>
                   </div>
-                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-brand-600 rounded-full transition-all duration-500"
-                      style={{
-                        width: isOverlayActive ? `${Math.max(8, Math.round(((30 - overlaySecondsLeft) / 30) * 100))}%` : '65%',
-                      }}
-                    />
-                  </div>
+                  <p className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600">
+                    <span>Protocol: {workspace.header.protocol}{workspace.header?.cwmpNamespace ? ` (${workspace.header.cwmpNamespace.split(':').pop()})` : ''}</span>
+                    <span>Now set to every {workspace.sessionTracker?.periodicIntervalSeconds || 300} seconds</span>
+                    {workspace.cachedReport && (
+                      <>
+                        <span>Settings last read: {workspace.cachedReport.lastSyncAt ? new Date(workspace.cachedReport.lastSyncAt).toLocaleString('en-IN') : 'not yet'}</span>
+                        <span>{workspace.cachedReport.rawParametersCount || 0} settings known</span>
+                        {workspace.cachedReport.stale && <span className="text-amber-800">Old: press “Read router”</span>}
+                      </>
+                    )}
+                    {workspace.location?.oltName && !/NOT ASSIGNED|Unmapped/i.test(workspace.location.oltName) && <span>OLT: {workspace.location.oltName} {/NOT ASSIGNED/i.test(workspace.location.ponPort || '') ? '' : workspace.location.ponPort}</span>}
+                  </p>
                 </div>
-              )}
+              </details>
             </div>
 
-            {/* Auto-Sync & Router Telemetry Report Banner */}
-            {workspace.cachedReport && (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700">
-                <div className="flex items-center space-x-2.5">
-                  <span
-                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold ${
-                      workspace.cachedReport.dataSource === 'CACHED_TR069_GPV'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : workspace.cachedReport.dataSource === 'INFORM_SYNCED' || workspace.header?.lastInform
-                        ? 'bg-brand-100 text-brand-800'
-                        : 'bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {workspace.cachedReport.dataSource === 'CACHED_TR069_GPV'
-                      ? 'AUTO-SYNCED (LIVE CPE)'
-                      : workspace.cachedReport.dataSource === 'INFORM_SYNCED' || workspace.header?.lastInform
-                      ? 'AUTO-SYNCED (INFORM)'
-                      : 'AWAITING ROUTER INFORM'}
-                  </span>
-                  <span>
-                    Last Auto-Sync:{' '}
-                    <strong className="text-slate-900 font-mono">
-                      {workspace.cachedReport.lastSyncAt
-                        ? new Date(workspace.cachedReport.lastSyncAt).toLocaleString()
-                        : workspace.header?.lastInform
-                        ? new Date(workspace.header.lastInform).toLocaleString()
-                        : 'Pending first Inform'}
-                    </strong>
-                  </span>
-                  {workspace.cachedReport.stale && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-                      REFRESH DUE
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center space-x-3 text-slate-500 text-xs">
-                  <span>Raw Parameters: <strong className="font-mono text-slate-700">{workspace.cachedReport.rawParametersCount || 0}</strong></span>
-                  <span>Sync Mode: <strong className="text-slate-700">Auto on Every Inform + Connection Request</strong></span>
-                </div>
-              </div>
-            )}
-
-            {/* Offline Guard Banner */}
-            {!isOnline && (
-              <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-amber-900 text-xs font-semibold shadow-xs animate-fadeIn">
-                <div className="flex items-center space-x-3">
-                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-                  <div>
-                    <p className="font-semibold text-amber-950">Device Offline - configuration changes unavailable</p>
-                    <p className="text-xs text-amber-700 font-normal mt-0.5">
-                      ONT must be online to execute real-time TR-069 parameter writes, Wi-Fi changes, or reboot commands.
-                    </p>
-                  </div>
-                </div>
-                <Badge variant="warning">ACTIONS DISABLED</Badge>
-              </div>
-            )}
+            {!isOnline && <Note tone="warn">The router is offline, so its settings cannot be changed now. Everything below is what it last sent.</Note>}
 
             {/* Pending Notifications & Toasts */}
             {pendingToast && (
@@ -2157,51 +1633,28 @@ export const DeviceDetail: React.FC = () => {
               </div>
             )}
 
-            {/* 7-Tab Engineering Console Navigation */}
-            <div className="bg-white border border-slate-200 rounded-xl px-2 pt-1.5 shadow-subtle flex space-x-2 overflow-x-auto scrollbar-thin">
-              {tabs.map(({ key, label, icon: Icon }) => (
-                <button
-                  key={key}
-                  onClick={() => setActiveTab(key)}
-                  className={`flex items-center space-x-1.5 px-3 pb-2.5 pt-2 text-xs font-semibold whitespace-nowrap border-b-2 transition ${
-                    activeTab === key
-                      ? 'border-brand-600 text-brand-600 font-semibold'
-                      : 'border-transparent text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className={`w-3.5 h-3.5 ${activeTab === key ? 'text-brand-600' : 'text-slate-500'}`} />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
+            <Tabs tabs={tabs} activeTab={activeTab === 'signal_map' || activeTab === 'survey' ? 'connected' : activeTab} onChange={(key) => setActiveTab(key as TabType)} />
 
             {/* TAB CONTENT 1: ANALYSIS */}
             {activeTab === 'analysis' && (
               <div className="space-y-5">
+                <ProblemCheck kind="device" id={id || ''} refreshKey={workspace.header?.lastInform} />
                 {/* 1. Hardware Identity Card (Front-Panel LED Illustration + SLA Gauge + Identity) */}
                 <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
                   <div className="xl:col-span-8 bg-white border border-slate-200 rounded-xl p-6 shadow-card space-y-5">
                     <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                       <h3 className="text-xs font-semibold text-slate-900">
-                        Hardware Identity &amp; Front-Panel LEDs
+                        Router and its lights
                       </h3>
                       <span className="text-xs font-mono text-slate-500">{workspace.header.dataModel}</span>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-5 gap-6 items-center">
                       <div className="md:col-span-2 flex flex-col items-center space-y-3">
-                        <ModelSpecificOntGraphic
-                          model={workspace.header.model}
-                          vendor={workspace.header.vendor}
-                          oui={workspace.header.oui}
-                          productClass={workspace.device?.productClass || (workspace.header as any)?.productClass || 'ONT'}
-                          hardwareVersion={workspace.header.hardwareVersion}
-                          softwareVersion={workspace.header.softwareVersion}
-                          serialNumber={workspace.header.serialNumber}
-                          isOnline={isOnline}
-                          rxPower={workspace.optical?.rxPowerDbm}
-                          className="w-full"
-                        />
+                        <div className="flex w-full flex-col items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-6">
+                          <BrandLogo size="xl" vendor={workspace.header.vendor} model={workspace.header.model} serial={workspace.header.serialNumber} className="border-0" />
+                          <span className="text-center text-sm text-slate-600">{workspace.header.model}</span>
+                        </div>
 
                         {/* Front-Panel Labeled LED Strip */}
                         <div className="w-full px-3 py-2 bg-slate-900 rounded-xl border border-slate-800 grid grid-cols-6 gap-1 text-center">
@@ -2223,7 +1676,7 @@ export const DeviceDetail: React.FC = () => {
                                     : 'bg-slate-600'
                                 }`}
                               />
-                              <span className="text-[11px] font-mono text-slate-300 font-semibold">{led.name}</span>
+                              <span className="text-2xs font-mono text-slate-300 font-semibold">{led.name}</span>
                             </div>
                           ))}
                         </div>
@@ -2235,29 +1688,29 @@ export const DeviceDetail: React.FC = () => {
                           <span className="font-mono font-semibold text-slate-900">{workspace.header.serialNumber}</span>
                         </div>
                         <div>
-                          <span className="text-slate-500 block mb-0.5">Hardware Vendor / Model</span>
+                          <span className="text-slate-500 block mb-0.5">Maker and model</span>
                           <span className="font-semibold text-slate-900">{workspace.header.vendor} {workspace.header.model}</span>
                         </div>
                         <div>
-                          <span className="text-slate-500 block mb-0.5">Firmware Version</span>
+                          <span className="text-slate-500 block mb-0.5">Firmware</span>
                           <span className="font-mono text-slate-900">{workspace.header.firmwareVersion}</span>
                         </div>
                         <div>
-                          <span className="text-slate-500 block mb-0.5">System Uptime</span>
+                          <span className="text-slate-500 block mb-0.5">Running for</span>
                           <span className="font-mono text-slate-900">{workspace.header.uptime}</span>
                         </div>
                         <div>
-                          <span className="text-slate-500 block mb-0.5">Primary WAN IP</span>
+                          <span className="text-slate-500 block mb-0.5">Internet IP</span>
                           <span className="font-mono font-semibold text-brand-600">{workspace.header.wanIp}</span>
                         </div>
                         <div>
-                          <span className="text-slate-500 block mb-0.5">WAN MAC Address</span>
+                          <span className="text-slate-500 block mb-0.5">MAC address</span>
                           <span className="font-mono text-slate-700">{workspace.header.wanMac}</span>
                         </div>
                         <div className="col-span-2">
-                          <span className="text-slate-500 block mb-0.5">Last CPE Heartbeat</span>
+                          <span className="text-slate-500 block mb-0.5">Last check-in</span>
                           <span className="font-mono text-slate-700">
-                            {workspace.header?.lastSeen ? new Date(workspace.header.lastSeen).toLocaleString() : 'Just now'}
+                            {workspace.header?.lastSeen ? new Date(workspace.header.lastSeen).toLocaleString() : 'Never'}
                           </span>
                         </div>
                       </div>
@@ -2268,16 +1721,16 @@ export const DeviceDetail: React.FC = () => {
                   <div className="xl:col-span-4 bg-white border border-slate-200 rounded-xl p-6 shadow-card flex flex-col justify-between space-y-4">
                     <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                       <h3 className="text-xs font-semibold text-slate-900">Device health</h3>
-                      <Badge variant={isOnline ? 'success' : 'danger'}>{workspace.header?.quality || (isOnline ? 'Good' : 'Critical')}</Badge>
+                      <Badge variant={isOnline ? 'success' : 'danger'}>{isOnline ? String(workspace.header?.quality || 'No data').replace('INSUFFICIENT_DATA', 'No data') : 'Offline'}</Badge>
                     </div>
 
-                    <CircularGauge score={workspace.ratings?.overallScore ?? null} quality={workspace.header?.quality ?? 'No data'} />
+                    <CircularGauge score={isOnline ? workspace.ratings?.overallScore ?? null : null} quality={isOnline ? String(workspace.header?.quality ?? 'No data').replace('INSUFFICIENT_DATA', 'No data') : 'Offline'} />
 
                     <div className="space-y-2.5 text-xs tabular-nums">
                       {[
-                        { label: 'Ping Health', val: workspace.ratings?.pingHealth || 'No data' },
-                        { label: 'Optical Signal Health', val: workspace.ratings?.signalHealth || 'No data' },
-                        { label: 'Hardware Stability', val: workspace.ratings?.hardwareHealth || 'No data' },
+                        { label: 'Ping', val: workspace.ratings?.pingHealth || 'No data' },
+                        { label: 'Fibre signal', val: workspace.ratings?.signalHealth || 'No data' },
+                        { label: 'Router load', val: workspace.ratings?.hardwareHealth || 'No data' },
                       ].map((row) => (
                         <div key={row.label} className="space-y-1">
                           <div className="flex justify-between">
@@ -2293,16 +1746,16 @@ export const DeviceDetail: React.FC = () => {
                   </div>
                 </div>
 
-                {/* 2. System & Thermal Telemetry + Active Diagnostics w/ Run Quick Ping */}
+                {/* 2. System & Thermal Telemetry + Active Diagnostics w/ Ping now */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5 tabular-nums">
                   <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-card space-y-3">
                     <h4 className="text-xs font-semibold text-slate-900 flex items-center space-x-2">
                       <Cpu className="w-4 h-4 text-brand-600" />
-                      <span>System &amp; Thermal Telemetry</span>
+                      <span>Processor, memory and heat</span>
                     </h4>
                     <div className="grid grid-cols-3 gap-3">
                       <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                        <span className="text-xs text-slate-500 block">CPU Load</span>
+                        <span className="text-xs text-slate-500 block">Processor</span>
                         <span className="text-base tabular-nums font-semibold text-brand-600 mt-0.5 block">
                           {workspace.hardware?.cpuUsagePercent != null ? `${workspace.hardware.cpuUsagePercent}%` : 'N/A'}
                         </span>
@@ -2314,7 +1767,7 @@ export const DeviceDetail: React.FC = () => {
                         </span>
                       </div>
                       <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                        <span className="text-xs text-slate-500 block">Board Temp</span>
+                        <span className="text-xs text-slate-500 block">Temperature</span>
                         <span className="text-base tabular-nums font-semibold text-slate-900 mt-0.5 block">
                           {workspace.hardware?.temperatureC != null ? `${workspace.hardware.temperatureC} °C` : 'N/A'}
                         </span>
@@ -2326,7 +1779,7 @@ export const DeviceDetail: React.FC = () => {
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-semibold text-slate-900 flex items-center space-x-2">
                         <Activity className="w-4 h-4 text-emerald-600" />
-                        <span>Active Diagnostics</span>
+                        <span>Quick test</span>
                       </h4>
                       <Button
                         size="sm"
@@ -2336,7 +1789,7 @@ export const DeviceDetail: React.FC = () => {
                         className="text-xs px-2.5 py-1"
                       >
                         <Play className="w-3 h-3 mr-1 text-brand-600" />
-                        <span>Run Quick Ping</span>
+                        <span>Ping now</span>
                       </Button>
                     </div>
                     <div className="grid grid-cols-3 gap-3">
@@ -2377,16 +1830,16 @@ export const DeviceDetail: React.FC = () => {
                   onChangeFilter={setHistoryFilter}
                 />
 
-                {/* 4. WAN Logical Interfaces (Slide-Over Edit Drawer Enabled) */}
+                {/* 4. Internet connections (Slide-Over Edit Drawer Enabled) */}
                 <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-card space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-200">
                     <div>
                       <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
                         <Globe className="w-4 h-4 text-brand-600" />
-                        <span>WAN Logical Interfaces ({(workspace.wan?.profiles || []).length})</span>
+                        <span>Internet connections ({(workspace.wan?.profiles || []).length})</span>
                       </h3>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        TR-069 synchronized logical interfaces — click Edit to open the Slide-Over Configuration Drawer
+                        As they are in the router now
                       </p>
                     </div>
                     <div className="flex items-center space-x-2">
@@ -2399,11 +1852,11 @@ export const DeviceDetail: React.FC = () => {
                         }}
                       >
                         <Plus className="w-3.5 h-3.5 mr-1" />
-                        <span>New Interface</span>
+                        <span>Add</span>
                       </Button>
                       <Button size="sm" variant="primary" onClick={() => setActiveTab('wan')}>
                         <Edit3 className="w-3.5 h-3.5 mr-1.5" />
-                        <span>Full WAN Suite</span>
+                        <span>Open settings</span>
                       </Button>
                     </div>
                   </div>
@@ -2427,11 +1880,11 @@ export const DeviceDetail: React.FC = () => {
                             <tr key={prof._id || pIdx} className="hover:bg-slate-50">
                               <td className="py-2.5 px-3">
                                 <div className="font-semibold text-slate-900">{prof.name}</div>
-                                <div className="text-[11px] font-mono text-slate-500 flex flex-wrap items-center gap-1.5">
+                                <div className="text-2xs font-mono text-slate-500 flex flex-wrap items-center gap-1.5">
                                   <span>{prof.pppoeUsername || prof.cpeObjectPath || '—'}</span>
                                   {prof.connectionType === 'PPPoE' && (prof.pppoePassword || prof.passwordConfigured) && (
                                     <span className="px-1 rounded bg-brand-50 text-brand-600 font-semibold">
-                                      {prof.pppoePassword ? 'Pass Stored' : 'Pass On ONT'}
+                                      {prof.pppoePassword ? 'Password saved' : 'Password in router'}
                                     </span>
                                   )}
                                 </div>
@@ -2439,18 +1892,18 @@ export const DeviceDetail: React.FC = () => {
                               <td className="py-2.5 px-3 font-mono font-semibold text-slate-700">
                                 <div>{prof.connectionType || 'PPPoE'} ({prof.mode || 'Route'})</div>
                                 {!prof.isProtected && Array.isArray(prof.lanPortBindings) && prof.lanPortBindings.length > 0 && (
-                                  <div className="text-[11px] font-normal text-slate-500">
+                                  <div className="text-2xs font-normal text-slate-500">
                                     Ports: {prof.lanPortBindings.join(', ')}
                                   </div>
                                 )}
                               </td>
                               <td className="py-2.5 px-3">
-                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold border ${
                                   prof.isProtected || prof.serviceType === 'TR069'
                                     ? 'bg-amber-50 text-amber-800 border-amber-200'
                                     : 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                 }`}>
-                                  {prof.isProtected || prof.serviceType === 'TR069' ? 'TR069 PROTECTED' : (prof.serviceType || 'INTERNET')}
+                                  {prof.isProtected || prof.serviceType === 'TR069' ? 'ACS (locked)' : (prof.serviceType || 'INTERNET')}
                                 </span>
                               </td>
                               <td className="py-2.5 px-3 font-mono text-slate-700">
@@ -2472,7 +1925,7 @@ export const DeviceDetail: React.FC = () => {
                                   }}
                                   className="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-600 hover:bg-brand-100 text-xs font-semibold transition"
                                 >
-                                  Edit Drawer
+                                  Edit
                                 </button>
                               </td>
                             </tr>
@@ -2491,7 +1944,7 @@ export const DeviceDetail: React.FC = () => {
                           setWanDrawerOpen(true);
                         }}
                       >
-                        Add WAN Interface
+                        Add connection
                       </Button>
                     </div>
                   )}
@@ -2506,7 +1959,7 @@ export const DeviceDetail: React.FC = () => {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
                   <div>
                     <h2 className="text-xl font-semibold text-slate-900">Dual-Band Wireless Radio Management</h2>
-                    <p className="text-xs text-slate-500 mt-0.5">TR-069 Annex G STUN Enabled • Real-time CPE Configuration</p>
+                    <p className="text-xs text-slate-500 mt-0.5">Changes reach the router quickly</p>
                   </div>
                   <div className="flex items-center space-x-2.5">
                     <button
@@ -2532,7 +1985,7 @@ export const DeviceDetail: React.FC = () => {
                   <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs font-semibold flex items-center justify-between shadow-xs">
                     <div className="flex items-center space-x-2">
                       <Clock className="w-4 h-4 text-amber-600 animate-spin" />
-                      <span>Configuration Queued in ACS — Applying immediately via UDP STUN or on next Inform check-in (~30s).</span>
+                      <span>Saved. It goes to the router at its next check-in, usually within 30 seconds.</span>
                     </div>
                     <Badge variant="warning">PENDING PUSH</Badge>
                   </div>
@@ -2542,7 +1995,7 @@ export const DeviceDetail: React.FC = () => {
                   <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs font-semibold flex items-center justify-between shadow-xs">
                     <div className="flex items-center space-x-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>Configuration Verified & Synchronized on Physical ONT.</span>
+                      <span>The router confirmed the change.</span>
                     </div>
                     <Badge variant="success">APPLIED</Badge>
                   </div>
@@ -2558,7 +2011,7 @@ export const DeviceDetail: React.FC = () => {
                         <Wifi className="w-4 h-4 text-emerald-600" />
                         <h3 className="text-xs font-semibold text-slate-900">2.4 GHz PRIMARY RADIO</h3>
                       </div>
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-2xs font-semibold ${
                         workspace.wifi?.band24?.status === 'Active'
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                           : 'bg-slate-100 text-slate-500 border border-slate-200'
@@ -2570,7 +2023,7 @@ export const DeviceDetail: React.FC = () => {
                     {/* Wi-Fi name */}
                     <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center">
                       <div>
-                        <span className="text-[11px] text-slate-500 block font-semibold">Wi-Fi name</span>
+                        <span className="text-2xs text-slate-500 block font-semibold">Wi-Fi name</span>
                         <span className="font-semibold text-slate-900 text-sm">
                           {workspace.wifi?.band24?.ssid || 'Not Configured'}
                         </span>
@@ -2587,7 +2040,7 @@ export const DeviceDetail: React.FC = () => {
                       <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center space-x-3">
                         <Shield className="w-4 h-4 text-brand-600 shrink-0" />
                         <div>
-                          <span className="text-[11px] text-slate-500 block font-medium">Security</span>
+                          <span className="text-2xs text-slate-500 block font-medium">Security</span>
                           <span className="text-xs font-semibold text-slate-900">{wifiSecurityName(workspace.wifi?.band24?.security) || 'Not reported'}</span>
                         </div>
                       </div>
@@ -2596,7 +2049,7 @@ export const DeviceDetail: React.FC = () => {
                       <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center space-x-3">
                         <BarChart2 className="w-4 h-4 text-brand-600 shrink-0" />
                         <div>
-                          <span className="text-[11px] text-slate-500 block font-medium">Width</span>
+                          <span className="text-2xs text-slate-500 block font-medium">Width</span>
                           <span className="text-xs font-semibold text-slate-900">{workspace.wifi?.band24?.bandwidthMhz ? `${workspace.wifi.band24.bandwidthMhz} MHz` : '20 MHz'}</span>
                         </div>
                       </div>
@@ -2620,7 +2073,7 @@ export const DeviceDetail: React.FC = () => {
                         <Wifi className={`w-4 h-4 ${workspace.wifi?.band5g?.supported === false ? 'text-slate-400' : 'text-violet-500'}`} />
                         <h3 className="text-xs font-semibold text-slate-900">5.0 GHz HIGH-SPEED RADIO</h3>
                       </div>
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-2xs font-semibold ${
                         workspace.wifi?.band5g?.supported === false
                           ? 'bg-slate-100 text-slate-500 border border-slate-300'
                           : workspace.wifi?.band5g?.status === 'Active'
@@ -2634,7 +2087,7 @@ export const DeviceDetail: React.FC = () => {
                     {workspace.wifi?.band5g?.supported === false ? (
                       <div className="p-6 bg-slate-50 border border-dashed border-slate-300 rounded-xl text-center space-y-2">
                         <Wifi className="w-7 h-7 text-slate-400 mx-auto" />
-                        <p className="text-xs font-semibold text-slate-700">Single-Band 2.4 GHz CPE Hardware</p>
+                        <p className="text-xs font-semibold text-slate-700">This router has only 2.4 GHz Wi-Fi</p>
                         <p className="text-xs text-slate-500">
                           Verified TR-069 radio telemetry indicates this device has no 5.0 GHz RF frontend ({workspace.header?.vendor} {workspace.header?.model}). Secondary SSIDs run on 2.4 GHz.
                         </p>
@@ -2644,7 +2097,7 @@ export const DeviceDetail: React.FC = () => {
                         {/* Wi-Fi name */}
                         <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center">
                           <div>
-                            <span className="text-[11px] text-slate-500 block font-semibold">Wi-Fi name</span>
+                            <span className="text-2xs text-slate-500 block font-semibold">Wi-Fi name</span>
                             <span className="font-semibold text-slate-900 text-sm">
                               {workspace.wifi?.band5g?.ssid || 'Not Configured'}
                             </span>
@@ -2660,7 +2113,7 @@ export const DeviceDetail: React.FC = () => {
                           <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center space-x-3">
                             <Shield className="w-4 h-4 text-brand-600 shrink-0" />
                             <div>
-                              <span className="text-[11px] text-slate-500 block font-medium">Security</span>
+                              <span className="text-2xs text-slate-500 block font-medium">Security</span>
                               <span className="text-xs font-semibold text-slate-900">{wifiSecurityName(workspace.wifi?.band5g?.security) || 'Not reported'}</span>
                             </div>
                           </div>
@@ -2668,7 +2121,7 @@ export const DeviceDetail: React.FC = () => {
                           <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center space-x-3">
                             <BarChart2 className="w-4 h-4 text-brand-600 shrink-0" />
                             <div>
-                              <span className="text-[11px] text-slate-500 block font-medium">Width / Ch</span>
+                              <span className="text-2xs text-slate-500 block font-medium">Width / Ch</span>
                               <span className="text-xs font-semibold text-slate-900">
                                 {workspace.wifi?.band5g?.bandwidthMhz ? `${workspace.wifi.band5g.bandwidthMhz} MHz` : '80 MHz'}
                                 {workspace.wifi?.band5g?.channel != null ? ` · Ch ${workspace.wifi.band5g.channel === 0 ? 'Auto' : workspace.wifi.band5g.channel}` : ''}
@@ -2706,7 +2159,7 @@ export const DeviceDetail: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setShowAllRadioSlots(!showAllRadioSlots)}
-                            className="px-2 py-0.5 rounded-md border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition"
+                            className="px-2 py-0.5 rounded-md border border-slate-300 bg-slate-50 hover:bg-slate-100 text-2xs font-semibold text-slate-700 transition"
                           >
                             {showAllRadioSlots ? 'Show Active Only' : `Show Disabled (${allRadios.length - activeRadios.length})`}
                           </button>
@@ -2752,7 +2205,7 @@ export const DeviceDetail: React.FC = () => {
                                 <td className="py-3 px-3 text-slate-500 font-medium">WLAN {iface.instance}</td>
                                 <td className="py-3 px-3 font-semibold text-slate-900">{iface.ssid}</td>
                                 <td className="py-3 px-3">
-                                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${bandColor}`}>
+                                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-2xs font-semibold border ${bandColor}`}>
                                     {iface.band || 'UNKNOWN'}
                                   </span>
                                 </td>
@@ -2761,7 +2214,7 @@ export const DeviceDetail: React.FC = () => {
                                 </td>
                                 <td className="py-3 px-3 text-slate-700">{wifiSecurityName(iface.security) || 'Not reported'}</td>
                                 <td className="py-3 px-3">
-                                  <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                  <span className={`inline-flex items-center px-2 py-0.5 rounded text-2xs font-semibold ${
                                     iface.status === 'Active'
                                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                       : 'bg-slate-100 text-slate-500 border border-slate-200'
@@ -2998,6 +2451,32 @@ export const DeviceDetail: React.FC = () => {
 
             {/* TAB CONTENT 2.5: WAN & PPPOE PROFILE MANAGEMENT */}
             {activeTab === 'wan' && (
+              <Segments
+                value={wanView}
+                onChange={(v) => setWanView(v as any)}
+                items={[{ id: 'router', label: 'Settings on the router' }, { id: 'suite', label: 'Add, copy, backup and templates' }]}
+              />
+            )}
+            {activeTab === 'wan' && wanView === 'router' && (
+              <InternetConnections
+                deviceId={id || ''}
+                profiles={workspace.wan?.profiles || []}
+                selected={wanPath}
+                onSelect={setWanPath}
+                onAdd={() => { setWanDrawerProfile(null); setWanDrawerOpen(true); }}
+                onQuickEdit={(prof) => { setWanDrawerProfile(prof); setWanDrawerOpen(true); }}
+                onChanged={() => id && fetchWorkspace(id, true)}
+              />
+            )}
+            {activeTab === 'voice' && (
+              <RouterSettingsForm
+                deviceId={id || ''}
+                area="voice"
+                onChanged={() => id && fetchWorkspace(id, true)}
+                onAddVoiceWan={() => { setWanView('suite'); setActiveTab('wan'); }}
+              />
+            )}
+            {activeTab === 'wan' && wanView === 'suite' && (
               <WanManagementSuite
                 deviceId={id || ''}
                 device={{
@@ -3013,6 +2492,14 @@ export const DeviceDetail: React.FC = () => {
                   start30sCommandTracking(cmdId, title);
                   if (id) fetchWorkspace(id);
                 }}
+              />
+            )}
+
+            {(activeTab === 'connected' || activeTab === 'signal_map' || activeTab === 'survey') && (
+              <Segments
+                value={activeTab}
+                onChange={(v) => setActiveTab(v as TabType)}
+                items={[{ id: 'connected', label: 'List' }, { id: 'signal_map', label: '3D signal map' }, { id: 'survey', label: 'Wi-Fi around the house' }]}
               />
             )}
 
@@ -3059,8 +2546,8 @@ export const DeviceDetail: React.FC = () => {
                   {/* Header Row */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
                     <div>
-                      <h2 className="text-xl font-semibold text-slate-900">Associated LAN / Wi-Fi Client Inventory</h2>
-                      <p className="text-xs text-slate-500 mt-0.5">Real-time active DHCP leases and Wi-Fi associated clients • TR-069 & TR-181 Model</p>
+                      <h2 className="text-xl font-semibold text-slate-900">Connected devices</h2>
+                      <p className="text-xs text-slate-500 mt-0.5">Phones, TVs and computers using this router</p>
                     </div>
                     <div className="flex items-center space-x-2.5">
                       <button
@@ -3070,7 +2557,7 @@ export const DeviceDetail: React.FC = () => {
                         className="inline-flex items-center px-4 py-2 bg-white border border-brand-600 text-brand-600 hover:bg-brand-50 rounded-xl text-xs font-semibold transition shadow-xs disabled:opacity-50"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isRefreshingClients ? 'animate-spin' : ''}`} />
-                        <span>{isRefreshingClients ? 'Refreshing Leases...' : 'Refresh Client Inventory'}</span>
+                        <span>{isRefreshingClients ? 'Refreshing…' : 'Refresh list'}</span>
                       </button>
                       <button
                         type="button"
@@ -3079,13 +2566,13 @@ export const DeviceDetail: React.FC = () => {
                         className="inline-flex items-center px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-semibold transition shadow-xs disabled:opacity-50"
                       >
                         <Zap className={`w-3.5 h-3.5 mr-1.5 ${isFetchingParams ? 'animate-spin' : ''}`} />
-                        <span>{isFetchingParams ? 'Polling CPE...' : 'Live Poll Parameters'}</span>
+                        <span>{isFetchingParams ? 'Reading…' : 'Read from router'}</span>
                       </button>
                     </div>
                   </div>
 
                   {/* 4 Summary Stat Cards */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                     {/* Card 1: Total Active Connected */}
                     <div className="p-4 bg-white border border-slate-300 rounded-xl shadow-xs flex items-center space-x-3.5">
                       <div className="p-3 bg-brand-50 rounded-xl text-brand-600">
@@ -3095,10 +2582,10 @@ export const DeviceDetail: React.FC = () => {
                         <span className="text-xs font-semibold text-slate-500 block">Active Connected Devices</span>
                         <div className="flex items-baseline space-x-2">
                           <span className="text-xl font-semibold text-slate-900">{activeAll.length}</span>
-                          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                          <span className="text-2xs font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                             {activeAll.length} ONLINE
                           </span>
-                          <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                          <span className="text-2xs font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
                             {inactiveAll.length} INACTIVE
                           </span>
                         </div>
@@ -3114,7 +2601,7 @@ export const DeviceDetail: React.FC = () => {
                         <span className="text-xs font-semibold text-slate-500 block">2.4 GHz Primary Clients</span>
                         <div className="flex items-baseline space-x-2">
                           <span className="text-xl font-semibold text-slate-900">{clients24.length}</span>
-                          <span className="text-[11px] text-slate-500">Active BSSID</span>
+                          <span className="text-2xs text-slate-500">Active BSSID</span>
                         </div>
                       </div>
                     </div>
@@ -3128,7 +2615,7 @@ export const DeviceDetail: React.FC = () => {
                         <span className="text-xs font-semibold text-slate-500 block">5.0 GHz High-Speed Clients</span>
                         <div className="flex items-baseline space-x-2">
                           <span className="text-xl font-semibold text-slate-900">{clients5g.length}</span>
-                          <span className="text-[11px] text-slate-500">Dual-Band</span>
+                          <span className="text-2xs text-slate-500">Dual-Band</span>
                         </div>
                       </div>
                     </div>
@@ -3142,7 +2629,7 @@ export const DeviceDetail: React.FC = () => {
                         <span className="text-xs font-semibold text-slate-500 block">LAN Ethernet Wired</span>
                         <div className="flex items-baseline space-x-2">
                           <span className="text-xl font-semibold text-slate-900">{clientsEth.length}</span>
-                          <span className="text-[11px] text-slate-500">GE Ports</span>
+                          <span className="text-2xs text-slate-500">GE Ports</span>
                         </div>
                       </div>
                     </div>
@@ -3162,7 +2649,7 @@ export const DeviceDetail: React.FC = () => {
                         <h3 className="text-xs font-semibold text-slate-900">
                           1. Active Connected Devices ({filteredActiveClients.length})
                         </h3>
-                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <span className="px-2 py-0.5 rounded text-2xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           Currently Online
                         </span>
                       </div>
@@ -3293,7 +2780,7 @@ export const DeviceDetail: React.FC = () => {
                                       <DeviceIcon className="w-3.5 h-3.5 text-brand-600" />
                                       <span>{client.name || client.hostname || 'Connected Host'}</span>
                                     </div>
-                                    <div className="text-[11px] text-slate-400 font-mono pl-5">
+                                    <div className="text-2xs text-slate-400 font-mono pl-5">
                                       {client.hostname || 'dhcp-client.lan'}{client.leaseTimeRemaining ? ` • Lease ${client.leaseTimeRemaining}` : ''}
                                     </div>
                                   </td>
@@ -3320,7 +2807,7 @@ export const DeviceDetail: React.FC = () => {
                                     <div className="font-semibold">{client.mac}</div>
                                   </td>
                                   <td className="py-3 px-3 font-sans">
-                                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${bandBadge}`}>
+                                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-2xs font-semibold border ${bandBadge}`}>
                                       {is5G ? '5 GHz Wi-Fi' : isEth ? 'LAN Ethernet' : '2.4 GHz Wi-Fi'}
                                     </span>
                                   </td>
@@ -3331,14 +2818,14 @@ export const DeviceDetail: React.FC = () => {
                                       <div className="space-y-1">
                                         <div className="flex items-center justify-between text-xs">
                                           <span className={`font-mono ${signalTextColor}`}>{rssiVal} dBm</span>
-                                          <span className={`text-[11px] font-semibold ${signalTextColor}`}>{derivedQuality}</span>
+                                          <span className={`text-2xs font-semibold ${signalTextColor}`}>{derivedQuality}</span>
                                         </div>
                                         <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                                           <div className={`h-full rounded-full ${barColor}`} style={{ width: `${signalPct}%` }} />
                                         </div>
                                       </div>
                                     ) : (
-                                      <span className="text-xs text-slate-400 italic" title="CPE did not return RSSI for this client">N/A (CPE omitted)</span>
+                                      <span className="text-xs text-slate-400 " title="The router did not report this device's signal">Not reported</span>
                                     )}
                                   </td>
                                   <td className="py-3 px-3 text-slate-700 font-semibold">
@@ -3346,7 +2833,7 @@ export const DeviceDetail: React.FC = () => {
                                   </td>
                                   <td className="py-3 px-3 text-right font-sans">
                                     <div className="inline-flex items-center space-x-2">
-                                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-2xs font-semibold ${
                                         client.isBlocked
                                           ? 'bg-rose-50 text-rose-700 border border-rose-200'
                                           : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -3358,7 +2845,7 @@ export const DeviceDetail: React.FC = () => {
                                         type="button"
                                         disabled={!client.mac || blockingClientMac === client.mac}
                                         onClick={() => handleToggleClientBlock(client.mac, Boolean(client.isBlocked))}
-                                        className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border transition disabled:opacity-50 ${
+                                        className={`inline-flex items-center px-2 py-0.5 rounded text-2xs font-semibold border transition disabled:opacity-50 ${
                                           client.isBlocked
                                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
                                             : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
@@ -3401,7 +2888,7 @@ export const DeviceDetail: React.FC = () => {
                         <h3 className="text-xs font-semibold text-slate-900">
                           2. Previously Connected / Inactive Devices ({filteredInactiveClients.length})
                         </h3>
-                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">
+                        <span className="px-2 py-0.5 rounded text-2xs font-semibold bg-slate-100 text-slate-600 border border-slate-300">
                           Offline History
                         </span>
                       </div>
@@ -3432,12 +2919,12 @@ export const DeviceDetail: React.FC = () => {
                                 <tr key={`inactive-${client.mac || idx}`} className="hover:bg-slate-50 text-slate-600 transition">
                                   <td className="py-3 px-3 font-sans">
                                     <div className="font-semibold text-slate-800">{client.name || client.hostname || 'Previous Host'}</div>
-                                    <div className="text-[11px] text-slate-400 font-mono">{client.hostname || 'offline-client'}</div>
+                                    <div className="text-2xs text-slate-400 font-mono">{client.hostname || 'offline-client'}</div>
                                   </td>
                                   <td className="py-3 px-3">{client.ip || client.ipAddress || 'DHCP Expired'}</td>
                                   <td className="py-3 px-3 font-semibold">{client.mac}</td>
                                   <td className="py-3 px-3 font-sans">
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
                                       {is5G ? '5 GHz Wi-Fi' : isEth ? 'LAN Ethernet' : '2.4 GHz Wi-Fi'}
                                     </span>
                                   </td>
@@ -3445,7 +2932,7 @@ export const DeviceDetail: React.FC = () => {
                                     {client.lastSeen ? new Date(client.lastSeen).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Earlier Report'}
                                   </td>
                                   <td className="py-3 px-3 text-right font-sans">
-                                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-2xs font-semibold ${
                                       client.isBlocked
                                         ? 'bg-rose-50 text-rose-700 border border-rose-200'
                                         : 'bg-slate-100 text-slate-500 border border-slate-300'
@@ -3475,7 +2962,7 @@ export const DeviceDetail: React.FC = () => {
                         <h3 className="text-xs font-semibold text-slate-900">
                           3. Blocked / Paused Wi-Fi &amp; LAN Clients ({filteredBlockedClients.length})
                         </h3>
-                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                        <span className="px-2 py-0.5 rounded text-2xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
                           ACCESS RESTRICTED
                         </span>
                       </div>
@@ -3501,12 +2988,12 @@ export const DeviceDetail: React.FC = () => {
                               <tr key={`blocked-${client.mac || idx}`} className="hover:bg-rose-50/30 transition">
                                 <td className="py-2.5 px-3 font-sans">
                                   <div className="font-semibold text-slate-900">{client.name || client.hostname || 'Blocked Host'}</div>
-                                  <div className="text-[11px] text-rose-600 font-mono">PAUSED</div>
+                                  <div className="text-2xs text-rose-600 font-mono">PAUSED</div>
                                 </td>
                                 <td className="py-2.5 px-3 text-slate-700">{client.ip || client.ipAddress || '—'}</td>
                                 <td className="py-2.5 px-3 font-semibold text-slate-900">{client.mac}</td>
                                 <td className="py-2.5 px-3 font-sans">
-                                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                  <span className="px-2 py-0.5 rounded-full text-2xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">
                                     {client.band || client.interfaceType || 'Wi-Fi'}
                                   </span>
                                 </td>
@@ -3547,9 +3034,9 @@ export const DeviceDetail: React.FC = () => {
               <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-xl font-semibold text-slate-900">3D WLAN RF Signal Map</h2>
+                    <h2 className="text-xl font-semibold text-slate-900">3D signal map</h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Interactive 3D visualization of connected Wi-Fi &amp; LAN clients by RSSI (dBm) proximity and frequency band (5 GHz / 2.4 GHz)
+                      The closer a device is to the router here, the stronger its Wi-Fi signal
                     </p>
                   </div>
                   <div className="flex items-center space-x-2">
@@ -3561,7 +3048,7 @@ export const DeviceDetail: React.FC = () => {
                       disabled={!isOnline || isFetchingParams}
                     >
                       <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isFetchingParams ? 'animate-spin' : ''}`} />
-                      <span>30s Live Refresh (Wi-Fi &amp; Clients)</span>
+                      <span>Read from router</span>
                     </Button>
                   </div>
                 </div>
@@ -3578,15 +3065,15 @@ export const DeviceDetail: React.FC = () => {
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-base font-semibold text-slate-900">Neighboring Wi-Fi RF Environment & Channel Survey</h3>
-                    <p className="text-xs text-slate-500">Real-time TR-181 Radio Diagnostics Neighbor BSSID scan</p>
+                    <h3 className="text-base font-semibold text-slate-900">Other Wi-Fi networks near this router</h3>
+                    <p className="text-xs text-slate-500">Shows which channels are crowded</p>
                   </div>
                   <div className="flex items-center space-x-2">
                     <Button size="sm" variant="primary" onClick={handleScanNeighborWiFi} isLoading={surveyScanning}>
                       <Compass className="w-3.5 h-3.5 mr-1.5" />
-                      <span>Run RF Neighbor Scan</span>
+                      <span>Scan now</span>
                     </Button>
-                    <Badge variant="purple">TR-181 Radio Diagnostics</Badge>
+                    
                   </div>
                 </div>
 
@@ -3600,7 +3087,7 @@ export const DeviceDetail: React.FC = () => {
                 {workspace.siteSurvey && workspace.siteSurvey.length > 0 ? (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs font-mono">
-                      <thead className="bg-slate-50 text-slate-700 border-b border-slate-300 font-semibold uppercase text-xs">
+                      <thead className="bg-slate-50 text-slate-700 border-b border-slate-300 font-semibold text-xs">
                         <tr>
                           <th className="p-3.5">Channel</th>
                           <th className="p-3.5">SSID</th>
@@ -3629,8 +3116,8 @@ export const DeviceDetail: React.FC = () => {
                 ) : (
                   <div className="py-12 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-center space-y-2">
                     <Compass className="w-8 h-8 text-slate-400 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-900">No RF Survey Data Recorded</p>
-                    <p className="text-xs text-slate-500">Click "Run RF Neighbor Scan" above to trigger an active diagnostic scan on the live ONT.</p>
+                    <p className="text-sm font-semibold text-slate-900">No scan yet</p>
+                    <p className="text-xs text-slate-500">Press “Scan now”. Not every router can do this.</p>
                   </div>
                 )}
               </div>
@@ -3650,8 +3137,8 @@ export const DeviceDetail: React.FC = () => {
             {(activeTab === 'actions' || (activeTab === 'queue' && tasksSubView === 'actions')) && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">ACS / USP Remote Operations & Commands</h3>
-                  <p className="text-xs text-slate-500">Authenticated actions dispatched directly to device parameter tree</p>
+                  <h3 className="text-sm font-semibold text-slate-900">Restart, reset and read</h3>
+                  <p className="text-xs text-slate-500">These are sent straight to the router</p>
                 </div>
 
                 {actionMessage && (
@@ -3663,11 +3150,11 @@ export const DeviceDetail: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
                   {[
-                    { action: 'reboot', label: 'Reboot Device', desc: 'Dispatches graceful reboot RPC', icon: RotateCcw, danger: false },
-                    { action: 'sync', label: 'Sync Parameter Tree', desc: 'Forces full GetParameterValues sync', icon: RefreshCw, danger: false },
-                    { action: 'discover', label: 'Parameter Discovery', desc: 'Discovers vendor-specific namespaces', icon: Search, danger: false },
-                    { action: 'refresh', label: 'Poll Telemetry', desc: 'Requests immediate Inform upload', icon: Activity, danger: false },
-                    { action: 'reset', label: 'Factory Reset', desc: 'Wipes parameters to factory firmware default', icon: AlertTriangle, danger: true },
+                    { action: 'reboot', label: 'Restart', desc: 'Internet stops for about 2 minutes', icon: RotateCcw, danger: false },
+                    { action: 'sync', label: 'Read all settings', desc: 'Gets every value from the router', icon: RefreshCw, danger: false },
+                    { action: 'discover', label: 'Find settings', desc: 'Finds which settings this model has', icon: Search, danger: false },
+                    { action: 'refresh', label: 'Check in now', desc: 'Asks the router to connect at once', icon: Activity, danger: false },
+                    { action: 'reset', label: 'Factory reset', desc: 'Erases all settings, also the internet login', icon: AlertTriangle, danger: true },
                   ].map(({ action, label, desc, icon: Icon, danger }) => (
                     <div key={action} className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col justify-between space-y-3">
                       <div>
@@ -3684,7 +3171,7 @@ export const DeviceDetail: React.FC = () => {
                         title={!isOnline ? "Device Offline - configuration changes unavailable" : undefined}
                         onClick={() => setActionConfirm({ action, label, danger })}
                       >
-                        <span>Dispatch {label}</span>
+                        <span>{label}</span>
                       </Button>
                     </div>
                   ))}
@@ -3697,8 +3184,8 @@ export const DeviceDetail: React.FC = () => {
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
                 <div className="flex justify-between items-center">
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900">Physical Ethernet Port Matrix</h3>
-                    <p className="text-xs text-slate-500">TR-098 / TR-181 Ethernet.Interface</p>
+                    <h3 className="text-sm font-semibold text-slate-900">LAN ports</h3>
+                    <p className="text-xs text-slate-500">As the router reports them</p>
                   </div>
                   <Badge variant={workspace.ports && workspace.ports.length > 0 ? 'success' : 'neutral'}>
                     {workspace.portsStatus || (workspace.ports?.length > 0 ? 'LIVE' : 'NOT_RETURNED_BY_CPE')}
@@ -3712,7 +3199,7 @@ export const DeviceDetail: React.FC = () => {
                         <div className="flex justify-between items-center">
                           <span className="font-semibold text-xs text-slate-900">{pt.port}</span>
                           <div className="flex items-center space-x-1.5">
-                            <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                            <span className={`px-2 py-0.5 rounded text-2xs font-semibold border ${
                               pt.isTagged
                                 ? 'bg-violet-50 text-violet-700 border-violet-200'
                                 : 'bg-slate-100 text-slate-700 border-slate-200'
@@ -3737,8 +3224,8 @@ export const DeviceDetail: React.FC = () => {
                 ) : (
                   <div className="py-12 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-center space-y-2">
                     <Network className="w-8 h-8 text-slate-400 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-900">Ethernet Port Telemetry Not Exposed by Firmware</p>
-                    <p className="text-xs text-slate-500">This ONT's TR-069 firmware does not export physical port telemetry parameters under LANEthernetInterfaceConfig.</p>
+                    <p className="text-sm font-semibold text-slate-900">This router does not report its LAN ports</p>
+                    <p className="text-xs text-slate-500">Its firmware does not send port details to the server.</p>
                     <Badge variant="neutral">Status: NOT_RETURNED_BY_CPE</Badge>
                   </div>
                 )}
@@ -3747,33 +3234,22 @@ export const DeviceDetail: React.FC = () => {
 
             {/* TAB 6: TR-069 RPC LOGS (Logs, Parameter Discovery, Custom RPCs, History & Topology) */}
             {activeTab === 'logs' && (
-              <div className="bg-white border border-slate-200 rounded-xl p-2 shadow-card flex flex-wrap gap-1.5">
-                {[
-                  { k: 'logs', label: 'Live CWMP & Event Logs' },
-                  { k: 'discovery', label: 'Parameter Tree Discovery' },
-                  { k: 'rpc', label: 'Custom RPCs' },
-                  { k: 'history', label: 'Optical & State History' },
-                  { k: 'location', label: 'Fiber Topology & Location' },
-                ].map((sub) => (
-                  <button
-                    key={sub.k}
-                    type="button"
-                    onClick={() => setLogsSubView(sub.k as any)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                      logsSubView === sub.k
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    {sub.label}
-                  </button>
-                ))}
-              </div>
+              <Segments
+                value={logsSubView}
+                onChange={(k) => setLogsSubView(k as any)}
+                items={[
+                  { id: 'logs', label: 'Events' },
+                  { id: 'history', label: 'Signal and online history' },
+                  { id: 'location', label: 'Fibre and place' },
+                  { id: 'discovery', label: 'All router settings' },
+                  { id: 'rpc', label: 'Expert commands' },
+                ]}
+              />
             )}
 
             {activeTab === 'logs' && logsSubView === 'logs' && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-card space-y-4">
-                <h3 className="text-sm font-semibold text-slate-900">Device Event &amp; CWMP Protocol Logs</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Events</h3>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs font-mono">
                     <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
@@ -3807,20 +3283,20 @@ export const DeviceDetail: React.FC = () => {
             {(activeTab === 'location' || (activeTab === 'logs' && logsSubView === 'location')) && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
                 <div className="flex justify-between items-center">
-                  <h3 className="text-sm font-semibold text-slate-900">Subscriber Physical & Fiber Topology Location</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">Place and fibre</h3>
                   <Badge variant={workspace.location?.status === 'LIVE' ? 'success' : 'neutral'}>
                     {workspace.location?.status || 'NO_DATA'}
                   </Badge>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-                    <span className="text-xs font-semibold text-slate-500 uppercase">Assigned Subscriber & Address</span>
+                    <span className="text-xs font-semibold text-slate-500 ">Customer and address</span>
                     <p className="text-sm font-semibold text-slate-900">{workspace.location.subscriberName}</p>
                     <p className="text-xs text-brand-600 font-mono">Account: {workspace.location.accountNumber}</p>
                     <p className="text-xs text-slate-700">{workspace.location.address}</p>
                   </div>
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-                    <span className="text-xs font-semibold text-slate-500 uppercase">Fiber Network Topology</span>
+                    <span className="text-xs font-semibold text-slate-500 ">Fibre route</span>
                     <p className="text-xs font-mono text-slate-700">OLT Core: <span className="text-violet-800 font-semibold">{workspace.location.oltName}</span></p>
                     <p className="text-xs font-mono text-slate-700">PON Port: <span className="text-brand-700 font-semibold">{workspace.location.ponPort}</span></p>
                     <p className="text-xs font-mono text-slate-700">Fiber Route: <span className="text-emerald-800 font-semibold">{workspace.location.fiberRoute}</span></p>
@@ -3832,7 +3308,7 @@ export const DeviceDetail: React.FC = () => {
             {/* TAB CONTENT 10: HISTORY */}
             {(activeTab === 'history' || (activeTab === 'logs' && logsSubView === 'history')) && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                <h3 className="text-sm font-semibold text-slate-900">Telemetry & State Mutation Timeline</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Signal and online history</h3>
                 {workspace.optical?.history && workspace.optical.history.length > 0 ? (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs font-mono">
@@ -3859,7 +3335,7 @@ export const DeviceDetail: React.FC = () => {
                     </table>
                   </div>
                 ) : (
-                  <div className="py-8 bg-slate-50 rounded-xl text-center text-xs text-slate-400 italic">
+                  <div className="py-8 bg-slate-50 rounded-xl text-center text-xs text-slate-400 ">
                     No historical telemetry mutations recorded for this device session.
                   </div>
                 )}
@@ -3966,7 +3442,7 @@ export const DeviceDetail: React.FC = () => {
                           ))
                       ) : (
                         <tr>
-                          <td colSpan={6} className="p-8 text-center text-slate-400 italic">
+                          <td colSpan={6} className="p-8 text-center text-slate-400 ">
                             No parameter tree paths discovered yet for this ONT.
                           </td>
                         </tr>
@@ -4019,7 +3495,7 @@ export const DeviceDetail: React.FC = () => {
 
                 {rpcOutput && (
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
-                    <span className="text-xs font-semibold text-brand-600 uppercase">RPC Execution Response:</span>
+                    <span className="text-xs font-semibold text-brand-600 ">RPC Execution Response:</span>
                     <pre className="text-xs font-mono text-emerald-700 bg-white p-3 rounded-lg overflow-x-auto whitespace-pre-wrap">
                       {rpcOutput}
                     </pre>
@@ -4031,27 +3507,16 @@ export const DeviceDetail: React.FC = () => {
             {/* TAB CONTENT 13: AUDIT TRAILS */}
             {/* TAB 7: FIRMWARE & TASKS */}
             {activeTab === 'queue' && (
-              <div className="bg-white border border-slate-200 rounded-xl p-2 shadow-card flex flex-wrap gap-1.5">
-                {[
-                  { k: 'queue', label: pendingCmdCount > 0 ? `Task Queue (${pendingCmdCount})` : 'Task Queue' },
-                  { k: 'firmware', label: 'Firmware Upgrade' },
-                  { k: 'audit', label: 'Security Audit Trails' },
-                  { k: 'actions', label: 'Remote Operations' },
-                ].map((sub) => (
-                  <button
-                    key={sub.k}
-                    type="button"
-                    onClick={() => setTasksSubView(sub.k as any)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                      tasksSubView === sub.k
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    {sub.label}
-                  </button>
-                ))}
-              </div>
+              <Segments
+                value={tasksSubView}
+                onChange={(k) => setTasksSubView(k as any)}
+                items={[
+                  { id: 'queue', label: pendingCmdCount > 0 ? `Tasks (${pendingCmdCount})` : 'Tasks' },
+                  { id: 'firmware', label: 'Firmware' },
+                  { id: 'actions', label: 'Restart, reset and read' },
+                  { id: 'audit', label: 'Who changed what' },
+                ]}
+              />
             )}
 
             {activeTab === 'queue' && tasksSubView === 'firmware' && (
@@ -4105,7 +3570,7 @@ export const DeviceDetail: React.FC = () => {
                   </div>
                 ) : (
                   <div className="p-6 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-center space-y-1.5">
-                    <p className="text-xs font-semibold text-slate-900">No Firmware Packages Registered for This Tenant Yet</p>
+                    <p className="text-xs font-semibold text-slate-900">No firmware files added yet</p>
                     <p className="text-xs text-slate-500">
                       Register firmware binaries under Operator Firmware Repository to push signed TR-069 upgrades.
                     </p>
@@ -4121,7 +3586,7 @@ export const DeviceDetail: React.FC = () => {
                     <h3 className="text-sm font-semibold text-slate-900">Immutable Device Security Audit Trail</h3>
                     <p className="text-xs text-slate-500 mt-0.5">Real-time governance records of configuration dispatches, RPC invocations, and operator actions</p>
                   </div>
-                  <Badge variant="purple">TR-069 Security Governance</Badge>
+                  <Badge variant="purple">Who changed what</Badge>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs font-mono">
@@ -4177,7 +3642,7 @@ export const DeviceDetail: React.FC = () => {
                       <h3 className="text-sm font-semibold text-slate-900">Asynchronous TR-069 Configuration Updates & Queue</h3>
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Live dispatch tracking, pending acknowledgments, error diagnostics, and audit logs
+                      What was sent to the router, and what it answered
                     </p>
                   </div>
                   <div className="flex items-center space-x-2">
@@ -4189,7 +3654,7 @@ export const DeviceDetail: React.FC = () => {
                       variant="outline"
                       onClick={() => fetchWorkspace(id)}
                       isLoading={isLoading}
-                      title="Check for live CPE acknowledgment"
+                      title="Check again"
                     >
                       <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
                       <span>Refresh Status</span>
@@ -4280,18 +3745,18 @@ export const DeviceDetail: React.FC = () => {
                                 </span>
                                 <span className="text-xs font-semibold font-mono text-slate-900">{cmd.action}</span>
                                 {cmd.dataModel && (
-                                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-mono font-semibold">
+                                  <span className="text-2xs px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-mono font-semibold">
                                     {cmd.dataModel}
                                   </span>
                                 )}
                                 {cmd.retryCount !== undefined && cmd.retryCount > 0 && (
-                                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                                  <span className="text-2xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
                                     Retry #{cmd.retryCount}
                                   </span>
                                 )}
                               </div>
                               {badgeHelp && (
-                                <p className="text-xs text-slate-500 italic pl-1">{badgeHelp}</p>
+                                <p className="text-xs text-slate-500 pl-1">{badgeHelp}</p>
                               )}
                             </div>
 
@@ -4410,14 +3875,14 @@ export const DeviceDetail: React.FC = () => {
                           {cmd.verificationResult && cmd.verificationResult.verified && (
                             <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 font-medium flex items-center space-x-2">
                               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                              <span>CPE parameters read back and verified successfully via GetParameterValues.</span>
+                              <span>The router confirmed the new settings.</span>
                             </div>
                           )}
 
                           {/* Command Payload Summary */}
                           {cmd.parameters && (
                             <div className="p-3 bg-white border border-slate-200 rounded-lg text-xs font-mono text-slate-700 space-y-1">
-                              <span className="text-[11px] uppercase font-semibold text-slate-500 block font-sans">Parameters Dispatched:</span>
+                              <span className="text-2xs font-semibold text-slate-500 block font-sans">Settings sent:</span>
                               {cmd.parameters.wifi24?.ssid && <p>• 2.4G SSID: <span className="font-semibold text-slate-900">{cmd.parameters.wifi24.ssid}</span></p>}
                               {cmd.parameters.wifi5g?.ssid && <p>• 5G SSID: <span className="font-semibold text-slate-900">{cmd.parameters.wifi5g.ssid}</span></p>}
                               {cmd.parameters.wan?.pppoeUsername && <p>• PPPoE Username: <span className="font-semibold text-brand-600">{cmd.parameters.wan.pppoeUsername}</span></p>}
@@ -4425,7 +3890,7 @@ export const DeviceDetail: React.FC = () => {
                               {cmd.parameters.action && <p>• Action: <span className="font-semibold text-violet-700">{cmd.parameters.action}</span></p>}
                               {cmd.parameters.tr069ParamValues && cmd.parameters.tr069ParamValues.length > 0 && (
                                 <div className="mt-2 pt-2 border-t border-slate-100 space-y-1">
-                                  <p className="text-[11px] uppercase font-semibold text-slate-500 font-sans">
+                                  <p className="text-2xs font-semibold text-slate-500 font-sans">
                                     TR-069 SetParameterValues Dispatched ({cmd.parameters.tr069ParamValues.length}):
                                   </p>
                                   {cmd.parameters.tr069ParamValues.map((p: any, idx: number) => {
@@ -4440,7 +3905,7 @@ export const DeviceDetail: React.FC = () => {
                                         <span className="text-brand-700 font-semibold break-all">{pName}</span>
                                         <div className="flex items-center space-x-2">
                                           <span className="text-slate-900 font-semibold">{String(pVal)}</span>
-                                          <span className="text-[11px] text-slate-500 bg-slate-200 px-1 py-0.2 rounded font-sans">{pType || 'string'}</span>
+                                          <span className="text-2xs text-slate-500 bg-slate-200 px-1 py-0.2 rounded font-sans">{pType || 'string'}</span>
                                         </div>
                                       </div>
                                     );
@@ -4483,7 +3948,7 @@ export const DeviceDetail: React.FC = () => {
         isOpen={isConfigOpen}
         onClose={() => setIsConfigOpen(false)}
         title={`Edit ONT Configuration — ${workspace?.header?.serialNumber || ''}`}
-        subtitle="Live CPE TR-069 / TR-369 Parameter Write"
+        subtitle="Change settings on the router"
         maxWidth="lg"
       >
         <form onSubmit={handleSaveConfig} className="space-y-4">
@@ -4690,7 +4155,7 @@ export const DeviceDetail: React.FC = () => {
         isOpen={!!actionConfirm}
         onClose={() => setActionConfirm(null)}
         title={`Confirm Action: ${actionConfirm?.label}`}
-        subtitle="This action will be dispatched directly to the live CPE."
+        subtitle="This goes straight to the customer's router."
         maxWidth="md"
       >
         <div className="space-y-4">
@@ -4712,7 +4177,7 @@ export const DeviceDetail: React.FC = () => {
               onClick={handleExecuteAction}
               isLoading={actionExecuting}
             >
-              <span>Confirm & Dispatch</span>
+              <span>Yes, send</span>
             </Button>
           </div>
         </div>
@@ -4751,7 +4216,7 @@ export const DeviceDetail: React.FC = () => {
 
       {/* Full-Screen 30-Second Progress Overlay */}
       {isOverlayActive && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-xs p-4 animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 animate-fadeIn">
           <div className="bg-white rounded-xl p-8 max-w-md w-full shadow-card border border-slate-200 text-center space-y-6">
             <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
               <div className="absolute inset-0 rounded-full border-4 border-slate-100 border-t-[#E05638] animate-spin" />
@@ -4760,7 +4225,7 @@ export const DeviceDetail: React.FC = () => {
             <div className="space-y-2">
               <h3 className="text-base font-semibold text-slate-900">{overlayTitle}</h3>
               <p className="text-xs text-slate-500">
-                Dispatched TR-069 SetParameterValues to physical ONT. Waiting for hardware acknowledgment.
+                Sent. Waiting for the router to confirm.
               </p>
             </div>
             <div className="p-3.5 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-800 font-medium text-left space-y-1">
