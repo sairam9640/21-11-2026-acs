@@ -11,6 +11,7 @@ import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import jwt from 'jsonwebtoken';
 import { resolveTenantContext } from './middleware/tenantIsolation.js';
+import { securityHeaders, stripMongoOperators } from './middleware/requestHardening.js';
 import { authRouter } from './routes/authRoutes.js';
 import { superAdminRouter } from './routes/superAdminRoutes.js';
 import { operatorRouter, reconcileFleetLiveness } from './routes/operatorRoutes.js';
@@ -138,6 +139,10 @@ const corsOptionsDelegate: cors.CorsOptionsDelegate<Request> = (req, callback) =
   return callback(null, { ...baseConfig, origin: isAllowed });
 };
 
+app.disable('x-powered-by');
+app.use(securityHeaders);
+// Before body parsing, tenant lookup and logging: that work would be counted as network delay.
+app.use(['/api/speedtest', '/api/v1/speedtest'], speedtestRouter);
 app.use(cors(corsOptionsDelegate));
 // Support XML / SOAP TR-069 CPE Informs across all standard content types
 app.use(express.text({ type: ['text/xml', 'application/xml', 'application/soap+xml', 'text/*', '*/xml'], limit: '25mb' }));
@@ -150,11 +155,15 @@ app.use(
   })
 );
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+app.use(stripMongoOperators);
 app.use(resolveTenantContext as any);
 
 // Dedicated TR-069 CWMP Application Engine (Isolated for CPE traffic on CWMP_PORT)
 const cwmpApp = express();
 cwmpApp.set('trust proxy', 1);
+cwmpApp.disable('x-powered-by');
+// Routers download the speed test file from the address they already use for the ACS
+cwmpApp.use('/api/speedtest', speedtestRouter);
 cwmpApp.use(cors(corsOptionsDelegate));
 // Support all vendor SOAP/XML content types, including missing content-type or raw payloads
 cwmpApp.use((req, _res, next) => {
@@ -166,6 +175,7 @@ cwmpApp.use((req, _res, next) => {
 cwmpApp.use(express.text({ type: ['text/xml', 'application/xml', 'application/soap+xml', 'text/*', '*/xml', 'application/octet-stream', '*/*'], limit: '25mb' }));
 cwmpApp.use(express.json({ limit: '25mb' }));
 cwmpApp.use(express.urlencoded({ extended: true, limit: '25mb' }));
+cwmpApp.use(stripMongoOperators);
 cwmpApp.use(resolveTenantContext as any);
 cwmpApp.use(cwmpRouter);
 cwmpApp.use(firmwareRouter);
@@ -269,8 +279,6 @@ app.use('/api/v1/operator/noc', nocRouter);
 app.use('/api/v1/mobile', mobileUpdateRouter);
 app.use('/api/v1/technician', technicianRouter);
 app.use('/api/v1/customer', customerRouter);
-app.use('/api/speedtest', speedtestRouter);
-app.use('/api/v1/speedtest', speedtestRouter);
 
 // Inbound TR-069 CWMP and Firmware routes (Port 4000 fallback)
 app.use(cwmpRouter);
@@ -538,7 +546,10 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   }
   return res.status(statusCode).json({
     success: false,
-    error: err?.message || 'Internal server error occurred.',
+    error:
+      statusCode >= 500 && process.env.NODE_ENV === 'production'
+        ? 'Something went wrong on the server. Please try again.'
+        : err?.message || 'Internal server error occurred.',
     correlationId: (req as any).correlationId,
   });
 });
@@ -611,7 +622,7 @@ export const startServer = async () => {
         CwmpService.registerRealtimeEmitter((slug, evt, data) => {
           realtimeEvents.emitToTenant(slug, evt, data);
         });
-        SnmpService.startBackgroundPoller(60_000);
+        SnmpService.startBackgroundPoller(15_000);
         SnmpService.startTrapReceiver();
         StunServerService.start();
 

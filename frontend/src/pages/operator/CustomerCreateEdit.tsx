@@ -16,7 +16,9 @@ import {
 import { Shell } from '../../components/layout/Shell.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Badge } from '../../components/ui/Badge.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
+import { knownVlan, vlanInput, vlanLabel } from '../../utils/vlan.js';
 
 export const CustomerCreateEdit: React.FC = () => {
   const [formData, setFormData] = useState({
@@ -30,9 +32,9 @@ export const CustomerCreateEdit: React.FC = () => {
     street: '',
     landmark: '',
     area: '',
-    city: 'Hyderabad',
+    city: '',
     state: 'Telangana',
-    pincode: '500081',
+    pincode: '',
     planId: '',
     planName: '',
     downloadSpeedMbps: 100,
@@ -44,7 +46,7 @@ export const CustomerCreateEdit: React.FC = () => {
     pppoeUsername: '',
     pppoePassword: '',
     vlanMode: 'TAG' as 'TAG' | 'UNTAG',
-    vlanId: 100,
+    vlanId: '',
     kycDocType: 'aadhaar',
     kycDocNumber: '',
   });
@@ -82,22 +84,18 @@ export const CustomerCreateEdit: React.FC = () => {
       const pppoeUser =
         dev.pppoeUsername ||
         internetWan?.pppoeUsername ||
-        (dev.macAddress ? `${dev.macAddress.replace(/[:.-]/g, '').slice(-8).toLowerCase()}@isp` : '');
-      const rawVlan = dev.wanVlan || internetWan?.vlanId;
-      const vidFromName = String(internetWan?.name || '').match(/VID_(\d+)/i);
-      const vlan = rawVlan && Number(rawVlan) > 0
-        ? Number(rawVlan)
-        : (vidFromName ? Number(vidFromName[1]) : 100);
-      const isUntagged = internetWan?.vlanMode === 'UNTAG' || internetWan?.vlanEnabled === false;
+        '';
+      const vlan = vlanInput(internetWan, { vlanId: dev.wanVlan });
+      const isUntagged = !vlan && Boolean(knownVlan(internetWan));
 
       setFormData((prev) => ({
         ...prev,
         assignedDeviceId: deviceId,
         pppoeUsername: pppoeUser || prev.pppoeUsername,
-        vlanMode: isUntagged && !rawVlan ? 'UNTAG' : 'TAG',
-        vlanId: vlan || prev.vlanId || 100,
+        vlanMode: isUntagged ? 'UNTAG' : 'TAG',
+        vlanId: vlan || prev.vlanId,
       }));
-      setSelectedDevDetails({ ...dev, _resolvedInternetWan: internetWan, _resolvedVlan: vlan });
+      setSelectedDevDetails({ ...dev, _resolvedInternetWan: internetWan, _resolvedVlan: vlanLabel(internetWan, { vlanId: dev.wanVlan }) });
     } else {
       setFormData((prev) => ({ ...prev, assignedDeviceId: '' }));
       setSelectedDevDetails(null);
@@ -169,12 +167,11 @@ export const CustomerCreateEdit: React.FC = () => {
       address: {
         door: formData.door,
         building: formData.building,
-        street: fullStreetAddress || formData.street || 'Main Road',
-        area: formData.area || 'Central Area',
+        street: fullStreetAddress || formData.street,
+        area: formData.area,
         city: formData.city,
         state: formData.state,
         pincode: formData.pincode,
-        coordinates: { lat: 17.385, lng: 78.4867 },
       },
       kyc: {
         documentType: formData.kycDocType as any,
@@ -182,8 +179,7 @@ export const CustomerCreateEdit: React.FC = () => {
         idProofFrontUrl: idFrontPreview || undefined,
         idProofBackUrl: idBackPreview || undefined,
         customerPhotoUrl: photoPreview || undefined,
-        status: 'verified',
-        verifiedAt: new Date(),
+        ...(idFrontPreview || idBackPreview ? { status: 'verified', verifiedAt: new Date() } : { status: 'pending' }),
       },
       servicePlan: {
         planId: formData.planId || `plan_${formData.downloadSpeedMbps}m`,
@@ -199,11 +195,13 @@ export const CustomerCreateEdit: React.FC = () => {
       },
       wanConfig: {
         connectionType: 'PPPoE',
-        pppoeUsername: formData.pppoeUsername || `${formData.phone.replace(/[^0-9]/g, '')}@isp`,
+        pppoeUsername: formData.pppoeUsername,
         ...(formData.pppoePassword ? { pppoePassword: formData.pppoePassword } : {}),
-        vlanMode: formData.vlanMode,
-        vlanEnabled: formData.vlanMode === 'TAG',
-        vlanId: formData.vlanMode === 'TAG' ? Number(formData.vlanId) : 0,
+        ...(formData.vlanMode === 'UNTAG'
+          ? { vlanMode: 'UNTAG', vlanEnabled: false, vlanId: 0 }
+          : formData.vlanId
+            ? { vlanMode: 'TAG', vlanEnabled: true, vlanId: Number(formData.vlanId) }
+            : {}),
         dnsPrimary: '8.8.8.8',
         dnsSecondary: '1.1.1.1',
       },
@@ -215,24 +213,24 @@ export const CustomerCreateEdit: React.FC = () => {
     if (res.success && res.customer) {
       navigate(`/operator/customers/${res.customer._id}`);
     } else {
-      alert(res.error || 'Failed to provision customer');
+      toast.error(res.error || 'Failed to provision customer');
     }
   };
 
   return (
     <Shell
       portalType="operator"
-      title="Provision Subscriber & Service Binding"
+      title="Customer setup"
       breadcrumbs={[{ label: 'Customers', href: '/operator/customers' }, { label: 'New Subscriber' }]}
     >
       <div className="max-w-4xl mx-auto pb-12">
-        <form onSubmit={handleSubmit} className="bg-white border border-[#E2E8F0] rounded-2xl p-6 sm:p-8 space-y-8 shadow-xl">
+        <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-8 shadow-card">
           
           {/* SECTION 1: CUSTOMER IDENTITY */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-              <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
-                <User className="w-4 h-4 text-[#1677FF]" />
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
+                <User className="w-4 h-4 text-brand-600" />
                 <span>1. Subscriber Profile & Contact Info</span>
               </h3>
               <Badge variant="info">Primary Info</Badge>
@@ -281,10 +279,10 @@ export const CustomerCreateEdit: React.FC = () => {
           </div>
 
           {/* SECTION 2: INSTALLATION ADDRESS */}
-          <div className="border-t border-[#E2E8F0] pt-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-              <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
-                <MapPin className="w-4 h-4 text-[#047857]" />
+          <div className="border-t border-slate-200 pt-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
+                <MapPin className="w-4 h-4 text-emerald-700" />
                 <span>2. Installation Premise & Billing Address</span>
               </h3>
               <Badge variant="success">Premise Details</Badge>
@@ -357,10 +355,10 @@ export const CustomerCreateEdit: React.FC = () => {
           </div>
 
           {/* SECTION 3: KYC COMPLIANCE & DOCUMENT UPLOAD */}
-          <div className="border-t border-[#E2E8F0] pt-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-              <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
-                <ShieldCheck className="w-4 h-4 text-[#6D28D9]" />
+          <div className="border-t border-slate-200 pt-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
+                <ShieldCheck className="w-4 h-4 text-violet-700" />
                 <span>3. KYC Verification & Document Upload</span>
               </h3>
               <Badge variant="warning">Compliance</Badge>
@@ -368,9 +366,9 @@ export const CustomerCreateEdit: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[#334155]">KYC ID Document Type</label>
+                <label className="block text-xs font-semibold text-slate-700">KYC ID Document Type</label>
                 <select
-                  className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500"
                   value={formData.kycDocType}
                   onChange={(e) => setFormData({ ...formData, kycDocType: e.target.value })}
                 >
@@ -395,69 +393,69 @@ export const CustomerCreateEdit: React.FC = () => {
             {/* Document Upload Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
               {/* ID Proof Front */}
-              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-center space-y-3">
-                <p className="text-xs font-semibold text-[#334155]">ID Proof (Front Side)</p>
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-3">
+                <p className="text-xs font-semibold text-slate-700">ID Proof (Front Side)</p>
                 {idFrontPreview ? (
                   <div className="relative rounded-lg overflow-hidden border border-emerald-500/40 h-28 bg-white flex items-center justify-center">
                     <img src={idFrontPreview} alt="ID Front" className="max-h-full object-contain" />
                     <button
                       type="button"
                       onClick={() => setIdFrontPreview(null)}
-                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-[10px]"
+                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-[11px]"
                     >
                       Remove
                     </button>
                   </div>
                 ) : (
-                  <label className="border-2 border-dashed border-[#CBD5E1] hover:border-sky-500 rounded-lg p-4 flex flex-col items-center justify-center cursor-pointer transition h-28 text-[#64748B] hover:text-[#1E293B]">
-                    <UploadCloud className="w-6 h-6 mb-1 text-[#1677FF]" />
-                    <span className="text-[11px]">Upload Front Photo</span>
+                  <label className="border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-lg p-4 flex flex-col items-center justify-center cursor-pointer transition h-28 text-slate-500 hover:text-slate-800">
+                    <UploadCloud className="w-6 h-6 mb-1 text-brand-600" />
+                    <span className="text-xs">Upload Front Photo</span>
                     <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => handleFileUpload(e, 'front')} />
                   </label>
                 )}
               </div>
 
               {/* ID Proof Back */}
-              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-center space-y-3">
-                <p className="text-xs font-semibold text-[#334155]">ID Proof (Back Side)</p>
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-3">
+                <p className="text-xs font-semibold text-slate-700">ID Proof (Back Side)</p>
                 {idBackPreview ? (
                   <div className="relative rounded-lg overflow-hidden border border-emerald-500/40 h-28 bg-white flex items-center justify-center">
                     <img src={idBackPreview} alt="ID Back" className="max-h-full object-contain" />
                     <button
                       type="button"
                       onClick={() => setIdBackPreview(null)}
-                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-[10px]"
+                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-[11px]"
                     >
                       Remove
                     </button>
                   </div>
                 ) : (
-                  <label className="border-2 border-dashed border-[#CBD5E1] hover:border-sky-500 rounded-lg p-4 flex flex-col items-center justify-center cursor-pointer transition h-28 text-[#64748B] hover:text-[#1E293B]">
-                    <UploadCloud className="w-6 h-6 mb-1 text-[#047857]" />
-                    <span className="text-[11px]">Upload Back Photo</span>
+                  <label className="border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-lg p-4 flex flex-col items-center justify-center cursor-pointer transition h-28 text-slate-500 hover:text-slate-800">
+                    <UploadCloud className="w-6 h-6 mb-1 text-emerald-700" />
+                    <span className="text-xs">Upload Back Photo</span>
                     <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => handleFileUpload(e, 'back')} />
                   </label>
                 )}
               </div>
 
               {/* Customer Live Photo */}
-              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-center space-y-3">
-                <p className="text-xs font-semibold text-[#334155]">Subscriber Photo</p>
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-3">
+                <p className="text-xs font-semibold text-slate-700">Subscriber Photo</p>
                 {photoPreview ? (
                   <div className="relative rounded-lg overflow-hidden border border-emerald-500/40 h-28 bg-white flex items-center justify-center">
                     <img src={photoPreview} alt="Subscriber Photo" className="max-h-full object-contain" />
                     <button
                       type="button"
                       onClick={() => setPhotoPreview(null)}
-                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-[10px]"
+                      className="absolute top-1 right-1 bg-rose-600/80 text-white rounded px-1.5 py-0.5 text-[11px]"
                     >
                       Remove
                     </button>
                   </div>
                 ) : (
-                  <label className="border-2 border-dashed border-[#CBD5E1] hover:border-sky-500 rounded-lg p-4 flex flex-col items-center justify-center cursor-pointer transition h-28 text-[#64748B] hover:text-[#1E293B]">
-                    <ImageIcon className="w-6 h-6 mb-1 text-[#6D28D9]" />
-                    <span className="text-[11px]">Upload Photo</span>
+                  <label className="border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-lg p-4 flex flex-col items-center justify-center cursor-pointer transition h-28 text-slate-500 hover:text-slate-800">
+                    <ImageIcon className="w-6 h-6 mb-1 text-violet-700" />
+                    <span className="text-xs">Upload Photo</span>
                     <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload(e, 'photo')} />
                   </label>
                 )}
@@ -466,23 +464,23 @@ export const CustomerCreateEdit: React.FC = () => {
           </div>
 
           {/* SECTION 4: SERVICE PLAN SELECTION */}
-          <div className="border-t border-[#E2E8F0] pt-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-              <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
-                <Zap className="w-4 h-4 text-[#B45309]" />
+          <div className="border-t border-slate-200 pt-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
+                <Zap className="w-4 h-4 text-amber-700" />
                 <span>4. FTTH Broadband Service Plan (Plans &amp; Subscriptions Catalog)</span>
               </h3>
               <button
                 type="button"
                 onClick={() => navigate('/operator/plans')}
-                className="text-xs font-semibold text-[#1677FF] hover:underline"
+                className="text-xs font-semibold text-brand-600 hover:underline"
               >
                 + Manage Plans &amp; Subscriptions
               </button>
             </div>
 
             {plansLoading ? (
-              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#64748B]">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
                 Loading active plans from Plans &amp; Subscriptions...
               </div>
             ) : catalogPlans.length > 0 ? (
@@ -506,23 +504,23 @@ export const CustomerCreateEdit: React.FC = () => {
                       }
                       className={`p-3.5 rounded-xl border cursor-pointer transition ${
                         isSelected
-                          ? 'bg-[#EFF6FF] border-sky-500 ring-1 ring-sky-500 text-[#0F172A]'
-                          : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155] hover:border-[#CBD5E1]'
+                          ? 'bg-brand-50 border-brand-500 ring-1 ring-brand-500 text-slate-900'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <p className="font-semibold text-xs">{p.name}</p>
                         {p.code && (
-                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#E2E8F0] text-[#64748B]">
+                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500">
                             {p.code}
                           </span>
                         )}
                       </div>
-                      <p className="text-sm font-bold text-[#1677FF] mt-1">
+                      <p className="text-sm font-semibold text-brand-600 mt-1">
                         ₹{p.price}
-                        <span className="text-[10px] font-normal text-[#64748B]"> / {p.billingCycleDays || 30}d</span>
+                        <span className="text-[11px] font-normal text-slate-500"> / {p.billingCycleDays || 30}d</span>
                       </p>
-                      <p className="text-[10px] text-[#64748B] mt-0.5">
+                      <p className="text-[11px] text-slate-500 mt-0.5">
                         {p.downloadSpeedMbps} Mbps Down / {p.uploadSpeedMbps || p.downloadSpeedMbps} Mbps Up •{' '}
                         {p.dataLimitGb && p.dataLimitGb > 0 ? `${p.dataLimitGb} GB` : 'Unlimited'}
                       </p>
@@ -568,13 +566,13 @@ export const CustomerCreateEdit: React.FC = () => {
           </div>
 
           {/* SECTION 5: ONT HARDWARE & WAN PROVISIONING */}
-          <div className="border-t border-[#E2E8F0] pt-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
-              <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
-                <Radio className="w-4 h-4 text-[#6D28D9]" />
+          <div className="border-t border-slate-200 pt-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
+                <Radio className="w-4 h-4 text-violet-700" />
                 <span>5. ONT Hardware Assignment (Device Inventory) &amp; WAN PPPoE / VLAN</span>
               </h3>
-              <label className="flex items-center space-x-1.5 text-xs text-[#475569] cursor-pointer">
+              <label className="flex items-center space-x-1.5 text-xs text-slate-600 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={showOnlyUnassigned}
@@ -612,11 +610,11 @@ export const CustomerCreateEdit: React.FC = () => {
                       onChange={(e) => setDeviceSearch(e.target.value)}
                     />
                     <div className="sm:col-span-2 space-y-1.5">
-                      <label className="block text-xs font-semibold text-[#334155]">
+                      <label className="block text-xs font-semibold text-slate-700">
                         Select ONT / Router from Device Inventory ({filteredInventory.length} matching)
                       </label>
                       <select
-                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500 font-mono"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 font-mono"
                         value={formData.assignedDeviceId}
                         onChange={(e) => handleDeviceSelect(e.target.value)}
                       >
@@ -650,9 +648,9 @@ export const CustomerCreateEdit: React.FC = () => {
                       onChange={(e) => setFormData({ ...formData, pppoePassword: e.target.value })}
                     />
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-[#334155]">VLAN Tagging Mode</label>
+                      <label className="block text-xs font-semibold text-slate-700">VLAN Tagging Mode</label>
                       <select
-                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500"
                         value={formData.vlanMode}
                         onChange={(e) => setFormData({ ...formData, vlanMode: e.target.value as 'TAG' | 'UNTAG' })}
                       >
@@ -667,7 +665,8 @@ export const CustomerCreateEdit: React.FC = () => {
                       max={4094}
                       disabled={formData.vlanMode === 'UNTAG'}
                       value={formData.vlanId}
-                      onChange={(e) => setFormData({ ...formData, vlanId: Number(e.target.value) })}
+                      onChange={(e) => setFormData({ ...formData, vlanId: e.target.value })}
+                      placeholder="Not known"
                     />
                   </div>
                 </div>
@@ -680,42 +679,42 @@ export const CustomerCreateEdit: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span className="text-xs font-bold text-emerald-900 uppercase">ONT Data Auto-Synced from Device Inventory</span>
+                    <span className="text-xs font-semibold text-emerald-900 uppercase">ONT Data Auto-Synced from Device Inventory</span>
                   </div>
-                  <Badge variant={selectedDevDetails.status === 'online' ? 'success' : 'warning'} className="text-[10px]">
+                  <Badge variant={selectedDevDetails.status === 'online' ? 'success' : 'warning'} className="text-[11px]">
                     {selectedDevDetails.status === 'online' ? 'TR-069 Online' : 'Offline'}
                   </Badge>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs font-mono">
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">MAC Address</span>
-                    <span className="font-bold text-slate-800">{selectedDevDetails.macAddress || 'N/A'}</span>
+                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">MAC Address</span>
+                    <span className="font-semibold text-slate-800">{selectedDevDetails.macAddress || 'N/A'}</span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">Hardware Serial</span>
-                    <span className="font-bold text-slate-800">{selectedDevDetails.serialNumber}</span>
+                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Hardware Serial</span>
+                    <span className="font-semibold text-slate-800">{selectedDevDetails.serialNumber}</span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">Wi-Fi 2.4G SSID</span>
-                    <span className="font-bold text-slate-800 truncate block">{selectedDevDetails.wifi24?.ssid || 'Default SSID'}</span>
+                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Wi-Fi 2.4G SSID</span>
+                    <span className="font-semibold text-slate-800 truncate block">{selectedDevDetails.wifi24?.ssid || 'Default SSID'}</span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">Optical RX Power</span>
-                    <span className={`font-bold ${selectedDevDetails.currentRxPowerDbm != null && selectedDevDetails.currentRxPowerDbm < -27 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Optical RX Power</span>
+                    <span className={`font-semibold ${selectedDevDetails.currentRxPowerDbm != null && selectedDevDetails.currentRxPowerDbm < -27 ? 'text-rose-600' : 'text-emerald-700'}`}>
                       {selectedDevDetails.currentRxPowerDbm != null ? `${Number(selectedDevDetails.currentRxPowerDbm).toFixed(2)} dBm` : 'N/A'}
                     </span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">Synced PPPoE</span>
-                    <span className="font-bold text-slate-800 truncate block">
+                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Synced PPPoE</span>
+                    <span className="font-semibold text-slate-800 truncate block">
                       {selectedDevDetails.pppoeUsername || selectedDevDetails._resolvedInternetWan?.pppoeUsername || 'Pending'}
                     </span>
                   </div>
                   <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold block">Synced VLAN</span>
-                    <span className="font-bold text-slate-800">
-                      {selectedDevDetails._resolvedVlan ? `VLAN ${selectedDevDetails._resolvedVlan}` : 'Untagged'}
+                    <span className="text-[11px] text-slate-400 uppercase font-sans font-semibold block">Synced VLAN</span>
+                    <span className="font-semibold text-slate-800">
+                      {selectedDevDetails._resolvedVlan}
                     </span>
                   </div>
                 </div>
@@ -724,7 +723,7 @@ export const CustomerCreateEdit: React.FC = () => {
           </div>
 
           {/* Form Actions */}
-          <div className="flex justify-end space-x-3 pt-6 border-t border-[#E2E8F0]">
+          <div className="flex justify-end space-x-3 pt-6 border-t border-slate-200">
             <Button type="button" variant="outline" onClick={() => navigate('/operator/customers')}>
               Cancel
             </Button>

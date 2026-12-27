@@ -13,10 +13,21 @@ import {
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Card } from '../../components/ui/Card.js';
-import { Button } from '../../components/ui/Button.js';
+import { Button, Input } from '../../components/ui/Button.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
+
+const loadRazorpay = () =>
+  new Promise<void>((resolve, reject) => {
+    if ((window as any).Razorpay) return resolve();
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Could not open the payment window. Check your internet connection.'));
+    document.body.appendChild(script);
+  });
 
 export const CustomerBilling: React.FC = () => {
   const [data, setData] = useState<any>(null);
@@ -27,9 +38,10 @@ export const CustomerBilling: React.FC = () => {
 
   // Pay Modal
   const [isPayModalOpen, setIsPayModalOpen] = useState(false);
-  const [selectedGateway, setSelectedGateway] = useState('UPI_INSTANT');
+  const [selectedGateway, setSelectedGateway] = useState('');
   const [isProcessingPay, setIsProcessingPay] = useState(false);
   const [activeTxn, setActiveTxn] = useState<any>(null);
+  const [reference, setReference] = useState('');
 
   const fetchBillingData = async (silent = false) => {
     if (!silent) setIsLoading(true);
@@ -45,11 +57,8 @@ export const CustomerBilling: React.FC = () => {
       if (homeRes.success) setData(homeRes);
       if (invRes.success) setInvoices(invRes.invoices || []);
       if (gwRes.success) {
-        const gwList = gwRes.gateways?.length > 0 ? gwRes.gateways : [
-          { gateway: 'UPI_INSTANT', displayName: 'Instant UPI / QR & NetBanking (Zero Fee)', isEnabled: true },
-        ];
-        setGateways(gwList);
-        setSelectedGateway(gwList[0].gateway);
+        setGateways(gwRes.gateways || []);
+        setSelectedGateway(gwRes.gateways?.[0]?.gateway || '');
       }
     } catch (err: any) {
       if (!silent) {
@@ -63,86 +72,91 @@ export const CustomerBilling: React.FC = () => {
     fetchBillingData();
   }, []);
 
+  const closePay = () => {
+    setIsPayModalOpen(false);
+    setActiveTxn(null);
+    setReference('');
+  };
+
+  const openRazorpay = async (order: any) => {
+    await loadRazorpay();
+    new (window as any).Razorpay({
+      key: order.gatewayData?.razorpayKey,
+      order_id: order.orderId,
+      amount: Math.round(order.amount * 100),
+      currency: 'INR',
+      name: data?.customer?.ispName || 'Broadband bill',
+      description: plan?.name,
+      prefill: { name: data?.customer?.fullName, contact: data?.customer?.phone, email: data?.customer?.email },
+      handler: () => {
+        toast.success('Payment received. Your plan updates as soon as the bank confirms it, usually within a minute.');
+        window.setTimeout(() => fetchBillingData(true), 5000);
+      },
+    }).open();
+  };
+
   const handleInitiatePayment = async () => {
     setIsProcessingPay(true);
     try {
-      const res: any = await api.initiateCustomerPayment({
-        gateway: selectedGateway,
-        amount: data?.customer?.plan?.monthlyFee || data?.customer?.plan?.price || 699,
-        planName: data?.customer?.plan?.name || 'Broadband 100M',
-        validityDays: 30,
-      });
-
-      if (res.success) {
-        if (selectedGateway === 'UPI_INSTANT') {
-          setActiveTxn(res);
-        } else {
-          setIsProcessingPay(false);
-          setIsPayModalOpen(false);
-          alert(`Payment initiated with ${selectedGateway}! Transaction: ${res.transactionId}`);
-          fetchBillingData();
-        }
+      const res: any = await api.initiateCustomerPayment({ gateway: selectedGateway });
+      if (!res.success) throw new Error(res.error || 'Could not start the payment.');
+      if (res.gateway === 'UPI_DIRECT') {
+        setActiveTxn(res);
       } else {
-        alert(res.error || 'Failed to initiate payment.');
+        closePay();
+        await openRazorpay(res);
       }
     } catch (err: any) {
-      alert('Payment initiation failed: ' + err.message);
+      toast.error(err.message || 'Could not start the payment.');
     } finally {
       setIsProcessingPay(false);
     }
   };
 
-  const handleConfirmInstantPay = async () => {
+  const handleSubmitReference = async () => {
     setIsProcessingPay(true);
-    try {
-      const res: any = await api.confirmCustomerInstantPayment({
-        transactionId: activeTxn?.transactionId,
-        amount: activeTxn?.amount || data?.customer?.plan?.monthlyFee || 699,
-        planName: data?.customer?.plan?.name || 'Broadband 100M',
-        validityDays: 30,
-      });
-      setIsProcessingPay(false);
-      if (res.success) {
-        setIsPayModalOpen(false);
-        setActiveTxn(null);
-        alert(res.message || 'Recharge successful! Your broadband validity has been extended.');
-        fetchBillingData();
-      } else {
-        alert(res.error || 'Payment confirmation failed.');
-      }
-    } catch (err: any) {
-      setIsProcessingPay(false);
-      alert('Confirmation error: ' + err.message);
+    const res: any = await api.submitPaymentReference({
+      transactionId: activeTxn.transactionId,
+      reference: reference.trim(),
+    });
+    setIsProcessingPay(false);
+    if (!res.success) {
+      toast.error(res.error || 'Could not save the reference number.');
+      return;
     }
+    toast.success(res.message);
+    closePay();
+    fetchBillingData(true);
   };
 
   const plan = data?.customer?.plan;
+  const payable = Number(plan?.monthlyFee || plan?.price || 0);
 
   return (
     <Shell
       portalType="customer"
-      title="My Broadband Billing & Receipts"
+      title="Billing"
       breadcrumbs={[{ label: 'Home', href: '/customer' }, { label: 'Billing & Invoices' }]}
     >
       <StateWrapper isLoading={isLoading && !data} hasData={Boolean(data)} error={error} onRetry={() => fetchBillingData(false)}>
         <div className="space-y-6 max-w-5xl mx-auto pb-12">
           {/* Active Plan Card */}
-          <Card className="p-6 bg-gradient-to-br from-slate-900 to-sky-950 text-white rounded-2xl shadow-md space-y-4">
+          <Card className="p-6 text-white rounded-xl shadow-card space-y-4 bg-slate-900">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div>
-                <span className="text-xs uppercase font-bold text-sky-400 tracking-wider">Subscribed FTTH Package</span>
-                <h2 className="text-2xl font-black mt-1">{plan?.name || 'GigaFast 100 Mbps Unlimited'}</h2>
+                <span className="text-xs font-semibold text-brand-400">Your plan</span>
+                <h2 className="text-2xl font-semibold mt-1">{plan?.name || 'No plan assigned'}</h2>
                 <p className="text-xs text-slate-300 font-mono mt-0.5">Account #: {data?.customer?.accountNumber}</p>
               </div>
 
               <div className="flex items-center space-x-3">
                 <div className="text-right">
-                  <span className="text-3xl font-black font-mono text-emerald-400">₹{plan?.monthlyFee || plan?.price || 699}</span>
+                  <span className="text-3xl font-semibold tabular-nums text-emerald-400">₹{payable}</span>
                   <span className="text-xs text-slate-400 block">/month</span>
                 </div>
                 <Button
                   onClick={() => setIsPayModalOpen(true)}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-4 py-2.5 shadow-sm"
+                  disabled={!payable}
                 >
                   Pay Online
                 </Button>
@@ -151,10 +165,9 @@ export const CustomerBilling: React.FC = () => {
           </Card>
 
           {/* Invoices Ledger */}
-          <Card className="overflow-hidden border border-slate-200 bg-white rounded-2xl shadow-xs">
+          <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
             <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 text-sm">Tax Invoices & Official Payment Receipts</h3>
-              <Badge variant="info">GST Tax Compliant</Badge>
+              <h3 className="font-semibold text-slate-900 text-sm">Invoices and receipts</h3>
             </div>
 
             <div className="overflow-x-auto">
@@ -182,14 +195,14 @@ export const CustomerBilling: React.FC = () => {
                       const isPaid = /paid|success|settled/i.test(String(inv.status || ''));
                       return (
                         <tr key={inv.invoiceId || inv.transactionId} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">{inv.invoiceId}</td>
+                          <td className="py-3 px-4 font-mono font-semibold text-slate-900">{inv.invoiceId}</td>
                           <td className="py-3 px-4 font-semibold text-slate-800">{inv.planName}</td>
-                          <td className="py-3 px-4 font-mono font-black text-emerald-700">₹{inv.amount}</td>
+                          <td className="py-3 px-4 font-mono font-semibold text-emerald-700">₹{inv.amount}</td>
                           <td className="py-3 px-4 text-slate-600 font-mono">{inv.paymentMode}</td>
                           <td className="py-3 px-4">
-                            <Badge variant={isPaid ? 'success' : 'warning'}>{inv.status || 'PAID'}</Badge>
+                            <Badge variant={isPaid ? 'success' : 'warning'}>{inv.status || 'Unknown'}</Badge>
                           </td>
-                          <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
+                          <td className="py-3 px-4 font-mono text-slate-500 text-xs">
                             {new Date(inv.date).toLocaleDateString()}
                           </td>
                           <td className="py-3 px-4 text-right">
@@ -202,10 +215,10 @@ export const CustomerBilling: React.FC = () => {
                                     inv.invoiceId
                                   );
                                 } catch (err: any) {
-                                  alert(err?.message || 'Unable to download invoice');
+                                  toast.error(err?.message || 'Unable to download invoice');
                                 }
                               }}
-                              className="inline-flex items-center text-xs font-bold text-sky-700 hover:underline cursor-pointer"
+                              className="inline-flex items-center text-xs font-semibold text-brand-700 hover:underline cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5 mr-1" />
                               Print / Download
@@ -222,90 +235,72 @@ export const CustomerBilling: React.FC = () => {
         </div>
       </StateWrapper>
 
-      {/* MODAL: CHOOSE GATEWAY & PAY */}
       <Modal
         isOpen={isPayModalOpen}
-        onClose={() => { setIsPayModalOpen(false); setActiveTxn(null); }}
-        title={activeTxn ? 'Complete Instant UPI Recharge' : 'Pay Broadband Bill Online'}
-        subtitle={activeTxn ? 'Scan with any UPI App or click confirm to recharge.' : 'Instant renewal with zero transaction fee.'}
+        onClose={closePay}
+        title={activeTxn ? 'Pay with UPI' : 'Pay your bill'}
+        subtitle={`₹${activeTxn?.amount ?? payable} for ${plan?.name || 'your plan'}`}
       >
-        <div className="space-y-4">
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
-            <span className="text-slate-600 font-semibold">Total Payable Amount:</span>
-            <span className="font-mono font-black text-xl text-emerald-700">₹{plan?.monthlyFee || plan?.price || 699}</span>
-          </div>
-
-          {!activeTxn ? (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-2">Select Payment Gateway</label>
-              <div className="space-y-2">
-                {gateways.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic">Loading active payment gateways...</p>
-                ) : (
-                  gateways.map((gw: any) => (
-                    <label
-                      key={gw.gateway}
-                      className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
-                        selectedGateway === gw.gateway ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500' : 'border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center space-x-2.5">
-                        <input
-                          type="radio"
-                          name="gateway"
-                          value={gw.gateway}
-                          checked={selectedGateway === gw.gateway}
-                          onChange={() => setSelectedGateway(gw.gateway)}
-                          className="text-emerald-600"
-                        />
-                        <span className="font-bold text-xs text-slate-900">{gw.displayName}</span>
-                      </div>
-                      <Badge variant="success" className="text-[10px] font-mono">UPI / Instant</Badge>
-                    </label>
-                  ))
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3.5 p-3.5 bg-emerald-50/60 border border-emerald-200 rounded-xl text-center">
-              <span className="text-xs font-bold text-emerald-800 block">Scan to Pay via PhonePe, GPay, Paytm or BHIM</span>
-              <div className="p-3 bg-white inline-block rounded-xl border border-emerald-200 shadow-xs font-mono text-[11px] text-slate-700 break-all select-all">
-                {activeTxn.upiQrString || `upi://pay?pa=ispbilling@upi&am=${activeTxn.amount}&pn=Broadband`}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Transaction ID: <span className="font-mono font-bold text-slate-700">{activeTxn.transactionId}</span>
+        {!activeTxn ? (
+          <div className="space-y-4">
+            {gateways.length === 0 ? (
+              <p className="text-sm text-slate-600">
+                Your ISP has not turned on online payment yet. Please contact them to pay your bill.
               </p>
-            </div>
-          )}
-
-          <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => { setIsPayModalOpen(false); setActiveTxn(null); }}
-              className="text-xs"
-            >
-              Cancel
-            </Button>
-            {!activeTxn ? (
-              <Button
-                onClick={handleInitiatePayment}
-                disabled={isProcessingPay || gateways.length === 0}
-                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-              >
-                {isProcessingPay ? 'Connecting Gateway...' : 'Proceed to Pay ₹' + (plan?.monthlyFee || plan?.price || 699)}
-              </Button>
             ) : (
-              <Button
-                onClick={handleConfirmInstantPay}
-                disabled={isProcessingPay}
-                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-              >
-                {isProcessingPay ? 'Activating Plan...' : '✓ Confirm & Renew Subscription (30 Days)'}
-              </Button>
+              <fieldset className="space-y-2">
+                <legend className="mb-2 text-sm font-medium text-slate-700">How do you want to pay?</legend>
+                {gateways.map((gw: any) => (
+                  <label
+                    key={gw.gateway}
+                    className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm font-medium text-slate-900 ${
+                      selectedGateway === gw.gateway ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="gateway"
+                      checked={selectedGateway === gw.gateway}
+                      onChange={() => setSelectedGateway(gw.gateway)}
+                    />
+                    {gw.displayName}
+                  </label>
+                ))}
+              </fieldset>
             )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={closePay}>Cancel</Button>
+              <Button onClick={handleInitiatePayment} isLoading={isProcessingPay} disabled={!selectedGateway || !payable}>
+                Pay ₹{payable}
+              </Button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="space-y-5">
+            <div className="flex flex-col items-center gap-3 rounded-lg border border-slate-200 p-4 text-center">
+              <img src={activeTxn.qrCodeDataUrl} alt="UPI payment QR code" className="h-48 w-48" />
+              <p className="text-sm text-slate-600">
+                Scan with any UPI app, or pay to <strong className="select-all text-slate-900">{activeTxn.upiId}</strong>
+              </p>
+              <a href={activeTxn.upiLink} className="text-sm font-medium text-brand-600 hover:text-brand-700 sm:hidden">
+                Open UPI app
+              </a>
+            </div>
+            <Input
+              label="UPI reference (UTR) number"
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+              placeholder="12-digit number from your UPI app"
+              helperText="Your plan renews after your ISP matches this number with the payment."
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={closePay}>Close</Button>
+              <Button onClick={handleSubmitReference} isLoading={isProcessingPay} disabled={reference.trim().length < 8}>
+                I have paid
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </Shell>
   );

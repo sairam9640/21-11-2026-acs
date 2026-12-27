@@ -4,12 +4,19 @@ import { AuthenticatedRequest, requireTenant } from '../middleware/tenantIsolati
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
 import { TechnicianJob } from '../models/TechnicianJob.js';
-import { Customer } from '../models/Customer.js';
+import { Tenant } from '../models/Tenant.js';
 import { Device } from '../models/Device.js';
 import { Incident } from '../models/Incident.js';
 import { recordAuditLog } from '../middleware/audit.js';
 
 export const technicianRouter = Router();
+
+/** A technician sees only jobs assigned to them; the operator admin sees every job of their own ISP. */
+const jobFilter = (req: AuthenticatedRequest) => ({
+  _id: Types.ObjectId.isValid(req.params.id) ? req.params.id : null,
+  tenantId: new Types.ObjectId(req.tenantId),
+  ...(req.user!.role === 'technician' ? { technicianUserId: new Types.ObjectId(req.user!.id) } : {}),
+});
 
 technicianRouter.use(authenticateToken);
 technicianRouter.use(requireTenant);
@@ -47,7 +54,7 @@ technicianRouter.get('/jobs', async (req: AuthenticatedRequest, res: Response) =
  */
 technicianRouter.get('/jobs/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const job = await TechnicianJob.findById(req.params.id)
+    const job = await TechnicianJob.findOne(jobFilter(req))
       .populate('customerId')
       .populate('incidentId');
 
@@ -56,7 +63,7 @@ technicianRouter.get('/jobs/:id', async (req: AuthenticatedRequest, res: Respons
     const customer = job.customerId as any;
     let device = null;
     if (customer?.assignedDeviceId) {
-      device = await Device.findById(customer.assignedDeviceId);
+      device = await Device.findOne({ _id: customer.assignedDeviceId, tenantId: job.tenantId });
     }
 
     return res.json({
@@ -77,12 +84,12 @@ technicianRouter.get('/jobs/:id', async (req: AuthenticatedRequest, res: Respons
 technicianRouter.patch('/jobs/:id/checklist', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { stepId, completed } = req.body;
-    const job = await TechnicianJob.findById(req.params.id);
+    const job = await TechnicianJob.findOne(jobFilter(req));
     if (!job) return res.status(404).json({ success: false, error: 'Job not found' });
 
     const item = job.guidedChecklist.find((c) => c.id === stepId);
     if (item) {
-      item.completed = completed;
+      item.completed = completed === true;
       item.completedAt = completed ? new Date() : undefined;
     }
 
@@ -103,32 +110,27 @@ technicianRouter.patch('/jobs/:id/checklist', async (req: AuthenticatedRequest, 
  */
 technicianRouter.post('/jobs/:id/measure-optical', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { postRxPowerDbm } = req.body;
-    const job = await TechnicianJob.findById(req.params.id);
+    const reading = Number(req.body?.postRxPowerDbm);
+    if (req.body?.postRxPowerDbm === '' || req.body?.postRxPowerDbm == null || !Number.isFinite(reading) || reading > 10 || reading < -60) {
+      return res.status(400).json({ success: false, error: 'Enter the power meter reading in dBm, between -60 and 10.' });
+    }
+    const job = await TechnicianJob.findOne(jobFilter(req));
     if (!job) return res.status(404).json({ success: false, error: 'Job not found' });
 
-    job.evidence.postRxPowerDbm = postRxPowerDbm || -19.4;
-    job.evidence.measuredLossDb = 0.8;
+    // Kept as job evidence only: the device record holds what the ONT itself reports.
+    const before = job.evidence.preRxPowerDbm;
+    job.evidence.postRxPowerDbm = reading;
     await job.save();
 
-    // Also update device live RX power
-    const customer = await Customer.findById(job.customerId);
-    if (customer?.assignedDeviceId) {
-      await Device.findByIdAndUpdate(customer.assignedDeviceId, {
-        currentRxPowerDbm: job.evidence.postRxPowerDbm,
-        opticalStatus: 'normal',
-        status: 'online',
-      });
-    }
-
+    const { warningDbm = -24.5, criticalDbm = -27 } = (await Tenant.findById(job.tenantId).select('opticalThresholds').lean())?.opticalThresholds || {};
     return res.json({
       success: true,
-      measuredPowerDbm: job.evidence.postRxPowerDbm,
+      measuredPowerDbm: reading,
       comparison: {
-        beforeDbm: job.evidence.preRxPowerDbm || -29.2,
-        afterDbm: job.evidence.postRxPowerDbm,
-        deltaImprovementDb: 9.8,
-        status: 'OPTIMAL',
+        beforeDbm: before ?? null,
+        afterDbm: reading,
+        deltaImprovementDb: before != null ? Number((reading - before).toFixed(2)) : null,
+        status: reading <= criticalDbm ? 'CRITICAL' : reading <= warningDbm ? 'WARNING' : 'OPTIMAL',
       },
     });
   } catch (error: any) {
@@ -141,20 +143,26 @@ technicianRouter.post('/jobs/:id/measure-optical', async (req: AuthenticatedRequ
  */
 technicianRouter.post('/jobs/:id/complete', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { technicianNotes, photoUrls, customerSignatureUrl } = req.body;
-    const job = await TechnicianJob.findById(req.params.id);
+    const { photoUrls, customerSignatureUrl } = req.body;
+    const technicianNotes = String(req.body?.technicianNotes || '').trim();
+    if (technicianNotes.length < 5) {
+      return res.status(400).json({ success: false, error: 'Write what was done before closing the job.' });
+    }
+    const job = await TechnicianJob.findOne(jobFilter(req));
     if (!job) return res.status(404).json({ success: false, error: 'Job not found' });
 
-    job.evidence.technicianNotes = technicianNotes || 'Spliced drop fiber at FAT-04, port 2 cleaned.';
-    job.evidence.photoUrls = photoUrls || ['/uploads/evidence-fat04.jpg', '/uploads/evidence-ont-power.jpg'];
-    job.evidence.customerSignatureUrl = customerSignatureUrl || 'data:image/png;base64,signature_proof';
-    job.evidence.customerOtpVerified = true;
+    if (job.status === 'completed' || job.status === 'cancelled') {
+      return res.status(409).json({ success: false, error: `This job is already ${job.status}.` });
+    }
+    job.evidence.technicianNotes = technicianNotes;
+    if (Array.isArray(photoUrls)) job.evidence.photoUrls = photoUrls.map(String);
+    if (customerSignatureUrl) job.evidence.customerSignatureUrl = String(customerSignatureUrl);
     job.status = 'completed';
     job.completedAt = new Date();
     await job.save();
 
     if (job.incidentId) {
-      await Incident.findByIdAndUpdate(job.incidentId, {
+      await Incident.updateOne({ _id: job.incidentId, tenantId: job.tenantId }, {
         status: 'resolved',
         resolvedAt: new Date(),
         resolutionSummary: `Resolved by Technician ${req.user!.email}: ${technicianNotes}`,
@@ -174,27 +182,7 @@ technicianRouter.post('/jobs/:id/complete', async (req: AuthenticatedRequest, re
       correlationId: req.correlationId || `tech_comp_${Date.now()}`,
     });
 
-    return res.json({ success: true, message: 'Work order successfully completed and verified.', job });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-/**
- * Field AI Assistant (Next test recommendation)
- */
-technicianRouter.post('/ai/assist', async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const { prompt, currentJobId } = req.body;
-    return res.json({
-      success: true,
-      recommendation: {
-        suggestedNextTest: 'Visual Fault Locator (VFL) Laser & SC-APC Ferrule Inspection',
-        reason:
-          'Optical attenuation is concentrated within 15 meters of customer endpoint. Cleaning the mechanical drop connector will likely restore RX signal to > -20 dBm without re-splicing the feeder line.',
-        confidence: 0.94,
-      },
-    });
+    return res.json({ success: true, message: 'Job closed.', job });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }

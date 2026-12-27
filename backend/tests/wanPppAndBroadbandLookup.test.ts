@@ -340,7 +340,9 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
     await CwmpService.handleParameterValuesResponse(spvRespXml, '103.88.24.55', infRec.sessionId, undefined, testSlug, '103.88.24.55:52001');
 
     const verifiedPassCmd = await DeviceCommand.findById(passCmd._id).lean();
-    expect(verifiedPassCmd?.status).toBe('verified');
+    // Routers never show a password back, so this is "accepted", not "checked".
+    expect(verifiedPassCmd?.status).toBe('success');
+    expect(verifiedPassCmd?.verificationResult?.verified).toBe(false);
 
     await Device.deleteOne({ _id: devWifi._id });
     await DeviceCommand.deleteMany({ deviceId: devWifi._id });

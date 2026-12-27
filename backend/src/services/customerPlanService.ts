@@ -5,6 +5,7 @@ import { Tenant } from '../models/Tenant.js';
 import { PlanNotificationEventType } from '../models/PlanNotificationTemplate.js';
 import { PlanNotificationService } from './planNotificationService.js';
 import { recordAuditLog } from '../middleware/audit.js';
+import { escapeRegex } from '../utils/regex.js';
 
 export interface IExpiringPlanItem {
   customerId: string;
@@ -61,11 +62,11 @@ export class CustomerPlanService {
     if (search && search.trim()) {
       const s = search.trim();
       query.$or = [
-        { fullName: new RegExp(s, 'i') },
-        { accountNumber: new RegExp(s, 'i') },
-        { serviceId: new RegExp(s, 'i') },
-        { phone: new RegExp(s, 'i') },
-        { 'servicePlan.name': new RegExp(s, 'i') },
+        { fullName: new RegExp(escapeRegex(s), 'i') },
+        { accountNumber: new RegExp(escapeRegex(s), 'i') },
+        { serviceId: new RegExp(escapeRegex(s), 'i') },
+        { phone: new RegExp(escapeRegex(s), 'i') },
+        { 'servicePlan.name': new RegExp(escapeRegex(s), 'i') },
       ];
     }
 

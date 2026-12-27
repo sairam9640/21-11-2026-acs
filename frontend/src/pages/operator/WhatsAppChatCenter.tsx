@@ -34,6 +34,7 @@ import { Card } from '../../components/ui/Card.js';
 import { Button } from '../../components/ui/Button.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 
 export const WhatsAppChatCenter: React.FC = () => {
@@ -55,11 +56,6 @@ export const WhatsAppChatCenter: React.FC = () => {
   const [replyText, setReplyText] = useState('');
   const [isSending, setIsSending] = useState(false);
 
-  // Inbound Simulator Modal
-  const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
-  const [simPhone, setSimPhone] = useState('9845012345');
-  const [simName, setSimName] = useState('Rajesh Sharma');
-  const [simText, setSimText] = useState('Hi');
 
   // Convert Lead Modal
   const [selectedLeadForConvert, setSelectedLeadForConvert] = useState<any | null>(null);
@@ -147,24 +143,6 @@ export const WhatsAppChatCenter: React.FC = () => {
     }
   };
 
-  // Handle Inbound Message Simulation
-  const handleSimulateInbound = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const res: any = await api.sendInboundWhatsAppMessage(simPhone, simText, simName);
-      setIsSimulatorOpen(false);
-      setFeedback({
-        type: 'success',
-        message: `Inbound message simulated! Bot replied: "${res.data?.replyText?.slice(0, 45)}..."`,
-      });
-      setSelectedPhone(simPhone);
-      await fetchThreadsAndLeads();
-      await fetchChatHistory(simPhone);
-    } catch (err: any) {
-      alert('Simulation error: ' + err.message);
-    }
-  };
-
   // Handle Lead Conversion
   const handleConvertLead = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -178,7 +156,7 @@ export const WhatsAppChatCenter: React.FC = () => {
       });
       await fetchThreadsAndLeads();
     } catch (err: any) {
-      alert('Convert error: ' + err.message);
+      toast.error('Convert error: ' + err.message);
     }
   };
 
@@ -206,15 +184,15 @@ export const WhatsAppChatCenter: React.FC = () => {
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchThreadsAndLeads}>
         <div className="space-y-4 max-w-7xl mx-auto pb-16 font-sans">
           {/* TOP HEADER STATUS & QUICK ACTIONS */}
-          <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="p-4 bg-white border border-slate-200 rounded-xl shadow-xs flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-xs">
+              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-semibold shadow-xs">
                 <MessageSquare className="w-5 h-5" />
               </div>
               <div>
                 <div className="flex items-center space-x-2">
-                  <h2 className="text-sm font-black text-slate-900">WhatsApp Operations Hub</h2>
-                  <Badge variant="success" className="text-[10px]">
+                  <h2 className="text-sm font-semibold text-slate-900">WhatsApp Operations Hub</h2>
+                  <Badge variant="success" className="text-[11px]">
                     🟢 Bot Active & Listening
                   </Badge>
                 </div>
@@ -227,18 +205,8 @@ export const WhatsAppChatCenter: React.FC = () => {
             <div className="flex items-center space-x-2">
               <Button
                 size="sm"
-                variant="outline"
-                onClick={() => setIsSimulatorOpen(true)}
-                className="h-8 text-xs font-bold text-sky-700 bg-sky-50 border-sky-200 hover:bg-sky-100"
-              >
-                <Terminal className="w-3.5 h-3.5 mr-1" />
-                Simulate Inbound Message
-              </Button>
-
-              <Button
-                size="sm"
                 onClick={() => fetchThreadsAndLeads(false)}
-                className="h-8 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                className="h-8 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
               >
                 <RefreshCw className="w-3.5 h-3.5 mr-1" />
                 Refresh Threads
@@ -262,7 +230,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                 )}
                 <span className="font-medium">{feedback.message}</span>
               </div>
-              <button onClick={() => setFeedback(null)} className="underline font-mono text-[11px]">
+              <button onClick={() => setFeedback(null)} className="underline font-mono text-xs">
                 Dismiss
               </button>
             </div>
@@ -272,7 +240,7 @@ export const WhatsAppChatCenter: React.FC = () => {
           <div className="flex items-center space-x-2 border-b border-slate-200 pb-1">
             <button
               onClick={() => setActiveTab('chat')}
-              className={`flex items-center space-x-1.5 px-4 py-2 rounded-t-xl text-xs font-bold transition-all ${
+              className={`flex items-center space-x-1.5 px-4 py-2 rounded-t-xl text-xs font-semibold transition-all ${
                 activeTab === 'chat'
                   ? 'bg-white border-t-2 border-emerald-600 text-emerald-700 shadow-xs border-x border-slate-200 -mb-px'
                   : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -284,9 +252,9 @@ export const WhatsAppChatCenter: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('leads')}
-              className={`flex items-center space-x-1.5 px-4 py-2 rounded-t-xl text-xs font-bold transition-all ${
+              className={`flex items-center space-x-1.5 px-4 py-2 rounded-t-xl text-xs font-semibold transition-all ${
                 activeTab === 'leads'
-                  ? 'bg-white border-t-2 border-sky-600 text-sky-700 shadow-xs border-x border-slate-200 -mb-px'
+                  ? 'bg-white border-t-2 border-brand-600 text-brand-700 shadow-xs border-x border-slate-200 -mb-px'
                   : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
@@ -299,7 +267,7 @@ export const WhatsAppChatCenter: React.FC = () => {
           {activeTab === 'chat' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[720px]">
               {/* LEFT PANE: THREAD LIST (4 Cols) */}
-              <Card className="lg:col-span-4 p-0 border border-slate-200 bg-white rounded-2xl shadow-xs flex flex-col h-full overflow-hidden">
+              <Card className="lg:col-span-4 p-0 border border-slate-200 bg-white rounded-xl shadow-xs flex flex-col h-full overflow-hidden">
                 {/* Search & Filter Bar */}
                 <div className="p-3 border-b border-slate-100 space-y-2">
                   <div className="relative">
@@ -313,7 +281,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                     />
                   </div>
 
-                  <div className="flex items-center space-x-1 text-[11px] font-bold">
+                  <div className="flex items-center space-x-1 text-xs font-semibold">
                     {['ALL', 'CUSTOMERS', 'LEADS'].map((f) => (
                       <button
                         key={f}
@@ -349,25 +317,25 @@ export const WhatsAppChatCenter: React.FC = () => {
                         >
                           <div className="space-y-0.5 min-w-0 pr-2">
                             <div className="flex items-center space-x-1.5">
-                              <span className="font-bold text-slate-900 text-xs truncate">
+                              <span className="font-semibold text-slate-900 text-xs truncate">
                                 {th.senderName}
                               </span>
                               <Badge
                                 variant={th.isCustomer ? 'success' : 'info'}
-                                className="text-[9px] px-1.5 py-0 font-mono"
+                                className="text-[11px] px-1.5 py-0 font-mono"
                               >
                                 {th.isCustomer ? 'Subscriber' : 'Lead'}
                               </Badge>
                             </div>
-                            <p className="text-[11px] font-mono text-slate-500 truncate">{th.phone}</p>
+                            <p className="text-xs font-mono text-slate-500 truncate">{th.phone}</p>
                             <p className="text-xs text-slate-600 truncate font-sans">
-                              <span className="font-bold text-[10px] text-slate-400 font-mono uppercase">
+                              <span className="font-semibold text-[11px] text-slate-400 font-mono uppercase">
                                 {th.lastSenderType}:{' '}
                               </span>
                               {th.lastMessage}
                             </p>
                           </div>
-                          <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                          <span className="text-[11px] font-mono text-slate-400 shrink-0">
                             {new Date(th.lastTimestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
@@ -378,22 +346,22 @@ export const WhatsAppChatCenter: React.FC = () => {
               </Card>
 
               {/* MIDDLE PANE: TWO-WAY CHAT STREAM (5 Cols) */}
-              <Card className="lg:col-span-5 p-0 border border-slate-200 bg-white rounded-2xl shadow-xs flex flex-col h-full overflow-hidden">
+              <Card className="lg:col-span-5 p-0 border border-slate-200 bg-white rounded-xl shadow-xs flex flex-col h-full overflow-hidden">
                 {/* Chat Header */}
                 <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                   <div className="flex items-center space-x-2">
-                    <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs">
+                    <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-semibold text-xs">
                       {selectedThread?.senderName?.charAt(0) || 'U'}
                     </div>
                     <div>
-                      <h3 className="font-bold text-slate-900 text-xs">{selectedThread?.senderName || 'Select Thread'}</h3>
-                      <p className="text-[10px] font-mono text-slate-500">{selectedPhone || 'No chat selected'}</p>
+                      <h3 className="font-semibold text-slate-900 text-xs">{selectedThread?.senderName || 'Select Thread'}</h3>
+                      <p className="text-[11px] font-mono text-slate-500">{selectedPhone || 'No chat selected'}</p>
                     </div>
                   </div>
                   {selectedThread?.isCustomer && selectedThread?.customer?._id && (
                     <Link
                       to={`/operator/customers/${selectedThread.customer._id}/360`}
-                      className="text-xs text-sky-700 hover:underline font-bold font-mono inline-flex items-center"
+                      className="text-xs text-brand-700 hover:underline font-semibold font-mono inline-flex items-center"
                     >
                       360° Profile <ArrowRight className="w-3 h-3 ml-0.5" />
                     </Link>
@@ -421,23 +389,23 @@ export const WhatsAppChatCenter: React.FC = () => {
                           key={m._id}
                           className={`flex flex-col ${isInbound ? 'items-start' : 'items-end'}`}
                         >
-                          <div className="flex items-center space-x-1 text-[9px] font-mono text-slate-400 mb-0.5 px-1">
+                          <div className="flex items-center space-x-1 text-[11px] font-mono text-slate-400 mb-0.5 px-1">
                             <span>{m.senderName || m.senderType}</span>
-                            {isBot && <Badge variant="neutral" className="text-[8px] py-0">BOT</Badge>}
-                            {isOperator && <Badge variant="info" className="text-[8px] py-0">AGENT</Badge>}
+                            {isBot && <Badge variant="neutral" className="text-[11px] py-0">BOT</Badge>}
+                            {isOperator && <Badge variant="info" className="text-[11px] py-0">AGENT</Badge>}
                           </div>
                           <div
-                            className={`p-3 rounded-2xl max-w-[85%] text-xs whitespace-pre-wrap leading-relaxed shadow-xs ${
+                            className={`p-3 rounded-xl max-w-[85%] text-xs whitespace-pre-wrap leading-relaxed shadow-xs ${
                               isInbound
                                 ? 'bg-white border border-slate-200 text-slate-900 rounded-tl-xs'
                                 : isBot
                                 ? 'bg-emerald-50 border border-emerald-200 text-emerald-950 rounded-tr-xs'
-                                : 'bg-sky-600 text-white rounded-tr-xs'
+                                : 'bg-brand-600 text-white rounded-tr-xs'
                             }`}
                           >
                             {m.messageText}
                           </div>
-                          <span className="text-[9px] font-mono text-slate-400 mt-0.5 px-1">
+                          <span className="text-[11px] font-mono text-slate-400 mt-0.5 px-1">
                             {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
@@ -459,7 +427,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                   <Button
                     type="submit"
                     disabled={isSending || !replyText.trim() || !selectedPhone}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 h-9"
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs px-4 h-9"
                   >
                     <Send className="w-3.5 h-3.5 mr-1" />
                     Send
@@ -468,32 +436,32 @@ export const WhatsAppChatCenter: React.FC = () => {
               </Card>
 
               {/* RIGHT PANE: CONTEXT & LEAD ACTION CARD (3 Cols) */}
-              <Card className="lg:col-span-3 p-4 border border-slate-200 bg-white rounded-2xl shadow-xs space-y-4 overflow-y-auto">
-                <h3 className="text-xs font-bold uppercase text-slate-900 tracking-wider flex items-center">
-                  <User className="w-3.5 h-3.5 mr-1.5 text-sky-600" />
+              <Card className="lg:col-span-3 p-4 border border-slate-200 bg-white rounded-xl shadow-xs space-y-4 overflow-y-auto">
+                <h3 className="text-xs font-semibold text-slate-900 flex items-center">
+                  <User className="w-3.5 h-3.5 mr-1.5 text-brand-600" />
                   Subscriber Context
                 </h3>
 
                 {selectedThread?.isCustomer ? (
                   <div className="space-y-3 text-xs">
                     <div className="p-3 bg-emerald-50 border border-emerald-100 rounded-xl space-y-1">
-                      <span className="text-[10px] font-bold text-emerald-800 uppercase font-mono">Active Subscriber</span>
-                      <p className="font-bold text-slate-900 text-sm">{selectedThread.senderName}</p>
+                      <span className="text-[11px] font-semibold text-emerald-800 uppercase font-mono">Active Subscriber</span>
+                      <p className="font-semibold text-slate-900 text-sm">{selectedThread.senderName}</p>
                       <p className="font-mono text-slate-600">Acc: {selectedThread.accountNumber}</p>
                       <p className="font-mono text-slate-600">Plan: {selectedThread.customer?.plan}</p>
                     </div>
 
                     <div className="p-3 bg-slate-50 rounded-xl space-y-1 font-mono text-xs">
-                      <span className="text-[10px] text-slate-400 uppercase font-bold font-sans">TR-069 CPE Telemetry</span>
+                      <span className="text-[11px] text-slate-400 uppercase font-semibold font-sans">TR-069 CPE Telemetry</span>
                       <p className="text-slate-800">Status: {selectedThread.customer?.deviceStatus}</p>
-                      <p className="text-emerald-700 font-bold">
+                      <p className="text-emerald-700 font-semibold">
                         RX Power: {selectedThread.customer?.opticalPower != null ? `${selectedThread.customer.opticalPower} dBm` : 'N/A'}
                       </p>
                     </div>
 
                     <div className="space-y-1.5 pt-2">
-                      <span className="text-[10px] text-slate-400 uppercase font-bold font-mono">Self-Service Actions Triggered:</span>
-                      <ul className="space-y-1 text-[11px] text-slate-600">
+                      <span className="text-[11px] text-slate-400 uppercase font-semibold font-mono">Self-Service Actions Triggered:</span>
+                      <ul className="space-y-1 text-xs text-slate-600">
                         <li className="flex items-center space-x-1.5">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                           <span>Wi-Fi SSID & Password View</span>
@@ -511,7 +479,7 @@ export const WhatsAppChatCenter: React.FC = () => {
 
                     {selectedThread.customer?._id && (
                       <Link to={`/operator/customers/${selectedThread.customer._id}/360`} className="block pt-2">
-                        <Button size="sm" className="w-full text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white">
+                        <Button size="sm" className="w-full text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white">
                           Open Customer 360° Workspace
                         </Button>
                       </Link>
@@ -519,15 +487,15 @@ export const WhatsAppChatCenter: React.FC = () => {
                   </div>
                 ) : selectedThread?.isLead ? (
                   <div className="space-y-3 text-xs">
-                    <div className="p-3 bg-sky-50 border border-sky-100 rounded-xl space-y-1">
-                      <span className="text-[10px] font-bold text-sky-800 uppercase font-mono">Prospective Lead</span>
-                      <p className="font-bold text-slate-900 text-sm">{selectedThread.lead?.fullName}</p>
+                    <div className="p-3 bg-brand-50 border border-brand-100 rounded-xl space-y-1">
+                      <span className="text-[11px] font-semibold text-brand-800 uppercase font-mono">Prospective Lead</span>
+                      <p className="font-semibold text-slate-900 text-sm">{selectedThread.lead?.fullName}</p>
                       <p className="font-mono text-slate-600">Ref: {selectedThread.lead?.leadNumber}</p>
-                      <Badge variant="warning" className="text-[10px]">{selectedThread.lead?.status}</Badge>
+                      <Badge variant="warning" className="text-[11px]">{selectedThread.lead?.status}</Badge>
                     </div>
 
                     <div className="p-3 bg-slate-50 rounded-xl space-y-1 text-xs">
-                      <span className="text-[10px] text-slate-400 uppercase font-bold font-mono">Premise Location</span>
+                      <span className="text-[11px] text-slate-400 uppercase font-semibold font-mono">Premise Location</span>
                       <p className="font-medium text-slate-800">{selectedThread.lead?.address}</p>
                       <p className="font-mono text-slate-500">Pincode: {selectedThread.lead?.pincode}</p>
                     </div>
@@ -535,7 +503,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                     <Button
                       size="sm"
                       onClick={() => setSelectedLeadForConvert(selectedThread.lead)}
-                      className="w-full text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                      className="w-full text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
                     >
                       <Plus className="w-3.5 h-3.5 mr-1" />
                       Convert to Active Customer
@@ -550,15 +518,15 @@ export const WhatsAppChatCenter: React.FC = () => {
 
           {/* TAB 2: WHATSAPP CAPTURED LEADS CRM TABLE */}
           {activeTab === 'leads' && (
-            <Card className="overflow-hidden border border-slate-200 bg-white rounded-2xl shadow-xs">
+            <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
               <div className="p-4 border-b border-slate-100 flex items-center justify-between">
                 <div>
-                  <h3 className="font-bold text-slate-900 text-sm">Prospective FTTH Leads from WhatsApp Bot</h3>
+                  <h3 className="font-semibold text-slate-900 text-sm">Prospective FTTH Leads from WhatsApp Bot</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Unregistered callers who provided their Name, Address & Pincode for new fiber connection
                   </p>
                 </div>
-                <Button size="sm" onClick={() => fetchThreadsAndLeads(false)} className="text-xs bg-sky-600 hover:bg-sky-700 text-white font-bold">
+                <Button size="sm" onClick={() => fetchThreadsAndLeads(false)} className="text-xs bg-brand-600 hover:bg-brand-700 text-white font-semibold">
                   <RefreshCw className="w-3.5 h-3.5 mr-1" />
                   Refresh Leads
                 </Button>
@@ -588,8 +556,8 @@ export const WhatsAppChatCenter: React.FC = () => {
                     ) : (
                       leads.map((ld) => (
                         <tr key={ld._id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">{ld.leadNumber}</td>
-                          <td className="py-3 px-4 font-bold text-slate-800">{ld.fullName}</td>
+                          <td className="py-3 px-4 font-mono font-semibold text-slate-900">{ld.leadNumber}</td>
+                          <td className="py-3 px-4 font-semibold text-slate-800">{ld.fullName}</td>
                           <td className="py-3 px-4 font-mono text-slate-700">{ld.phone}</td>
                           <td className="py-3 px-4 text-slate-700 max-w-xs truncate">{ld.address}</td>
                           <td className="py-3 px-4 font-mono text-slate-700">{ld.pincode}</td>
@@ -598,7 +566,7 @@ export const WhatsAppChatCenter: React.FC = () => {
                               {ld.status}
                             </Badge>
                           </td>
-                          <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
+                          <td className="py-3 px-4 font-mono text-slate-500 text-xs">
                             {new Date(ld.createdAt).toLocaleDateString()}
                           </td>
                           <td className="py-3 px-4 text-right">
@@ -606,12 +574,12 @@ export const WhatsAppChatCenter: React.FC = () => {
                               <Button
                                 size="sm"
                                 onClick={() => setSelectedLeadForConvert(ld)}
-                                className="h-7 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                                className="h-7 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
                               >
                                 Convert to Customer
                               </Button>
                             ) : (
-                              <span className="text-xs text-emerald-700 font-bold font-mono">Converted ✓</span>
+                              <span className="text-xs text-emerald-700 font-semibold font-mono">Converted ✓</span>
                             )}
                           </td>
                         </tr>
@@ -624,77 +592,6 @@ export const WhatsAppChatCenter: React.FC = () => {
           )}
         </div>
       </StateWrapper>
-
-      {/* MODAL 1: INBOUND MESSAGE SIMULATOR */}
-      <Modal
-        isOpen={isSimulatorOpen}
-        onClose={() => setIsSimulatorOpen(false)}
-        title="Simulate Inbound WhatsApp Message"
-        subtitle="Test self-service bot responses for registered customers and prospective leads."
-      >
-        <form onSubmit={handleSimulateInbound} className="space-y-4 text-xs font-sans">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Customer Mobile Phone</label>
-              <input
-                type="tel"
-                required
-                placeholder="e.g. 9845012345"
-                value={simPhone}
-                onChange={(e) => setSimPhone(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Sender Name (Optional)</label>
-              <input
-                type="text"
-                value={simName}
-                onChange={(e) => setSimName(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block font-bold text-slate-700 mb-1">Inbound Message Text</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. Hi, Menu, 1, 2, 3, 4, 5, 6..."
-              value={simText}
-              onChange={(e) => setSimText(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
-            />
-          </div>
-
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-slate-600 text-[11px] space-y-1">
-            <span className="font-bold text-slate-800">Quick Test Prompts:</span>
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {['Hi', '1', '2', '3', '4', '5', '6', 'Menu'].map((prompt) => (
-                <button
-                  type="button"
-                  key={prompt}
-                  onClick={() => setSimText(prompt)}
-                  className="px-2 py-0.5 bg-white border border-slate-300 rounded-md font-mono hover:bg-slate-100"
-                >
-                  {prompt}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-            <Button type="button" variant="outline" onClick={() => setIsSimulatorOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" className="bg-sky-600 hover:bg-sky-700 text-white font-bold">
-              Dispatch to Bot Engine
-            </Button>
-          </div>
-        </form>
-      </Modal>
 
       {/* MODAL 2: CONVERT LEAD TO CUSTOMER */}
       {selectedLeadForConvert && (
@@ -713,24 +610,24 @@ export const WhatsAppChatCenter: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Broadband Plan</label>
+                <label className="block font-semibold text-slate-700 mb-1">Broadband Plan</label>
                 <input
                   type="text"
                   required
                   value={convertForm.planName}
                   onChange={(e) => setConvertForm({ ...convertForm, planName: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-bold"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Monthly Price (₹)</label>
+                <label className="block font-semibold text-slate-700 mb-1">Monthly Price (₹)</label>
                 <input
                   type="number"
                   required
                   value={convertForm.planPrice}
                   onChange={(e) => setConvertForm({ ...convertForm, planPrice: Number(e.target.value) })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-semibold"
                 />
               </div>
             </div>
@@ -739,7 +636,7 @@ export const WhatsAppChatCenter: React.FC = () => {
               <Button type="button" variant="outline" onClick={() => setSelectedLeadForConvert(null)}>
                 Cancel
               </Button>
-              <Button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
+              <Button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
                 Confirm & Create Customer
               </Button>
             </div>

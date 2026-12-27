@@ -331,7 +331,7 @@ export const OnuFleetPage: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="OLT PON Ports & ONU Fleet (Read-Only)"
+      title="OLT ports and ONUs"
       breadcrumbs={[{ label: 'Network' }, { label: 'OLT PON & ONU Fleet' }]}
       primaryAction={
         <div className="flex flex-wrap items-center gap-2">
@@ -344,13 +344,13 @@ export const OnuFleetPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setLiveStreamEnabled((v) => !v)}
-            className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-bold border transition ${
+            className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition ${
               liveStreamEnabled
-                ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#047857]'
-                : 'bg-white border-[#CBD5E1] text-[#64748B]'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                : 'bg-white border-slate-300 text-slate-500'
             }`}
           >
-            <span className={`w-2 h-2 rounded-full ${liveStreamEnabled ? 'bg-[#10B981] animate-pulse' : 'bg-[#94A3B8]'}`} />
+            <span className={`w-2 h-2 rounded-full ${liveStreamEnabled ? 'bg-emerald-600 animate-pulse' : 'bg-slate-400'}`} />
             <span>{liveStreamEnabled ? 'LIVE 4s' : 'Paused'}</span>
           </button>
           {targets.length > 0 && (
@@ -360,7 +360,7 @@ export const OnuFleetPage: React.FC = () => {
                 setSelectedTargetId(e.target.value);
                 setSelectedPon('ALL');
               }}
-              className="bg-white border border-[#CBD5E1] rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0F172A]"
+              className="bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-900"
             >
               {targets.map((t) => (
                 <option key={t._id} value={t._id}>
@@ -380,7 +380,7 @@ export const OnuFleetPage: React.FC = () => {
     >
       <div className="space-y-5">
         {statusMsg && (
-          <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-xs font-medium text-[#1D4ED8]">
+          <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-brand-50 border border-brand-200 text-xs font-medium text-brand-700">
             <span>{statusMsg}</span>
             <button onClick={() => setStatusMsg(null)} className="hover:underline font-semibold">
               Dismiss
@@ -389,40 +389,40 @@ export const OnuFleetPage: React.FC = () => {
         )}
 
         {isLoading ? (
-          <div className="bg-white border border-[#E2E8F0] rounded-xl p-12 text-center text-sm text-[#64748B]">
+          <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500">
             Loading OLT hardware health &amp; PON ONU fleet...
           </div>
         ) : !targetDetail ? (
-          <div className="bg-white border border-[#E2E8F0] rounded-xl p-10 text-center space-y-2">
-            <Server className="w-8 h-8 mx-auto text-[#1677FF]" />
-            <h3 className="text-base font-semibold text-[#0F172A]">No OLT Registered Yet</h3>
-            <p className="text-sm text-[#64748B]">
+          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
+            <Server className="w-8 h-8 mx-auto text-brand-600" />
+            <h3 className="text-base font-semibold text-slate-900">No OLT Registered Yet</h3>
+            <p className="text-sm text-slate-500">
               Add your OLT inside <strong>Network &rarr; SNMP &amp; OLT Monitor</strong> first to inspect per-PON ONUs here.
             </p>
           </div>
         ) : (
           <>
             {/* Dynamic OLT Hardware Telemetry Panel */}
-            <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 space-y-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center space-x-2">
-                  <Router className="w-5 h-5 text-[#1677FF]" />
+                  <Router className="w-5 h-5 text-brand-600" />
                   <div>
                     <div className="flex items-center space-x-2">
-                      <h2 className="text-base font-bold text-[#0F172A]">{targetDetail.name}</h2>
+                      <h2 className="text-base font-semibold text-slate-900">{targetDetail.name}</h2>
                       <Badge variant="purple">{targetDetail.vendor}</Badge>
                       <Badge variant={targetDetail.status === 'online' ? 'success' : 'danger'} dot>
                         {targetDetail.status?.toUpperCase()}
                       </Badge>
                     </div>
-                    <p className="text-xs text-[#64748B] mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5">
                       {targetDetail.systemSummary?.sysDescr || `${targetDetail.ipAddress}:${targetDetail.snmpPort}`}
                     </p>
                   </div>
                 </div>
-                <div className="text-xs text-[#64748B]">
+                <div className="text-xs text-slate-500">
                   Last Snapshot:{' '}
-                  <strong className="text-[#0F172A]">
+                  <strong className="text-slate-900">
                     {targetDetail.lastPolledAt ? new Date(targetDetail.lastPolledAt).toLocaleTimeString() : 'Never'}
                   </strong>
                   {targetDetail.lastPollDurationMs ? ` (${targetDetail.lastPollDurationMs} ms)` : ''}
@@ -431,68 +431,68 @@ export const OnuFleetPage: React.FC = () => {
 
               {/* Dynamic OLT System Gauges */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                  <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <div className="flex items-center text-xs text-slate-500 space-x-1">
                     <Cpu className="w-3.5 h-3.5" />
                     <span>CPU Load</span>
                   </div>
-                  <div className="text-sm font-bold text-[#0F172A] mt-0.5">
+                  <div className="text-sm font-semibold text-slate-900 mt-0.5">
                     {targetDetail.systemSummary?.cpuPercent != null
                       ? `${targetDetail.systemSummary.cpuPercent}%`
                       : 'Not Exposed by MIB'}
                   </div>
                 </div>
 
-                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                  <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <div className="flex items-center text-xs text-slate-500 space-x-1">
                     <HardDrive className="w-3.5 h-3.5" />
                     <span>Memory Used</span>
                   </div>
-                  <div className="text-sm font-bold text-[#0F172A] mt-0.5">
+                  <div className="text-sm font-semibold text-slate-900 mt-0.5">
                     {targetDetail.systemSummary?.memoryPercent != null
                       ? `${targetDetail.systemSummary.memoryPercent}%`
                       : 'Not Exposed by MIB'}
                   </div>
                 </div>
 
-                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                  <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <div className="flex items-center text-xs text-slate-500 space-x-1">
                     <Thermometer className="w-3.5 h-3.5" />
                     <span>Temperature</span>
                   </div>
-                  <div className="text-sm font-bold text-[#0F172A] mt-0.5">
+                  <div className="text-sm font-semibold text-slate-900 mt-0.5">
                     {targetDetail.systemSummary?.temperatureC != null
                       ? `${targetDetail.systemSummary.temperatureC} °C`
                       : 'Not Exposed by MIB'}
                   </div>
                 </div>
 
-                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                  <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <div className="flex items-center text-xs text-slate-500 space-x-1">
                     <Zap className="w-3.5 h-3.5" />
                     <span>Uptime</span>
                   </div>
-                  <div className="text-sm font-bold text-[#0F172A] mt-0.5">
+                  <div className="text-sm font-semibold text-slate-900 mt-0.5">
                     {formatUptime(targetDetail.systemSummary?.sysUpTimeSeconds)}
                   </div>
                 </div>
 
-                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                  <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <div className="flex items-center text-xs text-slate-500 space-x-1">
                     <Radio className="w-3.5 h-3.5" />
                     <span>Total ONUs</span>
                   </div>
-                  <div className="text-sm font-bold text-[#047857] mt-0.5">
+                  <div className="text-sm font-semibold text-emerald-700 mt-0.5">
                     {fleetSummary.onlineOnus} / {fleetSummary.totalOnus} Online
                   </div>
                 </div>
 
-                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                  <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <div className="flex items-center text-xs text-slate-500 space-x-1">
                     <Network className="w-3.5 h-3.5" />
                     <span>Max Span</span>
                   </div>
-                  <div className="text-sm font-bold text-[#0F172A] mt-0.5">
+                  <div className="text-sm font-semibold text-slate-900 mt-0.5">
                     {fleetSummary.maxDistanceMeters > 0
                       ? fleetSummary.maxDistanceMeters >= 1000
                         ? `${(fleetSummary.maxDistanceMeters / 1000).toFixed(2)} km`
@@ -504,19 +504,19 @@ export const OnuFleetPage: React.FC = () => {
 
               {/* Dynamic Discovered OLT Sensors / SysInfo */}
               {extraMetrics.length > 0 && (
-                <div className="pt-2 border-t border-[#F1F5F9]">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] mb-1.5">
+                <div className="pt-2 border-t border-slate-100">
+                  <div className="text-xs font-semibold text-slate-500 mb-1.5">
                     Discovered OLT Hardware &amp; Enterprise Attributes
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {extraMetrics.slice(0, 12).map((m, i) => (
                       <span
                         key={i}
-                        className="inline-flex items-center px-2.5 py-1 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] text-xs"
+                        className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-50 border border-slate-200 text-xs"
                         title={m.oid}
                       >
-                        <span className="text-[#64748B] mr-1">{m.label}:</span>
-                        <span className="font-mono font-semibold text-[#0F172A]">{m.value}</span>
+                        <span className="text-slate-500 mr-1">{m.label}:</span>
+                        <span className="font-mono font-semibold text-slate-900">{m.value}</span>
                       </span>
                     ))}
                   </div>
@@ -527,12 +527,12 @@ export const OnuFleetPage: React.FC = () => {
             {/* Separated Uplink vs Downlink / Ethernet Ports Strip */}
             {portBreakdown && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="bg-white border border-[#BFDBFE] rounded-xl p-4 space-y-2.5">
+                <div className="bg-white border border-brand-200 rounded-xl p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
+                    <span className="text-xs font-semibold text-brand-700">
                       Optical Uplinks (G1–G4 / Assigned Uplinks)
                     </span>
-                    <span className="text-xs font-mono font-semibold text-[#1E293B]">
+                    <span className="text-xs font-mono font-semibold text-slate-800">
                       ↓ {portBreakdown.totals?.uplink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑{' '}
                       {portBreakdown.totals?.uplink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
                     </span>
@@ -544,17 +544,17 @@ export const OnuFleetPage: React.FC = () => {
                         <div
                           key={p.ifIndex}
                           className={`p-2 rounded-lg border text-xs ${
-                            active ? 'bg-[#EFF6FF] border-[#93C5FD]' : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                            active ? 'bg-brand-50 border-brand-300' : 'bg-slate-50 border-slate-200'
                           }`}
                         >
-                          <div className="flex items-center justify-between font-mono font-bold text-[#0F172A]">
+                          <div className="flex items-center justify-between font-mono font-semibold text-slate-900">
                             <span>{p.name}</span>
-                            <span className="text-[10px] uppercase text-[#1D4ED8]">{p.portMedia}</span>
+                            <span className="text-[11px] uppercase text-brand-700">{p.portMedia}</span>
                           </div>
-                          <div className="text-[11px] font-mono text-[#334155] mt-1">
+                          <div className="text-xs font-mono text-slate-700 mt-1">
                             ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
                           </div>
-                          <div className="text-[10px] text-[#64748B] mt-0.5">
+                          <div className="text-[11px] text-slate-500 mt-0.5">
                             {active ? 'ACTIVE / DATA ON' : p.operStatus.toUpperCase()}
                           </div>
                         </div>
@@ -563,12 +563,12 @@ export const OnuFleetPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="bg-white border border-[#A7F3D0] rounded-xl p-4 space-y-2.5">
+                <div className="bg-white border border-emerald-200 rounded-xl p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#047857]">
+                    <span className="text-xs font-semibold text-emerald-700">
                       Ethernet / Downlink Ports (G5–G8 / Aux)
                     </span>
-                    <span className="text-xs font-mono font-semibold text-[#1E293B]">
+                    <span className="text-xs font-mono font-semibold text-slate-800">
                       ↓ {portBreakdown.totals?.downlink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑{' '}
                       {portBreakdown.totals?.downlink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
                     </span>
@@ -580,17 +580,17 @@ export const OnuFleetPage: React.FC = () => {
                         <div
                           key={p.ifIndex}
                           className={`p-2 rounded-lg border text-xs ${
-                            active ? 'bg-[#ECFDF5] border-[#6EE7B7]' : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                            active ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-50 border-slate-200'
                           }`}
                         >
-                          <div className="flex items-center justify-between font-mono font-bold text-[#0F172A]">
+                          <div className="flex items-center justify-between font-mono font-semibold text-slate-900">
                             <span>{p.name}</span>
-                            <span className="text-[10px] uppercase text-[#047857]">{p.portMedia}</span>
+                            <span className="text-[11px] uppercase text-emerald-700">{p.portMedia}</span>
                           </div>
-                          <div className="text-[11px] font-mono text-[#334155] mt-1">
+                          <div className="text-xs font-mono text-slate-700 mt-1">
                             ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
                           </div>
-                          <div className="text-[10px] text-[#64748B] mt-0.5">
+                          <div className="text-[11px] text-slate-500 mt-0.5">
                             {active ? 'DATA ON' : p.operStatus.toUpperCase()}
                           </div>
                         </div>
@@ -603,7 +603,7 @@ export const OnuFleetPage: React.FC = () => {
 
             {/* Dynamic PON Port Selector (PON 1 / PON 2 / PON 3 / PON 4 ...) */}
             <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+              <div className="text-xs font-semibold text-slate-500">
                 Select PON Port ({ponPorts.length} PON Ports Detected)
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -611,15 +611,15 @@ export const OnuFleetPage: React.FC = () => {
                   onClick={() => setSelectedPon('ALL')}
                   className={`text-left p-3 rounded-xl border transition ${
                     selectedPon === 'ALL'
-                      ? 'bg-[#EFF6FF] border-[#1677FF] shadow-2xs'
-                      : 'bg-white border-[#E2E8F0] hover:bg-[#F8FAFC]'
+                      ? 'bg-brand-50 border-brand-600 shadow-2xs'
+                      : 'bg-white border-slate-200 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-[#0F172A]">All PON Ports</span>
+                    <span className="text-sm font-semibold text-slate-900">All PON Ports</span>
                     <Badge variant="info">{ponPorts.length}</Badge>
                   </div>
-                  <div className="mt-1.5 text-xs text-[#475569]">
+                  <div className="mt-1.5 text-xs text-slate-600">
                     {fleetSummary.onlineOnus} / {fleetSummary.totalOnus} ONUs Online
                   </div>
                 </button>
@@ -632,20 +632,20 @@ export const OnuFleetPage: React.FC = () => {
                       onClick={() => setSelectedPon(p.name)}
                       className={`text-left p-3 rounded-xl border transition ${
                         active
-                          ? 'bg-[#EFF6FF] border-[#1677FF] shadow-2xs'
-                          : 'bg-white border-[#E2E8F0] hover:bg-[#F8FAFC]'
+                          ? 'bg-brand-50 border-brand-600 shadow-2xs'
+                          : 'bg-white border-slate-200 hover:bg-slate-50'
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-bold font-mono text-[#0F172A]">
+                        <span className="text-sm font-semibold font-mono text-slate-900">
                           PON {idx + 1} ({p.name})
                         </span>
                         <Badge variant={p.operStatus === 'up' ? 'success' : p.operStatus === 'down' ? 'danger' : 'neutral'} dot>
                           {p.operStatus.toUpperCase()}
                         </Badge>
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between text-xs text-[#475569]">
-                        <span className="font-semibold text-[#047857]">
+                      <div className="mt-1.5 flex items-center justify-between text-xs text-slate-600">
+                        <span className="font-semibold text-emerald-700">
                           {p.activeOnuCount} / {p.totalOnuCount} ONUs
                         </span>
                         <span className="font-mono">
@@ -659,15 +659,15 @@ export const OnuFleetPage: React.FC = () => {
             </div>
 
             {/* Optical Budget Quick Filters + Search Bar */}
-            <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 space-y-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => setHealthFilter('all')}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
                       healthFilter === 'all'
-                        ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                        : 'bg-white text-[#334155] border-[#CBD5E1]'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300'
                     }`}
                   >
                     All Units ({fleetSummary.totalOnus})
@@ -676,8 +676,8 @@ export const OnuFleetPage: React.FC = () => {
                     onClick={() => setHealthFilter('stable')}
                     className={`inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
                       healthFilter === 'stable'
-                        ? 'bg-[#ECFDF5] text-[#047857] border-[#10B981]'
-                        : 'bg-white text-[#047857] border-[#A7F3D0]'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-600'
+                        : 'bg-white text-emerald-700 border-emerald-200'
                     }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -687,8 +687,8 @@ export const OnuFleetPage: React.FC = () => {
                     onClick={() => setHealthFilter('warning')}
                     className={`inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
                       healthFilter === 'warning'
-                        ? 'bg-[#FFFBEB] text-[#B45309] border-[#F59E0B]'
-                        : 'bg-white text-[#B45309] border-[#FDE68A]'
+                        ? 'bg-amber-50 text-amber-700 border-amber-500'
+                        : 'bg-white text-amber-700 border-amber-200'
                     }`}
                   >
                     <Activity className="w-3.5 h-3.5" />
@@ -698,8 +698,8 @@ export const OnuFleetPage: React.FC = () => {
                     onClick={() => setHealthFilter('critical')}
                     className={`inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
                       healthFilter === 'critical'
-                        ? 'bg-[#FEF2F2] text-[#B91C1C] border-[#EF4444]'
-                        : 'bg-white text-[#B91C1C] border-[#FECACA]'
+                        ? 'bg-rose-50 text-rose-700 border-rose-600'
+                        : 'bg-white text-rose-700 border-rose-200'
                     }`}
                   >
                     <AlertTriangle className="w-3.5 h-3.5" />
@@ -709,8 +709,8 @@ export const OnuFleetPage: React.FC = () => {
                     onClick={() => setHealthFilter('overpowered')}
                     className={`inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
                       healthFilter === 'overpowered'
-                        ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#3B82F6]'
-                        : 'bg-white text-[#1D4ED8] border-[#BFDBFE]'
+                        ? 'bg-brand-50 text-brand-700 border-brand-500'
+                        : 'bg-white text-brand-700 border-brand-200'
                     }`}
                   >
                     <Zap className="w-3.5 h-3.5" />
@@ -720,8 +720,8 @@ export const OnuFleetPage: React.FC = () => {
                     onClick={() => setHealthFilter('offline')}
                     className={`inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
                       healthFilter === 'offline'
-                        ? 'bg-[#F1F5F9] text-[#334155] border-[#64748B]'
-                        : 'bg-white text-[#64748B] border-[#CBD5E1]'
+                        ? 'bg-slate-100 text-slate-700 border-slate-500'
+                        : 'bg-white text-slate-500 border-slate-300'
                     }`}
                   >
                     <ZapOff className="w-3.5 h-3.5" />
@@ -734,8 +734,8 @@ export const OnuFleetPage: React.FC = () => {
                     onClick={() => setTr069Only((v) => !v)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
                       tr069Only
-                        ? 'bg-[#F5F3FF] text-[#6D28D9] border-[#8B5CF6]'
-                        : 'bg-white text-[#64748B] border-[#CBD5E1]'
+                        ? 'bg-violet-50 text-violet-700 border-violet-500'
+                        : 'bg-white text-slate-500 border-slate-300'
                     }`}
                   >
                     TR-069 Linked ({fleetSummary.tr069LinkedCount})
@@ -753,8 +753,8 @@ export const OnuFleetPage: React.FC = () => {
 
               {/* ONU Fleet Table */}
               {filteredOnus.length === 0 ? (
-                <div className="py-12 text-center space-y-2 text-sm text-[#64748B]">
-                  <WifiOff className="w-7 h-7 mx-auto text-[#94A3B8]" />
+                <div className="py-12 text-center space-y-2 text-sm text-slate-500">
+                  <WifiOff className="w-7 h-7 mx-auto text-slate-400" />
                   <div>
                     No ONUs match the selected filter ({selectedPon === 'ALL' ? 'All PON Ports' : selectedPon}).
                   </div>
@@ -763,7 +763,7 @@ export const OnuFleetPage: React.FC = () => {
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="border-b border-[#E2E8F0] text-left text-xs font-semibold text-[#64748B]">
+                      <tr className="border-b border-slate-200 text-left text-xs font-semibold text-slate-500">
                         <th className="py-2 pr-3">PON Port / ONU</th>
                         <th className="py-2 px-3">MAC / Serial</th>
                         <th className="py-2 px-3">Status</th>
@@ -773,17 +773,17 @@ export const OnuFleetPage: React.FC = () => {
                         <th className="py-2 pl-3">Subscriber &amp; Fiber GIS</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#F1F5F9]">
+                    <tbody className="divide-y divide-slate-100">
                       {filteredOnus.map((onu, idx) => (
-                        <tr key={`${onu.ponPort}-${onu.onuIndex}-${idx}`} className="hover:bg-[#F8FAFC]">
+                        <tr key={`${onu.ponPort}-${onu.onuIndex}-${idx}`} className="hover:bg-slate-50">
                           <td className="py-2.5 pr-3">
-                            <div className="font-semibold text-[#0F172A] font-mono">
+                            <div className="font-semibold text-slate-900 font-mono">
                               {onu.ponPort} / ONU-{onu.onuIndex}
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-[#334155]">
-                            <div className="font-semibold text-[#0F172A]">{onu.macAddress || <span className="text-[#94A3B8]">Unavailable</span>}</div>
-                            {onu.serialNumber && <div className="text-[#64748B] text-[11px]">{onu.serialNumber}</div>}
+                          <td className="py-2.5 px-3 font-mono text-xs text-slate-700">
+                            <div className="font-semibold text-slate-900">{onu.macAddress || <span className="text-slate-400">Unavailable</span>}</div>
+                            {onu.serialNumber && <div className="text-slate-500 text-xs">{onu.serialNumber}</div>}
                           </td>
                           <td className="py-2.5 px-3">
                             <Badge
@@ -811,21 +811,21 @@ export const OnuFleetPage: React.FC = () => {
                             <div
                               className={`font-semibold ${
                                 onu.healthBucket === 'critical'
-                                  ? 'text-[#B91C1C]'
+                                  ? 'text-rose-700'
                                   : onu.healthBucket === 'warning'
-                                  ? 'text-[#B45309]'
+                                  ? 'text-amber-700'
                                   : onu.healthBucket === 'overpowered'
-                                  ? 'text-[#1D4ED8]'
-                                  : 'text-[#047857]'
+                                  ? 'text-brand-700'
+                                  : 'text-emerald-700'
                               }`}
                             >
-                              {onu.rxPowerDbm !== null ? `${onu.rxPowerDbm} dBm` : <span className="text-[#94A3B8]">Unavailable</span>}
+                              {onu.rxPowerDbm !== null ? `${onu.rxPowerDbm} dBm` : <span className="text-slate-400">Unavailable</span>}
                             </div>
                             {onu.txPowerDbm !== null && (
-                              <div className="text-[11px] text-[#64748B]">Tx: {onu.txPowerDbm} dBm</div>
+                              <div className="text-xs text-slate-500">Tx: {onu.txPowerDbm} dBm</div>
                             )}
                             {(onu.opticalTempC != null || onu.opticalVoltageV != null || onu.laserBiasMa != null) && (
-                              <div className="text-[10px] text-[#64748B]">
+                              <div className="text-[11px] text-slate-500">
                                 {onu.opticalTempC != null ? `${onu.opticalTempC}°C ` : ''}
                                 {onu.opticalVoltageV != null ? `${onu.opticalVoltageV}V ` : ''}
                                 {onu.laserBiasMa != null ? `${onu.laserBiasMa}mA` : ''}
@@ -835,30 +835,30 @@ export const OnuFleetPage: React.FC = () => {
                           <td className="py-2.5 px-3 text-right font-mono text-xs">
                             <div>
                               {onu.distanceMeters ? (
-                                <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-[#ECFDF5] border border-[#6EE7B7] text-[#047857] text-sm font-extrabold">
+                                <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-300 text-emerald-700 text-sm font-semibold">
                                   {onu.distanceMeters >= 1000
                                     ? `${onu.distanceMeters} m (${(onu.distanceMeters / 1000).toFixed(2)} km)`
                                     : `${onu.distanceMeters} m`}
                                 </span>
                               ) : (
-                                <span className="text-[#94A3B8]">Unavailable</span>
+                                <span className="text-slate-400">Unavailable</span>
                               )}
                             </div>
                             {onu.rttTimeQuanta ? (
-                              <div className="text-[11px] font-semibold text-[#047857] mt-0.5">RTT: {onu.rttTimeQuanta} TQ</div>
+                              <div className="text-xs font-semibold text-emerald-700 mt-0.5">RTT: {onu.rttTimeQuanta} TQ</div>
                             ) : null}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-xs">
-                            <div className="inline-flex items-center text-[#047857] font-semibold">
+                            <div className="inline-flex items-center text-emerald-700 font-semibold">
                               <ArrowDown className="w-3 h-3 mr-0.5" />
                               {onu.rxMbps.toFixed(2)} Mbps
                             </div>
-                            <div className="inline-flex items-center text-[#1D4ED8] font-semibold ml-2">
+                            <div className="inline-flex items-center text-brand-700 font-semibold ml-2">
                               <ArrowUp className="w-3 h-3 mr-0.5" />
                               {onu.txMbps.toFixed(2)} Mbps
                             </div>
                             {((onu.inOctets || 0) > 0 || (onu.outOctets || 0) > 0) && (
-                              <div className="text-[10px] text-[#64748B] mt-0.5">
+                              <div className="text-[11px] text-slate-500 mt-0.5">
                                 Total: {formatBytesShort(onu.inOctets)} / {formatBytesShort(onu.outOctets)}
                               </div>
                             )}
@@ -867,16 +867,16 @@ export const OnuFleetPage: React.FC = () => {
                             <div className="flex flex-wrap items-center gap-1.5">
                               {onu.tr069Linked && <Badge variant="purple">TR-069</Badge>}
                               {onu.customerName ? (
-                                <span className="font-semibold text-[#0F172A]">
+                                <span className="font-semibold text-slate-900">
                                   {onu.customerName}
                                   {onu.customerPhone ? ` (${onu.customerPhone})` : ''}
                                 </span>
                               ) : (
-                                <span className="text-[#94A3B8]">Unmapped Subscriber</span>
+                                <span className="text-slate-400">Unmapped Subscriber</span>
                               )}
                             </div>
                             {(onu.fatBoxName || onu.splitterName || (onu.gpsLat && onu.gpsLng)) && (
-                              <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] text-[#64748B]">
+                              <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-slate-500">
                                 {onu.fatBoxName && <span>FAT: {onu.fatBoxName}</span>}
                                 {onu.splitterName && <span>Splitter: {onu.splitterName}</span>}
                                 {onu.fiberCoreColor && <span>Core: {onu.fiberCoreColor}</span>}
@@ -885,7 +885,7 @@ export const OnuFleetPage: React.FC = () => {
                                     href={`https://maps.google.com/?q=${onu.gpsLat},${onu.gpsLng}`}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center text-[#1677FF] hover:underline"
+                                    className="inline-flex items-center text-brand-600 hover:underline"
                                   >
                                     <MapPin className="w-3 h-3 mr-0.5" />
                                     Maps

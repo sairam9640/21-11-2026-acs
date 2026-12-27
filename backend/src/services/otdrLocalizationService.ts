@@ -84,8 +84,11 @@ export class OtdrLocalizationService {
         lng: Number(chosen.lng.toFixed(6)),
       };
     } else {
-      const startLat = start.location?.lat || start.coordinates?.lat || 12.9716;
-      const startLng = start.location?.lng || start.coordinates?.lng || 77.5946;
+      const startLat = start.location?.lat || start.coordinates?.lat;
+      const startLng = start.location?.lng || start.coordinates?.lng;
+      if (!startLat || !startLng) {
+        throw new Error('Set the map location of this fiber node, or draw its cable route, before locating a break');
+      }
       const latOffset = (measuredDistanceMeters / 111000) * 0.707;
       const lngOffset = (measuredDistanceMeters / (111000 * Math.cos(startLat * (Math.PI / 180)))) * 0.707;
       projectedCoordinates = {

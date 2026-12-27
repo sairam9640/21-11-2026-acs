@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Shield, Mail, KeyRound, ArrowRight, CheckCircle2, Lock, UserPlus, Phone, User as UserIcon } from 'lucide-react';
+import { ArrowRight, CheckCircle2, KeyRound, Lock, Mail, Phone, User as UserIcon, UserPlus } from 'lucide-react';
 import { api } from '../../services/api.js';
+import { AuthLayout } from '../../components/layout/AuthLayout.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { Button, Input } from '../../components/ui/Button.js';
 
@@ -20,6 +21,7 @@ export const SuperAdminLogin: React.FC = () => {
     phone: '',
     password: '',
     confirmPassword: '',
+    setupToken: '',
   });
 
   const { login } = useAuth();
@@ -55,6 +57,7 @@ export const SuperAdminLogin: React.FC = () => {
       email: setupData.email,
       phone: setupData.phone,
       password: setupData.password,
+      setupToken: setupData.setupToken.trim() || undefined,
     });
     setIsLoading(false);
 
@@ -100,39 +103,14 @@ export const SuperAdminLogin: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center py-12 sm:px-6 lg:px-8 font-sans">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        <div className="w-14 h-14 rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center mx-auto text-[#1677FF] shadow-lg shadow-sky-500/10 mb-4">
-          <Shield className="w-8 h-8" />
-        </div>
-        <h2 className="text-2xl font-bold tracking-tight text-[#0F172A]">AI ISP OS Control Plane</h2>
-        <p className="text-xs text-[#64748B] mt-1">
-          {step === 'setup' ? 'First-Time Setup: Create Primary Super Administrator' : 'Super Administrator SaaS Management Console'}
-        </p>
-      </div>
-
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-white border border-[#E2E8F0] py-8 px-6 shadow-2xl rounded-2xl sm:px-10 backdrop-blur-md">
-          {error && (
-            <div className="mb-4 p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs flex items-center space-x-2">
-              <Lock className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {successMsg && (
-            <div className="mb-4 p-3 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] text-[#166534] text-xs flex items-center space-x-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{successMsg}</span>
-            </div>
-          )}
-
+    <AuthLayout
+      portal="/superadmin/login"
+      title={step === 'setup' ? 'Create the first super admin' : 'Super admin sign in'}
+      error={error}
+      notice={successMsg}
+    >
           {step === 'setup' ? (
             <form onSubmit={handleInitialSetup} className="space-y-4">
-              <div className="p-3 bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg text-xs text-[#1D4ED8]">
-                <strong>Welcome!</strong> No Super Administrator exists yet. Please create the primary administrator account to secure this installation.
-              </div>
-
               <Input
                 label="Full Name"
                 type="text"
@@ -183,15 +161,24 @@ export const SuperAdminLogin: React.FC = () => {
                 icon={KeyRound}
               />
 
+              <Input
+                label="Setup token"
+                type="password"
+                value={setupData.setupToken}
+                onChange={(e) => setSetupData({ ...setupData, setupToken: e.target.value })}
+                helperText="The INITIAL_SETUP_TOKEN value from the server's .env file. Required on a live server."
+                icon={Lock}
+              />
+
               <Button type="submit" className="w-full" isLoading={isLoading}>
                 <UserPlus className="w-4 h-4 mr-2" />
-                <span>Initialize Super Administrator</span>
+                <span>Create account</span>
               </Button>
             </form>
           ) : step === 'email' ? (
             <form onSubmit={handleRequestOtp} className="space-y-4">
               <Input
-                label="Super Admin Email Address or Mobile Number"
+                label="Email or mobile number"
                 type="text"
                 required
                 value={email}
@@ -200,8 +187,8 @@ export const SuperAdminLogin: React.FC = () => {
                 icon={Mail}
                 autoFocus
               />
-              <p className="text-[11px] text-[#94A3B8]">
-                Enter registered email to receive dynamic passcode, or sign in with your password.
+              <p className="text-xs text-slate-400">
+                We will send you a sign-in code. You can also use your password on the next step.
               </p>
               <Button type="submit" className="w-full" isLoading={isLoading}>
                 <span>Continue</span>
@@ -210,37 +197,34 @@ export const SuperAdminLogin: React.FC = () => {
             </form>
           ) : (
             <form onSubmit={handleVerifyOtp} className="space-y-4">
-              <div className="p-3 bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg text-xs text-[#1D4ED8] flex items-center justify-between">
+              <div className="p-3 bg-brand-50 border border-brand-200 rounded-lg text-xs text-brand-700 flex items-center justify-between">
                 <span>Signing in as {email}</span>
                 <button
                   type="button"
                   onClick={() => setStep('email')}
-                  className="text-[#1677FF] underline hover:text-[#1D4ED8]"
+                  className="text-brand-600 underline hover:text-brand-700"
                 >
                   Change
                 </button>
               </div>
 
               <Input
-                label="Enter 6-Digit Passcode or Password"
+                label="6-digit code or password"
                 type="password"
                 required
                 value={otp}
                 onChange={(e) => setOtp(e.target.value)}
-                placeholder="6-digit OTP or Password"
+                placeholder=""
                 icon={KeyRound}
-                className="text-center font-mono font-bold"
                 autoFocus
               />
 
               <Button type="submit" className="w-full" isLoading={isLoading}>
                 <CheckCircle2 className="w-4 h-4 mr-2" />
-                <span>Verify & Sign In</span>
+                <span>Sign in</span>
               </Button>
             </form>
           )}
-        </div>
-      </div>
-    </div>
+    </AuthLayout>
   );
 };

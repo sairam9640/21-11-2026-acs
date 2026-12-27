@@ -30,6 +30,7 @@ export interface ITenant extends Document {
   customDomain?: string;
   operatorKey: string;
   cwmpPassword?: string;
+  upiId?: string; // operator's own UPI address for direct customer payments
   status: 'active' | 'trial' | 'suspended' | 'archived';
   owner: {
     name: string;
@@ -85,6 +86,7 @@ const TenantSchema = new Schema<ITenant>(
     customDomain: { type: String, sparse: true, unique: true },
     operatorKey: { type: String, required: true, unique: true, index: true },
     cwmpPassword: { type: String, trim: true },
+    upiId: { type: String, trim: true },
     status: {
       type: String,
       enum: ['active', 'trial', 'suspended', 'archived'],

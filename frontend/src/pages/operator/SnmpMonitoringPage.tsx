@@ -28,6 +28,7 @@ import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { Tabs } from '../../components/ui/Tabs.js';
+import { confirmDialog } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 
 interface SnmpInterface {
@@ -545,7 +546,7 @@ export const SnmpMonitoringPage: React.FC = () => {
   };
 
   const handleDeleteTarget = async (target: SnmpTargetItem) => {
-    if (!window.confirm(`Remove SNMP monitor target "${target.name}" (${target.ipAddress})?`)) return;
+    if (!(await confirmDialog({ title: 'Please confirm', message: `Remove SNMP monitor target "${target.name}" (${target.ipAddress})?`, danger: true }))) return;
     try {
       await api.deleteSnmpTarget(target._id);
       showToast(`Removed ${target.name}.`);
@@ -648,7 +649,7 @@ export const SnmpMonitoringPage: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="SNMP & OLT Network Monitor (Read-Only)"
+      title="Network monitor (SNMP)"
       breadcrumbs={[{ label: 'Network' }, { label: 'SNMP & OLT Monitor' }]}
       primaryAction={
         <div className="flex flex-wrap items-center gap-2">
@@ -680,7 +681,7 @@ export const SnmpMonitoringPage: React.FC = () => {
     >
       <div className="space-y-5">
         {toastMsg && (
-          <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-sm text-[#1D4ED8]">
+          <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-brand-50 border border-brand-200 text-sm text-brand-700">
             <span>{toastMsg}</span>
             <button onClick={() => setToastMsg(null)} className="text-xs font-semibold hover:underline">
               Dismiss
@@ -689,121 +690,121 @@ export const SnmpMonitoringPage: React.FC = () => {
         )}
 
         {errorMsg && (
-          <div className="px-4 py-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C]">
+          <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">
             {errorMsg}
           </div>
         )}
 
         {/* KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-2xs">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+              <span className="text-xs font-semibold text-slate-500">
                 Monitored Devices
               </span>
-              <Server className="w-4 h-4 text-[#1677FF]" />
+              <Server className="w-4 h-4 text-brand-600" />
             </div>
             <div className="mt-2 flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-[#0F172A]">{summary.onlineTargets}</span>
-              <span className="text-sm text-[#64748B]">/ {summary.totalTargets} Online</span>
+              <span className="text-2xl font-semibold text-slate-900">{summary.onlineTargets}</span>
+              <span className="text-sm text-slate-500">/ {summary.totalTargets} Online</span>
             </div>
-            <div className="mt-1 text-xs text-[#64748B]">
+            <div className="mt-1 text-xs text-slate-500">
               {summary.offlineTargets > 0 ? (
-                <span className="text-[#B91C1C] font-medium">{summary.offlineTargets} Offline / Unreachable</span>
+                <span className="text-rose-700 font-medium">{summary.offlineTargets} Offline / Unreachable</span>
               ) : (
-                <span className="text-[#047857]">All registered targets healthy</span>
+                <span className="text-emerald-700">All registered targets healthy</span>
               )}
             </div>
           </div>
 
-          <div className="bg-white border border-[#A7F3D0] rounded-xl p-4 shadow-2xs">
+          <div className="bg-white border border-emerald-200 rounded-xl p-4 shadow-2xs">
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+                <span className="text-xs font-semibold text-slate-500">
                   Live Aggregate Traffic
                 </span>
                 <button
                   type="button"
                   onClick={() => setLiveStreamEnabled((v) => !v)}
-                  className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
+                  className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition ${
                     liveStreamEnabled
-                      ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#047857]'
-                      : 'bg-[#F8FAFC] border-[#CBD5E1] text-[#64748B]'
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                      : 'bg-slate-50 border-slate-300 text-slate-500'
                   }`}
                   title="Toggle automatic 4-second live interface traffic streaming"
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      liveStreamEnabled ? 'bg-[#10B981] animate-pulse' : 'bg-[#94A3B8]'
+                      liveStreamEnabled ? 'bg-emerald-600 animate-pulse' : 'bg-slate-400'
                     }`}
                   />
                   <span>{liveStreamEnabled ? 'LIVE 4s' : 'PAUSED'}</span>
                 </button>
               </div>
-              <Activity className="w-4 h-4 text-[#10B981]" />
+              <Activity className="w-4 h-4 text-emerald-600" />
             </div>
             <div className="mt-2 flex items-center space-x-3 font-mono tabular-nums">
-              <span className="inline-flex items-center text-xl font-extrabold text-[#047857]">
-                <ArrowDown className="w-4 h-4 text-[#10B981] mr-1" />
+              <span className="inline-flex items-center text-xl font-semibold text-emerald-700">
+                <ArrowDown className="w-4 h-4 text-emerald-600 mr-1" />
                 {summary.totalRxMbps.toFixed(2)} Mbps
               </span>
-              <span className="inline-flex items-center text-xl font-extrabold text-[#1D4ED8]">
-                <ArrowUp className="w-4 h-4 text-[#1677FF] mr-1" />
+              <span className="inline-flex items-center text-xl font-semibold text-brand-700">
+                <ArrowUp className="w-4 h-4 text-brand-600 mr-1" />
                 {summary.totalTxMbps.toFixed(2)} Mbps
               </span>
             </div>
-            <div className="mt-1 text-xs text-[#64748B] flex items-center justify-between">
+            <div className="mt-1 text-xs text-slate-500 flex items-center justify-between">
               <span>Auto-streaming ifHCIn/OutOctets</span>
-              {lastLiveTickAt && <span className="font-mono text-[10px] text-[#047857]">{lastLiveTickAt}</span>}
+              {lastLiveTickAt && <span className="font-mono text-[11px] text-emerald-700">{lastLiveTickAt}</span>}
             </div>
           </div>
 
-          <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-2xs">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+              <span className="text-xs font-semibold text-slate-500">
                 Active Port / LOS Alarms
               </span>
-              <Bell className="w-4 h-4 text-[#F59E0B]" />
+              <Bell className="w-4 h-4 text-amber-500" />
             </div>
             <div className="mt-2 flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-[#0F172A]">{summary.activeAlarmsCount}</span>
-              <span className="text-xs text-[#64748B]">Unacknowledged</span>
+              <span className="text-2xl font-semibold text-slate-900">{summary.activeAlarmsCount}</span>
+              <span className="text-xs text-slate-500">Unacknowledged</span>
             </div>
-            <div className="mt-1 text-xs text-[#64748B]">Link-Down, PON LOS &amp; Dying-Gasp traps</div>
+            <div className="mt-1 text-xs text-slate-500">Link-Down, PON LOS &amp; Dying-Gasp traps</div>
           </div>
 
-          <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-2xs">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+              <span className="text-xs font-semibold text-slate-500">
                 Fiber Splitter Outages
               </span>
-              <AlertTriangle className="w-4 h-4 text-[#EF4444]" />
+              <AlertTriangle className="w-4 h-4 text-rose-600" />
             </div>
             <div className="mt-2 flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-[#0F172A]">{outages.length}</span>
-              <span className="text-xs text-[#64748B]">Area Clusters</span>
+              <span className="text-2xl font-semibold text-slate-900">{outages.length}</span>
+              <span className="text-xs text-slate-500">Area Clusters</span>
             </div>
-            <div className="mt-1 text-xs text-[#64748B]">FAT Box / Splitter / PON customer localization</div>
+            <div className="mt-1 text-xs text-slate-500">FAT Box / Splitter / PON customer localization</div>
           </div>
         </div>
 
         {/* Prominent Live Uplink Data Flow Matrix (G1 / G2 / G3 / G4) */}
         {selectedTarget && groupedInterfaces.uplink.length > 0 && (
-          <div className="bg-white border border-[#BFDBFE] rounded-xl p-4 shadow-2xs space-y-3">
+          <div className="bg-white border border-brand-200 rounded-xl p-4 shadow-2xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center space-x-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] animate-pulse" />
-                <h3 className="text-sm font-bold text-[#0F172A]">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse" />
+                <h3 className="text-sm font-semibold text-slate-900">
                   Live Uplink Data Flow — {selectedTarget.name} (G1–G4 Optical Uplinks)
                 </h3>
               </div>
-              <span className="text-xs font-mono text-[#475569]">
+              <span className="text-xs font-mono text-slate-600">
                 Total Uplink: ↓{' '}
-                <strong className="text-[#047857]">
+                <strong className="text-emerald-700">
                   {groupedInterfaces.uplink.reduce((s, i) => s + (i.rxMbps || 0), 0).toFixed(2)} Mbps
                 </strong>{' '}
                 / ↑{' '}
-                <strong className="text-[#1D4ED8]">
+                <strong className="text-brand-700">
                   {groupedInterfaces.uplink.reduce((s, i) => s + (i.txMbps || 0), 0).toFixed(2)} Mbps
                 </strong>
               </span>
@@ -823,16 +824,16 @@ export const SnmpMonitoringPage: React.FC = () => {
                     key={g.ifIndex}
                     className={`rounded-xl border p-3.5 transition ${
                       active
-                        ? 'bg-gradient-to-br from-[#EFF6FF] to-white border-[#60A5FA] shadow-xs'
-                        : 'bg-[#F8FAFC] border-[#E2E8F0] opacity-80'
+                        ? 'border-[#60A5FA] shadow-xs bg-slate-50'
+                        : 'bg-slate-50 border-slate-200 opacity-80'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center space-x-2">
-                        <span className="px-2 py-0.5 rounded-md bg-[#1677FF] text-white font-mono text-xs font-bold">
+                        <span className="px-2 py-0.5 rounded-md bg-brand-600 text-white font-mono text-xs font-semibold">
                           {shortLabel}
                         </span>
-                        <span className="font-mono text-xs font-bold text-[#0F172A]">{g.name}</span>
+                        <span className="font-mono text-xs font-semibold text-slate-900">{g.name}</span>
                       </div>
                       <Badge variant={active ? 'success' : g.operStatus === 'down' ? 'danger' : 'neutral'} dot>
                         {active ? 'DATA ON' : g.operStatus.toUpperCase()}
@@ -841,31 +842,31 @@ export const SnmpMonitoringPage: React.FC = () => {
 
                     <div className="mt-3 grid grid-cols-2 gap-2 font-mono tabular-nums">
                       <div>
-                        <div className="text-[10px] font-sans uppercase font-semibold text-[#64748B]">Download (Rx)</div>
-                        <div className="text-xl font-extrabold text-[#047857] leading-tight">
+                        <div className="text-[11px] font-sans uppercase font-semibold text-slate-500">Download (Rx)</div>
+                        <div className="text-xl font-semibold text-emerald-700 leading-tight">
                           ↓ {g.rxMbps.toFixed(2)}
                         </div>
-                        <div className="text-[11px] font-semibold text-[#047857]">Mbps</div>
+                        <div className="text-xs font-semibold text-emerald-700">Mbps</div>
                       </div>
                       <div>
-                        <div className="text-[10px] font-sans uppercase font-semibold text-[#64748B]">Upload (Tx)</div>
-                        <div className="text-xl font-extrabold text-[#1D4ED8] leading-tight">
+                        <div className="text-[11px] font-sans uppercase font-semibold text-slate-500">Upload (Tx)</div>
+                        <div className="text-xl font-semibold text-brand-700 leading-tight">
                           ↑ {g.txMbps.toFixed(2)}
                         </div>
-                        <div className="text-[11px] font-semibold text-[#1D4ED8]">Mbps</div>
+                        <div className="text-xs font-semibold text-brand-700">Mbps</div>
                       </div>
                     </div>
 
                     <div className="mt-2.5 space-y-1">
-                      <div className="w-full h-1.5 bg-[#E2E8F0] rounded-full overflow-hidden">
+                      <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${
-                            active ? 'bg-[#1677FF]' : 'bg-[#94A3B8]'
+                            active ? 'bg-brand-600' : 'bg-slate-400'
                           }`}
                           style={{ width: `${Math.max(active ? 4 : 0, utilPct)}%` }}
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[10px] text-[#64748B] font-mono">
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
                         <span>{info.media === 'optical' ? 'Optical SFP' : 'Ethernet'} • {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`}</span>
                         <span>{formatBytesShort(g.inOctets)} / {formatBytesShort(g.outOctets)}</span>
                       </div>
@@ -879,16 +880,16 @@ export const SnmpMonitoringPage: React.FC = () => {
 
         {/* Main Workspace Split */}
         {isLoading ? (
-          <div className="bg-white border border-[#E2E8F0] rounded-xl p-12 text-center text-sm text-[#64748B]">
+          <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500">
             Loading tenant SNMP telemetry...
           </div>
         ) : targets.length === 0 ? (
-          <div className="bg-white border border-[#E2E8F0] rounded-xl p-10 text-center space-y-3">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#EFF6FF] flex items-center justify-center text-[#1677FF]">
+          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+            <div className="mx-auto w-12 h-12 rounded-xl bg-brand-50 flex items-center justify-center text-brand-600">
               <Radio className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-semibold text-[#0F172A]">No SNMP Devices Registered Yet</h3>
-            <p className="text-sm text-[#64748B] max-w-lg mx-auto">
+            <h3 className="text-base font-semibold text-slate-900">No SNMP Devices Registered Yet</h3>
+            <p className="text-sm text-slate-500 max-w-lg mx-auto">
               Add your OLT (Syrotech, V-SOL, Huawei, ZTE, BDCOM) or MikroTik/Switch in strict Read-Only mode. Supports
               both Public/VPN polling and Private-LAN Local Agents for NAT networks.
             </p>
@@ -900,12 +901,12 @@ export const SnmpMonitoringPage: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Left Device List */}
             <div className="lg:col-span-4 space-y-3">
-              <div className="bg-white border border-[#E2E8F0] rounded-xl p-3 space-y-2">
+              <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
                 <div className="px-1 py-1 flex items-center justify-between">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+                  <h3 className="text-xs font-semibold text-slate-500">
                     OLT &amp; Switch Inventory ({targets.length})
                   </h3>
-                  <ShieldCheck className="w-4 h-4 text-[#10B981]" />
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
                 </div>
 
                 <div className="space-y-2 max-h-[560px] overflow-y-auto">
@@ -919,17 +920,17 @@ export const SnmpMonitoringPage: React.FC = () => {
                         onClick={() => setSelectedTargetId(t._id)}
                         className={`w-full text-left p-3 rounded-xl border transition ${
                           isSelected
-                            ? 'bg-[#EFF6FF] border-[#1677FF] shadow-2xs'
-                            : 'bg-white border-[#E2E8F0] hover:bg-[#F8FAFC]'
+                            ? 'bg-brand-50 border-brand-600 shadow-2xs'
+                            : 'bg-white border-slate-200 hover:bg-slate-50'
                         }`}
                       >
                         <div className="flex items-start justify-between">
                           <div>
                             <div className="flex items-center space-x-2">
-                              <span className="font-semibold text-sm text-[#0F172A]">{t.name}</span>
+                              <span className="font-semibold text-sm text-slate-900">{t.name}</span>
                               <Badge variant="neutral">{t.vendor}</Badge>
                             </div>
-                            <div className="text-xs text-[#64748B] mt-0.5 font-mono">
+                            <div className="text-xs text-slate-500 mt-0.5 font-mono">
                               {t.ipAddress}:{t.snmpPort} • {t.snmpVersion.toUpperCase()}
                             </div>
                           </div>
@@ -949,7 +950,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                           </Badge>
                         </div>
 
-                        <div className="mt-2.5 flex items-center justify-between text-xs text-[#475569]">
+                        <div className="mt-2.5 flex items-center justify-between text-xs text-slate-600">
                           <span>
                             {t.collectionMode === 'LOCAL_AGENT' ? 'Private LAN Agent' : 'Direct Poll'}
                           </span>
@@ -967,21 +968,21 @@ export const SnmpMonitoringPage: React.FC = () => {
             {/* Right Telemetry Workspace */}
             <div className="lg:col-span-8 space-y-4">
               {selectedTarget && (
-                <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 space-y-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center space-x-2">
-                        <Router className="w-5 h-5 text-[#1677FF]" />
-                        <h2 className="text-lg font-bold text-[#0F172A]">{selectedTarget.name}</h2>
+                        <Router className="w-5 h-5 text-brand-600" />
+                        <h2 className="text-lg font-semibold text-slate-900">{selectedTarget.name}</h2>
                         <Badge variant="purple">{selectedTarget.deviceRole}</Badge>
                         <Badge variant="success">Read-Only</Badge>
                       </div>
-                      <p className="text-xs text-[#64748B] mt-1">
+                      <p className="text-xs text-slate-500 mt-1">
                         {selectedTarget.systemSummary?.sysDescr || `${selectedTarget.vendor} @ ${selectedTarget.ipAddress}`}
                         {selectedTarget.locationName ? ` • Area: ${selectedTarget.locationName}` : ''}
                       </p>
                       {selectedTarget.lastError && (
-                        <p className="text-xs text-[#B91C1C] mt-1">Last Error: {selectedTarget.lastError}</p>
+                        <p className="text-xs text-rose-700 mt-1">Last Error: {selectedTarget.lastError}</p>
                       )}
                     </div>
 
@@ -1026,46 +1027,46 @@ export const SnmpMonitoringPage: React.FC = () => {
 
                   {/* System Health Pills */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-                    <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                      <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                      <div className="flex items-center text-xs text-slate-500 space-x-1">
                         <Cpu className="w-3.5 h-3.5" />
                         <span>CPU Load</span>
                       </div>
-                      <div className="text-sm font-bold text-[#0F172A] mt-0.5">
+                      <div className="text-sm font-semibold text-slate-900 mt-0.5">
                         {selectedTarget.systemSummary?.cpuPercent != null
                           ? `${selectedTarget.systemSummary.cpuPercent}%`
                           : 'N/A'}
                       </div>
                     </div>
 
-                    <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                      <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                      <div className="flex items-center text-xs text-slate-500 space-x-1">
                         <Thermometer className="w-3.5 h-3.5" />
                         <span>Temperature</span>
                       </div>
-                      <div className="text-sm font-bold text-[#0F172A] mt-0.5">
+                      <div className="text-sm font-semibold text-slate-900 mt-0.5">
                         {selectedTarget.systemSummary?.temperatureC != null
                           ? `${selectedTarget.systemSummary.temperatureC} °C`
                           : 'N/A'}
                       </div>
                     </div>
 
-                    <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                      <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                      <div className="flex items-center text-xs text-slate-500 space-x-1">
                         <Zap className="w-3.5 h-3.5" />
                         <span>System Uptime</span>
                       </div>
-                      <div className="text-sm font-bold text-[#0F172A] mt-0.5">
+                      <div className="text-sm font-semibold text-slate-900 mt-0.5">
                         {formatUptime(selectedTarget.systemSummary?.sysUpTimeSeconds)}
                       </div>
                     </div>
 
-                    <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                      <div className="flex items-center text-xs text-[#64748B] space-x-1">
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                      <div className="flex items-center text-xs text-slate-500 space-x-1">
                         <Network className="w-3.5 h-3.5" />
                         <span>Last Snapshot</span>
                       </div>
-                      <div className="text-xs font-semibold text-[#0F172A] mt-1">
+                      <div className="text-xs font-semibold text-slate-900 mt-1">
                         {selectedTarget.lastPolledAt
                           ? new Date(selectedTarget.lastPolledAt).toLocaleTimeString()
                           : 'Awaiting first poll'}
@@ -1076,7 +1077,7 @@ export const SnmpMonitoringPage: React.FC = () => {
               )}
 
               {/* Sub-Navigation Tabs */}
-              <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <Tabs
                   activeTab={activeTab}
                   onChange={(id) => setActiveTab(id as any)}
@@ -1119,27 +1120,27 @@ export const SnmpMonitoringPage: React.FC = () => {
                   {activeTab === 'chassis' && selectedTarget && (
                     <div className="space-y-4">
                       {/* Dark Hardware Front-Panel Chassis Strip */}
-                      <div className="bg-[#0F172A] text-white rounded-xl p-4 space-y-4 border border-[#1E293B]">
+                      <div className="bg-slate-900 text-white rounded-xl p-4 space-y-4 border border-slate-800">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <div className="text-xs uppercase tracking-wider text-[#94A3B8] font-semibold">
+                            <div className="text-xs text-slate-400 font-semibold">
                               Virtual OLT Front Panel • {selectedTarget.vendor} ({selectedTarget.ipAddress})
                             </div>
-                            <div className="text-xs text-[#CBD5E1] mt-0.5">
+                            <div className="text-xs text-slate-300 mt-0.5">
                               {selectedTarget.systemSummary?.sysName || selectedTarget.name}
                             </div>
                           </div>
                           <div className="flex items-center space-x-3 text-xs">
                             <span className="inline-flex items-center space-x-1">
-                              <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                              <span className="w-2 h-2 rounded-full bg-emerald-600" />
                               <span>UP</span>
                             </span>
                             <span className="inline-flex items-center space-x-1">
-                              <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+                              <span className="w-2 h-2 rounded-full bg-rose-600" />
                               <span>DOWN</span>
                             </span>
                             <span className="inline-flex items-center space-x-1">
-                              <span className="w-2 h-2 rounded-full bg-[#64748B]" />
+                              <span className="w-2 h-2 rounded-full bg-slate-500" />
                               <span>UNKNOWN</span>
                             </span>
                           </div>
@@ -1147,20 +1148,20 @@ export const SnmpMonitoringPage: React.FC = () => {
 
                         {/* PON Ports Matrix (EPON / GPON) */}
                         <div>
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2">
+                          <div className="text-xs font-semibold text-slate-400 mb-2">
                             PON SFP Slots ({groupedInterfaces.pon.length})
                           </div>
                           {groupedInterfaces.pon.length === 0 ? (
-                            <div className="text-xs text-[#64748B] italic">No PON ports detected yet.</div>
+                            <div className="text-xs text-slate-500 italic">No PON ports detected yet.</div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.pon.map((p) => {
                                 const led =
                                   p.operStatus === 'up'
-                                    ? 'bg-[#10B981] shadow-[0_0_8px_#10B981]'
+                                    ? 'bg-emerald-600 shadow-[0_0_8px_#10B981]'
                                     : p.operStatus === 'down'
-                                    ? 'bg-[#EF4444]'
-                                    : 'bg-[#64748B]';
+                                    ? 'bg-rose-600'
+                                    : 'bg-slate-500';
                                 return (
                                   <button
                                     key={p.ifIndex}
@@ -1169,17 +1170,17 @@ export const SnmpMonitoringPage: React.FC = () => {
                                       setIfCategory('onu');
                                       setActiveTab('interfaces');
                                     }}
-                                    className="text-left bg-[#1E293B] hover:bg-[#334155] border border-[#334155] rounded-lg p-2.5 transition"
+                                    className="text-left bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg p-2.5 transition"
                                   >
                                     <div className="flex items-center justify-between">
-                                      <span className="font-mono text-xs font-bold text-white">{p.name}</span>
+                                      <span className="font-mono text-xs font-semibold text-white">{p.name}</span>
                                       <span className={`w-2.5 h-2.5 rounded-full ${led}`} />
                                     </div>
-                                    <div className="mt-1.5 text-[11px] text-[#94A3B8] flex justify-between">
+                                    <div className="mt-1.5 text-xs text-slate-400 flex justify-between">
                                       <span>↓ {p.rxMbps.toFixed(1)}M</span>
                                       <span>↑ {p.txMbps.toFixed(1)}M</span>
                                     </div>
-                                    <div className="mt-1 text-[10px] text-[#38BDF8] font-medium">
+                                    <div className="mt-1 text-[11px] text-brand-400 font-medium">
                                       {p.totalOnuCount !== undefined
                                         ? `ONUs: ${p.activeOnuCount ?? 0}/${p.totalOnuCount} Up`
                                         : p.operStatus.toUpperCase()}
@@ -1194,17 +1195,17 @@ export const SnmpMonitoringPage: React.FC = () => {
                         {/* SECTION 1: Uplink Ports (Optical G1-G4 & Assigned Uplinks) */}
                         <div>
                           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#38BDF8]">
+                            <div className="text-xs font-semibold text-brand-400">
                               Uplink Ports — Optical SFP / Assigned Uplinks ({groupedInterfaces.uplink.length}) •{' '}
                               {groupedInterfaces.uplink.filter((g) => g.operStatus === 'up' || (g.rxMbps + g.txMbps) > 0).length} Active
                             </div>
-                            <div className="text-[11px] font-mono text-[#CBD5E1]">
+                            <div className="text-xs font-mono text-slate-300">
                               Total Uplink: ↓ {groupedInterfaces.uplink.reduce((s, i) => s + (i.rxMbps || 0), 0).toFixed(2)} Mbps • ↑{' '}
                               {groupedInterfaces.uplink.reduce((s, i) => s + (i.txMbps || 0), 0).toFixed(2)} Mbps
                             </div>
                           </div>
                           {groupedInterfaces.uplink.length === 0 ? (
-                            <div className="text-xs text-[#64748B] italic">No Uplink ports classified yet.</div>
+                            <div className="text-xs text-slate-500 italic">No Uplink ports classified yet.</div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.uplink.map((g) => {
@@ -1212,34 +1213,34 @@ export const SnmpMonitoringPage: React.FC = () => {
                                 const dataActive = g.operStatus === 'up' || (g.rxMbps || 0) > 0 || (g.txMbps || 0) > 0;
                                 const led =
                                   g.operStatus === 'up'
-                                    ? 'bg-[#10B981] shadow-[0_0_6px_#10B981]'
+                                    ? 'bg-emerald-600 shadow-[0_0_6px_#10B981]'
                                     : g.operStatus === 'down'
-                                    ? 'bg-[#EF4444]'
+                                    ? 'bg-rose-600'
                                     : (g.rxMbps + g.txMbps) > 0
-                                    ? 'bg-[#38BDF8]'
-                                    : 'bg-[#64748B]';
+                                    ? 'bg-brand-400'
+                                    : 'bg-slate-500';
                                 return (
                                   <div
                                     key={g.ifIndex}
                                     className={`rounded-lg p-2.5 border ${
                                       dataActive
-                                        ? 'bg-[#0F2942] border-[#38BDF8]/60'
-                                        : 'bg-[#1E293B] border-[#334155]'
+                                        ? 'bg-[#0F2942] border-brand-400/60'
+                                        : 'bg-slate-800 border-slate-700'
                                     }`}
                                   >
                                     <div className="flex items-center justify-between">
-                                      <span className="font-mono text-xs font-bold text-white">{g.name}</span>
+                                      <span className="font-mono text-xs font-semibold text-white">{g.name}</span>
                                       <div className="flex items-center space-x-1.5">
-                                        <span className="px-1.5 py-0.5 rounded bg-[#1677FF]/20 text-[#93C5FD] text-[9px] font-semibold uppercase">
+                                        <span className="px-1.5 py-0.5 rounded bg-brand-600/20 text-brand-300 text-[11px] font-semibold uppercase">
                                           {info.media === 'optical' ? 'Optical' : 'Ethernet'}
                                         </span>
                                         <span className={`w-2 h-2 rounded-full ${led}`} />
                                       </div>
                                     </div>
-                                    <div className="text-[11px] text-[#E2E8F0] mt-1 font-mono">
+                                    <div className="text-xs text-slate-200 mt-1 font-mono">
                                       ↓ {g.rxMbps.toFixed(2)} / ↑ {g.txMbps.toFixed(2)} Mbps
                                     </div>
-                                    <div className="flex items-center justify-between text-[10px] text-[#94A3B8] mt-1">
+                                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
                                       <span>
                                         {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`} •{' '}
                                         {dataActive ? 'DATA ON' : g.operStatus.toUpperCase()}
@@ -1247,7 +1248,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                       <button
                                         type="button"
                                         onClick={() => handleTogglePortRole(g.name, 'uplink')}
-                                        className="text-[#38BDF8] hover:underline"
+                                        className="text-brand-400 hover:underline"
                                         title="Switch display classification to Downlink (ACS DB only)"
                                       >
                                         &rarr; Downlink
@@ -1263,17 +1264,17 @@ export const SnmpMonitoringPage: React.FC = () => {
                         {/* SECTION 2: Ethernet / Downlink Ports (G5-G8 Copper RJ45 & Assigned Downlinks) */}
                         <div>
                           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#34D399]">
+                            <div className="text-xs font-semibold text-[#34D399]">
                               Downlink / Ethernet Ports — Copper G5–G8 &amp; Aux ({groupedInterfaces.downlink.length}) •{' '}
                               {groupedInterfaces.downlink.filter((g) => g.operStatus === 'up' || (g.rxMbps + g.txMbps) > 0).length} Active with Data
                             </div>
-                            <div className="text-[11px] font-mono text-[#CBD5E1]">
+                            <div className="text-xs font-mono text-slate-300">
                               Total Downlink: ↓ {groupedInterfaces.downlink.reduce((s, i) => s + (i.rxMbps || 0), 0).toFixed(2)} Mbps • ↑{' '}
                               {groupedInterfaces.downlink.reduce((s, i) => s + (i.txMbps || 0), 0).toFixed(2)} Mbps
                             </div>
                           </div>
                           {groupedInterfaces.downlink.length === 0 ? (
-                            <div className="text-xs text-[#64748B] italic">No Downlink Ethernet ports classified yet.</div>
+                            <div className="text-xs text-slate-500 italic">No Downlink Ethernet ports classified yet.</div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.downlink.map((g) => {
@@ -1281,34 +1282,34 @@ export const SnmpMonitoringPage: React.FC = () => {
                                 const dataActive = g.operStatus === 'up' || (g.rxMbps || 0) > 0 || (g.txMbps || 0) > 0;
                                 const led =
                                   g.operStatus === 'up'
-                                    ? 'bg-[#10B981] shadow-[0_0_6px_#10B981]'
+                                    ? 'bg-emerald-600 shadow-[0_0_6px_#10B981]'
                                     : g.operStatus === 'down'
-                                    ? 'bg-[#EF4444]'
+                                    ? 'bg-rose-600'
                                     : (g.rxMbps + g.txMbps) > 0
                                     ? 'bg-[#34D399]'
-                                    : 'bg-[#64748B]';
+                                    : 'bg-slate-500';
                                 return (
                                   <div
                                     key={g.ifIndex}
                                     className={`rounded-lg p-2.5 border ${
                                       dataActive
-                                        ? 'bg-[#062E25] border-[#10B981]/60'
-                                        : 'bg-[#1E293B] border-[#334155]'
+                                        ? 'bg-[#062E25] border-emerald-600/60'
+                                        : 'bg-slate-800 border-slate-700'
                                     }`}
                                   >
                                     <div className="flex items-center justify-between">
-                                      <span className="font-mono text-xs font-bold text-white">{g.name}</span>
+                                      <span className="font-mono text-xs font-semibold text-white">{g.name}</span>
                                       <div className="flex items-center space-x-1.5">
-                                        <span className="px-1.5 py-0.5 rounded bg-[#10B981]/20 text-[#6EE7B7] text-[9px] font-semibold uppercase">
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-600/20 text-emerald-300 text-[11px] font-semibold uppercase">
                                           {info.media === 'optical' ? 'Optical' : 'Ethernet'}
                                         </span>
                                         <span className={`w-2 h-2 rounded-full ${led}`} />
                                       </div>
                                     </div>
-                                    <div className="text-[11px] text-[#E2E8F0] mt-1 font-mono">
+                                    <div className="text-xs text-slate-200 mt-1 font-mono">
                                       ↓ {g.rxMbps.toFixed(2)} / ↑ {g.txMbps.toFixed(2)} Mbps
                                     </div>
-                                    <div className="flex items-center justify-between text-[10px] text-[#94A3B8] mt-1">
+                                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
                                       <span>
                                         {g.speedMbps >= 1000 ? `${g.speedMbps / 1000}G` : `${g.speedMbps}M`} •{' '}
                                         {dataActive ? 'DATA ON' : g.operStatus.toUpperCase()}
@@ -1316,7 +1317,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                       <button
                                         type="button"
                                         onClick={() => handleTogglePortRole(g.name, 'downlink')}
-                                        className="text-[#6EE7B7] hover:underline"
+                                        className="text-emerald-300 hover:underline"
                                         title="Switch display classification to Uplink (ACS DB only)"
                                       >
                                         &rarr; Uplink
@@ -1331,24 +1332,24 @@ export const SnmpMonitoringPage: React.FC = () => {
 
                         {/* VLAN / Management Sub-Interfaces */}
                         {groupedInterfaces.vlan.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#1E293B]">
-                            <span className="text-[11px] font-semibold uppercase text-[#94A3B8]">VLANs:</span>
+                          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800">
+                            <span className="text-xs font-semibold uppercase text-slate-400">VLANs:</span>
                             {groupedInterfaces.vlan.map((v) => (
                               <span
                                 key={v.ifIndex}
-                                className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-[#1E293B] border border-[#334155] text-xs font-mono"
+                                className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-xs font-mono"
                               >
                                 <span
                                   className={`w-1.5 h-1.5 rounded-full ${
                                     v.operStatus === 'up'
-                                      ? 'bg-[#10B981]'
+                                      ? 'bg-emerald-600'
                                       : v.operStatus === 'down'
-                                      ? 'bg-[#EF4444]'
-                                      : 'bg-[#64748B]'
+                                      ? 'bg-rose-600'
+                                      : 'bg-slate-500'
                                   }`}
                                 />
                                 <span>{v.name}</span>
-                                <span className="text-[#94A3B8]">
+                                <span className="text-slate-400">
                                   ({v.rxMbps.toFixed(1)}/{v.txMbps.toFixed(1)}M)
                                 </span>
                               </span>
@@ -1359,60 +1360,60 @@ export const SnmpMonitoringPage: React.FC = () => {
 
                       {/* Inventory Breakdown + Live Traffic History Bars */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="border border-[#E2E8F0] rounded-xl p-4 space-y-3">
-                          <div className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+                        <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+                          <div className="text-xs font-semibold text-slate-500">
                             OLT Logical Interface Summary
                           </div>
                           <div className="grid grid-cols-2 gap-2.5 text-xs">
-                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
-                              <div className="text-[#64748B]">PON Ports Up</div>
-                              <div className="text-base font-bold text-[#0F172A] mt-0.5">
+                            <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                              <div className="text-slate-500">PON Ports Up</div>
+                              <div className="text-base font-semibold text-slate-900 mt-0.5">
                                 {groupedInterfaces.pon.filter((i) => i.operStatus === 'up').length} /{' '}
                                 {groupedInterfaces.pon.length}
                               </div>
                             </div>
-                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
-                              <div className="text-[#64748B]">Optical Uplinks Up</div>
-                              <div className="text-base font-bold text-[#1D4ED8] mt-0.5">
+                            <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                              <div className="text-slate-500">Optical Uplinks Up</div>
+                              <div className="text-base font-semibold text-brand-700 mt-0.5">
                                 {groupedInterfaces.uplink.filter((i) => i.operStatus === 'up' || (i.rxMbps + i.txMbps) > 0).length} /{' '}
                                 {groupedInterfaces.uplink.length}
                               </div>
                             </div>
-                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
-                              <div className="text-[#64748B]">Ethernet / Downlinks Active</div>
-                              <div className="text-base font-bold text-[#047857] mt-0.5">
+                            <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                              <div className="text-slate-500">Ethernet / Downlinks Active</div>
+                              <div className="text-base font-semibold text-emerald-700 mt-0.5">
                                 {groupedInterfaces.downlink.filter((i) => i.operStatus === 'up' || (i.rxMbps + i.txMbps) > 0).length} /{' '}
                                 {groupedInterfaces.downlink.length}
                               </div>
                             </div>
-                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
-                              <div className="text-[#64748B]">ONUs Detected</div>
-                              <div className="text-base font-bold text-[#047857] mt-0.5">
+                            <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                              <div className="text-slate-500">ONUs Detected</div>
+                              <div className="text-base font-semibold text-emerald-700 mt-0.5">
                                 {(selectedTarget.onuOpticalSnapshot || []).filter((o) => o.status === 'online').length}{' '}
                                 / {Math.max(groupedInterfaces.onu.length, (selectedTarget.onuOpticalSnapshot || []).length)}{' '}
                                 Online
                               </div>
                             </div>
-                            <div className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0]">
-                              <div className="text-[#64748B]">Poll Latency</div>
-                              <div className="text-base font-bold text-[#1D4ED8] mt-0.5">
+                            <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                              <div className="text-slate-500">Poll Latency</div>
+                              <div className="text-base font-semibold text-brand-700 mt-0.5">
                                 {selectedTarget.lastPollDurationMs ? `${selectedTarget.lastPollDurationMs} ms` : '—'}
                               </div>
                             </div>
                           </div>
                         </div>
 
-                        <div className="border border-[#E2E8F0] rounded-xl p-4 space-y-2">
+                        <div className="border border-slate-200 rounded-xl p-4 space-y-2">
                           <div className="flex items-center justify-between text-xs">
-                            <span className="font-semibold uppercase tracking-wider text-[#64748B]">
+                            <span className="font-semibold text-slate-500">
                               Live Throughput History
                             </span>
-                            <span className="text-[#64748B]">
+                            <span className="text-slate-500">
                               {(selectedTarget.trafficHistory || []).length} samples
                             </span>
                           </div>
                           {(selectedTarget.trafficHistory || []).length === 0 ? (
-                            <div className="py-8 text-center text-xs text-[#64748B]">
+                            <div className="py-8 text-center text-xs text-slate-500">
                               Traffic history populates automatically across poll cycles.
                             </div>
                           ) : (
@@ -1433,11 +1434,11 @@ export const SnmpMonitoringPage: React.FC = () => {
                                       title={`${new Date(s.timestamp).toLocaleTimeString()} — ↓${s.totalRxMbps} / ↑${s.totalTxMbps} Mbps`}
                                     >
                                       <div
-                                        className="flex-1 bg-[#10B981] rounded-t-xs"
+                                        className="flex-1 bg-emerald-600 rounded-t-xs"
                                         style={{ height: `${rxPct}%` }}
                                       />
                                       <div
-                                        className="flex-1 bg-[#1677FF] rounded-t-xs"
+                                        className="flex-1 bg-brand-600 rounded-t-xs"
                                         style={{ height: `${txPct}%` }}
                                       />
                                     </div>
@@ -1446,11 +1447,11 @@ export const SnmpMonitoringPage: React.FC = () => {
                               })()}
                             </div>
                           )}
-                          <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                          <div className="flex items-center justify-between text-xs text-slate-500">
                             <span>Green: Download (Rx) • Blue: Upload (Tx)</span>
                             <button
                               onClick={() => setActiveTab('optical')}
-                              className="text-[#1677FF] font-semibold hover:underline"
+                              className="text-brand-600 font-semibold hover:underline"
                             >
                               View ONU Matrix &rarr;
                             </button>
@@ -1481,8 +1482,8 @@ export const SnmpMonitoringPage: React.FC = () => {
                               onClick={() => setIfCategory(cat)}
                               className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
                                 ifCategory === cat
-                                  ? 'bg-[#EFF6FF] border-[#1677FF] text-[#1677FF]'
-                                  : 'bg-white border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]'
+                                  ? 'bg-brand-50 border-brand-600 text-brand-600'
+                                  : 'bg-white border-slate-200 text-slate-500 hover:text-slate-900'
                               }`}
                             >
                               {lbl}
@@ -1499,14 +1500,14 @@ export const SnmpMonitoringPage: React.FC = () => {
                       </div>
 
                       {filteredInterfaces.length === 0 ? (
-                        <div className="py-10 text-center text-sm text-[#64748B]">
+                        <div className="py-10 text-center text-sm text-slate-500">
                           No interface snapshots available yet. Run <strong>Poll Now</strong> or start the Local Agent.
                         </div>
                       ) : (
                         <div className="overflow-x-auto">
                           <table className="w-full text-sm">
                             <thead>
-                              <tr className="border-b border-[#E2E8F0] text-left text-xs font-semibold text-[#64748B]">
+                              <tr className="border-b border-slate-200 text-left text-xs font-semibold text-slate-500">
                                 <th className="py-2 pr-3">Interface</th>
                                 <th className="py-2 px-3">Role</th>
                                 <th className="py-2 px-3">State</th>
@@ -1516,13 +1517,13 @@ export const SnmpMonitoringPage: React.FC = () => {
                                 <th className="py-2 pl-3 text-right">Errors (Rx/Tx)</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-[#F1F5F9]">
+                            <tbody className="divide-y divide-slate-100">
                               {filteredInterfaces.map((inf) => (
-                                <tr key={`${inf.ifIndex}-${inf.name}`} className="hover:bg-[#F8FAFC]">
+                                <tr key={`${inf.ifIndex}-${inf.name}`} className="hover:bg-slate-50">
                                   <td className="py-2.5 pr-3">
-                                    <div className="font-semibold text-[#0F172A]">{inf.name}</div>
+                                    <div className="font-semibold text-slate-900">{inf.name}</div>
                                     {(inf.alias || inf.descr) && (
-                                      <div className="text-xs text-[#64748B] truncate max-w-[220px]">
+                                      <div className="text-xs text-slate-500 truncate max-w-[220px]">
                                         {inf.alias || inf.descr}
                                       </div>
                                     )}
@@ -1542,7 +1543,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                           <button
                                             type="button"
                                             onClick={() => handleTogglePortRole(inf.name, isUpRole ? 'uplink' : 'downlink')}
-                                            className="text-[10px] text-[#1677FF] hover:underline"
+                                            className="text-[11px] text-brand-600 hover:underline"
                                             title="Toggle Uplink / Downlink"
                                           >
                                             Switch
@@ -1567,16 +1568,16 @@ export const SnmpMonitoringPage: React.FC = () => {
                                         : inf.operStatus.toUpperCase()}
                                     </Badge>
                                   </td>
-                                  <td className="py-2.5 px-3 text-xs text-[#475569]">{inf.speedMbps} Mbps</td>
+                                  <td className="py-2.5 px-3 text-xs text-slate-600">{inf.speedMbps} Mbps</td>
                                   <td className="py-2.5 px-3 text-right font-mono">
-                                    <div className="font-semibold text-[#047857]">{inf.rxMbps.toFixed(2)} Mbps</div>
-                                    <div className="text-[10px] text-[#64748B]">{formatBytesShort(inf.inOctets)}</div>
+                                    <div className="font-semibold text-emerald-700">{inf.rxMbps.toFixed(2)} Mbps</div>
+                                    <div className="text-[11px] text-slate-500">{formatBytesShort(inf.inOctets)}</div>
                                   </td>
                                   <td className="py-2.5 px-3 text-right font-mono">
-                                    <div className="font-semibold text-[#1D4ED8]">{inf.txMbps.toFixed(2)} Mbps</div>
-                                    <div className="text-[10px] text-[#64748B]">{formatBytesShort(inf.outOctets)}</div>
+                                    <div className="font-semibold text-brand-700">{inf.txMbps.toFixed(2)} Mbps</div>
+                                    <div className="text-[11px] text-slate-500">{formatBytesShort(inf.outOctets)}</div>
                                   </td>
-                                  <td className="py-2.5 pl-3 text-right text-xs text-[#64748B]">
+                                  <td className="py-2.5 pl-3 text-right text-xs text-slate-500">
                                     {inf.rxErrors} / {inf.txErrors}
                                   </td>
                                 </tr>
@@ -1592,14 +1593,14 @@ export const SnmpMonitoringPage: React.FC = () => {
                   {activeTab === 'optical' && (
                     <div>
                       {(selectedTarget?.onuOpticalSnapshot || []).length === 0 ? (
-                        <div className="py-10 text-center text-sm text-[#64748B]">
+                        <div className="py-10 text-center text-sm text-slate-500">
                           ONU SNMP optical &amp; ranging table is empty for this device. Syrotech / V-SOL / BDCOM /
                           Huawei OLTs populate ONU Rx/Tx power, Fiber Distance (meters), and Propagation Delay via SNMP
                           Direct Poll or Private-LAN Local Agent.
                         </div>
                       ) : (
                         <div className="space-y-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                             <span>
                               Tracked ONUs: <strong>{selectedTarget?.onuOpticalSnapshot.length}</strong> &nbsp;•&nbsp;
                               Max Fiber Span:{' '}
@@ -1616,7 +1617,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                           <div className="overflow-x-auto">
                             <table className="w-full text-sm">
                               <thead>
-                                <tr className="border-b border-[#E2E8F0] text-left text-xs font-semibold text-[#64748B]">
+                                <tr className="border-b border-slate-200 text-left text-xs font-semibold text-slate-500">
                                   <th className="py-2 pr-3">PON Port / Index</th>
                                   <th className="py-2 px-3">MAC / Serial</th>
                                   <th className="py-2 px-3">Status</th>
@@ -1627,19 +1628,19 @@ export const SnmpMonitoringPage: React.FC = () => {
                                   <th className="py-2 pl-3 text-right">Delay / Loss</th>
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-[#F1F5F9]">
+                              <tbody className="divide-y divide-slate-100">
                                 {selectedTarget?.onuOpticalSnapshot.map((onu, idx) => {
                                   const rx = onu.rxPowerDbm;
                                   const powerBad = rx !== null && rx !== undefined && (rx < -27 || rx > -8);
                                   const distM = onu.distanceMeters;
                                   return (
-                                    <tr key={`${onu.ponPort}-${onu.onuIndex}-${idx}`} className="hover:bg-[#F8FAFC]">
-                                      <td className="py-2.5 pr-3 font-medium text-[#0F172A]">
+                                    <tr key={`${onu.ponPort}-${onu.onuIndex}-${idx}`} className="hover:bg-slate-50">
+                                      <td className="py-2.5 pr-3 font-medium text-slate-900">
                                         {onu.ponPort} / ONU-{onu.onuIndex}
                                       </td>
-                                      <td className="py-2.5 px-3 font-mono text-xs text-[#475569]">
-                                        <div className="font-semibold text-[#0F172A]">{onu.macAddress || '—'}</div>
-                                        {onu.serialNumber && <div className="text-[11px] text-[#64748B]">{onu.serialNumber}</div>}
+                                      <td className="py-2.5 px-3 font-mono text-xs text-slate-600">
+                                        <div className="font-semibold text-slate-900">{onu.macAddress || '—'}</div>
+                                        {onu.serialNumber && <div className="text-xs text-slate-500">{onu.serialNumber}</div>}
                                       </td>
                                       <td className="py-2.5 px-3">
                                         <Badge
@@ -1661,42 +1662,42 @@ export const SnmpMonitoringPage: React.FC = () => {
                                       </td>
                                       <td
                                         className={`py-2.5 px-3 text-right font-mono font-semibold ${
-                                          powerBad ? 'text-[#B91C1C]' : 'text-[#047857]'
+                                          powerBad ? 'text-rose-700' : 'text-emerald-700'
                                         }`}
                                       >
-                                        {rx !== null && rx !== undefined ? `${rx} dBm` : <span className="text-[#94A3B8]">Unavailable</span>}
+                                        {rx !== null && rx !== undefined ? `${rx} dBm` : <span className="text-slate-400">Unavailable</span>}
                                       </td>
-                                      <td className="py-2.5 px-3 text-right font-mono text-xs text-[#475569]">
+                                      <td className="py-2.5 px-3 text-right font-mono text-xs text-slate-600">
                                         {onu.txPowerDbm !== null && onu.txPowerDbm !== undefined
                                           ? `${onu.txPowerDbm} dBm`
-                                          : <span className="text-[#94A3B8]">Unavailable</span>}
+                                          : <span className="text-slate-400">Unavailable</span>}
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono text-xs font-semibold">
                                         {distM ? (
-                                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#ECFDF5] border border-[#6EE7B7] text-[#047857] text-sm font-extrabold">
+                                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-300 text-emerald-700 text-sm font-semibold">
                                             {distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${distM} m`}
                                           </span>
                                         ) : (
-                                          <span className="text-[#94A3B8]">Unavailable</span>
+                                          <span className="text-slate-400">Unavailable</span>
                                         )}
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono text-xs">
-                                        <div className="text-[#047857] font-semibold">↓ {(onu.rxMbps || 0).toFixed(2)} Mbps</div>
-                                        <div className="text-[#1D4ED8] font-semibold">↑ {(onu.txMbps || 0).toFixed(2)} Mbps</div>
+                                        <div className="text-emerald-700 font-semibold">↓ {(onu.rxMbps || 0).toFixed(2)} Mbps</div>
+                                        <div className="text-brand-700 font-semibold">↑ {(onu.txMbps || 0).toFixed(2)} Mbps</div>
                                         {((onu.inOctets || 0) > 0 || (onu.outOctets || 0) > 0) && (
-                                          <div className="text-[10px] text-[#64748B]">
+                                          <div className="text-[11px] text-slate-500">
                                             {formatBytesShort(onu.inOctets)} / {formatBytesShort(onu.outOctets)}
                                           </div>
                                         )}
                                       </td>
-                                      <td className="py-2.5 pl-3 text-right font-mono text-xs text-[#475569]">
+                                      <td className="py-2.5 pl-3 text-right font-mono text-xs text-slate-600">
                                         <div>
                                           {onu.propagationDelayUs
                                             ? `${onu.propagationDelayUs} µs`
                                             : '—'}
                                         </div>
                                         {onu.expectedAttenuationDb && (
-                                          <div className="text-[10px] text-[#64748B]">~{onu.expectedAttenuationDb} dB</div>
+                                          <div className="text-[11px] text-slate-500">~{onu.expectedAttenuationDb} dB</div>
                                         )}
                                       </td>
                                     </tr>
@@ -1714,7 +1715,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                   {activeTab === 'outages' && (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
-                        <p className="text-xs text-[#64748B]">
+                        <p className="text-xs text-slate-500">
                           Groups offline or critical-optical customers by FAT Box, Splitter, or PON Port to pinpoint
                           exact area fiber cuts.
                         </p>
@@ -1724,7 +1725,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                       </div>
 
                       {outages.length === 0 ? (
-                        <div className="py-10 text-center text-sm text-[#047857] bg-[#ECFDF5] rounded-xl border border-[#A7F3D0]">
+                        <div className="py-10 text-center text-sm text-emerald-700 bg-emerald-50 rounded-xl border border-emerald-200">
                           Zero multi-customer FAT Box / Splitter outages detected across your tenant Fiber Mapping!
                         </div>
                       ) : (
@@ -1732,15 +1733,15 @@ export const SnmpMonitoringPage: React.FC = () => {
                           {outages.map((outage) => (
                             <div
                               key={outage.groupKey}
-                              className="border border-[#FECACA] bg-[#FEF2F2]/60 rounded-xl p-4 space-y-2"
+                              className="border border-rose-200 bg-rose-50/60 rounded-xl p-4 space-y-2"
                             >
                               <div className="flex items-start justify-between">
                                 <div>
                                   <div className="flex items-center space-x-2">
                                     <Badge variant="danger">{outage.nodeType}</Badge>
-                                    <span className="font-bold text-sm text-[#0F172A]">{outage.nodeName}</span>
+                                    <span className="font-semibold text-sm text-slate-900">{outage.nodeName}</span>
                                   </div>
-                                  <div className="text-xs text-[#64748B] mt-0.5">{outage.areaLabel}</div>
+                                  <div className="text-xs text-slate-500 mt-0.5">{outage.areaLabel}</div>
                                 </div>
                                 <Badge variant="danger">{outage.customers.length} Customers Down</Badge>
                               </div>
@@ -1748,13 +1749,13 @@ export const SnmpMonitoringPage: React.FC = () => {
                                 {outage.customers.map((c, idx) => (
                                   <div
                                     key={`${c.serial}-${idx}`}
-                                    className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-[#E2E8F0]"
+                                    className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200"
                                   >
                                     <div>
-                                      <span className="font-semibold text-[#0F172A]">{c.name}</span>
-                                      <span className="text-[#64748B] ml-1.5">({c.accountNumber})</span>
+                                      <span className="font-semibold text-slate-900">{c.name}</span>
+                                      <span className="text-slate-500 ml-1.5">({c.accountNumber})</span>
                                     </div>
-                                    <span className="font-mono text-[#B91C1C]">
+                                    <span className="font-mono text-rose-700">
                                       {c.rxDbm !== undefined ? `${c.rxDbm} dBm` : c.status.toUpperCase()}
                                     </span>
                                   </div>
@@ -1771,20 +1772,20 @@ export const SnmpMonitoringPage: React.FC = () => {
                   {activeTab === 'alarms' && (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
-                        <label className="inline-flex items-center space-x-2 text-xs text-[#334155] cursor-pointer">
+                        <label className="inline-flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={onlyUnacked}
                             onChange={(e) => setOnlyUnacked(e.target.checked)}
-                            className="rounded border-[#CBD5E1]"
+                            className="rounded border-slate-300"
                           />
                           <span>Show unacknowledged alarms only</span>
                         </label>
-                        <span className="text-xs text-[#64748B]">{visibleAlarms.length} events</span>
+                        <span className="text-xs text-slate-500">{visibleAlarms.length} events</span>
                       </div>
 
                       {visibleAlarms.length === 0 ? (
-                        <div className="py-10 text-center text-sm text-[#64748B]">No SNMP trap/port alarms recorded.</div>
+                        <div className="py-10 text-center text-sm text-slate-500">No SNMP trap/port alarms recorded.</div>
                       ) : (
                         <div className="space-y-2 max-h-[420px] overflow-y-auto">
                           {visibleAlarms.map((alarm) => (
@@ -1792,8 +1793,8 @@ export const SnmpMonitoringPage: React.FC = () => {
                               key={alarm._id}
                               className={`flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border ${
                                 alarm.acknowledged
-                                  ? 'bg-[#F8FAFC] border-[#E2E8F0] opacity-75'
-                                  : 'bg-white border-[#FECACA]'
+                                  ? 'bg-slate-50 border-slate-200 opacity-75'
+                                  : 'bg-white border-rose-200'
                               }`}
                             >
                               <div className="space-y-1">
@@ -1809,21 +1810,21 @@ export const SnmpMonitoringPage: React.FC = () => {
                                   >
                                     {alarm.eventType}
                                   </Badge>
-                                  <span className="text-sm font-semibold text-[#0F172A]">{alarm.targetName}</span>
+                                  <span className="text-sm font-semibold text-slate-900">{alarm.targetName}</span>
                                   {alarm.interfaceName && (
-                                    <span className="text-xs font-mono text-[#64748B]">[{alarm.interfaceName}]</span>
+                                    <span className="text-xs font-mono text-slate-500">[{alarm.interfaceName}]</span>
                                   )}
-                                  {alarm.areaTag && <span className="text-xs text-[#64748B]">• {alarm.areaTag}</span>}
+                                  {alarm.areaTag && <span className="text-xs text-slate-500">• {alarm.areaTag}</span>}
                                 </div>
-                                <p className="text-xs text-[#334155]">{alarm.message}</p>
-                                <div className="text-[11px] text-[#64748B]">
+                                <p className="text-xs text-slate-700">{alarm.message}</p>
+                                <div className="text-xs text-slate-500">
                                   {new Date(alarm.createdAt).toLocaleString()} • Source: {alarm.sourceIp}
                                 </div>
                               </div>
 
                               <div>
                                 {alarm.acknowledged ? (
-                                  <span className="inline-flex items-center text-xs text-[#047857] font-medium">
+                                  <span className="inline-flex items-center text-xs text-emerald-700 font-medium">
                                     <CheckCircle2 className="w-4 h-4 mr-1" /> Acknowledged
                                   </span>
                                 ) : (
@@ -1867,11 +1868,11 @@ export const SnmpMonitoringPage: React.FC = () => {
               required
             />
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1.5">Device Role</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Device Role</label>
               <select
                 value={form.deviceRole}
                 onChange={(e) => setForm({ ...form, deviceRole: e.target.value })}
-                className="w-full bg-white border border-[#CBD5E1] rounded-lg px-3 py-2 text-sm text-[#0F172A]"
+                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900"
               >
                 <option value="OLT">OLT (GPON / EPON)</option>
                 <option value="BNG_MIKROTIK">MikroTik / BNG</option>
@@ -1884,11 +1885,11 @@ export const SnmpMonitoringPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1.5">Vendor</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Vendor</label>
               <select
                 value={form.vendor}
                 onChange={(e) => setForm({ ...form, vendor: e.target.value })}
-                className="w-full bg-white border border-[#CBD5E1] rounded-lg px-3 py-2 text-sm text-[#0F172A]"
+                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900"
               >
                 <option value="SYROTECH">Syrotech</option>
                 <option value="VSOL">V-SOL</option>
@@ -1929,24 +1930,24 @@ export const SnmpMonitoringPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1.5">Collection Architecture</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Collection Architecture</label>
               <select
                 value={form.collectionMode}
                 onChange={(e) => setForm({ ...form, collectionMode: e.target.value })}
-                className="w-full bg-white border border-[#CBD5E1] rounded-lg px-3 py-2 text-sm text-[#0F172A]"
+                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900"
               >
                 <option value="DIRECT_POLL">Direct Server Poll (Public IP / WireGuard VPN)</option>
                 <option value="LOCAL_AGENT">Private LAN Local Agent (Behind ISP NAT)</option>
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Link to Fiber GIS OLT (Optional)
               </label>
               <select
                 value={form.oltId}
                 onChange={(e) => setForm({ ...form, oltId: e.target.value })}
-                className="w-full bg-white border border-[#CBD5E1] rounded-lg px-3 py-2 text-sm text-[#0F172A]"
+                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900"
               >
                 <option value="">-- Standalone / Unlinked --</option>
                 {olts.map((o: any) => (
@@ -1960,11 +1961,11 @@ export const SnmpMonitoringPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1.5">SNMP Version</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">SNMP Version</label>
               <select
                 value={form.snmpVersion}
                 onChange={(e) => setForm({ ...form, snmpVersion: e.target.value })}
-                className="w-full bg-white border border-[#CBD5E1] rounded-lg px-3 py-2 text-sm text-[#0F172A]"
+                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900"
               >
                 <option value="v2c">SNMP v2c (64-bit Recommended)</option>
                 <option value="v1">SNMP v1</option>
@@ -1994,13 +1995,13 @@ export const SnmpMonitoringPage: React.FC = () => {
           </div>
 
           {form.snmpVersion === 'v3' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F8FAFC] p-3 rounded-xl border border-[#E2E8F0]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1.5">Auth Protocol</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Auth Protocol</label>
                 <select
                   value={form.v3AuthProtocol}
                   onChange={(e) => setForm({ ...form, v3AuthProtocol: e.target.value })}
-                  className="w-full bg-white border border-[#CBD5E1] rounded-lg px-3 py-2 text-sm text-[#0F172A]"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900"
                 >
                   <option value="sha">SHA (SHA_AUTH)</option>
                   <option value="md5">MD5</option>
@@ -2014,11 +2015,11 @@ export const SnmpMonitoringPage: React.FC = () => {
                 onChange={(e) => setForm({ ...form, v3AuthKey: e.target.value })}
               />
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1.5">Privacy Protocol</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Privacy Protocol</label>
                 <select
                   value={form.v3PrivProtocol}
                   onChange={(e) => setForm({ ...form, v3PrivProtocol: e.target.value })}
-                  className="w-full bg-white border border-[#CBD5E1] rounded-lg px-3 py-2 text-sm text-[#0F172A]"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900"
                 >
                   <option value="des">DES (DES_PRIV - Syrotech)</option>
                   <option value="aes">AES (AES-128)</option>
@@ -2038,8 +2039,8 @@ export const SnmpMonitoringPage: React.FC = () => {
             <div
               className={`rounded-xl border p-3 text-xs space-y-1 ${
                 testResult.success
-                  ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
-                  : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : 'bg-rose-50 border-rose-200 text-rose-700'
               }`}
             >
               <div className="flex items-center justify-between font-semibold">
@@ -2053,8 +2054,8 @@ export const SnmpMonitoringPage: React.FC = () => {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2E8F0]">
-            <span className="inline-flex items-center text-xs text-[#047857] font-medium">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
+            <span className="inline-flex items-center text-xs text-emerald-700 font-medium">
               <Lock className="w-3.5 h-3.5 mr-1" />
               Read-Only SNMP only (No Telnet/SSH or SNMP SET)
             </span>
@@ -2089,7 +2090,7 @@ export const SnmpMonitoringPage: React.FC = () => {
         maxWidth="2xl"
       >
         <div className="space-y-4">
-          <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl p-3 text-xs text-[#1D4ED8] space-y-1">
+          <div className="bg-brand-50 border border-brand-200 rounded-xl p-3 text-xs text-brand-700 space-y-1">
             <p className="font-semibold">Quick Start on Local LAN Machine / NOC Server:</p>
             <p className="font-mono">
               1. npm install net-snmp &nbsp;|&nbsp; 2. Download {agentModal.filename} &nbsp;|&nbsp; 3. node{' '}
@@ -2098,17 +2099,17 @@ export const SnmpMonitoringPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-2.5">
-              <div className="font-semibold text-[#64748B]">HTTPS Ingest Endpoint</div>
-              <div className="font-mono text-[#0F172A] break-all mt-0.5">{agentModal.ingestUrl}</div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+              <div className="font-semibold text-slate-500">HTTPS Ingest Endpoint</div>
+              <div className="font-mono text-slate-900 break-all mt-0.5">{agentModal.ingestUrl}</div>
             </div>
-            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-2.5">
-              <div className="font-semibold text-[#64748B]">Unique Target Agent Token</div>
-              <div className="font-mono text-[#0F172A] break-all mt-0.5">{agentModal.agentToken}</div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+              <div className="font-semibold text-slate-500">Unique Target Agent Token</div>
+              <div className="font-mono text-slate-900 break-all mt-0.5">{agentModal.agentToken}</div>
             </div>
           </div>
 
-          <pre className="bg-[#0F172A] text-[#E2E8F0] p-3 rounded-xl text-xs overflow-x-auto max-h-64">
+          <pre className="bg-slate-900 text-slate-200 p-3 rounded-xl text-xs overflow-x-auto max-h-64">
             {agentModal.script}
           </pre>
 
@@ -2159,7 +2160,7 @@ export const SnmpMonitoringPage: React.FC = () => {
             />
           </div>
 
-          <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-xl p-3 text-xs text-[#B45309] space-y-1">
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-700 space-y-1">
             <p className="font-semibold">Why external UDP {mikrotikCfg.externalUdpPort || '2161'} instead of 161?</p>
             <p>
               Many upstream ISPs block incoming UDP 161 against DDoS scanners. Forwarding UDP{' '}
@@ -2169,7 +2170,7 @@ export const SnmpMonitoringPage: React.FC = () => {
             </p>
           </div>
 
-          <pre className="bg-[#0F172A] text-[#E2E8F0] p-3 rounded-xl text-xs overflow-x-auto">
+          <pre className="bg-slate-900 text-slate-200 p-3 rounded-xl text-xs overflow-x-auto">
 {`/ip firewall address-list
 add list=acs-snmp-cloud address=${mikrotikCfg.vpsIp.trim() || '<YOUR_ACS_VPS_IP>'} comment="ACS Read-Only SNMP"
 
@@ -2229,7 +2230,7 @@ add chain=dstnat action=dst-nat protocol=udp dst-port=${mikrotikCfg.externalUdpP
                 key={oid}
                 type="button"
                 onClick={() => handleProbeOid(oid)}
-                className="px-2 py-1 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-[#EFF6FF] text-[#334155]"
+                className="px-2 py-1 rounded-md bg-slate-50 border border-slate-200 hover:bg-brand-50 text-slate-700"
               >
                 {lbl} ({oid})
               </button>
@@ -2237,7 +2238,7 @@ add chain=dstnat action=dst-nat protocol=udp dst-port=${mikrotikCfg.externalUdpP
           </div>
 
           {oidModal.discoveryJson && (
-            <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl p-3 text-xs text-[#047857] space-y-2">
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-700 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div>
@@ -2285,7 +2286,7 @@ add chain=dstnat action=dst-nat protocol=udp dst-port=${mikrotikCfg.externalUdpP
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(oidModal.discoveryJson.tablePrefixes || {}).map(([p, cnt]: any) => (
-                  <span key={p} className="bg-white px-2 py-0.5 rounded border border-[#A7F3D0] font-mono text-[11px]">
+                  <span key={p} className="bg-white px-2 py-0.5 rounded border border-emerald-200 font-mono text-xs">
                     {p} ({cnt})
                   </span>
                 ))}
@@ -2294,21 +2295,21 @@ add chain=dstnat action=dst-nat protocol=udp dst-port=${mikrotikCfg.externalUdpP
           )}
 
           {oidModal.error && (
-            <div className="p-2.5 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
               {oidModal.error}
             </div>
           )}
 
-          <div className="bg-[#0F172A] text-[#E2E8F0] rounded-xl p-3 max-h-72 overflow-y-auto font-mono text-xs space-y-1">
+          <div className="bg-slate-900 text-slate-200 rounded-xl p-3 max-h-72 overflow-y-auto font-mono text-xs space-y-1">
             {oidModal.loading ? (
-              <div className="text-[#94A3B8]">Walking {oidModal.oid} (Read-Only)...</div>
+              <div className="text-slate-400">Walking {oidModal.oid} (Read-Only)...</div>
             ) : oidModal.rows.length === 0 ? (
-              <div className="text-[#94A3B8]">No OID rows returned for {oidModal.oid}.</div>
+              <div className="text-slate-400">No OID rows returned for {oidModal.oid}.</div>
             ) : (
               oidModal.rows.map((r, i) => (
-                <div key={i} className="flex justify-between gap-3 border-b border-[#1E293B] pb-0.5">
-                  <span className="text-[#38BDF8] break-all">{r.oid}</span>
-                  <span className="text-[#A7F3D0] shrink-0">{r.text || r.num}</span>
+                <div key={i} className="flex justify-between gap-3 border-b border-slate-800 pb-0.5">
+                  <span className="text-brand-400 break-all">{r.oid}</span>
+                  <span className="text-emerald-200 shrink-0">{r.text || r.num}</span>
                 </div>
               ))
             )}

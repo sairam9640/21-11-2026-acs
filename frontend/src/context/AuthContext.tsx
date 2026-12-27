@@ -72,6 +72,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initAuth();
   }, []);
 
+  useEffect(() => {
+    const onExpired = () => logout();
+    window.addEventListener('auth:expired', onExpired);
+    return () => window.removeEventListener('auth:expired', onExpired);
+  }, []);
+
   const login = (token: string, newUser: UserContext, newTenant?: TenantContext) => {
     api.setToken(token);
     setUser(newUser);
@@ -120,6 +126,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setImpersonatedTenant(null);
     setIsImpersonating(false);
     api.setImpersonation(false, null);
+    api.setTenantSlug(null);
   };
 
   return (

@@ -20,46 +20,46 @@ export interface StatCardProps {
 
 const VARIANT_STYLES = {
   sky: {
-    ringBg: 'bg-[#EFF6FF] border-[#93C5FD] text-[#2563EB]',
+    ringBg: 'bg-brand-50 border-brand-300 text-brand-600',
     waveFill: '#DBEAFE',
     waveStroke: '#93C5FD',
-    trendUp: 'text-[#10B981]',
+    trendUp: 'text-emerald-600',
   },
   emerald: {
-    ringBg: 'bg-[#ECFDF5] border-[#6EE7B7] text-[#10B981]',
+    ringBg: 'bg-emerald-50 border-emerald-300 text-emerald-600',
     waveFill: '#D1FAE5',
     waveStroke: '#6EE7B7',
-    trendUp: 'text-[#10B981]',
+    trendUp: 'text-emerald-600',
   },
   rose: {
-    ringBg: 'bg-[#FEF2F2] border-[#FCA5A5] text-[#EF4444]',
+    ringBg: 'bg-rose-50 border-rose-300 text-rose-600',
     waveFill: '#FEE2E2',
     waveStroke: '#FCA5A5',
-    trendUp: 'text-[#10B981]',
+    trendUp: 'text-emerald-600',
   },
   amber: {
-    ringBg: 'bg-[#FFFBEB] border-[#FCD34D] text-[#F59E0B]',
+    ringBg: 'bg-amber-50 border-[#FCD34D] text-amber-500',
     waveFill: '#FEF3C7',
     waveStroke: '#FCD34D',
-    trendUp: 'text-[#10B981]',
+    trendUp: 'text-emerald-600',
   },
   purple: {
-    ringBg: 'bg-[#F5F3FF] border-[#C4B5FD] text-[#8B5CF6]',
+    ringBg: 'bg-violet-50 border-[#C4B5FD] text-violet-500',
     waveFill: '#EDE9FE',
     waveStroke: '#C4B5FD',
-    trendUp: 'text-[#10B981]',
+    trendUp: 'text-emerald-600',
   },
   teal: {
-    ringBg: 'bg-[#ECFEFF] border-[#67E8F9] text-[#0891B2]',
+    ringBg: 'bg-[#ECFEFF] border-[#67E8F9] text-brand-700',
     waveFill: '#CFFAFE',
     waveStroke: '#67E8F9',
-    trendUp: 'text-[#10B981]',
+    trendUp: 'text-emerald-600',
   },
   slate: {
-    ringBg: 'bg-[#F8FAFC] border-[#CBD5E1] text-[#475569]',
+    ringBg: 'bg-slate-50 border-slate-300 text-slate-600',
     waveFill: '#F1F5F9',
     waveStroke: '#CBD5E1',
-    trendUp: 'text-[#10B981]',
+    trendUp: 'text-emerald-600',
   },
 };
 
@@ -80,8 +80,8 @@ export const StatCard: React.FC<StatCardProps> = ({
   return (
     <div
       onClick={onClick}
-      className={`relative overflow-hidden bg-white border border-[#E2E8F0] rounded-xl px-4 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] transition-all duration-150 ${
-        onClick ? 'cursor-pointer hover:border-[#BFDBFE] hover:shadow-[0_4px_12px_rgba(37,99,235,0.08)]' : ''
+      className={`relative overflow-hidden bg-white border border-slate-200 rounded-xl px-4 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] transition-all duration-150 ${
+        onClick ? 'cursor-pointer hover:border-brand-200 hover:shadow-[0_4px_12px_rgba(37,99,235,0.08)]' : ''
       } ${className}`}
     >
       <div className="relative z-10 flex items-center space-x-3.5">
@@ -92,20 +92,20 @@ export const StatCard: React.FC<StatCardProps> = ({
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-[#64748B] truncate">{title}</p>
+          <p className="text-xs font-medium text-slate-500 truncate">{title}</p>
           <div className="mt-0.5 flex items-baseline flex-wrap gap-x-1.5">
-            <span className="text-2xl font-bold text-[#0F172A] tracking-tight tabular-nums leading-tight">
+            <span className="text-2xl font-semibold text-slate-900 tracking-tight tabular-nums leading-tight">
               {value}
             </span>
             {percentage && (
-              <span className="text-xs font-medium text-[#64748B] tabular-nums">
+              <span className="text-xs font-medium text-slate-500 tabular-nums">
                 ({percentage})
               </span>
             )}
             {trend && (
               <span
                 className={`text-xs font-semibold tabular-nums ${
-                  trend.isPositive ? 'text-[#10B981]' : 'text-[#EF4444]'
+                  trend.isPositive ? 'text-emerald-600' : 'text-rose-600'
                 }`}
               >
                 {trend.isPositive ? '↑' : '↓'} {trend.value}
@@ -113,7 +113,7 @@ export const StatCard: React.FC<StatCardProps> = ({
             )}
           </div>
           {subtitle && (
-            <p className="mt-0.5 text-[11px] text-[#64748B] truncate">{subtitle}</p>
+            <p className="mt-0.5 text-xs text-slate-500 truncate">{subtitle}</p>
           )}
         </div>
       </div>

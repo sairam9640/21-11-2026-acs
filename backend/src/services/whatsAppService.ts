@@ -935,43 +935,6 @@ export class WhatsAppService {
   }
 
   /**
-   * Manually confirm or pair session (for testing / manual override)
-   */
-  static async confirmPairing(
-    phone?: string,
-    deviceInfo?: string
-  ): Promise<IWhatsAppSettings> {
-    this.currentQrDataUrl = null;
-    this.currentRawQr = null;
-
-    const evoState = await EvolutionApiClient.getConnectionState().catch(() => ({ state: 'close', phone: undefined }));
-    const rawId = this.sock?.user?.id || '';
-    const phoneNum = rawId ? (rawId.split(':')[0] || rawId.split('@')[0]) : '';
-    const activePhone = phone || evoState.phone || (phoneNum ? `+${phoneNum}` : undefined);
-    const isConnected = Boolean(evoState.state === 'open' || this.sock?.user || phone);
-
-    const updated = await SystemSetting.findOneAndUpdate(
-      { key: 'global_config' },
-      {
-        $set: {
-          'whatsapp.status': isConnected ? 'CONNECTED' : 'DISCONNECTED',
-          'whatsapp.connectedPhone': activePhone,
-          'whatsapp.deviceInfo': deviceInfo || (evoState.state === 'open' ? 'Evolution API WhatsApp Engine (Linux VPS)' : 'WhatsApp Web Multi-Device'),
-          'whatsapp.lastConnectedAt': isConnected ? new Date() : undefined,
-          'whatsapp.updatedAt': new Date(),
-        },
-        $unset: {
-          'whatsapp.qrCodeDataUrl': '',
-          'whatsapp.qrCodeRaw': '',
-        },
-      },
-      { new: true, upsert: true }
-    );
-
-    return updated.whatsapp;
-  }
-
-  /**
    * Disconnects active WhatsApp session & clears auth keys
    */
   static async disconnectSession(): Promise<IWhatsAppSettings> {
@@ -1092,7 +1055,7 @@ export class WhatsAppService {
     }
 
     if (!sentViaRealEngine) {
-      console.log(`[WhatsAppService] Dispatched WhatsApp OTP [${otpCode}] to [${phone}] (Session Status: ${session.status})`);
+      console.log(`[WhatsAppService] Dispatched WhatsApp OTP to [${phone}] (Session Status: ${session.status})`);
     }
 
     // Record notification audit log
@@ -1595,30 +1558,6 @@ export class WhatsAppService {
     } catch (err: any) {
       return { success: false, error: err.message };
     }
-  }
-
-  static async confirmTenantPairing(
-    tenantId: string,
-    phone?: string,
-    deviceInfo?: string
-  ): Promise<any> {
-    const tenant = await Tenant.findById(tenantId);
-    if (!tenant) throw new Error('Tenant not found');
-
-    const targetPhone = phone || tenant.owner?.phone || '';
-    tenant.whatsapp = {
-      status: 'CONNECTED',
-      phone: targetPhone,
-      deviceInfo: deviceInfo || 'Mac OS (Desktop)',
-      pairedAt: new Date(),
-      lastSeen: new Date(),
-      qrCodeDataUrl: undefined,
-      qrCodeRaw: undefined,
-    };
-
-    await tenant.save();
-    console.log(`[WhatsAppService] Operator Tenant [${tenant.slug}] successfully paired WhatsApp number: ${targetPhone}`);
-    return tenant.whatsapp;
   }
 
   static async disconnectTenantSession(tenantId: string): Promise<any> {

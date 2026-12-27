@@ -291,7 +291,9 @@ describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test S
     const enableIdx = spvResponseXml!.indexOf('Enable');
     const userIdx = spvResponseXml!.indexOf('Username');
     const passIdx = spvResponseXml!.indexOf('Password');
-    const vlanIdx = spvResponseXml!.indexOf('WANEponLinkConfig');
+    // This router reports its VLAN as WANPPPConnection.N.VLANID, so the new connection must use that same setting
+    const vlanIdx = spvResponseXml!.indexOf('WANConnectionDevice.3.WANPPPConnection.1.VLANID');
+    expect(spvResponseXml).toMatch(/WANPPPConnection\.1\.VLANID<\/Name>\s*<Value[^>]*>300</);
 
     expect(enableIdx).toBeGreaterThan(0);
     expect(userIdx).toBeGreaterThan(enableIdx);

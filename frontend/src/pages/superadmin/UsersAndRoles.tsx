@@ -255,12 +255,12 @@ export const UsersAndRoles: React.FC = () => {
       header: 'Full Name / Email',
       accessor: (u) => (
         <div className="flex items-center space-x-3">
-          <div className="w-9 h-9 rounded-xl bg-[#F1F5F9] border border-[#CBD5E1] flex items-center justify-center text-[#334155] shrink-0 font-bold text-xs uppercase">
+          <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-300 flex items-center justify-center text-slate-700 shrink-0 font-semibold text-xs uppercase">
             {u.fullName?.charAt(0) || 'U'}
           </div>
           <div>
-            <p className="font-semibold text-[#0F172A]">{u.fullName}</p>
-            <p className="text-xs text-[#64748B] font-mono">{u.email}</p>
+            <p className="font-semibold text-slate-900">{u.fullName}</p>
+            <p className="text-xs text-slate-500 font-mono">{u.email}</p>
           </div>
         </div>
       ),
@@ -268,8 +268,8 @@ export const UsersAndRoles: React.FC = () => {
     {
       header: 'Mobile Phone',
       accessor: (u) => (
-        <div className="flex items-center space-x-1.5 text-xs font-mono text-[#334155]">
-          <Smartphone className="w-3.5 h-3.5 text-[#047857] shrink-0" />
+        <div className="flex items-center space-x-1.5 text-xs font-mono text-slate-700">
+          <Smartphone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
           <span>{u.phone || 'N/A'}</span>
         </div>
       ),
@@ -277,7 +277,7 @@ export const UsersAndRoles: React.FC = () => {
     {
       header: 'Tenant Context',
       accessor: (u) => (
-        <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[#1677FF]">
+        <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-brand-50 border border-brand-200 text-brand-600">
           {u.tenantId?.displayName || (u.role === 'super_admin' ? 'Global Super Admin' : 'None')}
         </span>
       ),
@@ -304,7 +304,7 @@ export const UsersAndRoles: React.FC = () => {
     {
       header: 'Last Active',
       accessor: (u) => (
-        <span className="text-xs text-[#64748B]">
+        <span className="text-xs text-slate-500">
           {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never'}
         </span>
       ),
@@ -319,7 +319,7 @@ export const UsersAndRoles: React.FC = () => {
             onClick={() => openEditModal(u)}
             className="text-xs px-2.5 py-1 h-8"
           >
-            <Edit2 className="w-3.5 h-3.5 mr-1 text-[#1677FF]" />
+            <Edit2 className="w-3.5 h-3.5 mr-1 text-brand-600" />
             <span>Edit</span>
           </Button>
 
@@ -337,7 +337,7 @@ export const UsersAndRoles: React.FC = () => {
             <button
               onClick={() => openDeleteModal(u)}
               title="Delete User"
-              className="p-1.5 rounded-lg text-[#64748B] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition"
+              className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition"
             >
               <Trash2 className="w-4 h-4" />
             </button>
@@ -361,7 +361,7 @@ export const UsersAndRoles: React.FC = () => {
     >
       <div className="space-y-6">
         {/* Search and Filters Bar */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-[#E2E8F0]">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-xl border border-slate-200">
           <form onSubmit={handleSearchSubmit} className="flex items-center space-x-2 w-full sm:w-80">
             <Input
               placeholder="Search by name, email, or phone..."
@@ -377,11 +377,11 @@ export const UsersAndRoles: React.FC = () => {
           <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
             {/* Role Filter */}
             <div className="flex items-center space-x-2 text-xs">
-              <span className="text-[#64748B]">Role:</span>
+              <span className="text-slate-500">Role:</span>
               <select
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
-                className="bg-[#F1F5F9] border border-[#CBD5E1] text-[#1E293B] rounded-xl px-3 py-1.5 text-xs focus:ring-2 focus:ring-sky-500 outline-none"
+                className="bg-slate-100 border border-slate-300 text-slate-800 rounded-xl px-3 py-1.5 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
               >
                 <option value="all">All Roles</option>
                 {AVAILABLE_ROLES.map((r) => (
@@ -394,11 +394,11 @@ export const UsersAndRoles: React.FC = () => {
 
             {/* Status Filter */}
             <div className="flex items-center space-x-2 text-xs">
-              <span className="text-[#64748B]">Status:</span>
+              <span className="text-slate-500">Status:</span>
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="bg-[#F1F5F9] border border-[#CBD5E1] text-[#1E293B] rounded-xl px-3 py-1.5 text-xs focus:ring-2 focus:ring-sky-500 outline-none"
+                className="bg-slate-100 border border-slate-300 text-slate-800 rounded-xl px-3 py-1.5 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
               >
                 <option value="all">All Statuses</option>
                 <option value="active">Active</option>
@@ -435,8 +435,8 @@ export const UsersAndRoles: React.FC = () => {
         maxWidth="lg"
       >
         {formError && (
-          <div className="mb-4 p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs flex items-center space-x-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-[#B91C1C]" />
+          <div className="mb-4 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-700" />
             <span>{formError}</span>
           </div>
         )}
@@ -476,11 +476,11 @@ export const UsersAndRoles: React.FC = () => {
             />
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#334155]">User Role</label>
+              <label className="block text-xs font-semibold text-slate-700">User Role</label>
               <select
                 value={formData.role}
                 onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                className="w-full bg-[#F8FAFC] border border-[#CBD5E1] text-[#0F172A] rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-sky-500 outline-none"
+                className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
               >
                 {AVAILABLE_ROLES.map((r) => (
                   <option key={r.value} value={r.value}>
@@ -493,11 +493,11 @@ export const UsersAndRoles: React.FC = () => {
 
           {formData.role !== 'super_admin' && (
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#334155]">Assigned ISP Tenant Context</label>
+              <label className="block text-xs font-semibold text-slate-700">Assigned ISP Tenant Context</label>
               <select
                 value={formData.tenantId}
                 onChange={(e) => setFormData({ ...formData, tenantId: e.target.value })}
-                className="w-full bg-[#F8FAFC] border border-[#CBD5E1] text-[#0F172A] rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-sky-500 outline-none"
+                className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
                 required
               >
                 <option value="">Select Tenant...</option>
@@ -511,11 +511,11 @@ export const UsersAndRoles: React.FC = () => {
           )}
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-[#334155]">Account Status</label>
+            <label className="block text-xs font-semibold text-slate-700">Account Status</label>
             <select
               value={formData.status}
               onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-              className="w-full bg-[#F8FAFC] border border-[#CBD5E1] text-[#0F172A] rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-sky-500 outline-none"
+              className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
             >
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
@@ -532,7 +532,7 @@ export const UsersAndRoles: React.FC = () => {
             icon={Lock}
           />
 
-          <div className="pt-4 flex items-center justify-end space-x-3 border-t border-[#E2E8F0]">
+          <div className="pt-4 flex items-center justify-end space-x-3 border-t border-slate-200">
             <Button
               type="button"
               variant="outline"
@@ -556,8 +556,8 @@ export const UsersAndRoles: React.FC = () => {
         maxWidth="lg"
       >
         {formError && (
-          <div className="mb-4 p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs flex items-center space-x-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-[#B91C1C]" />
+          <div className="mb-4 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-700" />
             <span>{formError}</span>
           </div>
         )}
@@ -594,11 +594,11 @@ export const UsersAndRoles: React.FC = () => {
             />
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#334155]">User Role</label>
+              <label className="block text-xs font-semibold text-slate-700">User Role</label>
               <select
                 value={formData.role}
                 onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                className="w-full bg-[#F8FAFC] border border-[#CBD5E1] text-[#0F172A] rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-sky-500 outline-none"
+                className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
               >
                 {AVAILABLE_ROLES.map((r) => (
                   <option key={r.value} value={r.value}>
@@ -611,11 +611,11 @@ export const UsersAndRoles: React.FC = () => {
 
           {formData.role !== 'super_admin' && (
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#334155]">Assigned ISP Tenant Context</label>
+              <label className="block text-xs font-semibold text-slate-700">Assigned ISP Tenant Context</label>
               <select
                 value={formData.tenantId}
                 onChange={(e) => setFormData({ ...formData, tenantId: e.target.value })}
-                className="w-full bg-[#F8FAFC] border border-[#CBD5E1] text-[#0F172A] rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-sky-500 outline-none"
+                className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
               >
                 <option value="">Select Tenant...</option>
                 {tenants.map((t) => (
@@ -628,11 +628,11 @@ export const UsersAndRoles: React.FC = () => {
           )}
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-[#334155]">Account Status</label>
+            <label className="block text-xs font-semibold text-slate-700">Account Status</label>
             <select
               value={formData.status}
               onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-              className="w-full bg-[#F8FAFC] border border-[#CBD5E1] text-[#0F172A] rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-sky-500 outline-none"
+              className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-brand-500 outline-none"
             >
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
@@ -649,7 +649,7 @@ export const UsersAndRoles: React.FC = () => {
             icon={Lock}
           />
 
-          <div className="pt-4 flex items-center justify-end space-x-3 border-t border-[#E2E8F0]">
+          <div className="pt-4 flex items-center justify-end space-x-3 border-t border-slate-200">
             <Button
               type="button"
               variant="outline"
@@ -674,7 +674,7 @@ export const UsersAndRoles: React.FC = () => {
       >
         <div className="space-y-4">
           {formError && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs">
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
               {formError}
             </div>
           )}
@@ -684,9 +684,9 @@ export const UsersAndRoles: React.FC = () => {
             </div>
           )}
 
-          <div className="p-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] space-y-2.5 text-xs">
-            <p className="font-bold text-[#0F172A]">Step 1: Send 6-digit OTP to Operator (WhatsApp + Email)</p>
-            <p className="text-[#475569]">
+          <div className="p-3.5 rounded-xl bg-brand-50 border border-brand-200 space-y-2.5 text-xs">
+            <p className="font-semibold text-slate-900">Step 1: Send 6-digit OTP to Operator (WhatsApp + Email)</p>
+            <p className="text-slate-600">
               The operator can use this OTP either to log in directly via OTP or to set a new password from the login screen / below.
             </p>
             <Button
@@ -701,8 +701,8 @@ export const UsersAndRoles: React.FC = () => {
             </Button>
           </div>
 
-          <form onSubmit={handleAdminResetPassword} className="space-y-3 border-t border-[#E2E8F0] pt-3">
-            <p className="text-xs font-bold text-[#0F172A]">Step 2 (Optional): Set / Reset Password from Admin Panel</p>
+          <form onSubmit={handleAdminResetPassword} className="space-y-3 border-t border-slate-200 pt-3">
+            <p className="text-xs font-semibold text-slate-900">Step 2 (Optional): Set / Reset Password from Admin Panel</p>
             <Input
               label="OTP Code (Leave blank to override directly as Super Admin)"
               placeholder="Optional 6-digit OTP"
@@ -739,11 +739,11 @@ export const UsersAndRoles: React.FC = () => {
         maxWidth="sm"
       >
         <div className="space-y-4">
-          <p className="text-xs text-[#334155] leading-relaxed">
-            Are you sure you want to delete user <strong className="text-[#0F172A]">{selectedUser?.fullName}</strong> ({selectedUser?.email})? This action will permanently revoke access and cannot be undone.
+          <p className="text-xs text-slate-700 leading-relaxed">
+            Are you sure you want to delete user <strong className="text-slate-900">{selectedUser?.fullName}</strong> ({selectedUser?.email})? This action will permanently revoke access and cannot be undone.
           </p>
 
-          <div className="flex items-center justify-end space-x-3 pt-4 border-t border-[#E2E8F0]">
+          <div className="flex items-center justify-end space-x-3 pt-4 border-t border-slate-200">
             <Button
               variant="outline"
               onClick={() => setIsDeleteModalOpen(false)}

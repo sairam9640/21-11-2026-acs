@@ -8,6 +8,11 @@ import { CustomerPlanService } from './customerPlanService.js';
 import { PlanNotificationService } from './planNotificationService.js';
 import { recordAuditLog } from '../middleware/audit.js';
 
+/** Gateways with a real order API behind them. The rest can store credentials but cannot take payments yet. */
+export const ONLINE_CHECKOUT_GATEWAYS: PaymentGatewayType[] = ['RAZORPAY'];
+
+const RAZORPAY_API = 'https://api.razorpay.com/v1';
+
 export class WebhookSignatureError extends Error {
   statusCode: number;
   constructor(message: string, statusCode = 401) {
@@ -195,9 +200,13 @@ export class PaymentGatewayService {
       throw new Error(`Payment Gateway "${params.gateway}" is not configured or enabled for this operator.`);
     }
 
+    if (!ONLINE_CHECKOUT_GATEWAYS.includes(params.gateway)) {
+      throw new Error(`Online checkout through ${config.displayName || params.gateway} is not available yet. Please choose another payment method.`);
+    }
+
     const credentials = GatewayCrypto.decrypt(config.encryptedCredentials);
     const transactionId = `TXN-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const orderId = `${params.gateway.toLowerCase()}_ord_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const orderId = await this.createRazorpayOrder(credentials, params.amount, transactionId);
     const idempotencyKey = `${customer._id}_${transactionId}_${params.amount}`;
 
     // Create Initial Payment Transaction Record
@@ -242,17 +251,6 @@ export class PaymentGatewayService {
 
     if (params.gateway === 'RAZORPAY') {
       gatewayData.razorpayKey = credentials.keyId;
-    } else if (params.gateway === 'CASHFREE') {
-      gatewayData.paymentSessionId = `session_${orderId}`;
-    } else if (params.gateway === 'PHONEPE') {
-      gatewayData.merchantId = credentials.merchantId;
-      gatewayData.redirectUrl = `/customer/billing/payment-success?txn=${transactionId}`;
-    } else if (params.gateway === 'PAYTM') {
-      gatewayData.mid = credentials.merchantId;
-      gatewayData.txnToken = `ptm_tok_${orderId}`;
-    } else if (params.gateway === 'STRIPE') {
-      gatewayData.publishableKey = credentials.publishableKey;
-      gatewayData.checkoutUrl = `/customer/billing/stripe-checkout?txn=${transactionId}`;
     }
 
     return {
@@ -265,6 +263,102 @@ export class PaymentGatewayService {
       checkoutUrl: gatewayData.checkoutUrl,
       gatewayData,
     };
+  }
+
+  private static async razorpayRequest(credentials: Record<string, any>, path: string, body?: unknown): Promise<any> {
+    if (!credentials.keyId || !credentials.keySecret) throw new Error('Razorpay Key ID and Key Secret are not configured.');
+    const response = await fetch(`${RAZORPAY_API}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${credentials.keyId}:${credentials.keySecret}`).toString('base64')}`,
+        'Content-Type': 'application/json',
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(`Razorpay: ${data?.error?.description || `request failed (${response.status})`}`);
+    return data;
+  }
+
+  private static async createRazorpayOrder(credentials: Record<string, any>, amount: number, receipt: string): Promise<string> {
+    const order = await this.razorpayRequest(credentials, '/orders', {
+      amount: Math.round(amount * 100),
+      currency: 'INR',
+      receipt,
+    });
+    if (!order?.id) throw new Error('Razorpay did not return an order.');
+    return order.id;
+  }
+
+  /**
+   * Marks a payment successful and renews the plan. The status change is a single conditional update,
+   * so a repeated webhook or a second click can never renew the same payment twice.
+   */
+  static async settleTransaction(
+    transaction: IPaymentTransaction,
+    details: { gatewayTransactionId: string; rawGatewayResponse?: any; paymentMode: string },
+    actor: { id: string; email: string; role: string }
+  ): Promise<boolean> {
+    const claimed = await PaymentTransaction.findOneAndUpdate(
+      { _id: transaction._id, status: { $in: ['INITIATED', 'PENDING', 'FAILED'] } },
+      {
+        $set: {
+          status: 'SUCCESS',
+          gatewayTransactionId: details.gatewayTransactionId,
+          ...(details.rawGatewayResponse ? { rawGatewayResponse: details.rawGatewayResponse } : {}),
+        },
+        $unset: { failureReason: 1 },
+      },
+      { new: true }
+    );
+    if (!claimed) return false;
+
+    await CustomerPlanService.renewCustomerPlan({
+      tenantId: claimed.tenantId,
+      customerId: claimed.customerId,
+      billingCycleDays: claimed.metadata?.validityDays || 30,
+      paymentAmount: claimed.amount,
+      paymentReference: claimed.transactionId,
+      paymentMode: details.paymentMode,
+      actor,
+    }).catch((e) => console.error(`[Payments] ${claimed.transactionId} is paid but the plan renewal failed:`, e.message));
+
+    await recordAuditLog({
+      tenantId: claimed.tenantId,
+      actorId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'PAYMENT_SETTLED',
+      targetResource: 'PaymentTransaction',
+      targetId: claimed._id.toString(),
+      targetIdentifier: `${claimed.transactionId} - ₹${claimed.amount} (SUCCESS)`,
+      correlationId: `pay_settle_${Date.now()}`,
+    });
+    return true;
+  }
+
+  /** Asks the gateway whether an order was really paid. */
+  static async refreshFromGateway(
+    transaction: IPaymentTransaction,
+    actor: { id: string; email: string; role: string }
+  ): Promise<void> {
+    const config = await PaymentGatewayConfig.findOne({ tenantId: transaction.tenantId, gateway: transaction.gateway });
+    if (transaction.gateway !== 'RAZORPAY' || !config || !transaction.orderId) {
+      throw new Error('This payment cannot be checked automatically. Confirm it in your gateway dashboard.');
+    }
+    const credentials = GatewayCrypto.decrypt(config.encryptedCredentials);
+    const result = await this.razorpayRequest(credentials, `/orders/${encodeURIComponent(transaction.orderId)}/payments`);
+    const paid = (result.items || []).find(
+      (p: any) => p.status === 'captured' && Math.round(transaction.amount * 100) === Number(p.amount)
+    );
+    if (paid) {
+      await this.settleTransaction(
+        transaction,
+        { gatewayTransactionId: paid.id, rawGatewayResponse: paid, paymentMode: 'RAZORPAY Gateway' },
+        actor
+      );
+    }
   }
 
   private static safeTimingEqual(provided: string, expected: string): boolean {
@@ -466,10 +560,15 @@ export class PaymentGatewayService {
       isSuccess = payload.type === 'PAYMENT_SUCCESS_WEBHOOK' || payload.order_status === 'PAID';
       paymentAmount = payload.data?.order?.order_amount || payload.order_amount || 0;
     } else if (params.gateway === 'PHONEPE') {
-      orderId = payload.data?.merchantTransactionId || '';
-      gatewayTxnId = payload.data?.transactionId || '';
-      isSuccess = payload.code === 'PAYMENT_SUCCESS' || payload.success === true;
-      paymentAmount = (payload.data?.amount || 0) / 100;
+      // X-VERIFY signs only the encoded `response`, so nothing outside it can be trusted.
+      const signed =
+        typeof payload.response === 'string'
+          ? JSON.parse(Buffer.from(payload.response, 'base64').toString('utf8'))
+          : payload;
+      orderId = signed.data?.merchantTransactionId || '';
+      gatewayTxnId = signed.data?.transactionId || '';
+      isSuccess = signed.code === 'PAYMENT_SUCCESS';
+      paymentAmount = (signed.data?.amount || 0) / 100;
     } else if (params.gateway === 'PAYTM') {
       orderId = payload.ORDERID || payload.orderId || '';
       gatewayTxnId = payload.TXNID || '';
@@ -501,44 +600,22 @@ export class PaymentGatewayService {
     }
 
     if (isSuccess) {
-      if (paymentAmount > 0 && Math.abs(paymentAmount - transaction.amount) > 1) {
+      if (Math.abs(paymentAmount - transaction.amount) > 0.01) {
         return {
           success: false,
           message: `Webhook payment amount mismatch: expected ${transaction.amount}, received ${paymentAmount}`,
           transactionId: transaction.transactionId,
         };
       }
-      transaction.status = 'SUCCESS';
-      transaction.gatewayTransactionId = gatewayTxnId || `gw_txn_${Date.now()}`;
-      transaction.rawGatewayResponse = payload;
-      await transaction.save();
-
-      // Automatically renew/extend customer subscription validity
-      const customer = await Customer.findById(transaction.customerId);
-      if (customer) {
-        const cycleDays = transaction.metadata?.validityDays || 30;
-        await CustomerPlanService.renewCustomerPlan({
-          tenantId: tenant._id,
-          customerId: customer._id,
-          billingCycleDays: cycleDays,
-          paymentAmount: transaction.amount,
-          paymentReference: transaction.transactionId,
+      await this.settleTransaction(
+        transaction,
+        {
+          gatewayTransactionId: gatewayTxnId || `gw_txn_${Date.now()}`,
+          rawGatewayResponse: payload,
           paymentMode: `${params.gateway} Gateway`,
-          actor: { id: 'system_webhook', email: 'webhook@gateway.local', role: 'system_daemon' },
-        }).catch((e) => console.error('[Webhook] Auto-renewal error:', e.message));
-      }
-
-      await recordAuditLog({
-        tenantId: tenant._id,
-        actorId: 'system_webhook',
-        actorEmail: `${params.gateway.toLowerCase()}@webhook.auto`,
-        actorRole: 'system',
-        action: 'PAYMENT_WEBHOOK_PROCESSED',
-        targetResource: 'PaymentTransaction',
-        targetId: transaction._id.toString(),
-        targetIdentifier: `${transaction.transactionId} - ₹${transaction.amount} (SUCCESS)`,
-        correlationId: `wh_proc_${Date.now()}`,
-      });
+        },
+        { id: 'system_webhook', email: `${params.gateway.toLowerCase()}@webhook.auto`, role: 'system' }
+      );
 
       return { success: true, message: `Payment verified & plan renewed for ${transaction.accountNumber}`, transactionId: transaction.transactionId };
     } else {

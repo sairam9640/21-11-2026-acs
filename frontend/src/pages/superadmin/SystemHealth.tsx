@@ -1,18 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Server, Database, Radio, Bot, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
+import { Cpu, Database, HardDrive, Radio, RefreshCw, Server } from 'lucide-react';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
+import { Button } from '../../components/ui/Button.js';
 import { api } from '../../services/api.js';
+
+const duration = (seconds?: number) => {
+  if (!seconds) return 'just now';
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+};
 
 export const SystemHealth: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const fetchHealth = async () => {
     setIsLoading(true);
     const res = await api.getSuperAdminDashboard();
     setIsLoading(false);
+    setError(res.success ? null : res.error || 'Could not read the server status');
     if (res.success) setData(res);
   };
 
@@ -20,49 +31,45 @@ export const SystemHealth: React.FC = () => {
     fetchHealth();
   }, []);
 
-  const health = data?.platformHealth || {};
+  const h = data?.platformHealth || {};
+  const s = data?.systemMetrics || {};
+  const cards = [
+    { icon: Server, name: 'API server', value: duration(h.api?.uptimeSeconds), note: 'Running since last restart', ok: Boolean(h.api) },
+    { icon: Database, name: 'Database', value: h.database?.latencyMs != null ? `${h.database.latencyMs} ms` : 'No reply', note: 'Time to answer a check', ok: h.database?.status === 'healthy' },
+    { icon: Radio, name: 'ACS (TR-069)', value: h.acs?.activeSessions ?? 0, note: `Open router sessions, ${h.acs?.queueDepth ?? 0} commands waiting`, ok: Boolean(h.acs) },
+    { icon: Cpu, name: 'Memory', value: s.memoryPercent != null ? `${s.memoryPercent}%` : 'Unknown', note: `${s.memoryUsedGb ?? '?'} of ${s.memoryTotalGb ?? '?'} GB used`, ok: (s.memoryPercent ?? 0) < 90 },
+    { icon: HardDrive, name: 'Disk', value: s.diskPercent != null ? `${s.diskPercent}%` : 'Unknown', note: s.diskTotalGb ? `${s.diskFreeGb} GB free of ${s.diskTotalGb} GB` : 'Not reported by this server', ok: (s.diskPercent ?? 0) < 90 },
+  ];
 
   return (
-    <Shell portalType="superadmin" title="Platform Health & Microservices Telemetry" breadcrumbs={[{ label: 'System Health' }]}>
-      <StateWrapper isLoading={isLoading}>
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-5 bg-white border border-[#E2E8F0] rounded-xl space-y-3">
+    <Shell
+      portalType="superadmin"
+      title="System health"
+      subtitle="Measured on the server when this page loads"
+      breadcrumbs={[{ label: 'System health' }]}
+      primaryAction={
+        <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isLoading} onClick={fetchHealth}>
+          Refresh
+        </Button>
+      }
+    >
+      <StateWrapper isLoading={isLoading && !data} error={error} onRetry={fetchHealth}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {cards.map((c) => (
+            <div key={c.name} className="p-5 bg-white border border-slate-200 rounded-xl shadow-card">
               <div className="flex justify-between items-center">
-                <div className="flex items-center space-x-2 text-sm font-semibold text-[#0F172A]">
-                  <Server className="w-4 h-4 text-[#1677FF]" />
-                  <span>REST API Gateway</span>
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <c.icon className="w-4 h-4 text-slate-500" />
+                  <span>{c.name}</span>
                 </div>
-                <Badge variant="success" dot>Healthy</Badge>
+                <Badge variant={c.ok ? 'success' : 'danger'} dot>
+                  {c.ok ? 'OK' : 'Check'}
+                </Badge>
               </div>
-              <p className="text-2xl font-bold text-[#0F172A]">{health.api?.latencyMs || 14} ms</p>
-              <p className="text-xs text-[#64748B]">Uptime: {health.api?.uptime || '99.99%'}</p>
+              <p className="mt-3 text-2xl font-semibold text-slate-900 tabular-nums">{c.value}</p>
+              <p className="mt-1 text-xs text-slate-500">{c.note}</p>
             </div>
-
-            <div className="p-5 bg-white border border-[#E2E8F0] rounded-xl space-y-3">
-              <div className="flex justify-between items-center">
-                <div className="flex items-center space-x-2 text-sm font-semibold text-[#0F172A]">
-                  <Radio className="w-4 h-4 text-[#047857]" />
-                  <span>TR-069 / ACS Engine</span>
-                </div>
-                <Badge variant="success" dot>Healthy</Badge>
-              </div>
-              <p className="text-2xl font-bold text-[#0F172A]">{health.acs?.activeSessions || 42}</p>
-              <p className="text-xs text-[#64748B]">Active CPE CWMP Sessions</p>
-            </div>
-
-            <div className="p-5 bg-white border border-[#E2E8F0] rounded-xl space-y-3">
-              <div className="flex justify-between items-center">
-                <div className="flex items-center space-x-2 text-sm font-semibold text-[#0F172A]">
-                  <Bot className="w-4 h-4 text-[#6D28D9]" />
-                  <span>AI Inference Pipeline</span>
-                </div>
-                <Badge variant="purple" dot>Online</Badge>
-              </div>
-              <p className="text-2xl font-bold text-[#0F172A]">{health.aiEngine?.avgInferenceMs || 140} ms</p>
-              <p className="text-xs text-[#64748B]">Average Diagnostic Latency</p>
-            </div>
-          </div>
+          ))}
         </div>
       </StateWrapper>
     </Shell>

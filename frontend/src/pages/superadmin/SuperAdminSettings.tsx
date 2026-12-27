@@ -26,7 +26,7 @@ import { Shell } from '../../components/layout/Shell.js';
 import { Button, Input } from '../../components/ui/Button.js';
 
 const Card: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
-  <div className={`bg-white border border-[#E2E8F0] rounded-2xl shadow-xl ${className}`}>{children}</div>
+  <div className={`bg-white border border-slate-200 rounded-xl shadow-card ${className}`}>{children}</div>
 );
 
 export const SuperAdminSettings: React.FC = () => {
@@ -346,13 +346,13 @@ export const SuperAdminSettings: React.FC = () => {
     >
       <div className="space-y-6">
         {/* Navigation Tabs */}
-        <div className="flex flex-wrap items-center gap-2 bg-white p-1.5 rounded-xl border border-[#E2E8F0] w-fit">
+        <div className="flex flex-wrap items-center gap-2 bg-white p-1.5 rounded-xl border border-slate-200 w-fit">
           <button
             onClick={() => setActiveTab('alerts')}
             className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'alerts'
-                ? 'bg-amber-500 text-[#0F172A] shadow-lg shadow-amber-500/20'
-                : 'text-[#64748B] hover:text-[#1E293B]'
+                ? 'bg-amber-500 text-slate-900 shadow-card'
+                : 'text-slate-500 hover:text-slate-800'
             }`}
           >
             <Bell className="w-4 h-4" />
@@ -366,8 +366,8 @@ export const SuperAdminSettings: React.FC = () => {
             onClick={() => setActiveTab('smtp')}
             className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'smtp'
-                ? 'bg-sky-500 text-[#0F172A] shadow-lg shadow-sky-500/20'
-                : 'text-[#64748B] hover:text-[#1E293B]'
+                ? 'bg-brand-500 text-slate-900 shadow-card'
+                : 'text-slate-500 hover:text-slate-800'
             }`}
           >
             <Mail className="w-4 h-4" />
@@ -381,8 +381,8 @@ export const SuperAdminSettings: React.FC = () => {
             onClick={() => setActiveTab('whatsapp')}
             className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'whatsapp'
-                ? 'bg-emerald-500 text-[#0F172A] shadow-lg shadow-emerald-500/20'
-                : 'text-[#64748B] hover:text-[#1E293B]'
+                ? 'bg-emerald-500 text-slate-900 shadow-card'
+                : 'text-slate-500 hover:text-slate-800'
             }`}
           >
             <MessageSquare className="w-4 h-4" />
@@ -400,15 +400,15 @@ export const SuperAdminSettings: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             <div className="lg:col-span-2 space-y-6">
               {/* Alert Settings Form */}
-              <Card className="p-6 bg-white border-[#E2E8F0]">
-                <div className="flex items-center justify-between mb-6 pb-4 border-b border-[#E2E8F0]">
+              <Card className="p-6 bg-white border-slate-200">
+                <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-200">
                   <div className="flex items-center space-x-3">
                     <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600 border border-amber-200">
                       <Bell className="w-5 h-5" />
                     </div>
                     <div>
-                      <h2 className="text-base font-semibold text-[#0F172A]">Super Admin WhatsApp Alerts</h2>
-                      <p className="text-xs text-[#64748B]">
+                      <h2 className="text-base font-semibold text-slate-900">Super Admin WhatsApp Alerts</h2>
+                      <p className="text-xs text-slate-500">
                         Real-time WhatsApp notifications for unmapped ONTs & TR-069 tenant assignment requests
                       </p>
                     </div>
@@ -442,7 +442,7 @@ export const SuperAdminSettings: React.FC = () => {
                 <form onSubmit={handleSaveAlertSettings} className="space-y-5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-bold text-slate-700">
+                      <label className="block text-xs font-semibold text-slate-700">
                         Super Admin WhatsApp Phone <span className="text-rose-500">*</span>
                       </label>
                       <div className="relative">
@@ -455,11 +455,11 @@ export const SuperAdminSettings: React.FC = () => {
                           className="w-full pl-9 pr-3.5 py-2 text-xs font-mono font-medium border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                         />
                       </div>
-                      <p className="text-[11px] text-slate-400">Include country code (e.g. +91)</p>
+                      <p className="text-xs text-slate-400">Include country code (e.g. +91)</p>
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-bold text-slate-700">
+                      <label className="block text-xs font-semibold text-slate-700">
                         Alert Deduplication Cooldown (Minutes)
                       </label>
                       <div className="relative">
@@ -473,7 +473,7 @@ export const SuperAdminSettings: React.FC = () => {
                           className="w-full pl-9 pr-3.5 py-2 text-xs font-mono font-medium border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                         />
                       </div>
-                      <p className="text-[11px] text-slate-400">Prevents repetitive spam for the same serial (Default: 360 min / 6 hrs)</p>
+                      <p className="text-xs text-slate-400">Prevents repetitive spam for the same serial (Default: 360 min / 6 hrs)</p>
                     </div>
                   </div>
 
@@ -486,8 +486,8 @@ export const SuperAdminSettings: React.FC = () => {
                         className="w-4 h-4 text-amber-500 rounded focus:ring-amber-400"
                       />
                       <div>
-                        <span className="text-xs font-bold text-slate-800 block">Enable WhatsApp Notifications</span>
-                        <span className="text-[11px] text-slate-500 block">Master switch for Super Admin WhatsApp alerts</span>
+                        <span className="text-xs font-semibold text-slate-800 block">Enable WhatsApp Notifications</span>
+                        <span className="text-xs text-slate-500 block">Master switch for Super Admin WhatsApp alerts</span>
                       </div>
                     </label>
 
@@ -499,8 +499,8 @@ export const SuperAdminSettings: React.FC = () => {
                         className="w-4 h-4 text-amber-500 rounded focus:ring-amber-400"
                       />
                       <div>
-                        <span className="text-xs font-bold text-slate-800 block">Instant Alert on Unmapped ONT Connection</span>
-                        <span className="text-[11px] text-slate-500 block">
+                        <span className="text-xs font-semibold text-slate-800 block">Instant Alert on Unmapped ONT Connection</span>
+                        <span className="text-xs text-slate-500 block">
                           Dispatches an alert immediately whenever an ONT connects without a valid URL slug or subdomain
                         </span>
                       </div>
@@ -511,7 +511,7 @@ export const SuperAdminSettings: React.FC = () => {
                     <Button
                       type="submit"
                       isLoading={saAlertLoading}
-                      className="bg-amber-600 hover:bg-amber-700 text-white font-bold px-5"
+                      className="bg-amber-600 hover:bg-amber-700 text-white font-semibold px-5"
                     >
                       Save Alert Preferences
                     </Button>
@@ -520,20 +520,20 @@ export const SuperAdminSettings: React.FC = () => {
               </Card>
 
               {/* WhatsApp Alert Test Card */}
-              <Card className="p-6 bg-white border-[#E2E8F0]">
+              <Card className="p-6 bg-white border-slate-200">
                 <div className="flex items-center space-x-3 mb-4">
                   <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
                     <MessageSquare className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-[#0F172A]">Test Super Admin WhatsApp Alert Channel</h3>
-                    <p className="text-xs text-[#64748B]">Sends an authentic test notification to the configured Super Admin phone</p>
+                    <h3 className="text-sm font-semibold text-slate-900">Test Super Admin WhatsApp Alert Channel</h3>
+                    <p className="text-xs text-slate-500">Sends an authentic test notification to the configured Super Admin phone</p>
                   </div>
                 </div>
 
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pt-2">
                   <p className="text-xs text-slate-600">
-                    Destination: <span className="font-mono font-bold text-slate-900">{saAlertPhone || '(Enter phone above)'}</span>
+                    Destination: <span className="font-mono font-semibold text-slate-900">{saAlertPhone || '(Enter phone above)'}</span>
                   </p>
                   <Button
                     type="button"
@@ -541,7 +541,7 @@ export const SuperAdminSettings: React.FC = () => {
                     isLoading={testingSaAlert}
                     disabled={!saAlertPhone}
                     variant="outline"
-                    className="border-emerald-500 text-emerald-700 hover:bg-emerald-50 font-bold"
+                    className="border-emerald-500 text-emerald-700 hover:bg-emerald-50 font-semibold"
                   >
                     Send Test Alert Now
                   </Button>
@@ -568,13 +568,13 @@ export const SuperAdminSettings: React.FC = () => {
 
             {/* Sidebar Guidelines */}
             <div className="space-y-6">
-              <Card className="p-6 bg-white border-[#E2E8F0]">
+              <Card className="p-6 bg-white border-slate-200">
                 <div className="flex items-center space-x-2.5 text-amber-700 mb-4 font-semibold text-sm">
                   <Info className="w-4 h-4" />
                   <span>Strict Resolution Architecture</span>
                 </div>
 
-                <div className="space-y-3 text-xs text-[#334155] leading-relaxed">
+                <div className="space-y-3 text-xs text-slate-700 leading-relaxed">
                   <p>
                     <strong>1. 100% Deterministic:</strong> Mappings are resolved only from the explicit URL Slug (e.g. <code>/tr069/vgigafiber</code>) or Subdomain (e.g. <code>vgigafiber.isp.local</code>).
                   </p>
@@ -597,15 +597,15 @@ export const SuperAdminSettings: React.FC = () => {
         {activeTab === 'smtp' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             <div className="lg:col-span-2 space-y-6">
-              <Card className="p-6 bg-white border-[#E2E8F0]">
-                <div className="flex items-center justify-between mb-6 pb-4 border-b border-[#E2E8F0]">
+              <Card className="p-6 bg-white border-slate-200">
+                <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-200">
                   <div className="flex items-center space-x-3">
-                    <div className="p-2.5 rounded-xl bg-[#EFF6FF] text-[#1677FF] border border-[#BFDBFE]">
+                    <div className="p-2.5 rounded-xl bg-brand-50 text-brand-600 border border-brand-200">
                       <Mail className="w-5 h-5" />
                     </div>
                     <div>
-                      <h2 className="text-base font-semibold text-[#0F172A]">Google Gmail SMTP Credentials</h2>
-                      <p className="text-xs text-[#64748B]">
+                      <h2 className="text-base font-semibold text-slate-900">Google Gmail SMTP Credentials</h2>
+                      <p className="text-xs text-slate-500">
                         Dynamic 6-digit OTPs will be securely dispatched to Super Admin from this account
                       </p>
                     </div>
@@ -614,8 +614,8 @@ export const SuperAdminSettings: React.FC = () => {
                   <span
                     className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border ${
                       isSmtpConfigured
-                        ? 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
-                        : 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
                     }`}
                   >
                     {isSmtpConfigured ? '✓ SMTP Active' : '⚠ Configuration Pending'}
@@ -623,15 +623,15 @@ export const SuperAdminSettings: React.FC = () => {
                 </div>
 
                 {smtpSuccessMsg && (
-                  <div className="mb-6 p-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs flex items-center space-x-3">
-                    <CheckCircle2 className="w-5 h-5 shrink-0 text-[#047857]" />
+                  <div className="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center space-x-3">
+                    <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-700" />
                     <span>{smtpSuccessMsg}</span>
                   </div>
                 )}
 
                 {smtpErrorMsg && (
-                  <div className="mb-6 p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs flex items-center space-x-3">
-                    <AlertCircle className="w-5 h-5 shrink-0 text-[#B91C1C]" />
+                  <div className="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center space-x-3">
+                    <AlertCircle className="w-5 h-5 shrink-0 text-rose-700" />
                     <span>{smtpErrorMsg}</span>
                   </div>
                 )}
@@ -684,7 +684,7 @@ export const SuperAdminSettings: React.FC = () => {
                     />
                   </div>
 
-                  <div className="pt-4 flex items-center justify-end space-x-3 border-t border-[#E2E8F0]">
+                  <div className="pt-4 flex items-center justify-end space-x-3 border-t border-slate-200">
                     <Button type="submit" isLoading={smtpLoading} variant="primary">
                       Save SMTP Credentials
                     </Button>
@@ -693,14 +693,14 @@ export const SuperAdminSettings: React.FC = () => {
               </Card>
 
               {/* SMTP Test Verification Tool */}
-              <Card className="p-6 bg-white border-[#E2E8F0]">
+              <Card className="p-6 bg-white border-slate-200">
                 <div className="flex items-center space-x-3 mb-4">
-                  <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                  <div className="p-2 rounded-lg bg-brand-500/10 text-brand-400 border border-brand-500/20">
                     <Send className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-[#0F172A]">Test Gmail SMTP & Send Verification Email</h3>
-                    <p className="text-xs text-[#64748B]">Verify connectivity and receive an instant test email</p>
+                    <h3 className="text-sm font-semibold text-slate-900">Test Gmail SMTP & Send Verification Email</h3>
+                    <p className="text-xs text-slate-500">Verify connectivity and receive an instant test email</p>
                   </div>
                 </div>
 
@@ -728,14 +728,14 @@ export const SuperAdminSettings: React.FC = () => {
                   <div
                     className={`mt-4 p-3.5 rounded-xl text-xs flex items-center space-x-2 border ${
                       testResult.success
-                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
-                        : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-800'
                     }`}
                   >
                     {testResult.success ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0 text-[#047857]" />
+                      <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
                     ) : (
-                      <AlertCircle className="w-4 h-4 shrink-0 text-[#B91C1C]" />
+                      <AlertCircle className="w-4 h-4 shrink-0 text-rose-700" />
                     )}
                     <span>{testResult.message}</span>
                   </div>
@@ -745,20 +745,20 @@ export const SuperAdminSettings: React.FC = () => {
 
             {/* Google App Password Guide Card */}
             <div className="space-y-6">
-              <Card className="p-6 bg-white border-[#E2E8F0]">
-                <div className="flex items-center space-x-2.5 text-[#1677FF] mb-4 font-semibold text-sm">
+              <Card className="p-6 bg-white border-slate-200">
+                <div className="flex items-center space-x-2.5 text-brand-600 mb-4 font-semibold text-sm">
                   <Info className="w-4 h-4" />
                   <span>How to Create a Google App Password</span>
                 </div>
 
-                <ol className="space-y-3 text-xs text-[#334155] list-decimal list-inside leading-relaxed">
+                <ol className="space-y-3 text-xs text-slate-700 list-decimal list-inside leading-relaxed">
                   <li>
                     Log into your{' '}
                     <a
                       href="https://myaccount.google.com/security"
                       target="_blank"
                       rel="noreferrer"
-                      className="text-[#1677FF] hover:underline inline-flex items-center"
+                      className="text-brand-600 hover:underline inline-flex items-center"
                     >
                       Google Account Security <ExternalLink className="w-3 h-3 ml-0.5" />
                     </a>
@@ -777,7 +777,7 @@ export const SuperAdminSettings: React.FC = () => {
                   </li>
                 </ol>
 
-                <div className="mt-6 p-3 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-xs leading-relaxed">
+                <div className="mt-6 p-3 rounded-lg bg-brand-50 border border-brand-200 text-brand-700 text-xs leading-relaxed">
                   🔒 <strong>Zero Storage of Main Passwords:</strong> Google App Passwords protect your main Google account while granting secure automated OTP email delivery privileges.
                 </div>
               </Card>
@@ -789,15 +789,15 @@ export const SuperAdminSettings: React.FC = () => {
         {activeTab === 'whatsapp' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             <div className="lg:col-span-2 space-y-6">
-              <Card className="p-6 bg-white border-[#E2E8F0]">
-                <div className="flex items-center justify-between mb-6 pb-4 border-b border-[#E2E8F0]">
+              <Card className="p-6 bg-white border-slate-200">
+                <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-200">
                   <div className="flex items-center space-x-3">
-                    <div className="p-2.5 rounded-xl bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]">
+                    <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
                       <QrCode className="w-5 h-5" />
                     </div>
                     <div>
-                      <h2 className="text-base font-semibold text-[#0F172A]">WhatsApp Web / Business Session</h2>
-                      <p className="text-xs text-[#64748B]">
+                      <h2 className="text-base font-semibold text-slate-900">WhatsApp Web / Business Session</h2>
+                      <p className="text-xs text-slate-500">
                         Scan with WhatsApp Linked Devices to enable Operator WhatsApp OTP logins
                       </p>
                     </div>
@@ -807,10 +807,10 @@ export const SuperAdminSettings: React.FC = () => {
                     <span
                       className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold border ${
                         waStatus === 'CONNECTED'
-                          ? 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                           : waStatus === 'SCAN_QR_REQUIRED'
-                          ? 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
-                          : 'bg-[#F1F5F9] text-[#64748B] border-[#CBD5E1]'
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-slate-100 text-slate-500 border-slate-300'
                       }`}
                     >
                       <span
@@ -832,31 +832,31 @@ export const SuperAdminSettings: React.FC = () => {
                 </div>
 
                 {waMsg && (
-                  <div className="mb-6 p-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs flex items-center space-x-3">
-                    <CheckCircle2 className="w-5 h-5 shrink-0 text-[#047857]" />
+                  <div className="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center space-x-3">
+                    <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-700" />
                     <span>{waMsg}</span>
                   </div>
                 )}
 
                 {/* Official WhatsApp Web QR Scanner Interface */}
                 {waStatus === 'CONNECTED' ? (
-                  <div className="p-8 rounded-2xl bg-gradient-to-b from-[#ECFDF5] to-white border border-[#A7F3D0] text-center space-y-5 shadow-sm">
-                    <div className="w-20 h-20 rounded-full bg-[#D1FAE5] border-2 border-emerald-400 flex items-center justify-center mx-auto text-[#047857] shadow-lg shadow-emerald-500/10">
+                  <div className="p-8 rounded-xl border border-emerald-200 text-center space-y-5 shadow-sm bg-slate-50">
+                    <div className="w-20 h-20 rounded-full bg-[#D1FAE5] border-2 border-emerald-400 flex items-center justify-center mx-auto text-emerald-700 shadow-card">
                       <Smartphone className="w-10 h-10" />
                     </div>
                     <div>
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold mb-2">
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold mb-2">
                         <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                         Active Multi-Device Session
                       </div>
-                      <h3 className="text-xl font-bold text-[#0F172A]">WhatsApp Web Connected</h3>
-                      <p className="text-sm text-[#334155] mt-1.5">
+                      <h3 className="text-xl font-semibold text-slate-900">WhatsApp Web Connected</h3>
+                      <p className="text-sm text-slate-700 mt-1.5">
                         Connected Mobile Number:{' '}
-                        <span className="font-mono text-emerald-700 font-extrabold text-base px-2 py-0.5 bg-emerald-50 rounded border border-emerald-200">
+                        <span className="tabular-nums text-emerald-700 font-semibold text-base px-2 py-0.5 bg-emerald-50 rounded border border-emerald-200">
                           {waConnectedPhone}
                         </span>
                       </p>
-                      <p className="text-xs text-[#64748B] mt-1">{waDeviceInfo}</p>
+                      <p className="text-xs text-slate-500 mt-1">{waDeviceInfo}</p>
                     </div>
 
                     <div className="pt-2 flex items-center justify-center space-x-3">
@@ -869,15 +869,15 @@ export const SuperAdminSettings: React.FC = () => {
                     </div>
                   </div>
                 ) : (
-                  <div className="p-6 sm:p-8 rounded-2xl bg-gradient-to-br from-slate-50 via-white to-emerald-50/30 border border-[#E2E8F0] shadow-sm">
+                  <div className="p-6 sm:p-8 rounded-xl border border-slate-200 shadow-sm bg-slate-50">
                     {/* Method Switcher: QR Code vs Phone Number */}
                     <div className="flex items-center gap-2 mb-6 border-b border-slate-200 pb-3">
                       <button
                         type="button"
                         onClick={() => setWaPairMode('QR')}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
                           waPairMode === 'QR'
-                            ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+                            ? 'bg-emerald-600 text-white shadow-card'
                             : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                         }`}
                       >
@@ -887,9 +887,9 @@ export const SuperAdminSettings: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setWaPairMode('PHONE')}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
                           waPairMode === 'PHONE'
-                            ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+                            ? 'bg-emerald-600 text-white shadow-card'
                             : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                         }`}
                       >
@@ -902,32 +902,32 @@ export const SuperAdminSettings: React.FC = () => {
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                         <div className="lg:col-span-7 space-y-4">
                           <div>
-                            <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 text-xs font-bold uppercase tracking-wider mb-2">
+                            <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 text-xs font-semibold mb-2">
                               <Smartphone className="w-3.5 h-3.5" />
                               Official Phone Number Pairing
                             </span>
-                            <h3 className="text-xl font-bold text-[#0F172A]">Link with Phone Number Instead</h3>
-                            <p className="text-xs text-[#64748B] mt-1 leading-relaxed">
+                            <h3 className="text-xl font-semibold text-slate-900">Link with Phone Number Instead</h3>
+                            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                               No camera needed. Enter your mobile phone number below to receive an authentic 8-digit WhatsApp Web linking code.
                             </p>
                           </div>
 
                           <div className="space-y-3 pt-2">
                             <div className="flex items-start gap-3">
-                              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center">1</span>
-                              <p className="text-xs text-[#334155] leading-snug pt-0.5">
+                              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-semibold text-xs flex items-center justify-center">1</span>
+                              <p className="text-xs text-slate-700 leading-snug pt-0.5">
                                 On phone: Open <strong>WhatsApp</strong> &gt; <strong>Linked Devices</strong> &gt; <strong>Link a Device</strong>
                               </p>
                             </div>
                             <div className="flex items-start gap-3">
-                              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center">2</span>
-                              <p className="text-xs text-[#334155] leading-snug pt-0.5">
+                              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-semibold text-xs flex items-center justify-center">2</span>
+                              <p className="text-xs text-slate-700 leading-snug pt-0.5">
                                 Tap <strong>Link with phone number instead</strong> at the bottom of your phone screen
                               </p>
                             </div>
                             <div className="flex items-start gap-3">
-                              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center">3</span>
-                              <p className="text-xs text-[#334155] leading-snug pt-0.5">
+                              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-semibold text-xs flex items-center justify-center">3</span>
+                              <p className="text-xs text-slate-700 leading-snug pt-0.5">
                                 Enter the 8-character code shown on the right into your phone
                               </p>
                             </div>
@@ -945,7 +945,7 @@ export const SuperAdminSettings: React.FC = () => {
                               type="submit"
                               isLoading={pairingLoading}
                               variant="primary"
-                              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-2.5 shadow-md shadow-emerald-600/20"
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs px-5 py-2.5 shadow-card"
                             >
                               <Smartphone className="w-4 h-4 mr-2" />
                               Get Pairing Code
@@ -957,21 +957,21 @@ export const SuperAdminSettings: React.FC = () => {
                         </div>
 
                         <div className="lg:col-span-5 flex flex-col items-center justify-center">
-                          <div className="relative p-6 bg-white rounded-3xl shadow-xl border-2 border-emerald-200/80 flex flex-col items-center justify-center min-h-[260px] min-w-[280px] text-center space-y-4">
+                          <div className="relative p-6 bg-white rounded-xl shadow-card border-2 border-emerald-200/80 flex flex-col items-center justify-center min-h-[260px] min-w-[280px] text-center space-y-4">
                             {pairingLoading ? (
                               <div className="flex flex-col items-center space-y-3">
                                 <RefreshCw className="w-8 h-8 text-emerald-600 animate-spin" />
-                                <span className="text-xs font-bold text-slate-800">Generating 8-Digit Pairing Code...</span>
+                                <span className="text-xs font-semibold text-slate-800">Generating 8-Digit Pairing Code...</span>
                               </div>
                             ) : pairingCode ? (
                               <div className="space-y-3">
-                                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Your 8-Digit Pairing Code</span>
-                                <div className="px-6 py-4 bg-emerald-50 rounded-2xl border-2 border-emerald-400 shadow-inner">
-                                  <span className="font-mono text-3xl font-black text-emerald-800 tracking-widest">
+                                <span className="text-xs font-semibold text-slate-500">Your 8-Digit Pairing Code</span>
+                                <div className="px-6 py-4 bg-emerald-50 rounded-xl border-2 border-emerald-400 shadow-inner">
+                                  <span className="tabular-nums text-3xl font-semibold text-emerald-800 tracking-widest">
                                     {pairingCode}
                                   </span>
                                 </div>
-                                <p className="text-[11px] text-slate-500">
+                                <p className="text-xs text-slate-500">
                                   Enter this code on your mobile phone to complete linking.
                                 </p>
                               </div>
@@ -979,7 +979,7 @@ export const SuperAdminSettings: React.FC = () => {
                               <div className="space-y-2 text-slate-400">
                                 <Smartphone className="w-12 h-12 mx-auto stroke-1 text-slate-300" />
                                 <p className="text-xs font-semibold text-slate-600">No Pairing Code Generated</p>
-                                <p className="text-[11px] text-slate-400">Enter phone number &amp; click Get Pairing Code</p>
+                                <p className="text-xs text-slate-400">Enter phone number &amp; click Get Pairing Code</p>
                               </div>
                             )}
                           </div>
@@ -990,14 +990,14 @@ export const SuperAdminSettings: React.FC = () => {
                       {/* Left Column: Official WhatsApp Web Instructions */}
                       <div className="lg:col-span-7 space-y-5">
                         <div>
-                          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 text-xs font-bold uppercase tracking-wider mb-2">
+                          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 text-xs font-semibold mb-2">
                             <QrCode className="w-3.5 h-3.5" />
                             Official WhatsApp Web Scanner
                           </div>
-                          <h3 className="text-xl font-bold text-[#0F172A]">
+                          <h3 className="text-xl font-semibold text-slate-900">
                             Use WhatsApp on AI ISP OS
                           </h3>
-                          <p className="text-xs text-[#64748B] mt-1 leading-relaxed">
+                          <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                             Link your WhatsApp account directly to your Linux VPS. All operator login OTPs, subscriber receipts, and ONT alerts will be dispatched in real-time at ₹0 cost.
                           </p>
                         </div>
@@ -1005,37 +1005,37 @@ export const SuperAdminSettings: React.FC = () => {
                         {/* Step-by-step instructions */}
                         <div className="space-y-3 pt-2">
                           <div className="flex items-start gap-3.5">
-                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shadow-sm">
+                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-semibold text-xs flex items-center justify-center shadow-sm">
                               1
                             </span>
-                            <p className="text-xs text-[#334155] leading-snug pt-0.5">
+                            <p className="text-xs text-slate-700 leading-snug pt-0.5">
                               Open <strong>WhatsApp</strong> on your mobile phone
                             </p>
                           </div>
 
                           <div className="flex items-start gap-3.5">
-                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shadow-sm">
+                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-semibold text-xs flex items-center justify-center shadow-sm">
                               2
                             </span>
-                            <p className="text-xs text-[#334155] leading-snug pt-0.5">
+                            <p className="text-xs text-slate-700 leading-snug pt-0.5">
                               Tap <strong>Menu</strong> (⋮ on Android) or <strong>Settings</strong> (⚙ on iPhone)
                             </p>
                           </div>
 
                           <div className="flex items-start gap-3.5">
-                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shadow-sm">
+                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-semibold text-xs flex items-center justify-center shadow-sm">
                               3
                             </span>
-                            <p className="text-xs text-[#334155] leading-snug pt-0.5">
+                            <p className="text-xs text-slate-700 leading-snug pt-0.5">
                               Tap <strong>Linked Devices</strong> and then tap <strong>Link a Device</strong>
                             </p>
                           </div>
 
                           <div className="flex items-start gap-3.5">
-                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shadow-sm">
+                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-600 text-white font-semibold text-xs flex items-center justify-center shadow-sm">
                               4
                             </span>
-                            <p className="text-xs text-[#334155] leading-snug pt-0.5">
+                            <p className="text-xs text-slate-700 leading-snug pt-0.5">
                               Point your phone camera at the QR code to capture it
                             </p>
                           </div>
@@ -1046,7 +1046,7 @@ export const SuperAdminSettings: React.FC = () => {
                             onClick={() => handleGenerateWaQr(true)}
                             isLoading={waLoading}
                             variant="primary"
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-2.5 shadow-md shadow-emerald-600/20"
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs px-5 py-2.5 shadow-card"
                           >
                             <RefreshCw className="w-4 h-4 mr-2" />
                             {waQrDataUrl ? 'Refresh QR Code' : 'Generate WhatsApp QR Code'}
@@ -1056,40 +1056,40 @@ export const SuperAdminSettings: React.FC = () => {
 
                       {/* Right Column: Live QR Code Display */}
                       <div className="lg:col-span-5 flex flex-col items-center justify-center">
-                        <div className="relative p-5 bg-white rounded-3xl shadow-xl border-2 border-emerald-200/80 flex flex-col items-center justify-center min-h-[320px] min-w-[300px]">
+                        <div className="relative p-5 bg-white rounded-xl shadow-card border-2 border-emerald-200/80 flex flex-col items-center justify-center min-h-[320px] min-w-[300px]">
                           {waLoading ? (
-                            <div className="w-64 h-64 rounded-2xl bg-slate-50 border-2 border-dashed border-emerald-300 flex flex-col items-center justify-center text-center p-6 space-y-3">
+                            <div className="w-64 h-64 rounded-xl bg-slate-50 border-2 border-dashed border-emerald-300 flex flex-col items-center justify-center text-center p-6 space-y-3">
                               <RefreshCw className="w-10 h-10 text-emerald-600 animate-spin" />
-                              <span className="text-xs font-semibold text-[#0F172A]">Connecting to WhatsApp Multi-Device...</span>
-                              <span className="text-[11px] text-[#64748B]">Generating authentic pairing handshake</span>
+                              <span className="text-xs font-semibold text-slate-900">Connecting to WhatsApp Multi-Device...</span>
+                              <span className="text-xs text-slate-500">Generating authentic pairing handshake</span>
                             </div>
                           ) : waQrDataUrl ? (
                             <div className="flex flex-col items-center space-y-3">
-                              <div className="p-3 bg-white rounded-2xl shadow-inner border border-slate-200">
+                              <div className="p-3 bg-white rounded-xl shadow-inner border border-slate-200">
                                 <img
                                   src={waQrDataUrl}
                                   alt="WhatsApp Web Pairing QR Code"
                                   className="w-64 h-64 object-contain rounded-lg shadow-sm"
                                 />
                               </div>
-                              <span className="text-[11px] text-emerald-800 font-bold flex items-center gap-1.5 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
+                              <span className="text-xs text-emerald-800 font-semibold flex items-center gap-1.5 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
                                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
                                 Live QR Code — Ready to Scan
                               </span>
                             </div>
                           ) : (
-                            <div className="w-64 h-64 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-[#94A3B8] p-6 text-center space-y-3">
+                            <div className="w-64 h-64 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-slate-400 p-6 text-center space-y-3">
                               <QrCode className="w-16 h-16 stroke-1 text-slate-400" />
                               <div className="space-y-1">
                                 <p className="text-xs font-semibold text-slate-700">QR Code not loaded</p>
-                                <p className="text-[11px] text-slate-500">Click below to generate a fresh QR code</p>
+                                <p className="text-xs text-slate-500">Click below to generate a fresh QR code</p>
                               </div>
                               <Button
                                 onClick={() => handleGenerateWaQr(true)}
                                 isLoading={waLoading}
                                 size="sm"
                                 variant="primary"
-                                className="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                                className="text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
                               >
                                 <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
                                 Generate QR Code
@@ -1105,14 +1105,14 @@ export const SuperAdminSettings: React.FC = () => {
               </Card>
 
               {/* WhatsApp OTP Dispatch Tester */}
-              <Card className="p-6 bg-white border-[#E2E8F0]">
+              <Card className="p-6 bg-white border-slate-200">
                 <div className="flex items-center space-x-3 mb-4">
-                  <div className="p-2 rounded-lg bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]">
+                  <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
                     <MessageSquare className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-[#0F172A]">Test Operator WhatsApp OTP Dispatch</h3>
-                    <p className="text-xs text-[#64748B]">Send an instant test message to any operator phone number</p>
+                    <h3 className="text-sm font-semibold text-slate-900">Test Operator WhatsApp OTP Dispatch</h3>
+                    <p className="text-xs text-slate-500">Send an instant test message to any operator phone number</p>
                   </div>
                 </div>
 
@@ -1148,14 +1148,14 @@ export const SuperAdminSettings: React.FC = () => {
                   <div
                     className={`mt-4 p-3.5 rounded-xl text-xs flex items-center space-x-2 border ${
                       testWaResult.success
-                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
-                        : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-800'
                     }`}
                   >
                     {testWaResult.success ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0 text-[#047857]" />
+                      <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
                     ) : (
-                      <AlertCircle className="w-4 h-4 shrink-0 text-[#B91C1C]" />
+                      <AlertCircle className="w-4 h-4 shrink-0 text-rose-700" />
                     )}
                     <span>{testWaResult.message}</span>
                   </div>
@@ -1163,18 +1163,18 @@ export const SuperAdminSettings: React.FC = () => {
               </Card>
 
               {/* Super Admin Exclusive: Operator Authentication Policy Control */}
-              <Card className="p-6 bg-white border-[#E2E8F0]">
-                <div className="flex items-center justify-between mb-4 pb-3 border-b border-[#E2E8F0]">
+              <Card className="p-6 bg-white border-slate-200">
+                <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-200">
                   <div className="flex items-center space-x-3">
-                    <div className="p-2 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    <div className="p-2 rounded-lg bg-brand-50 text-brand-700 border border-brand-200">
                       <Shield className="w-5 h-5" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-bold text-[#0F172A]">Operator Login Authentication Control</h3>
-                      <p className="text-xs text-[#64748B]">Super Admin policy to enforce WhatsApp OTP or Password login</p>
+                      <h3 className="text-sm font-semibold text-slate-900">Operator Login Authentication Control</h3>
+                      <p className="text-xs text-slate-500">Super Admin policy to enforce WhatsApp OTP or Password login</p>
                     </div>
                   </div>
-                  <span className="text-[11px] font-bold px-2.5 py-1 bg-indigo-50 text-indigo-800 rounded-md border border-indigo-200 uppercase tracking-wider">
+                  <span className="text-xs font-semibold px-2.5 py-1 bg-brand-50 text-brand-800 rounded-md border border-brand-200">
                     Super Admin Only
                   </span>
                 </div>
@@ -1204,8 +1204,8 @@ export const SuperAdminSettings: React.FC = () => {
                           className="mt-0.5 w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
                         />
                         <div>
-                          <span className="text-xs font-bold text-slate-900 block">Allow WhatsApp OTP Verification</span>
-                          <span className="text-[11px] text-slate-500 leading-snug block mt-0.5">
+                          <span className="text-xs font-semibold text-slate-900 block">Allow WhatsApp OTP Verification</span>
+                          <span className="text-xs text-slate-500 leading-snug block mt-0.5">
                             Operators receive dynamic 6-digit OTP on WhatsApp to verify identity.
                           </span>
                         </div>
@@ -1222,8 +1222,8 @@ export const SuperAdminSettings: React.FC = () => {
                           className="mt-0.5 w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
                         />
                         <div>
-                          <span className="text-xs font-bold text-slate-900 block">Allow Manual Password Entry</span>
-                          <span className="text-[11px] text-slate-500 leading-snug block mt-0.5">
+                          <span className="text-xs font-semibold text-slate-900 block">Allow Manual Password Entry</span>
+                          <span className="text-xs text-slate-500 leading-snug block mt-0.5">
                             Operators can enter their registered password to log in.
                           </span>
                         </div>
@@ -1240,10 +1240,10 @@ export const SuperAdminSettings: React.FC = () => {
                       <span className="ml-1 text-amber-700 font-medium">Strict WhatsApp OTP Only. Password entry is completely disabled for all operators.</span>
                     )}
                     {!opAllowOtp && opAllowPassword && (
-                      <span className="ml-1 text-indigo-700 font-medium">Strict Password Only. WhatsApp OTP dispatch is disabled. Operators must enter password.</span>
+                      <span className="ml-1 text-brand-700 font-medium">Strict Password Only. WhatsApp OTP dispatch is disabled. Operators must enter password.</span>
                     )}
                     {!opAllowOtp && !opAllowPassword && (
-                      <span className="ml-1 text-rose-700 font-bold">Error: At least one authentication method must remain enabled!</span>
+                      <span className="ml-1 text-rose-700 font-semibold">Error: At least one authentication method must remain enabled!</span>
                     )}
                   </div>
 
@@ -1253,7 +1253,7 @@ export const SuperAdminSettings: React.FC = () => {
                       variant="primary"
                       isLoading={opAuthLoading}
                       disabled={!opAllowOtp && !opAllowPassword}
-                      className="text-xs font-bold px-4 py-2"
+                      className="text-xs font-semibold px-4 py-2"
                     >
                       Save Authentication Policy
                     </Button>
@@ -1264,13 +1264,13 @@ export const SuperAdminSettings: React.FC = () => {
 
             {/* WhatsApp Integration Instructions */}
             <div className="space-y-6">
-              <Card className="p-6 bg-white border-[#E2E8F0]">
-                <div className="flex items-center space-x-2.5 text-[#047857] mb-4 font-semibold text-sm">
+              <Card className="p-6 bg-white border-slate-200">
+                <div className="flex items-center space-x-2.5 text-emerald-700 mb-4 font-semibold text-sm">
                   <Info className="w-4 h-4" />
                   <span>How to Link WhatsApp Business</span>
                 </div>
 
-                <ol className="space-y-3 text-xs text-[#334155] list-decimal list-inside leading-relaxed">
+                <ol className="space-y-3 text-xs text-slate-700 list-decimal list-inside leading-relaxed">
                   <li>
                     Open <strong>WhatsApp</strong> or <strong>WhatsApp Business</strong> on your mobile phone.
                   </li>
@@ -1288,7 +1288,7 @@ export const SuperAdminSettings: React.FC = () => {
                   </li>
                 </ol>
 
-                <div className="mt-6 p-3 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs leading-relaxed">
+                <div className="mt-6 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs leading-relaxed">
                   ⚡ <strong>Registered Operators Security:</strong> Only mobile numbers registered under active ISP tenants in the database can trigger OTPs. Unregistered numbers are strictly rejected with <code>404 Not Found</code>.
                 </div>
               </Card>

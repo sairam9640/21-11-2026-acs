@@ -59,6 +59,7 @@ export type CommandStatus =
   | 'canceled'
   | 'cancelled'
   | 'rolled_back'
+  | 'waiting_for_result' // A router test was accepted and is running
   | 'waiting_for_wan_slot'; // AddObject-unsupported firmware: waiting for WAN slot to appear in device GUI
 
 export interface IDeviceCommand extends Document {
@@ -103,6 +104,7 @@ export interface IDeviceCommand extends Document {
   commandKey?: string;
   acknowledgedAt?: Date;
   executionLog?: string[];
+  diagnosticResult?: Record<string, any>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -181,6 +183,7 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
         'canceled',
         'cancelled',
         'rolled_back',
+        'waiting_for_result',
         'waiting_for_wan_slot',
       ],
       default: 'pending',
@@ -219,6 +222,7 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
     commandKey: { type: String, index: true },
     acknowledgedAt: { type: Date },
     executionLog: [{ type: String }],
+    diagnosticResult: { type: Schema.Types.Mixed },
   },
   { timestamps: true }
 );

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import crypto from 'crypto';
 import mongoose, { Types } from 'mongoose';
 import { Tenant } from '../src/models/Tenant.js';
@@ -12,6 +12,10 @@ import { GatewayCrypto, PaymentGatewayService } from '../src/services/paymentGat
 import { ReconciliationService } from '../src/services/reconciliationService.js';
 import { WarehouseInventoryService } from '../src/services/warehouseInventoryService.js';
 import { AnalyticsReportService } from '../src/services/analyticsReportService.js';
+
+// Razorpay's order API is the only outside call these tests reach.
+let razorpayOrders = 0;
+vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ id: `order_test_${++razorpayOrders}` }), { status: 200 }));
 
 describe('AI ACS OS — Enterprise Architecture & ISP Operations Platform Tests', () => {
   let testTenant: any;
@@ -142,7 +146,7 @@ describe('AI ACS OS — Enterprise Architecture & ISP Operations Platform Tests'
     });
 
     expect(orderResult.success).toBe(true);
-    expect(orderResult.orderId).toContain('razorpay_ord_');
+    expect(orderResult.orderId).toMatch(/^order_/);
     expect(orderResult.transactionId).toContain('TXN-');
     expect(orderResult.amount).toBe(999);
 

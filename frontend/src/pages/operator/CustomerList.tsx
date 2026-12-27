@@ -8,7 +8,9 @@ import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { StatCard } from '../../components/ui/StatCard.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
+import { formatDbm } from '../../utils/format.js';
 
 export const CustomerList: React.FC = () => {
   const [customers, setCustomers] = useState<any[]>([]);
@@ -89,10 +91,10 @@ export const CustomerList: React.FC = () => {
         setEditingCustomer(null);
         await fetchCustomers(true);
       } else {
-        alert(res.error || 'Failed to update customer');
+        toast.error(res.error || 'Failed to update customer');
       }
     } catch (err: any) {
-      alert(err.message || 'Error saving changes');
+      toast.error(err.message || 'Error saving changes');
     } finally {
       setIsSavingEdit(false);
     }
@@ -107,10 +109,10 @@ export const CustomerList: React.FC = () => {
         setDeletingCustomer(null);
         await fetchCustomers(true);
       } else {
-        alert(res.error || 'Failed to delete customer');
+        toast.error(res.error || 'Failed to delete customer');
       }
     } catch (err: any) {
-      alert(err.message || 'Error deleting customer');
+      toast.error(err.message || 'Error deleting customer');
     } finally {
       setIsDeleting(false);
     }
@@ -121,9 +123,9 @@ export const CustomerList: React.FC = () => {
       header: 'Subscriber / Account',
       accessor: (c) => (
         <div>
-          <p className="font-semibold text-[#0F172A]">{c.fullName}</p>
-          <div className="flex items-center space-x-2 text-xs text-[#64748B]">
-            <span className="font-mono text-[#1677FF]">{c.accountNumber}</span>
+          <p className="font-semibold text-slate-900">{c.fullName}</p>
+          <div className="flex items-center space-x-2 text-xs text-slate-500">
+            <span className="font-mono text-brand-600">{c.accountNumber}</span>
             <span>•</span>
             <span>{c.phone}</span>
           </div>
@@ -134,8 +136,8 @@ export const CustomerList: React.FC = () => {
       header: 'Service Plan',
       accessor: (c) => (
         <div>
-          <p className="text-xs font-semibold text-[#1E293B]">{c.servicePlan?.name || 'Broadband'}</p>
-          <p className="text-[11px] text-[#64748B]">
+          <p className="text-xs font-semibold text-slate-800">{c.servicePlan?.name || 'Broadband'}</p>
+          <p className="text-xs text-slate-500">
             {c.servicePlan?.downloadSpeedMbps} Mbps | ₹{c.servicePlan?.monthlyFee}/mo
           </p>
         </div>
@@ -145,13 +147,13 @@ export const CustomerList: React.FC = () => {
       header: 'Assigned ONT Device',
       accessor: (c) => {
         const dev = c.assignedDeviceId;
-        if (!dev) return <span className="text-xs text-[#94A3B8] italic">No Device Assigned</span>;
+        if (!dev) return <span className="text-xs text-slate-400 italic">No Device Assigned</span>;
         return (
           <div className="flex items-center space-x-2">
-            <Radio className={`w-3.5 h-3.5 ${dev.status === 'online' ? 'text-[#047857]' : 'text-[#94A3B8]'}`} />
+            <Radio className={`w-3.5 h-3.5 ${dev.status === 'online' ? 'text-emerald-700' : 'text-slate-400'}`} />
             <div>
-              <p className="text-xs font-mono text-[#1E293B]">{dev.serialNumber}</p>
-              <p className="text-[10px] text-[#64748B]">{dev.manufacturer} {dev.modelName}</p>
+              <p className="text-xs font-mono text-slate-800">{dev.serialNumber}</p>
+              <p className="text-[11px] text-slate-500">{dev.manufacturer} {dev.modelName}</p>
             </div>
           </div>
         );
@@ -161,7 +163,7 @@ export const CustomerList: React.FC = () => {
       header: 'Optical RX Signal',
       accessor: (c) => {
         const dev = c.assignedDeviceId;
-        if (!dev || !dev.currentRxPowerDbm) return <span className="text-xs text-[#94A3B8]">-</span>;
+        if (!dev || !dev.currentRxPowerDbm) return <span className="text-xs text-slate-400">-</span>;
         const pwr = dev.currentRxPowerDbm;
         let variant: 'success' | 'warning' | 'danger' = 'success';
         if (pwr < -27) variant = 'danger';
@@ -169,7 +171,7 @@ export const CustomerList: React.FC = () => {
 
         return (
           <Badge variant={variant} dot>
-            {pwr} dBm
+            {formatDbm(pwr)}
           </Badge>
         );
       },
@@ -195,7 +197,7 @@ export const CustomerList: React.FC = () => {
             }}
             title="Open Customer 360 Cockpit"
           >
-            <Eye className="w-3.5 h-3.5 mr-1 text-sky-600" />
+            <Eye className="w-3.5 h-3.5 mr-1 text-brand-600" />
             <span>360</span>
           </Button>
 
@@ -203,7 +205,7 @@ export const CustomerList: React.FC = () => {
             size="sm"
             variant="outline"
             onClick={(e) => handleOpenEdit(c, e)}
-            className="text-slate-600 hover:text-blue-600 hover:border-blue-300"
+            className="text-slate-600 hover:text-brand-600 hover:border-brand-300"
             title="Edit Subscriber Profile"
           >
             <Edit className="w-3.5 h-3.5" />
@@ -229,10 +231,10 @@ export const CustomerList: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Subscriber Directory & Customer 360"
+      title="Customers"
       breadcrumbs={[{ label: 'Customers' }]}
       primaryAction={
-        <Button onClick={() => navigate('/operator/customers/new')} variant="primary" size="sm" className="bg-[#1877F2] hover:bg-blue-700 text-white font-bold">
+        <Button onClick={() => navigate('/operator/customers/new')} variant="primary" size="sm" className="bg-brand-600 hover:bg-brand-700 text-white font-semibold">
           <Plus className="w-4 h-4 mr-1.5" />
           <span>Provision New Customer</span>
         </Button>
@@ -277,7 +279,7 @@ export const CustomerList: React.FC = () => {
         </div>
 
         {/* Search & Status Toolbar */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 border border-[#E2E8F0] rounded-xl">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 border border-slate-200 rounded-xl">
           <form onSubmit={handleSearchSubmit} className="w-full sm:w-80">
             <Input
               placeholder="Search by name, phone, account #..."
@@ -288,15 +290,15 @@ export const CustomerList: React.FC = () => {
           </form>
 
           <div className="flex items-center space-x-2 w-full sm:w-auto">
-            <span className="text-xs text-[#64748B]">Filter:</span>
+            <span className="text-xs text-slate-500">Filter:</span>
             {['all', 'active', 'pending_install', 'suspended'].map((st) => (
               <button
                 key={st}
                 onClick={() => setStatusFilter(st)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition ${
                   statusFilter === st
-                    ? 'bg-sky-600 text-white'
-                    : 'bg-[#F1F5F9] text-[#64748B] hover:text-[#1E293B]'
+                    ? 'bg-brand-600 text-white'
+                    : 'bg-slate-100 text-slate-500 hover:text-slate-800'
                 }`}
               >
                 {st}
@@ -337,7 +339,7 @@ export const CustomerList: React.FC = () => {
           <form onSubmit={handleSaveEdit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
                 <Input
                   value={editFormData.fullName}
                   onChange={(e) => setEditFormData({ ...editFormData, fullName: e.target.value })}
@@ -346,7 +348,7 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Mobile Phone</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Mobile Phone</label>
                 <Input
                   value={editFormData.phone}
                   onChange={(e) => setEditFormData({ ...editFormData, phone: e.target.value })}
@@ -355,7 +357,7 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
                 <Input
                   type="email"
                   value={editFormData.email}
@@ -364,11 +366,11 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Account Status</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Account Status</label>
                 <select
                   value={editFormData.status}
                   onChange={(e) => setEditFormData({ ...editFormData, status: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white font-medium focus:ring-2 focus:ring-sky-500 focus:outline-hidden"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white font-medium focus:ring-2 focus:ring-brand-500 focus:outline-hidden"
                 >
                   <option value="active">Active</option>
                   <option value="pending_install">Pending Install</option>
@@ -378,7 +380,7 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Street Address</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Street Address</label>
                 <Input
                   value={editFormData.street}
                   onChange={(e) => setEditFormData({ ...editFormData, street: e.target.value })}
@@ -386,7 +388,7 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Area / Neighborhood</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Area / Neighborhood</label>
                 <Input
                   value={editFormData.area}
                   onChange={(e) => setEditFormData({ ...editFormData, area: e.target.value })}
@@ -394,7 +396,7 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">City / Region</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">City / Region</label>
                 <Input
                   value={editFormData.city}
                   onChange={(e) => setEditFormData({ ...editFormData, city: e.target.value })}
@@ -406,7 +408,7 @@ export const CustomerList: React.FC = () => {
               <Button type="button" variant="outline" onClick={() => setEditingCustomer(null)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" disabled={isSavingEdit} className="bg-blue-600 hover:bg-blue-700 text-white font-bold">
+              <Button type="submit" variant="primary" disabled={isSavingEdit} className="bg-brand-600 hover:bg-brand-700 text-white font-semibold">
                 {isSavingEdit ? 'Saving Changes...' : 'Save Profile Changes'}
               </Button>
             </div>
@@ -425,7 +427,7 @@ export const CustomerList: React.FC = () => {
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-start space-x-2">
               <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">Permanent Deletion Warning</p>
+                <p className="font-semibold">Permanent Deletion Warning</p>
                 <p className="mt-0.5">
                   Are you sure you want to delete subscriber <strong>{deletingCustomer?.fullName}</strong> ({deletingCustomer?.accountNumber})?
                   Any ONT currently bound to this subscriber will be automatically unlinked and returned to available inventory.
@@ -442,7 +444,7 @@ export const CustomerList: React.FC = () => {
                 variant="primary"
                 onClick={handleDeleteConfirm}
                 disabled={isDeleting}
-                className="bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                className="bg-rose-600 hover:bg-rose-700 text-white font-semibold"
               >
                 {isDeleting ? 'Deleting Subscriber...' : 'Yes, Delete Subscriber'}
               </Button>

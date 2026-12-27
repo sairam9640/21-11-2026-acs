@@ -20,7 +20,7 @@ RUN apk add --no-cache iputils traceroute bind-tools && \
 
 # Create runtime directories and npm cache with node ownership BEFORE installing node_modules
 # (avoids recursive chown copy-up across ~15k files on Docker overlay2)
-RUN mkdir -p /app/uploads/firmware /app/data /home/node/.npm && \
+RUN mkdir -p /app/uploads/firmware /app/uploads/mobile /app/data /home/node/.npm && \
     chown -R node:node /app /home/node/.npm
 
 USER node

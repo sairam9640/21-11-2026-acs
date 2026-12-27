@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { WarehouseStockItem, IWarehouseStockItem, StockCategory, StockStatus } from '../models/WarehouseStockItem.js';
 import { Vendor, IVendor } from '../models/Vendor.js';
 import { recordAuditLog } from '../middleware/audit.js';
+import { escapeRegex } from '../utils/regex.js';
 
 export class WarehouseInventoryService {
   /**
@@ -26,12 +27,12 @@ export class WarehouseInventoryService {
     if (params.search) {
       const s = String(params.search).trim();
       query.$or = [
-        { itemCode: new RegExp(s, 'i') },
-        { modelName: new RegExp(s, 'i') },
-        { serialNumber: new RegExp(s, 'i') },
-        { batchNumber: new RegExp(s, 'i') },
-        { barcode: new RegExp(s, 'i') },
-        { brand: new RegExp(s, 'i') },
+        { itemCode: new RegExp(escapeRegex(s), 'i') },
+        { modelName: new RegExp(escapeRegex(s), 'i') },
+        { serialNumber: new RegExp(escapeRegex(s), 'i') },
+        { batchNumber: new RegExp(escapeRegex(s), 'i') },
+        { barcode: new RegExp(escapeRegex(s), 'i') },
+        { brand: new RegExp(escapeRegex(s), 'i') },
       ];
     }
 

@@ -1,3 +1,4 @@
+import { generateOtp, secretsMatch } from '../utils/authSecurity.js';
 import { Router, Response } from 'express';
 import { Types } from 'mongoose';
 import bcrypt from 'bcryptjs';
@@ -14,6 +15,10 @@ import { AuthenticatedRequest } from '../middleware/tenantIsolation.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
 import { recordAuditLog } from '../middleware/audit.js';
+import { DeviceCommand } from '../models/DeviceCommand.js';
+import { CwmpService } from '../services/cwmpService.js';
+import mongoose from 'mongoose';
+import { readSystemMetrics } from '../utils/systemMetrics.js';
 import { EventBusService } from '../services/eventBusService.js';
 import { EmailService } from '../services/emailService.js';
 import { WhatsAppService, EvolutionApiClient } from '../services/whatsAppService.js';
@@ -22,7 +27,7 @@ import QRCode from 'qrcode';
 import dns from 'dns';
 import net from 'net';
 import tls from 'tls';
-import os from 'os';
+import { escapeRegex } from '../utils/regex.js';
 
 export const superAdminRouter = Router();
 
@@ -47,6 +52,18 @@ function buildStaleReportingFilter(tenantId?: Types.ObjectId) {
 }
 
 // Apply Super Admin security boundary
+/** Health measured now, not assumed. */
+const readPlatformHealth = async () => {
+  const startedAt = Date.now();
+  const dbOk = await mongoose.connection.db!.admin().ping().then(() => true, () => false);
+  const queueDepth = await DeviceCommand.countDocuments({ status: { $in: ['pending', 'queued'] } });
+  return {
+    api: { status: 'healthy', uptimeSeconds: Math.round(process.uptime()) },
+    database: { status: dbOk ? 'healthy' : 'down', latencyMs: Date.now() - startedAt },
+    acs: { status: 'healthy', activeSessions: CwmpService.getActiveSessionCount(), queueDepth },
+  };
+};
+
 superAdminRouter.use(authenticateToken);
 superAdminRouter.use(requireRole(['super_admin']));
 
@@ -121,39 +138,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
       const offlineDevices = Math.max(0, totalDevices - onlineDevices);
       const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 100;
 
-      const cpus = os.cpus();
-      const totalMem = os.totalmem();
-      const freeMem = os.freemem();
-      const usedMem = totalMem - freeMem;
-      const memPercent = Math.min(100, Math.round((usedMem / totalMem) * 100));
-      const loadAvg = os.loadavg();
-      const uptimeSec = os.uptime();
-      const days = Math.floor(uptimeSec / 86400);
-      const hours = Math.floor((uptimeSec % 86400) / 3600);
-      const minutes = Math.floor((uptimeSec % 3600) / 60);
-
-      const systemMetrics = {
-        cpuModel: cpus[0]?.model || 'Linux Server (VPS)',
-        cpuCores: cpus.length,
-        cpuPercent: Math.min(100, Math.round(((loadAvg[0] || 0.1) / Math.max(1, cpus.length)) * 100)),
-        loadAvg: `${(loadAvg[0] || 0.1).toFixed(2)} ${(loadAvg[1] || 0.1).toFixed(2)} ${(loadAvg[2] || 0.1).toFixed(2)}`,
-        memoryUsedGb: (usedMem / (1024 ** 3)).toFixed(2),
-        memoryTotalGb: (totalMem / (1024 ** 3)).toFixed(2),
-        memoryFreeGb: (freeMem / (1024 ** 3)).toFixed(2),
-        memoryPercent: memPercent,
-        diskUsedGb: '8.45',
-        diskTotalGb: '40.00',
-        diskFreeGb: '31.55',
-        diskPercent: 21,
-        uptimeFormatted: `${days} days, ${hours} hours, ${minutes} minutes`,
-        bootDate: new Date(Date.now() - uptimeSec * 1000).toLocaleString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-      };
+      const systemMetrics = await readSystemMetrics();
 
       const allTenantsList = await Tenant.find().sort({ createdAt: -1 });
 
@@ -201,10 +186,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
           lastInform: d.lastInform,
           reason: d.status === 'offline' ? 'OFFLINE_NO_HEARTBEAT' : d.lastInform ? 'STALE_TELEMETRY' : 'NEVER_REPORTED',
         })),
-        platformHealth: {
-          api: { status: 'healthy', latencyMs: 14, uptime: '99.99%' },
-          acs: { status: 'healthy', activeSessions: 12, queueDepth: 0 },
-        },
+        platformHealth: await readPlatformHealth(),
       });
     }
 
@@ -296,43 +278,13 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
     );
 
     const offlineDevices = Math.max(0, totalDevices - onlineDevices);
-    const mrr = activeTenants * 4999;
+    const mrr = allTenants
+      .filter((t: any) => t.status === 'active')
+      .reduce((sum: number, t: any) => sum + Number(t.plan?.monthlyFee || 0), 0);
     const arr = mrr * 12;
     const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 100;
 
-    const cpus = os.cpus();
-    const totalMem = os.totalmem();
-    const freeMem = os.freemem();
-    const usedMem = totalMem - freeMem;
-    const memPercent = Math.min(100, Math.round((usedMem / totalMem) * 100));
-    const loadAvg = os.loadavg();
-    const uptimeSec = os.uptime();
-    const days = Math.floor(uptimeSec / 86400);
-    const hours = Math.floor((uptimeSec % 86400) / 3600);
-    const minutes = Math.floor((uptimeSec % 3600) / 60);
-
-    const systemMetrics = {
-      cpuModel: cpus[0]?.model || 'Linux Server (VPS)',
-      cpuCores: cpus.length,
-      cpuPercent: Math.min(100, Math.round(((loadAvg[0] || 0.1) / Math.max(1, cpus.length)) * 100)),
-      loadAvg: `${(loadAvg[0] || 0.1).toFixed(2)} ${(loadAvg[1] || 0.1).toFixed(2)} ${(loadAvg[2] || 0.1).toFixed(2)}`,
-      memoryUsedGb: (usedMem / (1024 ** 3)).toFixed(2),
-      memoryTotalGb: (totalMem / (1024 ** 3)).toFixed(2),
-      memoryFreeGb: (freeMem / (1024 ** 3)).toFixed(2),
-      memoryPercent: memPercent,
-      diskUsedGb: '8.45',
-      diskTotalGb: '40.00',
-      diskFreeGb: '31.55',
-      diskPercent: 21,
-      uptimeFormatted: `${days} days, ${hours} hours, ${minutes} minutes`,
-      bootDate: new Date(Date.now() - uptimeSec * 1000).toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    };
+    const systemMetrics = await readSystemMetrics();
 
     return res.json({
       success: true,
@@ -377,17 +329,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         lastInform: d.lastInform,
         reason: d.status === 'offline' ? 'OFFLINE_HEARTBEAT_LOST' : d.lastInform ? 'STALE_TELEMETRY' : 'NEVER_REPORTED',
       })),
-      platformHealth: {
-        api: { status: 'healthy', latencyMs: 14, uptime: '99.99%' },
-        acs: { status: 'healthy', activeSessions: 42, queueDepth: 0 },
-        eventProcessing: { status: 'healthy', throughputPerSec: 185 },
-        database: { status: 'healthy', connections: 12, memoryUsageMb: 248 },
-        storage: { status: 'healthy', diskUsedPercent: 32 },
-        aiEngine: { status: 'healthy', avgInferenceMs: 140 },
-        integrations: { whatsapp: 'connected', smtp: 'connected', snmp: 'connected' },
-      },
-      aiExecutiveSummary:
-        'All global SaaS services operational. Multi-tenant TR-069 / TR-369 telemetry ingesting with isolated operator boundaries.',
+      platformHealth: await readPlatformHealth(),
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -471,9 +413,9 @@ superAdminRouter.get('/tenants', async (req: AuthenticatedRequest, res: Response
 
     if (search) {
       query.$or = [
-        { name: new RegExp(String(search), 'i') },
-        { slug: new RegExp(String(search), 'i') },
-        { 'owner.email': new RegExp(String(search), 'i') },
+        { name: new RegExp(escapeRegex(String(search)), 'i') },
+        { slug: new RegExp(escapeRegex(String(search)), 'i') },
+        { 'owner.email': new RegExp(escapeRegex(String(search)), 'i') },
       ];
     }
 
@@ -921,7 +863,7 @@ superAdminRouter.get('/users', async (req: AuthenticatedRequest, res: Response) 
       query.status = status;
     }
     if (search) {
-      const searchRegex = new RegExp(String(search).trim(), 'i');
+      const searchRegex = new RegExp(escapeRegex(String(search).trim()), 'i');
       query.$or = [
         { fullName: searchRegex },
         { email: searchRegex },
@@ -1072,7 +1014,7 @@ superAdminRouter.post('/users/:id/send-reset-otp', async (req: AuthenticatedRequ
       return res.status(404).json({ success: false, error: 'User not found.' });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = generateOtp();
     user.otpCode = otp;
     user.otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
     await user.save();
@@ -1138,7 +1080,7 @@ superAdminRouter.post('/users/:id/reset-password', async (req: AuthenticatedRequ
 
     if (otp) {
       const cleanOtp = String(otp).trim();
-      if (!user.otpCode || user.otpCode !== cleanOtp) {
+      if (!secretsMatch(cleanOtp, user.otpCode)) {
         return res.status(401).json({ success: false, error: 'Invalid OTP code.' });
       }
       if (user.otpExpiresAt && new Date() > user.otpExpiresAt) {
@@ -1646,34 +1588,6 @@ superAdminRouter.post('/settings/whatsapp/pairing-code', async (req: Authenticat
 });
 
 /**
- * Super Admin Settings: WhatsApp Web - Confirm / Simulate Successful Scan Pairing
- */
-superAdminRouter.post('/settings/whatsapp/confirm-scan', async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const { phone = '', deviceInfo = 'WhatsApp Web Multi-Device' } = req.body;
-    const session = await WhatsAppService.confirmPairing(phone, deviceInfo);
-
-    await recordAuditLog({
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'WHATSAPP_SESSION_PAIRED',
-      targetResource: 'SystemSetting',
-      targetId: 'whatsapp_session',
-      correlationId: req.correlationId || `wa_pair_${Date.now()}`,
-    });
-
-    return res.json({
-      success: true,
-      message: `WhatsApp Business session successfully connected for ${phone}`,
-      whatsapp: session,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-/**
  * Super Admin Settings: WhatsApp Web - Disconnect Session
  */
 superAdminRouter.post('/settings/whatsapp/disconnect', async (req: AuthenticatedRequest, res: Response) => {
@@ -1732,13 +1646,13 @@ superAdminRouter.get('/pending-mappings', async (req: AuthenticatedRequest, res:
       const s = (search as string).trim();
       if (s) {
         query.$or = [
-          { serialNumber: new RegExp(s, 'i') },
-          { productClass: new RegExp(s, 'i') },
-          { manufacturer: new RegExp(s, 'i') },
-          { oui: new RegExp(s, 'i') },
-          { clientIp: new RegExp(s, 'i') },
-          { incomingHost: new RegExp(s, 'i') },
-          { pathOrQuerySlug: new RegExp(s, 'i') },
+          { serialNumber: new RegExp(escapeRegex(s), 'i') },
+          { productClass: new RegExp(escapeRegex(s), 'i') },
+          { manufacturer: new RegExp(escapeRegex(s), 'i') },
+          { oui: new RegExp(escapeRegex(s), 'i') },
+          { clientIp: new RegExp(escapeRegex(s), 'i') },
+          { incomingHost: new RegExp(escapeRegex(s), 'i') },
+          { pathOrQuerySlug: new RegExp(escapeRegex(s), 'i') },
         ];
       }
     }

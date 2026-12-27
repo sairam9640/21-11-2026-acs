@@ -39,21 +39,21 @@ export const Modal: React.FC<ModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-xs animate-fadeIn">
       <div
-        className={`w-full ${maxWidthClass} bg-white border border-[#E2E8F0] rounded-2xl shadow-xl overflow-hidden`}
+        className={`w-full ${maxWidthClass} bg-white border border-slate-200 rounded-xl shadow-card overflow-hidden`}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC]">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
           <div>
-            <h3 className="text-lg font-semibold text-[#0F172A]">{title}</h3>
-            {subtitle && <p className="text-xs text-[#64748B] mt-0.5">{subtitle}</p>}
+            <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
+            {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF2F7] transition"
+            className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-6 max-h-[80vh] overflow-y-auto bg-white text-[#334155]">{children}</div>
+        <div className="p-6 max-h-[80vh] overflow-y-auto bg-white text-slate-700">{children}</div>
       </div>
     </div>
   );
@@ -78,20 +78,20 @@ export const Drawer: React.FC<DrawerProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-white/40 backdrop-blur-xs">
-      <div className="w-full max-w-lg h-full bg-white border-l border-[#E2E8F0] shadow-2xl flex flex-col animate-slideLeft">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC]">
+      <div className="w-full max-w-lg h-full bg-white border-l border-slate-200 shadow-card flex flex-col animate-slideLeft">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
           <div>
-            <h3 className="text-lg font-semibold text-[#0F172A]">{title}</h3>
-            {subtitle && <p className="text-xs text-[#64748B]">{subtitle}</p>}
+            <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
+            {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF2F7] transition"
+            className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="flex-1 p-6 overflow-y-auto bg-white text-[#334155]">{children}</div>
+        <div className="flex-1 p-6 overflow-y-auto bg-white text-slate-700">{children}</div>
       </div>
     </div>
   );

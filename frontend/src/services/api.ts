@@ -89,7 +89,7 @@ class ApiService {
     };
 
     // Attach x-tenant-slug when present
-    if (this.tenantSlug) {
+    if (this.tenantSlug && !endpoint.startsWith('/auth/operator/login')) {
       headers['x-tenant-slug'] = this.tenantSlug;
     }
 
@@ -118,6 +118,9 @@ class ApiService {
       }
 
       if (!response.ok) {
+        if (response.status === 401 && this.token && !endpoint.startsWith('/auth/')) {
+          window.dispatchEvent(new Event('auth:expired'));
+        }
         return {
           success: false,
           error: data.error || `HTTP error ${response.status}`,
@@ -139,7 +142,7 @@ class ApiService {
     return this.request<{ success: boolean; setupRequired: boolean; hasSuperAdmin: boolean }>('/auth/superadmin/setup-status');
   }
 
-  async superAdminInitialSetup(payload: { fullName: string; email: string; phone?: string; password: string }) {
+  async superAdminInitialSetup(payload: { fullName: string; email: string; phone?: string; password: string; setupToken?: string }) {
     return this.request('/auth/superadmin/register-initial', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -181,7 +184,7 @@ class ApiService {
   async operatorLogin(email?: string, password?: string, slug?: string) {
     return this.request('/auth/operator/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password, slug: slug || this.tenantSlug }),
+      body: JSON.stringify({ email, password, slug: slug || undefined }),
     });
   }
 
@@ -343,13 +346,6 @@ class ApiService {
     return this.request('/superadmin/settings/whatsapp/pairing-code', {
       method: 'POST',
       body: JSON.stringify({ phone }),
-    });
-  }
-
-  async confirmWhatsAppScan(payload?: { phone?: string; deviceInfo?: string }) {
-    return this.request('/superadmin/settings/whatsapp/confirm-scan', {
-      method: 'POST',
-      body: JSON.stringify(payload || {}),
     });
   }
 
@@ -795,13 +791,6 @@ class ApiService {
     });
   }
 
-  async confirmOperatorWhatsAppScan(payload?: { phone?: string; deviceInfo?: string }) {
-    return this.request('/operator/settings/whatsapp/confirm-scan', {
-      method: 'POST',
-      body: JSON.stringify(payload || {}),
-    });
-  }
-
   async disconnectOperatorWhatsApp() {
     return this.request('/operator/settings/whatsapp/disconnect', {
       method: 'POST',
@@ -1200,13 +1189,6 @@ class ApiService {
     });
   }
 
-  async technicianAiAssist(jobId: string, prompt: string) {
-    return this.request('/technician/ai/assist', {
-      method: 'POST',
-      body: JSON.stringify({ currentJobId: jobId, prompt }),
-    });
-  }
-
   // Customer Endpoints
   async getCustomerHome() {
     return this.request('/customer/home');
@@ -1334,10 +1316,18 @@ class ApiService {
     return this.request(`/operator/payments/reconciliation/daily${query}`);
   }
 
-  async syncTransactionStatus(id: string, status?: string) {
+  async getUpiId() {
+    return this.request('/operator/payments/upi');
+  }
+
+  async updateUpiId(upiId: string) {
+    return this.request('/operator/payments/gateways/upi', { method: 'PUT', body: JSON.stringify({ upiId }) });
+  }
+
+  async syncTransactionStatus(id: string, manual?: { received: boolean; reference?: string }) {
     return this.request(`/operator/payments/transactions/${id}/sync`, {
       method: 'POST',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(manual || {}),
     });
   }
 
@@ -1412,15 +1402,15 @@ class ApiService {
     return this.request('/customer/gateways');
   }
 
-  async initiateCustomerPayment(payload: any) {
+  async initiateCustomerPayment(payload: { gateway: string }) {
     return this.request('/customer/pay/initiate', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   }
 
-  async confirmCustomerInstantPayment(payload: { transactionId?: string; amount?: number; planName?: string; validityDays?: number }) {
-    return this.request('/customer/pay/confirm-instant', {
+  async submitPaymentReference(payload: { transactionId: string; reference: string }) {
+    return this.request('/customer/pay/submit-reference', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -1511,6 +1501,14 @@ class ApiService {
     if (params?.modelName) q.append('modelName', params.modelName);
     const qs = q.toString() ? `?${q.toString()}` : '';
     return this.request(`/operator/firmware${qs}`);
+  }
+
+  async uploadFirmwareFile(file: File) {
+    return this.request('/operator/firmware/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
   }
 
   async registerFirmware(payload: any) {

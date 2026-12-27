@@ -206,7 +206,8 @@ describe('AI ACS OS — Customer Operations Workspace Tests', () => {
     expect(view.assignedAssets).toBeDefined();
     expect(view.assignedAssets.ont?.serialNumber).toBe(testDevice.serialNumber);
     expect(view.assignedAssets.ont?.brand).toBe('Genexis');
-    expect(view.assignedAssets.fiberTermination.fatBoxName).toContain('FAT-');
+    // No FAT box is linked in this fixture, so none may be invented.
+    expect(view.assignedAssets.fiberTermination.fatBoxName).toBeUndefined();
   });
 
   it('3. Customer Documents Vault: should upload, retrieve, and delete KYC & premise photos', async () => {

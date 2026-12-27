@@ -416,12 +416,12 @@ export const LeafletFiberMap: React.FC<LeafletFiberMapProps> = ({
   return (
     <div
       className={`relative w-full overflow-hidden ${
-        isFullscreen ? 'h-screen rounded-none border-0' : 'h-[640px] rounded-2xl border border-slate-200 shadow-lg'
+        isFullscreen ? 'h-screen rounded-none border-0' : 'h-[640px] rounded-xl border border-slate-200 shadow-card'
       }`}
     >
       <div ref={containerRef} className={`w-full h-full z-0 ${mapTool !== 'select' ? '!cursor-crosshair' : ''}`} />
       {mapTool !== 'select' && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[500] px-4 py-1.5 rounded-full bg-blue-600 text-white text-xs font-bold shadow-lg">
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[500] px-4 py-1.5 rounded-full bg-brand-600 text-white text-xs font-semibold shadow-lg">
           {mapTool === 'place_olt' && 'Click map to set real GPS for OLT'}
           {mapTool === 'place_node' && 'Click map to place Splitter / Joint Box / Pole'}
           {mapTool === 'pin_ont' && 'Click map to save real GPS for selected ONT/Customer'}

@@ -13,6 +13,7 @@ import { DeviceManagementService } from './deviceManagementService.js';
 import { CwmpVendorProfiles } from './cwmpVendorProfiles.js';
 import { SnmpTarget } from '../models/SnmpTarget.js';
 import { summarizeTargetPorts } from './snmpService.js';
+import { isValidVlanId, readRouterVlan } from './wanVlan.js';
 
 export interface ICustomerAssignedAssets {
   ont: {
@@ -69,7 +70,7 @@ export interface ICustomerOperationalReports {
   totalTicketsCount: number;
   openTicketsCount: number;
   slaBreachCount: number;
-  averageResolutionHours: number;
+  averageResolutionHours: number | null;
   technicianVisitsCount: number;
 }
 
@@ -159,7 +160,7 @@ export class CustomerService {
         const rawPass24 = key24 && rawParams[key24] && !/^\*+$/.test(String(rawParams[key24]).trim()) ? String(rawParams[key24]).trim() : null;
         const pass24 = rawPass24 || device.pendingConfig?.wifi24?.password || null;
         if (pass24) {
-          if (!device.wifi24) device.wifi24 = { ssid: 'Home-WiFi-2.4G', enabled: true, channel: 6, bandwidthMhz: 20, securityMode: 'WPA2-PSK', txPowerPercent: 100 };
+          if (!device.wifi24) device.wifi24 = {} as any;
           device.wifi24.password = pass24;
           device.wifi24.passwordConfigured = true;
         }
@@ -180,7 +181,7 @@ export class CustomerService {
           const rawPass5g = key5g && rawParams[key5g] && !/^\*+$/.test(String(rawParams[key5g]).trim()) ? String(rawParams[key5g]).trim() : null;
           const pass5g = rawPass5g || device.pendingConfig?.wifi5g?.password || null;
           if (pass5g) {
-            if (!device.wifi5g) device.wifi5g = { ssid: 'Home-WiFi-5G', enabled: true, channel: 44, bandwidthMhz: 80, securityMode: 'WPA2-PSK', txPowerPercent: 100 };
+            if (!device.wifi5g) device.wifi5g = {} as any;
             device.wifi5g.password = pass5g;
             device.wifi5g.passwordConfigured = true;
           }
@@ -194,54 +195,19 @@ export class CustomerService {
       }
 
       // Extract Authoritative Internet WAN / PPPoE Configuration
-      const parseRawVlan = (slotNum?: string, prefix?: string, nameStr?: string) => {
-        const candidates = [
-          ...(prefix
-            ? [
-                rawParams[`${prefix}.X_CT-COM_VlanID`],
-                rawParams[`${prefix}.X_CT_COM_VlanID`],
-                rawParams[`${prefix}.X_CT-COM_VLAN`],
-                rawParams[`${prefix}.X_HW_VLAN`],
-                rawParams[`${prefix}.X_ZTE-COM_VLANID`],
-                rawParams[`${prefix}.X_BROADCOM_COM_VlanMuxID`],
-                rawParams[`${prefix}.VLANID`],
-              ]
-            : []),
-          ...(slotNum
-            ? [
-                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`],
-                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.VLANIDMark`],
-                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`],
-                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.VLANIDMark`],
-                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`],
-                rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`],
-              ]
-            : []),
-        ];
-        for (const val of candidates) {
-          if (val !== undefined && val !== null && val !== '') {
-            const parsed = parseInt(String(val), 10);
-            if (!isNaN(parsed) && parsed > 0) return parsed;
-          }
-        }
-        if (slotNum) {
-          const slotVlanKey = rawKeys.find(
-            (k) =>
-              new RegExp(`WANConnectionDevice\\.${slotNum}\\.`, 'i').test(k) &&
-              /(?:VLANIDMark|VlanMuxID|VLANID|VlanID|X_CT[-_]COM_VLAN)$/i.test(k) &&
-              !/multicast|priority|802_1p/i.test(k)
-          );
-          if (slotVlanKey && rawParams[slotVlanKey] !== undefined && rawParams[slotVlanKey] !== '') {
-            const parsed = parseInt(String(rawParams[slotVlanKey]), 10);
-            if (!isNaN(parsed) && parsed > 0) return parsed;
-          }
-        }
-        const vidMatch = String(nameStr || '').match(/VID_(\d+)/i);
-        if (vidMatch) {
-          const parsed = parseInt(vidMatch[1], 10);
-          if (!isNaN(parsed) && parsed > 0) return parsed;
-        }
-        return undefined;
+      // The router's own answer first; the customer record is only used, and labelled, when the router says nothing.
+      const record: any = customerPlain.wanConfig || {};
+      const recordVlan =
+        record.vlanMode === 'UNTAG' || record.vlanMode === 'TRANSPARENT' || record.vlanEnabled === false
+          ? { vlanId: undefined, vlanMode: 'UNTAG', vlanEnabled: false, vlanSource: 'record' }
+          : isValidVlanId(record.vlanId)
+            ? { vlanId: Number(record.vlanId), vlanMode: 'TAG', vlanEnabled: true, vlanSource: 'record' }
+            : { vlanId: undefined, vlanMode: undefined, vlanEnabled: undefined, vlanSource: null };
+      const routerVlan = (prefix: string) => {
+        const v = prefix ? readRouterVlan(prefix, rawParams) : undefined;
+        return v?.reported
+          ? { vlanId: v.vlanId, vlanMode: v.mode, vlanEnabled: v.mode === 'TAG', vlanSource: 'router' }
+          : undefined;
       };
 
       const pickRawSlotPassword = (slotNum?: string, prefix?: string): string => {
@@ -270,36 +236,29 @@ export class CustomerService {
       if (!device.wanProfiles || device.wanProfiles.length === 0) {
         const pppoeUserKey = rawKeys.find((k) => /(?:WANPPPConnection\.\d+|Device\.PPP\.Interface\.\d+)\.Username$/i.test(k));
         const pppoeIpKey = rawKeys.find((k) => /(?:WAN(?:PPP|IP)Connection\.\d+\.ExternalIPAddress|Device\.(?:PPP|IP)\.Interface\.\d+\..*IPAddress)$/i.test(k));
-        const vlanKey = rawKeys.find((k) => /(?:VLANIDMark|VLANID|X_CT-COM_VlanId|X_CT_COM_VlanId|X_HW_VLANID|X_ZTE-COM_VLANID)$/i.test(k) && !/TR069|VOIP/i.test(k));
         const dnsKey = rawKeys.find((k) => /(?:WAN(?:PPP|IP)Connection\.\d+\.DNSServers|Device\.DNS\.Client\.Server\.\d+\.DNSServer)$/i.test(k));
 
-        const extractedUser = (pppoeUserKey && rawParams[pppoeUserKey]) || customer.wanConfig?.pppoeUsername || (device as any).pppoeUsername || `${customer.accountNumber.toLowerCase()}@isp`;
-        const extractedIp = (pppoeIpKey && rawParams[pppoeIpKey] && rawParams[pppoeIpKey] !== '0.0.0.0') ? rawParams[pppoeIpKey] : (device.externalIpAddress || device.ipAddress || null);
-        const parsedRawVlan = vlanKey && rawParams[vlanKey] ? parseInt(String(rawParams[vlanKey]), 10) : NaN;
-        const custVlan = customer.wanConfig?.vlanId ? Number(customer.wanConfig.vlanId) : NaN;
-        const devVlan = (device as any).wanVlan ? Number((device as any).wanVlan) : NaN;
-        const extractedVlan = (!isNaN(parsedRawVlan) && parsedRawVlan > 0)
-          ? parsedRawVlan
-          : ((!isNaN(devVlan) && devVlan > 0) ? devVlan : ((!isNaN(custVlan) && custVlan > 0) ? custVlan : 100));
-        const isCustUntagged = customer.wanConfig?.vlanMode === 'UNTAG' || customer.wanConfig?.vlanMode === 'TRANSPARENT' || customer.wanConfig?.vlanEnabled === false;
+        const liveUser = pppoeUserKey ? String(rawParams[pppoeUserKey] || '') : '';
+        const liveIp = pppoeIpKey && rawParams[pppoeIpKey] !== '0.0.0.0' ? rawParams[pppoeIpKey] : undefined;
         const dnsList = dnsKey && rawParams[dnsKey] ? String(rawParams[dnsKey]).split(',') : [];
+        const known = pppoeUserKey || pppoeIpKey || record.pppoeUsername || recordVlan.vlanSource;
 
-        device.wanProfiles = [
-          {
-            name: 'INTERNET_PPPoE',
-            bearerService: 'INTERNET',
-            serviceType: 'INTERNET',
-            connectionType: customer.wanConfig?.connectionType || 'PPPoE',
-            pppoeUsername: extractedUser,
-            ipAddress: extractedIp || '100.64.12.84',
-            vlanId: isCustUntagged ? undefined : extractedVlan,
-            vlanMode: isCustUntagged ? 'UNTAG' : 'TAG',
-            vlanEnabled: !isCustUntagged && extractedVlan > 0,
-            status: device.status === 'online' ? 'Connected' : 'Disconnected',
-            primaryDns: dnsList[0]?.trim() || customer.wanConfig?.dnsPrimary || '8.8.8.8',
-            secondaryDns: dnsList[1]?.trim() || customer.wanConfig?.dnsSecondary || '8.8.4.4',
-          } as any,
-        ];
+        device.wanProfiles = known
+          ? [
+              {
+                name: 'INTERNET',
+                bearerService: 'INTERNET',
+                serviceType: 'INTERNET',
+                connectionType: record.connectionType || 'PPPoE',
+                pppoeUsername: liveUser || record.pppoeUsername || (device as any).pppoeUsername || '',
+                ipAddress: liveIp || undefined,
+                ...(routerVlan(pppoeUserKey ? pppoeUserKey.replace(/\.Username$/i, '') : '') || recordVlan),
+                status: 'Unknown',
+                primaryDns: dnsList[0]?.trim() || undefined,
+                secondaryDns: dnsList[1]?.trim() || undefined,
+              } as any,
+            ]
+          : [];
       } else {
         device.wanProfiles = (device.wanProfiles as any[]).map((p: any, idx: number) => {
           const slotMatch = String(p.cpeObjectPath || '').match(/WANConnectionDevice\.(\d+)\./i);
@@ -307,21 +266,12 @@ export class CustomerService {
           const prefix = p.cpeObjectPath ? String(p.cpeObjectPath).replace(/\.$/, '') : '';
           const combinedSvc = `${p.name || ''} ${p.serviceType || ''} ${p.bearerService || ''}`.toUpperCase();
           const isMgmtOnly = (/TR069|MGMT/.test(combinedSvc) || p.isProtected) && !/INTERNET|VOIP|VOICE|IPTV/.test(combinedSvc);
-          const rawVlan = parseRawVlan(slotNum, prefix, p.name);
-          const custExplicitVlan = !isMgmtOnly && customer.wanConfig?.vlanId && customer.wanConfig?.vlanMode !== 'UNTAG' && customer.wanConfig?.vlanMode !== 'TRANSPARENT' && customer.wanConfig?.vlanEnabled !== false
-            ? Number(customer.wanConfig.vlanId)
-            : undefined;
-          const resolvedVlan = (p.vlanId && Number(p.vlanId) > 0 ? Number(p.vlanId) : undefined) || rawVlan || (!isMgmtOnly ? ((device as any).wanVlan || custExplicitVlan) : undefined);
-          const rawLinkMode =
-            rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`] ??
-            rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`] ??
-            rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`] ??
-            (prefix ? rawParams[`${prefix}.X_CT-COM_VLANEnabled`] : undefined);
-          const explicitUntag =
-            rawLinkMode !== undefined
-              ? /^(?:2|false|untag|transparent)$/i.test(String(rawLinkMode))
-              : (p.vlanMode === 'UNTAG' && !resolvedVlan);
-          const resolvedTagged = Boolean(resolvedVlan && resolvedVlan > 0 && !explicitUntag);
+          const stored = isValidVlanId(p.vlanId)
+            ? { vlanId: Number(p.vlanId), vlanMode: 'TAG', vlanEnabled: true, vlanSource: 'saved' }
+            : p.vlanMode === 'UNTAG'
+              ? { vlanId: undefined, vlanMode: 'UNTAG', vlanEnabled: false, vlanSource: 'saved' }
+              : undefined;
+          const vlan = routerVlan(prefix) || stored || (isMgmtOnly ? {} : recordVlan);
           const liveUser = (prefix ? rawParams[`${prefix}.Username`] : undefined) || rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.Username`];
           const liveIp = (prefix ? rawParams[`${prefix}.ExternalIPAddress`] : undefined) || rawParams[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.WANPPPConnection.1.ExternalIPAddress`];
           const rawSlotPass = !isMgmtOnly ? pickRawSlotPassword(slotNum, prefix) : '';
@@ -334,9 +284,7 @@ export class CustomerService {
             pppoeUsername: p.pppoeUsername || liveUser || (!isMgmtOnly ? customer.wanConfig?.pppoeUsername : '') || '',
             ...(profPass ? { pppoePassword: profPass, passwordConfigured: true } : {}),
             ipAddress: (liveIp && liveIp !== '0.0.0.0' ? liveIp : null) || p.ipAddress,
-            vlanId: resolvedVlan,
-            vlanMode: resolvedTagged ? 'TAG' : 'UNTAG',
-            vlanEnabled: resolvedTagged,
+            ...vlan,
           };
         });
       }
@@ -453,11 +401,11 @@ export class CustomerService {
         ? {
             deviceId: device._id.toString(),
             serialNumber: device.serialNumber,
-            brand: device.manufacturer || (ontItem ? ontItem.brand : 'Genexis'),
-            model: device.modelName || (ontItem ? ontItem.modelName : 'Titanium-2122A'),
-            macAddress: device.macAddress || '3C:90:66:88:12:F1',
-            hardwareVersion: device.hardwareVersion || 'V2.1',
-            softwareVersion: device.softwareVersion || 'V2.1.04-P1',
+            brand: device.manufacturer || ontItem?.brand || '',
+            model: device.modelName || ontItem?.modelName || '',
+            macAddress: device.macAddress || '',
+            hardwareVersion: device.hardwareVersion || '',
+            softwareVersion: device.softwareVersion || '',
             status: device.status,
             warrantyExpiry: ontItem?.warrantyExpiryDate,
           }
@@ -488,12 +436,12 @@ export class CustomerService {
           }
         : null,
       fiberTermination: {
-        fatBoxName: `FAT-${customer.address?.area?.toUpperCase() || 'NODE'}-01`,
-        fatPortNumber: customer.fiberDropInfo?.fatPortNumber || 3,
-        dropCableLengthMeters: customer.fiberDropInfo?.dropCableLengthMeters || 45,
-        splitterName: 'Splitter-1:8 (MH-04)',
-        ponPortName: 'PON 0/1',
-        oltName: 'OLT-CORE-01',
+        fatBoxName: (fiberRoute?.pathNodes || []).find((n: any) => n.nodeType === 'FAT_NAP_BOX' && n.isConfigured)?.name,
+        fatPortNumber: customer.fiberDropInfo?.fatPortNumber,
+        dropCableLengthMeters: customer.fiberDropInfo?.fatBoxId ? customer.fiberDropInfo?.dropCableLengthMeters : undefined,
+        splitterName: (fiberRoute?.pathNodes || []).find((n: any) => /SPLITTER/.test(n.nodeType) && n.isConfigured)?.name,
+        ponPortName: fiberRoute?.ponPortIdentifier,
+        oltName: fiberRoute?.oltName,
       },
       warehouseItems,
     };
@@ -666,9 +614,13 @@ export class CustomerService {
     // 5. Customer Operational Reports
     const totalPayments = billingHistory.filter((b) => b.status === 'paid');
     const lifetimeValue = totalPayments.reduce((acc, curr) => acc + Number(curr.amount || 0), 0);
-    const avgMonthly = totalPayments.length > 0 ? Math.round(lifetimeValue / Math.max(1, totalPayments.length)) : customer.servicePlan?.price || 699;
+    const avgMonthly = totalPayments.length > 0 ? Math.round(lifetimeValue / Math.max(1, totalPayments.length)) : customer.servicePlan?.price || customer.servicePlan?.monthlyFee || 0;
     const openTicks = openTickets.filter((t) => t.status !== 'resolved' && t.status !== 'closed');
     const slaBreaches = openTickets.filter((t) => t.slaBreached).length;
+
+    const resolvedHours = openTickets
+      .filter((t: any) => t.resolvedAt)
+      .map((t: any) => (new Date(t.resolvedAt).getTime() - new Date(t.createdAt).getTime()) / 3600000);
 
     const operationalReports: ICustomerOperationalReports = {
       lifetimeValue,
@@ -677,7 +629,7 @@ export class CustomerService {
       totalTicketsCount: openTickets.length,
       openTicketsCount: openTicks.length,
       slaBreachCount: slaBreaches,
-      averageResolutionHours: 2.8,
+      averageResolutionHours: resolvedHours.length > 0 ? Number((resolvedHours.reduce((a, b) => a + b, 0) / resolvedHours.length).toFixed(1)) : null,
       technicianVisitsCount: pastJobs.length,
     };
 
@@ -866,7 +818,7 @@ export class CustomerService {
       name: docData.name,
       category: docData.category,
       url: docData.url,
-      fileSizeBytes: docData.fileSizeBytes || 1024 * 250,
+      fileSizeBytes: docData.fileSizeBytes || 0,
       uploadedAt: new Date(),
       uploadedByActorId: actor.id,
       uploadedByEmail: actor.email,
@@ -952,8 +904,8 @@ export class CustomerService {
         category: payload.category.toUpperCase(),
         itemCode: payload.itemCode || `ASSET-${Date.now()}`,
         serialNumber: payload.serialNumber || `SN-${Date.now()}`,
-        brand: payload.brand || 'Enterprise',
-        modelName: payload.modelName || 'Pro Model',
+        brand: payload.brand || 'Unknown',
+        modelName: payload.modelName || 'Unknown',
         status: 'DEPLOYED',
         warehouseLocation: 'Deployed at Customer Premise',
         assignedTo: {

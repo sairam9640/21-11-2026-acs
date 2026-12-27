@@ -214,6 +214,8 @@ export class UspService {
       }
     }
 
+    if (session && String(session.tenantId) !== tenant._id.toString()) return null;
+
     if (!session) {
       session = {
         endpointId,
@@ -274,6 +276,9 @@ export class UspService {
     }
 
     let device = await Device.findOne({ serialNumber });
+    if (device && String(device.tenantId) !== String(session.tenantId)) {
+      return { success: false, error: 'This agent is registered to another operator' };
+    }
     const historyRecord: IRxPowerRecord | null = updateData.currentRxPowerDbm !== undefined ? {
       valueDbm: updateData.currentRxPowerDbm,
       txPowerDbm: updateData.currentTxPowerDbm,

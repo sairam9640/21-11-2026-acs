@@ -724,7 +724,8 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
       expect(chainedSpv).toContain('ConnectionRequestUsername');
       expect(chainedSpv).toContain('cpe_acs_fix_tenant');
       expect(chainedSpv).toContain('ConnectionRequestPassword');
-      expect(chainedSpv).toContain('acs_fix_tenant_cpe');
+      expect(chainedSpv).toContain('crq_');
+      expect(chainedSpv).not.toContain('acs_fix_tenant_cpe');
 
       const spvAck = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
@@ -745,7 +746,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
       expect(updatedDev.periodicInformConfigured).toBe(true);
       expect(updatedDev.periodicInformInterval).toBe(300);
       expect(updatedDev.connectionRequestUsername).toBe('cpe_acs_fix_tenant');
-      expect(updatedDev.connectionRequestPassword).toBe('acs_fix_tenant_cpe');
+      expect(updatedDev.connectionRequestPassword).toMatch(/^crq_[0-9a-f]{16}$/);
 
       // B. Fault 9003 fallback when ConnectionRequestPassword is read-only on legacy ONT
       const inf2 = await CwmpService.handleInform(infXml.replace(autoSerial, faultSerial), testIp, undefined, 'acs_fix_tenant');

@@ -14,21 +14,21 @@ export const Badge: React.FC<BadgeProps> = ({
   dot = false,
 }) => {
   const styles = {
-    success: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
-    warning: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
-    danger: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]',
-    info: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]',
-    purple: 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]',
-    neutral: 'bg-[#F1F5F9] text-[#334155] border-[#CBD5E1]',
+    success: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    warning: 'bg-amber-50 text-amber-700 border-amber-200',
+    danger: 'bg-rose-50 text-rose-700 border-rose-200',
+    info: 'bg-brand-50 text-brand-700 border-brand-200',
+    purple: 'bg-violet-50 text-violet-700 border-violet-200',
+    neutral: 'bg-slate-100 text-slate-700 border-slate-300',
   };
 
   const dotColors = {
-    success: 'bg-[#10B981]',
-    warning: 'bg-[#F59E0B]',
-    danger: 'bg-[#EF4444]',
-    info: 'bg-[#3B82F6]',
-    purple: 'bg-[#8B5CF6]',
-    neutral: 'bg-[#64748B]',
+    success: 'bg-emerald-600',
+    warning: 'bg-amber-500',
+    danger: 'bg-rose-600',
+    info: 'bg-brand-500',
+    purple: 'bg-violet-500',
+    neutral: 'bg-slate-500',
   };
 
   return (

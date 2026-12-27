@@ -33,6 +33,7 @@ import { Badge } from '../ui/Badge.js';
 import { Button } from '../ui/Button.js';
 import { Modal } from '../ui/Modal.js';
 import { api } from '../../services/api.js';
+import { vlanFields, vlanLabel } from '../../utils/vlan.js';
 import { useAuth } from '../../context/AuthContext.js';
 
 export interface WanProfileData {
@@ -57,7 +58,7 @@ export interface WanProfileData {
   };
   vlanMode?: 'TAG' | 'UNTAG' | 'TRANSPARENT';
   vlanEnabled?: boolean;
-  vlanId: number;
+  vlanId?: number | '';
   vlanPriority8021p?: number;
   multicastVlanId?: number;
   enableDhcpServer?: boolean;
@@ -200,7 +201,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       serviceType: 'INTERNET',
       vlanMode: 'TAG',
       vlanEnabled: true,
-      vlanId: 100,
+      vlanId: '',
       vlanPriority8021p: 0,
       multicastVlanId: -1,
       enableDhcpServer: true,
@@ -300,7 +301,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       serviceType: 'INTERNET',
       vlanMode: 'TAG',
       vlanEnabled: true,
-      vlanId: 100,
+      vlanId: '',
       vlanPriority8021p: 0,
       multicastVlanId: -1,
       enableDhcpServer: true,
@@ -343,7 +344,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         ipAssignment: 'DHCP',
         vlanMode: 'TAG',
         vlanEnabled: true,
-        vlanId: activeForm.vlanId || 100,
+        vlanId: activeForm.vlanId || '',
         mtu: 1492,
         natEnabled: true,
         enableDhcpServer: true,
@@ -362,7 +363,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         connectionType: 'IPoE_DHCP',
         vlanMode: 'TAG',
         vlanEnabled: true,
-        vlanId: activeForm.vlanId || 100,
+        vlanId: activeForm.vlanId || '',
         mtu: 1500,
         natEnabled: true,
         enableDhcpServer: true,
@@ -381,7 +382,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         connectionType: 'Static',
         vlanMode: 'TAG',
         vlanEnabled: true,
-        vlanId: activeForm.vlanId || 100,
+        vlanId: activeForm.vlanId || '',
         mtu: 1500,
         natEnabled: true,
         enableDhcpServer: true,
@@ -403,7 +404,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         connectionType: 'Bridge',
         vlanMode: 'TAG',
         vlanEnabled: true,
-        vlanId: activeForm.vlanId || 200,
+        vlanId: activeForm.vlanId || '',
         mtu: 1500,
         natEnabled: false,
         enableDhcpServer: false,
@@ -422,7 +423,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         connectionType: 'IPoE_DHCP',
         vlanMode: 'TAG',
         vlanEnabled: true,
-        vlanId: activeForm.vlanId || 300,
+        vlanId: activeForm.vlanId || '',
         mtu: 1500,
         natEnabled: false,
         enableDhcpServer: false,
@@ -630,7 +631,10 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       ...activeForm,
       connectionType: finalConnectionType,
       serviceType: activeForm.bearerService || 'INTERNET',
-      vlanEnabled: activeForm.vlanMode === 'TAG',
+      vlanMode: undefined,
+      vlanEnabled: undefined,
+      vlanId: undefined,
+      ...vlanFields(activeForm.vlanId, activeForm.vlanMode || 'TAG'),
       lanPortBindings: isManagement ? [] : activeForm.lanPortBindings,
       ssidBindings: isManagement ? [] : activeForm.ssidBindings,
       enableDhcpServer: isManagement ? false : activeForm.enableDhcpServer,
@@ -790,7 +794,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       {
         label: 'VLANIDMark',
         path: `${base}.X_CT-COM_VlanID`,
-        value: activeForm.vlanMode === 'TAG' ? String(activeForm.vlanId || 100) : 'Untagged',
+        value: activeForm.vlanMode === 'TAG' ? String(activeForm.vlanId || 'not changed') : 'Untagged',
       },
       { label: 'MaxMTUSize', path: `${base}.MaxMTUSize`, value: String(activeForm.mtu || (isPppMode ? 1492 : 1500)) },
       { label: 'NATEnabled', path: `${base}.NATEnabled`, value: String(!isBridgeMode && activeForm.natEnabled !== false) },
@@ -810,9 +814,9 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
   if (isLoading && profiles.length === 0) {
     return (
-      <div className="bg-white border border-[#E2E8F0] rounded-2xl p-10 flex flex-col items-center justify-center space-y-3 shadow-xs">
-        <div className="w-8 h-8 border-2 border-[#2563EB] border-t-transparent rounded-full animate-spin" />
-        <p className="text-xs font-medium text-[#64748B]">Loading TR-069 WAN profiles &amp; interface bindings...</p>
+      <div className="bg-white border border-slate-200 rounded-xl p-10 flex flex-col items-center justify-center space-y-3 shadow-xs">
+        <div className="w-8 h-8 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
+        <p className="text-xs font-medium text-slate-500">Loading TR-069 WAN profiles &amp; interface bindings...</p>
       </div>
     );
   }
@@ -821,26 +825,26 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     <div className="space-y-5">
       {/* Enterprise WAN Telemetry Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs flex items-center justify-between">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
           <div>
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">Logical Interfaces</span>
+            <span className="text-xs font-semibold text-slate-500 block">Logical Interfaces</span>
             <div className="flex items-baseline space-x-2 mt-1">
-              <span className="text-xl font-bold text-[#0F172A] tabular-nums">{profiles.length}</span>
+              <span className="text-xl font-semibold text-slate-900 tabular-nums">{profiles.length}</span>
               <span className="text-xs font-semibold text-emerald-700">{connectedCount} Connected</span>
             </div>
           </div>
-          <div className="p-2.5 rounded-xl bg-blue-50 text-[#2563EB] border border-blue-100">
+          <div className="p-2.5 rounded-xl bg-brand-50 text-brand-600 border border-brand-100">
             <Layers className="w-4 h-4" />
           </div>
         </div>
 
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs flex items-center justify-between">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
           <div className="min-w-0">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">Primary WAN IP</span>
-            <p className="text-sm font-mono font-bold text-[#0F172A] truncate mt-1 tabular-nums">
+            <span className="text-xs font-semibold text-slate-500 block">Primary WAN IP</span>
+            <p className="text-sm font-mono font-semibold text-slate-900 truncate mt-1 tabular-nums">
               {activeForm?.ipAddress || primaryWan?.ipAddress || 'Pending DHCP/PPP'}
             </p>
-            <span className="text-[11px] text-[#64748B]">
+            <span className="text-xs text-slate-500">
               {activeForm?.status || primaryWan?.status || 'Connecting'}
             </span>
           </div>
@@ -849,38 +853,38 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs flex items-center justify-between">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
           <div>
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">802.1Q VLAN &amp; MTU</span>
+            <span className="text-xs font-semibold text-slate-500 block">802.1Q VLAN &amp; MTU</span>
             <div className="flex items-center space-x-1.5 mt-1 font-mono">
-              <span className="text-sm font-bold text-[#0F172A] tabular-nums">
+              <span className="text-sm font-semibold text-slate-900 tabular-nums">
                 {activeForm?.vlanMode === 'UNTAG' || activeForm?.vlanEnabled === false
                   ? 'UNTAG'
                   : `VID ${activeForm?.vlanId || '-'}`}
               </span>
-              <span className="text-xs text-[#64748B]">•</span>
-              <span className="text-xs font-semibold text-[#2563EB] tabular-nums">
+              <span className="text-xs text-slate-500">•</span>
+              <span className="text-xs font-semibold text-brand-600 tabular-nums">
                 MTU {activeForm?.mtu || (isPppMode ? 1492 : 1500)}
               </span>
             </div>
-            <span className="text-[11px] text-[#64748B]">
+            <span className="text-xs text-slate-500">
               {isBridgeMode ? 'Layer-2 Bridge' : isPppMode ? 'PPPoE Routed' : isStaticIp ? 'Static IPv4' : 'IPoE / DHCP'}
             </span>
           </div>
-          <div className="p-2.5 rounded-xl bg-slate-50 text-[#334155] border border-[#E2E8F0]">
+          <div className="p-2.5 rounded-xl bg-slate-50 text-slate-700 border border-slate-200">
             <Network className="w-4 h-4" />
           </div>
         </div>
 
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-xs flex items-center justify-between">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
           <div className="min-w-0">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] block">Snapshot &amp; Protection</span>
-            <p className="text-xs font-semibold text-[#0F172A] truncate mt-1">
+            <span className="text-xs font-semibold text-slate-500 block">Snapshot &amp; Protection</span>
+            <p className="text-xs font-semibold text-slate-900 truncate mt-1">
               {activeForm?.lastKnownGoodBackup?.backupTimestamp
                 ? `Backup: ${new Date(activeForm.lastKnownGoodBackup.backupTimestamp).toLocaleDateString()}`
                 : 'No Local Snapshot'}
             </p>
-            <span className="text-[11px] text-[#64748B]">
+            <span className="text-xs text-slate-500">
               {isTr069Service ? 'ACS Protected Interface' : 'Editable Customer WAN'}
             </span>
           </div>
@@ -918,13 +922,13 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       {/* Main 2-Column Enterprise NOC WAN Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* LEFT COLUMN: WAN CONNECTION INVENTORY & SELECTOR */}
-        <div className="lg:col-span-4 bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-200">
             <div>
-              <h4 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
+              <h4 className="text-xs font-semibold text-slate-900">
                 WAN Connections ({profiles.length})
               </h4>
-              <p className="text-[11px] text-[#64748B]">TR-069 Logical Slots on ONT</p>
+              <p className="text-xs text-slate-500">TR-069 Logical Slots on ONT</p>
             </div>
             <Button
               type="button"
@@ -952,23 +956,23 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   onClick={() => handleSelectProfile(prof, idx)}
                   className={`p-3.5 rounded-xl border transition cursor-pointer relative ${
                     isSelected
-                      ? 'bg-blue-50/70 border-[#2563EB] shadow-xs'
-                      : 'bg-white border-[#E2E8F0] hover:border-slate-300 hover:bg-[#F8FAFC]'
+                      ? 'bg-brand-50/70 border-brand-600 shadow-xs'
+                      : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center space-x-1.5">
-                        <span className="font-mono font-bold text-xs text-[#0F172A] truncate">{prof.name}</span>
+                        <span className="font-mono font-semibold text-xs text-slate-900 truncate">{prof.name}</span>
                         {prof.isDefault && (
-                          <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0">
+                          <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0">
                             Default
                           </span>
                         )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                        <span className="bg-blue-50 text-[#2563EB] border border-blue-200 text-[10px] font-bold px-2 py-0.5 rounded">
+                        <span className="bg-brand-50 text-brand-600 border border-brand-200 text-[11px] font-semibold px-2 py-0.5 rounded">
                           {prof.mode === 'Bridge'
                             ? 'Bridge'
                             : prof.linkMode === 'IP'
@@ -977,24 +981,22 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                               : 'DHCP'
                             : 'PPPoE'}
                         </span>
-                        <span className="bg-slate-100 text-[#334155] border border-slate-200 text-[10px] font-mono font-bold px-2 py-0.5 rounded tabular-nums">
-                          {(prof.vlanMode === 'TAG' || prof.vlanEnabled) && prof.vlanId > 0
-                            ? `VID ${prof.vlanId}`
-                            : 'Untagged'}
+                        <span className="bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono font-semibold px-2 py-0.5 rounded tabular-nums">
+                          {vlanLabel(prof)}
                         </span>
-                        <span className="bg-slate-900 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded">
+                        <span className="bg-slate-900 text-white text-[11px] font-semibold px-1.5 py-0.5 rounded">
                           {prof.bearerService || prof.serviceType || 'INTERNET'}
                         </span>
                         {prof.enableWan === false ? (
-                          <span className="bg-slate-200 text-slate-700 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                          <span className="bg-slate-200 text-slate-700 text-[11px] font-semibold px-1.5 py-0.5 rounded">
                             Disabled
                           </span>
                         ) : prof.status === 'Provisioning' || prof.status === 'Connecting' ? (
-                          <span className="bg-amber-100 text-amber-800 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                          <span className="bg-amber-100 text-amber-800 text-[11px] font-semibold px-1.5 py-0.5 rounded">
                             {prof.status}
                           </span>
                         ) : prof.status === 'Disconnected' && prof.lastError ? (
-                          <span className="bg-rose-100 text-rose-800 text-[9px] font-bold px-1.5 py-0.5 rounded" title={prof.lastError}>
+                          <span className="bg-rose-100 text-rose-800 text-[11px] font-semibold px-1.5 py-0.5 rounded" title={prof.lastError}>
                             ONT Rejected
                           </span>
                         ) : null}
@@ -1015,7 +1017,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   </div>
 
                   {(prof.pppoeUsername || prof.ipAddress || prof.cpeObjectPath) && (
-                    <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-[#64748B] font-mono">
+                    <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-mono">
                       <span className="truncate max-w-[165px]" title={prof.pppoeUsername || prof.cpeObjectPath || ''}>
                         {prof.pppoeUsername ? `User: ${prof.pppoeUsername}` : `Mode: ${prof.mode || 'Route'}`}
                       </span>
@@ -1026,13 +1028,13 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   )}
 
                   <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between">
-                    <span className="text-[10px] font-mono text-slate-400 truncate max-w-[160px]">
+                    <span className="text-[11px] font-mono text-slate-400 truncate max-w-[160px]">
                       {prof.cpeObjectPath ? prof.cpeObjectPath.replace('InternetGatewayDevice.WANDevice.1.', 'IGD.WAN1.') : 'New Instance'}
                     </span>
 
                     <div className="flex items-center space-x-1">
                       {isProtectedMgmt ? (
-                        <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded flex items-center">
+                        <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded flex items-center">
                           <Lock className="w-3 h-3 mr-1 text-amber-700" />
                           <span>Protected</span>
                         </span>
@@ -1046,7 +1048,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                                 handleCloneProfile(prof);
                               }}
                               title="Clone this WAN profile"
-                              className="p-1 text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded"
+                              className="p-1 text-slate-400 hover:text-brand-600 hover:bg-brand-50 rounded"
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
@@ -1073,18 +1075,18 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         </div>
 
         {/* RIGHT COLUMN: ENTERPRISE WAN CONFIGURATION WORKSPACE */}
-        <div className="lg:col-span-8 bg-white border border-[#E2E8F0] rounded-2xl shadow-xs overflow-hidden">
+        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
           {/* Header Toolbar */}
-          <div className="bg-[#F8FAFC] border-b border-[#E2E8F0] px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-slate-50 border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center space-x-3">
-              <div className="p-2 rounded-xl bg-blue-50 text-[#2563EB] border border-blue-200">
+              <div className="p-2 rounded-xl bg-brand-50 text-brand-600 border border-brand-200">
                 <Globe className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="text-sm font-bold text-[#0F172A]">WAN Interface Configuration</h4>
-                <p className="text-xs text-[#64748B]">
+                <h4 className="text-sm font-semibold text-slate-900">WAN Interface Configuration</h4>
+                <p className="text-xs text-slate-500">
                   Configure PON / Ethernet WAN profiles for{' '}
-                  <span className="font-semibold text-[#0F172A]">{device?.modelName || 'ONT CPE'}</span>
+                  <span className="font-semibold text-slate-900">{device?.modelName || 'ONT CPE'}</span>
                 </p>
               </div>
             </div>
@@ -1134,7 +1136,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                 className="text-xs font-semibold"
                 title="Pull latest live WAN parameters directly from physical ONT"
               >
-                <RotateCcw className={`w-3.5 h-3.5 mr-1 text-[#2563EB] ${isSyncing ? 'animate-spin' : ''}`} />
+                <RotateCcw className={`w-3.5 h-3.5 mr-1 text-brand-600 ${isSyncing ? 'animate-spin' : ''}`} />
                 <span>{isSyncing ? 'Syncing Live...' : 'Sync Live CPE'}</span>
               </Button>
 
@@ -1159,13 +1161,13 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   <div className="flex items-center space-x-2.5">
                     <Lock className="w-4 h-4 text-amber-700 shrink-0" />
                     <div>
-                      <span className="text-xs font-bold text-amber-900">TR-069 Management WAN (Protected)</span>
-                      <p className="text-[11px] text-amber-800">
+                      <span className="text-xs font-semibold text-amber-900">TR-069 Management WAN (Protected)</span>
+                      <p className="text-xs text-amber-800">
                         Maintains remote ACS CWMP reachability. Customer Internet operations will not overwrite or delete it.
                       </p>
                     </div>
                   </div>
-                  <Badge variant="warning" className="text-[10px] font-bold shrink-0">
+                  <Badge variant="warning" className="text-[11px] font-semibold shrink-0">
                     Protected
                   </Badge>
                 </div>
@@ -1173,9 +1175,9 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
               {/* Quick Dynamic Service Templates */}
               {!isTr069Service && (
-                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center space-x-1.5 text-[11px] font-bold text-[#334155] uppercase tracking-wider">
-                    <Sliders className="w-3.5 h-3.5 text-[#2563EB]" />
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center space-x-1.5 text-xs font-semibold text-slate-700">
+                    <Sliders className="w-3.5 h-3.5 text-brand-600" />
                     <span>Quick Templates:</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1190,10 +1192,10 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                         key={tpl.id}
                         type="button"
                         onClick={() => applyServicePreset(tpl.id as PresetTemplateId)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
                           tpl.active
-                            ? 'bg-[#2563EB] text-white border-[#2563EB] shadow-xs'
-                            : 'bg-white text-[#334155] border-[#CBD5E1] hover:border-[#2563EB] hover:text-[#2563EB]'
+                            ? 'bg-brand-600 text-white border-brand-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:border-brand-600 hover:text-brand-600'
                         }`}
                       >
                         {tpl.label}
@@ -1207,19 +1209,19 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
               {showTr069Mapping && (
                 <div className="bg-slate-950 text-slate-100 rounded-xl border border-slate-800 p-4 space-y-2.5">
                   <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400 flex items-center space-x-1.5">
+                    <span className="text-xs font-semibold text-brand-400 flex items-center space-x-1.5">
                       <FileCode className="w-3.5 h-3.5" />
                       <span>Live TR-069 CWMP Parameter Mapping</span>
                     </span>
-                    <span className="text-[10px] font-mono text-slate-400">
+                    <span className="text-[11px] font-mono text-slate-400">
                       {activeForm.cpeObjectPath || 'Auto-assigned on ONT commit'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto text-[11px] font-mono">
+                  <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto text-xs font-mono">
                     {tr069Mappings.map((m) => (
                       <div key={m.path} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-2.5 py-1.5 rounded bg-slate-900/90 border border-slate-800">
                         <span className="text-slate-300 truncate">{m.path}</span>
-                        <span className="text-emerald-400 font-bold shrink-0">{m.value}</span>
+                        <span className="text-emerald-400 font-semibold shrink-0">{m.value}</span>
                       </div>
                     ))}
                   </div>
@@ -1227,16 +1229,16 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
               )}
 
               {/* Structured Configuration Grid */}
-              <div className="bg-[#F8FAFC] p-5 rounded-2xl border border-[#E2E8F0] space-y-4">
+              <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-4">
                 {/* TransMode & Connection Profile Name */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Uplink TransMode</label>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1.5">Uplink TransMode</label>
                     <div className="flex items-center space-x-2">
                       <select
                         value={activeForm.transMode || 'PON'}
                         onChange={(e: any) => setActiveForm({ ...activeForm, transMode: e.target.value })}
-                        className="flex-1 px-3 py-2 text-xs font-semibold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB]"
+                        className="flex-1 px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-brand-600 focus:border-brand-600"
                       >
                         <option value="PON">GPON / EPON Optical</option>
                         <option value="Ethernet">Ethernet GE Uplink</option>
@@ -1245,14 +1247,14 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Connection Name</label>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1.5">Connection Name</label>
                     <div className="flex items-center space-x-2">
                       <input
                         type="text"
                         value={activeForm.name || ''}
                         onChange={(e) => setActiveForm({ ...activeForm, name: e.target.value })}
                         placeholder="e.g. 2_INTERNET_R_VID_100"
-                        className="flex-1 px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB]"
+                        className="flex-1 px-3 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-brand-600 focus:border-brand-600"
                       />
                     </div>
                   </div>
@@ -1261,7 +1263,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                 {/* Mode, Bearer Service & Enable */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                   <div>
-                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Forwarding Mode</label>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1.5">Forwarding Mode</label>
                     <select
                       value={activeForm.mode || 'Route'}
                       onChange={(e: any) =>
@@ -1271,7 +1273,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           natEnabled: e.target.value === 'Bridge' ? false : activeForm.natEnabled,
                         })
                       }
-                      className="w-full px-3 py-2 text-xs font-semibold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] focus:ring-2 focus:ring-[#2563EB]"
+                      className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-brand-600"
                     >
                       <option value="Route">Route (Layer-3 NAT)</option>
                       <option value="Bridge">Bridge (Layer-2 Transparent)</option>
@@ -1279,7 +1281,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Bearer Service</label>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1.5">Bearer Service</label>
                     <select
                       value={String(activeForm.bearerService || activeForm.serviceType || 'INTERNET')
                         .toUpperCase()
@@ -1300,7 +1302,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           ssidBindings: isV || isT ? [] : ['SSID1'],
                         });
                       }}
-                      className="w-full px-3 py-2 text-xs font-bold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] focus:ring-2 focus:ring-[#2563EB]"
+                      className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-brand-600"
                     >
                       <option value="INTERNET">INTERNET</option>
                       <option value="TR069">TR069 (Management Only)</option>
@@ -1312,48 +1314,48 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                     </select>
                   </div>
 
-                  <label className="flex items-center justify-between px-3.5 py-2 rounded-lg border border-[#CBD5E1] bg-white cursor-pointer">
-                    <span className="text-xs font-bold text-[#0F172A]">Admin Enable WAN</span>
+                  <label className="flex items-center justify-between px-3.5 py-2 rounded-lg border border-slate-300 bg-white cursor-pointer">
+                    <span className="text-xs font-semibold text-slate-900">Admin Enable WAN</span>
                     <input
                       type="checkbox"
                       checked={activeForm.enableWan !== false}
                       onChange={(e) => setActiveForm({ ...activeForm, enableWan: e.target.checked })}
-                      className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                      className="w-4 h-4 text-brand-600 rounded border-slate-300"
                     />
                   </label>
                 </div>
 
                 {/* Binding Options (Dynamic 2-Port vs 4-Port LAN Ports & WLAN SSIDs) */}
                 {!isTr069Service && !isVoipService && (
-                  <div className="pt-3 border-t border-[#E2E8F0] space-y-2">
+                  <div className="pt-3 border-t border-slate-200 space-y-2">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-[#334155]">
+                      <label className="text-xs font-semibold text-slate-700">
                         Port &amp; Wi-Fi SSID Binding ({availableLanPorts.length}-Port Hardware)
                       </label>
-                      <span className="text-[10px] font-mono text-[#64748B]">
+                      <span className="text-[11px] font-mono text-slate-500">
                         Detected: {availableLanPorts.map((p) => p.label).join(' • ')}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-3 bg-white p-3 rounded-xl border border-[#E2E8F0]">
+                    <div className="flex flex-wrap items-center gap-3 bg-white p-3 rounded-xl border border-slate-200">
                       {availableLanPorts.map((port) => (
-                        <label key={port.id} className="flex items-center space-x-1.5 cursor-pointer text-xs font-semibold text-[#0F172A]">
+                        <label key={port.id} className="flex items-center space-x-1.5 cursor-pointer text-xs font-semibold text-slate-900">
                           <input
                             type="checkbox"
                             checked={(activeForm.lanPortBindings || []).includes(port.id)}
                             onChange={() => handleToggleBinding('lan', port.id)}
-                            className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                            className="w-4 h-4 text-brand-600 rounded border-slate-300"
                           />
                           <span>{port.label}</span>
                         </label>
                       ))}
                       <span className="text-slate-300">|</span>
                       {availableSsids.map((ssid) => (
-                        <label key={ssid.id} className="flex items-center space-x-1.5 cursor-pointer text-xs font-semibold text-[#0F172A]">
+                        <label key={ssid.id} className="flex items-center space-x-1.5 cursor-pointer text-xs font-semibold text-slate-900">
                           <input
                             type="checkbox"
                             checked={(activeForm.ssidBindings || []).includes(ssid.id)}
                             onChange={() => handleToggleBinding('ssid', ssid.id)}
-                            className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                            className="w-4 h-4 text-brand-600 rounded border-slate-300"
                           />
                           <span>{ssid.id}</span>
                         </label>
@@ -1363,9 +1365,9 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                 )}
 
                 {/* Link Mode & IP Protocol */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-[#E2E8F0] items-center">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-slate-200 items-center">
                   <div>
-                    <label className="text-xs font-bold text-[#334155] block mb-1.5">Link Encapsulation</label>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1.5">Link Encapsulation</label>
                     <select
                       value={activeForm.linkMode || (isVoipService || isTr069Service ? 'IP' : 'PPP')}
                       disabled={isVoipService || isTr069Service}
@@ -1382,7 +1384,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           mtu: e.target.value === 'PPP' ? 1492 : 1500,
                         })
                       }
-                      className="w-full px-3 py-2 text-xs font-bold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A] disabled:bg-slate-100"
+                      className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900 disabled:bg-slate-100"
                     >
                       {!isVoipService && !isTr069Service && <option value="PPP">PPP (PPPoE)</option>}
                       <option value="IP">IP (DHCP / Static IPoE)</option>
@@ -1390,17 +1392,17 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-[#334155] block mb-1.5">IP Protocol Stack</label>
-                    <div className="flex items-center space-x-3 bg-white px-3 py-2 rounded-lg border border-[#CBD5E1]">
+                    <label className="text-xs font-semibold text-slate-700 block mb-1.5">IP Protocol Stack</label>
+                    <div className="flex items-center space-x-3 bg-white px-3 py-2 rounded-lg border border-slate-300">
                       {['IPv4', 'IPv6', 'IPv4/IPv6'].map((ver) => (
-                        <label key={ver} className="flex items-center space-x-1 text-xs font-semibold cursor-pointer text-[#0F172A]">
+                        <label key={ver} className="flex items-center space-x-1 text-xs font-semibold cursor-pointer text-slate-900">
                           <input
                             type="radio"
                             name="ipProtocol"
                             value={ver}
                             checked={(activeForm.ipProtocol || 'IPv4') === ver}
                             onChange={(e) => setActiveForm({ ...activeForm, ipProtocol: e.target.value as any })}
-                            className="text-[#2563EB]"
+                            className="text-brand-600"
                           />
                           <span>{ver}</span>
                         </label>
@@ -1410,14 +1412,14 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
                   {!isBridgeMode && !isTr069Service && !isVoipService && (
                     <div>
-                      <label className="text-xs font-bold text-[#334155] block mb-1.5">LAN DHCP Relay / Server</label>
-                      <label className="flex items-center justify-between px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white cursor-pointer">
-                        <span className="text-xs font-semibold text-[#0F172A]">Enable DHCP Server</span>
+                      <label className="text-xs font-semibold text-slate-700 block mb-1.5">LAN DHCP Relay / Server</label>
+                      <label className="flex items-center justify-between px-3 py-2 rounded-lg border border-slate-300 bg-white cursor-pointer">
+                        <span className="text-xs font-semibold text-slate-900">Enable DHCP Server</span>
                         <input
                           type="checkbox"
                           checked={activeForm.enableDhcpServer !== false}
                           onChange={(e) => setActiveForm({ ...activeForm, enableDhcpServer: e.target.checked })}
-                          className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                          className="w-4 h-4 text-brand-600 rounded border-slate-300"
                         />
                       </label>
                     </div>
@@ -1426,37 +1428,37 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
                 {/* PPPoE CREDENTIALS */}
                 {isPppMode && !isVoipService && !isTr069Service && (
-                  <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-200 space-y-3">
+                  <div className="p-4 bg-brand-50/50 rounded-xl border border-brand-200 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB] flex items-center space-x-1.5">
+                      <span className="text-xs font-semibold text-brand-600 flex items-center space-x-1.5">
                         <Lock className="w-3.5 h-3.5" />
                         <span>PPPoE Subscriber Authentication</span>
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-bold text-[#334155] block mb-1">PPPoE Username</label>
+                        <label className="text-xs font-semibold text-slate-700 block mb-1">PPPoE Username</label>
                         <input
                           type="text"
                           value={activeForm.pppoeUsername || ''}
                           onChange={(e) => setActiveForm({ ...activeForm, pppoeUsername: e.target.value })}
                           placeholder="e.g. subscriber@isp"
-                          className="w-full px-3 py-2 text-xs font-mono font-bold border border-blue-300 rounded-lg bg-white text-[#0F172A]"
+                          className="w-full px-3 py-2 text-xs font-mono font-semibold border border-brand-300 rounded-lg bg-white text-slate-900"
                         />
                       </div>
 
                       <div>
                         <div className="flex items-center justify-between mb-1">
-                          <label className="text-[11px] font-bold text-[#334155]">
+                          <label className="text-xs font-semibold text-slate-700">
                             PPPoE Password
                             {!activeForm.pppoePassword && activeForm.passwordConfigured && (
-                              <span className="ml-1.5 text-[10px] font-normal text-amber-700">(Saved on ONT — masked by router)</span>
+                              <span className="ml-1.5 text-[11px] font-normal text-amber-700">(Saved on ONT — masked by router)</span>
                             )}
                           </label>
                           <button
                             type="button"
                             onClick={() => setShowPassword((v) => !v)}
-                            className="inline-flex items-center space-x-1 text-[10px] font-semibold text-[#2563EB] hover:underline"
+                            className="inline-flex items-center space-x-1 text-[11px] font-semibold text-brand-600 hover:underline"
                           >
                             {showPassword ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                             <span>{showPassword ? 'Hide' : 'Show'}</span>
@@ -1467,20 +1469,20 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           value={activeForm.pppoePassword || activeForm.pppoePasswordEncrypted || ''}
                           onChange={(e) => setActiveForm({ ...activeForm, pppoePassword: e.target.value })}
                           placeholder={activeForm.passwordConfigured ? 'Configured on ONT (type to replace)' : 'Enter PPPoE password'}
-                          className="w-full px-3 py-2 text-xs font-mono font-bold border border-blue-300 rounded-lg bg-white text-[#0F172A]"
+                          className="w-full px-3 py-2 text-xs font-mono font-semibold border border-brand-300 rounded-lg bg-white text-slate-900"
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-bold text-[#334155] block mb-1">PPPoE Service Name (Optional)</label>
+                        <label className="text-xs font-semibold text-slate-700 block mb-1">PPPoE Service Name (Optional)</label>
                         <input
                           type="text"
                           value={activeForm.serviceName || ''}
                           onChange={(e) => setActiveForm({ ...activeForm, serviceName: e.target.value })}
                           placeholder="Optional AC / Service Name"
-                          className="w-full px-3 py-2 text-xs border border-blue-300 rounded-lg bg-white text-[#0F172A]"
+                          className="w-full px-3 py-2 text-xs border border-brand-300 rounded-lg bg-white text-slate-900"
                         />
                       </div>
 
@@ -1490,9 +1492,9 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                             type="checkbox"
                             checked={activeForm.enablePppoeBridgeMode || false}
                             onChange={(e) => setActiveForm({ ...activeForm, enablePppoeBridgeMode: e.target.checked })}
-                            className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                            className="w-4 h-4 text-brand-600 rounded border-slate-300"
                           />
-                          <span className="text-xs font-bold text-[#334155]">Enable PPPoE Router Bridge Mode</span>
+                          <span className="text-xs font-semibold text-slate-700">Enable PPPoE Router Bridge Mode</span>
                         </label>
                       </div>
                     </div>
@@ -1501,28 +1503,28 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
                 {/* IP Mode DHCP vs Static */}
                 {isIpMode && (
-                  <div className="p-4 bg-white rounded-xl border border-[#CBD5E1] space-y-3">
+                  <div className="p-4 bg-white rounded-xl border border-slate-300 space-y-3">
                     <div className="flex flex-wrap items-center gap-6">
-                      <label className="flex items-center space-x-2 text-xs font-bold cursor-pointer text-[#0F172A]">
+                      <label className="flex items-center space-x-2 text-xs font-semibold cursor-pointer text-slate-900">
                         <input
                           type="radio"
                           name="ipAssignment"
                           value="DHCP"
                           checked={activeForm.ipAssignment !== 'Static'}
                           onChange={() => setActiveForm({ ...activeForm, ipAssignment: 'DHCP' })}
-                          className="text-[#2563EB]"
+                          className="text-brand-600"
                         />
                         <span>DHCP / IPoE (Automatic ISP IP)</span>
                       </label>
 
-                      <label className="flex items-center space-x-2 text-xs font-bold cursor-pointer text-[#0F172A]">
+                      <label className="flex items-center space-x-2 text-xs font-semibold cursor-pointer text-slate-900">
                         <input
                           type="radio"
                           name="ipAssignment"
                           value="Static"
                           checked={activeForm.ipAssignment === 'Static'}
                           onChange={() => setActiveForm({ ...activeForm, ipAssignment: 'Static' })}
-                          className="text-[#2563EB]"
+                          className="text-brand-600"
                         />
                         <span>Static IPv4 Assignment</span>
                       </label>
@@ -1531,32 +1533,32 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                     {isStaticIp && (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                         <div>
-                          <label className="text-[11px] font-bold text-[#64748B] block mb-1">IP Address</label>
+                          <label className="text-xs font-semibold text-slate-500 block mb-1">IP Address</label>
                           <input
                             type="text"
                             value={activeForm.ipAddress || ''}
                             onChange={(e) => setActiveForm({ ...activeForm, ipAddress: e.target.value })}
                             placeholder="103.x.x.10"
-                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white"
+                            className="w-full px-3 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-lg bg-white"
                           />
                         </div>
                         <div>
-                          <label className="text-[11px] font-bold text-[#64748B] block mb-1">Subnet Mask</label>
+                          <label className="text-xs font-semibold text-slate-500 block mb-1">Subnet Mask</label>
                           <input
                             type="text"
                             value={activeForm.subnetMask || '255.255.255.0'}
                             onChange={(e) => setActiveForm({ ...activeForm, subnetMask: e.target.value })}
-                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white"
+                            className="w-full px-3 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-lg bg-white"
                           />
                         </div>
                         <div>
-                          <label className="text-[11px] font-bold text-[#64748B] block mb-1">Default Gateway</label>
+                          <label className="text-xs font-semibold text-slate-500 block mb-1">Default Gateway</label>
                           <input
                             type="text"
                             value={activeForm.gateway || ''}
                             onChange={(e) => setActiveForm({ ...activeForm, gateway: e.target.value })}
                             placeholder="103.x.x.1"
-                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white"
+                            className="w-full px-3 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-lg bg-white"
                           />
                         </div>
                       </div>
@@ -1565,10 +1567,10 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                 )}
 
                 {/* VLAN, MTU & NAT */}
-                <div className="space-y-3 pt-3 border-t border-[#E2E8F0]">
+                <div className="space-y-3 pt-3 border-t border-slate-200">
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                     <div>
-                      <label className="text-[11px] font-bold text-[#334155] block mb-1">VLAN Mode</label>
+                      <label className="text-xs font-semibold text-slate-700 block mb-1">VLAN Mode</label>
                       <select
                         value={activeForm.vlanMode || 'TAG'}
                         onChange={(e: any) =>
@@ -1578,7 +1580,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                             vlanEnabled: e.target.value === 'TAG',
                           })
                         }
-                        className="w-full px-3 py-2 text-xs font-semibold border border-[#CBD5E1] rounded-lg bg-white text-[#0F172A]"
+                        className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
                       >
                         <option value="TAG">802.1Q TAG</option>
                         <option value="UNTAG">UNTAG</option>
@@ -1589,7 +1591,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                     {activeForm.vlanMode !== 'UNTAG' && activeForm.vlanMode !== 'TRANSPARENT' && (
                       <>
                         <div>
-                          <label className="text-[11px] font-bold text-[#334155] block mb-1">VLAN ID [1-4094]</label>
+                          <label className="text-xs font-semibold text-slate-700 block mb-1">VLAN ID [1-4094]</label>
                           <input
                             type="number"
                             min="1"
@@ -1599,26 +1601,26 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                               setActiveForm({ ...activeForm, vlanId: e.target.value ? Number(e.target.value) : ('' as any) })
                             }
                             placeholder="100"
-                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white tabular-nums"
+                            className="w-full px-3 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-lg bg-white tabular-nums"
                             required
                           />
                         </div>
                         <div>
-                          <label className="text-[11px] font-bold text-[#334155] block mb-1">802.1p [0-7]</label>
+                          <label className="text-xs font-semibold text-slate-700 block mb-1">802.1p [0-7]</label>
                           <input
                             type="number"
                             min="0"
                             max="7"
                             value={activeForm.vlanPriority8021p || 0}
                             onChange={(e) => setActiveForm({ ...activeForm, vlanPriority8021p: Number(e.target.value) })}
-                            className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white tabular-nums"
+                            className="w-full px-3 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-lg bg-white tabular-nums"
                           />
                         </div>
                       </>
                     )}
 
                     <div>
-                      <label className="text-[11px] font-bold text-[#334155] block mb-1">
+                      <label className="text-xs font-semibold text-slate-700 block mb-1">
                         MTU {isPppMode ? '[128-1492]' : '[576-1500]'}
                       </label>
                       <input
@@ -1627,14 +1629,14 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                         max={isPppMode ? 1492 : 1500}
                         value={activeForm.mtu || (isPppMode ? 1492 : 1500)}
                         onChange={(e) => setActiveForm({ ...activeForm, mtu: Number(e.target.value) })}
-                        className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white tabular-nums"
+                        className="w-full px-3 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-lg bg-white tabular-nums"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div>
-                      <label className="text-[11px] font-bold text-[#64748B] block mb-1">Multicast VLAN ID (Optional)</label>
+                      <label className="text-xs font-semibold text-slate-500 block mb-1">Multicast VLAN ID (Optional)</label>
                       <input
                         type="number"
                         min="0"
@@ -1642,19 +1644,19 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                         value={activeForm.multicastVlanId && activeForm.multicastVlanId > 0 ? activeForm.multicastVlanId : ''}
                         onChange={(e) => setActiveForm({ ...activeForm, multicastVlanId: Number(e.target.value) })}
                         placeholder="Optional IPTV Multicast VID"
-                        className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#CBD5E1] rounded-lg bg-white"
+                        className="w-full px-3 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-lg bg-white"
                       />
                     </div>
 
                     {!isBridgeMode && !isTr069Service && !isVoipService && (
                       <div className="flex items-end">
-                        <label className="w-full flex items-center justify-between px-3.5 py-2 rounded-lg border border-[#CBD5E1] bg-white cursor-pointer">
-                          <span className="text-xs font-bold text-[#0F172A]">Enable NAT / NAPT</span>
+                        <label className="w-full flex items-center justify-between px-3.5 py-2 rounded-lg border border-slate-300 bg-white cursor-pointer">
+                          <span className="text-xs font-semibold text-slate-900">Enable NAT / NAPT</span>
                           <input
                             type="checkbox"
                             checked={activeForm.natEnabled !== false}
                             onChange={(e) => setActiveForm({ ...activeForm, natEnabled: e.target.checked })}
-                            className="w-4 h-4 text-[#2563EB] rounded border-slate-300"
+                            className="w-4 h-4 text-brand-600 rounded border-slate-300"
                           />
                         </label>
                       </div>
@@ -1663,29 +1665,29 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                 </div>
 
                 {/* DNS Overrides */}
-                <div className="space-y-3 pt-3 border-t border-[#E2E8F0]">
+                <div className="space-y-3 pt-3 border-t border-slate-200">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-[#334155]">Custom DNS Resolvers</label>
+                    <label className="text-xs font-semibold text-slate-700">Custom DNS Resolvers</label>
                     <div className="flex items-center space-x-5">
-                      <label className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer text-[#0F172A]">
+                      <label className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer text-slate-900">
                         <input
                           type="radio"
                           name="dnsStatus"
                           value="Enable"
                           checked={activeForm.dnsStatus === 'Enable'}
                           onChange={() => setActiveForm({ ...activeForm, dnsStatus: 'Enable' })}
-                          className="text-[#2563EB]"
+                          className="text-brand-600"
                         />
                         <span>Manual DNS</span>
                       </label>
-                      <label className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer text-[#0F172A]">
+                      <label className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer text-slate-900">
                         <input
                           type="radio"
                           name="dnsStatus"
                           value="Disable"
                           checked={activeForm.dnsStatus !== 'Enable'}
                           onChange={() => setActiveForm({ ...activeForm, dnsStatus: 'Disable' })}
-                          className="text-[#2563EB]"
+                          className="text-brand-600"
                         />
                         <span>Auto (ISP Assigned)</span>
                       </label>
@@ -1694,25 +1696,25 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[11px] font-bold text-[#64748B] block mb-1">Primary DNS Server</label>
+                      <label className="text-xs font-semibold text-slate-500 block mb-1">Primary DNS Server</label>
                       <input
                         type="text"
                         value={activeForm.primaryDns || ''}
                         onChange={(e) => setActiveForm({ ...activeForm, primaryDns: e.target.value })}
                         disabled={activeForm.dnsStatus !== 'Enable'}
                         placeholder="8.8.8.8"
-                        className="w-full px-3 py-2 text-xs font-mono border border-[#CBD5E1] rounded-lg bg-white disabled:bg-slate-100"
+                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-[#64748B] block mb-1">Secondary DNS Server</label>
+                      <label className="text-xs font-semibold text-slate-500 block mb-1">Secondary DNS Server</label>
                       <input
                         type="text"
                         value={activeForm.secondaryDns || ''}
                         onChange={(e) => setActiveForm({ ...activeForm, secondaryDns: e.target.value })}
                         disabled={activeForm.dnsStatus !== 'Enable'}
                         placeholder="1.1.1.1"
-                        className="w-full px-3 py-2 text-xs font-mono border border-[#CBD5E1] rounded-lg bg-white disabled:bg-slate-100"
+                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
                       />
                     </div>
                   </div>
@@ -1723,10 +1725,10 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   <div className="p-4 bg-emerald-50/70 rounded-xl border border-emerald-200 space-y-3">
                     <div className="flex items-center space-x-2 text-emerald-900 pb-1 border-b border-emerald-200">
                       <Server className="w-4 h-4 text-emerald-700" />
-                      <h5 className="text-xs font-bold uppercase tracking-wider">TR-069 ACS Management Parameters</h5>
+                      <h5 className="text-xs font-semibold">TR-069 ACS Management Parameters</h5>
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-[#334155] block mb-1">ACS URL</label>
+                      <label className="text-xs font-semibold text-slate-700 block mb-1">ACS URL</label>
                       <input
                         type="text"
                         value={
@@ -1736,12 +1738,12 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                             : `http://localhost:7547/tr069/${tenantSlug}`)
                         }
                         onChange={(e) => setActiveForm({ ...activeForm, acsUrl: e.target.value })}
-                        className="w-full px-3 py-2 text-xs font-mono font-bold border border-emerald-300 rounded-lg bg-white"
+                        className="w-full px-3 py-2 text-xs font-mono font-semibold border border-emerald-300 rounded-lg bg-white"
                       />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-bold text-[#334155] block mb-1">ACS Username</label>
+                        <label className="text-xs font-semibold text-slate-700 block mb-1">ACS Username</label>
                         <input
                           type="text"
                           value={activeForm.acsUsername || tenantSlug}
@@ -1751,11 +1753,11 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                       </div>
                       <div>
                         <div className="flex items-center justify-between mb-1">
-                          <label className="text-[11px] font-bold text-[#334155]">ACS Password</label>
+                          <label className="text-xs font-semibold text-slate-700">ACS Password</label>
                           <button
                             type="button"
                             onClick={() => setShowAcsPassword((v) => !v)}
-                            className="text-[10px] font-semibold text-emerald-700 hover:underline"
+                            className="text-[11px] font-semibold text-emerald-700 hover:underline"
                           >
                             {showAcsPassword ? 'Hide' : 'Show'}
                           </button>
@@ -1776,11 +1778,11 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                   <div className="p-4 bg-amber-50/70 rounded-xl border border-amber-200 space-y-3">
                     <div className="flex items-center space-x-2 text-amber-900 pb-1 border-b border-amber-200">
                       <Radio className="w-4 h-4 text-amber-700" />
-                      <h5 className="text-xs font-bold uppercase tracking-wider">VoIP SIP Trunk Configuration (FXS Voice)</h5>
+                      <h5 className="text-xs font-semibold">VoIP SIP Trunk Configuration (FXS Voice)</h5>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] font-bold text-[#334155] block mb-1">SIP Proxy / Server</label>
+                        <label className="text-xs font-semibold text-slate-700 block mb-1">SIP Proxy / Server</label>
                         <input
                           type="text"
                           value={activeForm.voipSipServer || 'sip.isp.net'}
@@ -1789,7 +1791,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold text-[#334155] block mb-1">SIP Port</label>
+                        <label className="text-xs font-semibold text-slate-700 block mb-1">SIP Port</label>
                         <input
                           type="number"
                           value={activeForm.voipSipPort || 5060}
@@ -1798,7 +1800,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold text-[#334155] block mb-1">Auth Account / Number</label>
+                        <label className="text-xs font-semibold text-slate-700 block mb-1">Auth Account / Number</label>
                         <input
                           type="text"
                           value={activeForm.voipAccount || ''}
@@ -1809,11 +1811,11 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                       </div>
                       <div>
                         <div className="flex items-center justify-between mb-1">
-                          <label className="text-[11px] font-bold text-[#334155]">Auth Password</label>
+                          <label className="text-xs font-semibold text-slate-700">Auth Password</label>
                           <button
                             type="button"
                             onClick={() => setShowVoipPassword((v) => !v)}
-                            className="text-[10px] font-semibold text-amber-800 hover:underline"
+                            className="text-[11px] font-semibold text-amber-800 hover:underline"
                           >
                             {showVoipPassword ? 'Hide' : 'Show'}
                           </button>
@@ -1831,7 +1833,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
               </div>
 
               {/* Clean Footer Actions (Single Delete, Reset, Primary Stage & Commit) */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#E2E8F0]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200">
                 <div>
                   {!isTr069Service && !activeForm.isProtected ? (
                     <Button
@@ -1842,13 +1844,13 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                           profiles.find((p) => (p._id || String(p.name)) === selectedProfileId) || activeForm;
                         setDeleteConfirmProfile(currentProf);
                       }}
-                      className="border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-xs"
+                      className="border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 font-semibold text-xs"
                     >
                       <Trash2 className="w-3.5 h-3.5 mr-1.5" />
                       <span>Delete WAN Connection</span>
                     </Button>
                   ) : (
-                    <div className="flex items-center space-x-1.5 text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl text-xs font-bold">
+                    <div className="flex items-center space-x-1.5 text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl text-xs font-semibold">
                       <Lock className="w-3.5 h-3.5 text-amber-700" />
                       <span>TR-069 Management Protected</span>
                     </div>
@@ -1868,7 +1870,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                     Reset Changes
                   </Button>
 
-                  <Button type="submit" variant="primary" className="font-bold px-5">
+                  <Button type="submit" variant="primary" className="font-semibold px-5">
                     <Save className="w-4 h-4 mr-1.5" />
                     <span>Review Diff &amp; Stage to ONT</span>
                   </Button>
@@ -1876,7 +1878,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
               </div>
             </form>
           ) : (
-            <div className="p-12 text-center text-[#64748B] text-xs">
+            <div className="p-12 text-center text-slate-500 text-xs">
               Select a WAN connection or click &quot;New WAN&quot; to configure.
             </div>
           )}
@@ -1890,43 +1892,43 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
         title="Verify WAN Changes Before Staging to ONT"
       >
         <div className="space-y-4">
-          <p className="text-xs text-[#334155]">
+          <p className="text-xs text-slate-700">
             The following parameters will be updated for <strong>{activeForm?.name}</strong> and queued for native TR-069 dispatch to the ONT:
           </p>
 
           {diffList.length > 0 ? (
-            <div className="border border-[#E2E8F0] rounded-xl overflow-hidden text-xs">
+            <div className="border border-slate-200 rounded-xl overflow-hidden text-xs">
               <table className="w-full text-left">
-                <thead className="bg-[#F8FAFC] text-[#334155] font-bold border-b border-[#E2E8F0]">
+                <thead className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
                   <tr>
                     <th className="p-2.5">Parameter</th>
-                    <th className="p-2.5 text-[#64748B]">Current</th>
-                    <th className="p-2.5 text-[#2563EB]">New Staged Value</th>
+                    <th className="p-2.5 text-slate-500">Current</th>
+                    <th className="p-2.5 text-brand-600">New Staged Value</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
                   {diffList.map((d, i) => (
-                    <tr key={i} className="hover:bg-[#F8FAFC]">
+                    <tr key={i} className="hover:bg-slate-50">
                       <td className="p-2.5 font-sans">
-                        <div className="font-bold text-[#0F172A]">{d.label}</div>
+                        <div className="font-semibold text-slate-900">{d.label}</div>
                         {d.tr069Path && (
-                          <div className="text-[10px] font-mono text-[#64748B] truncate max-w-[230px]">{d.tr069Path}</div>
+                          <div className="text-[11px] font-mono text-slate-500 truncate max-w-[230px]">{d.tr069Path}</div>
                         )}
                       </td>
                       <td className="p-2.5 text-slate-400 line-through">{d.oldValue}</td>
-                      <td className="p-2.5 text-[#2563EB] font-bold bg-blue-50/40">{d.newValue}</td>
+                      <td className="p-2.5 text-brand-600 font-semibold bg-brand-50/40">{d.newValue}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           ) : (
-            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#64748B] text-center">
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">
               No parameter changes detected compared to existing state. You can still push this configuration to re-sync the ONT.
             </div>
           )}
 
-          <div className="flex justify-end space-x-3 pt-3 border-t border-[#E2E8F0]">
+          <div className="flex justify-end space-x-3 pt-3 border-t border-slate-200">
             <Button type="button" variant="secondary" onClick={() => setIsDiffModalOpen(false)}>
               Cancel
             </Button>
@@ -1945,8 +1947,8 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
       >
         <div className="space-y-4">
           <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1.5">
-            <p className="font-bold text-sm text-rose-900">Are you sure you want to delete this Customer WAN?</p>
-            <div className="font-mono text-[11px] bg-white/80 p-2.5 rounded-lg border border-rose-200 space-y-1">
+            <p className="font-semibold text-sm text-rose-900">Are you sure you want to delete this Customer WAN?</p>
+            <div className="font-mono text-xs bg-white/80 p-2.5 rounded-lg border border-rose-200 space-y-1">
               <div>
                 Profile Name: <strong>{deleteConfirmProfile?.name}</strong>
               </div>
@@ -1961,11 +1963,11 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
                 </strong>
               </div>
             </div>
-            <p className="text-[11px] text-rose-700 pt-1">
+            <p className="text-xs text-rose-700 pt-1">
               This removes the connection instance from the physical ONT via TR-069 DeleteObject. Management WAN (TR-069) stays permanently protected.
             </p>
           </div>
-          <div className="flex justify-end space-x-3 pt-3 border-t border-[#E2E8F0]">
+          <div className="flex justify-end space-x-3 pt-3 border-t border-slate-200">
             <Button type="button" variant="secondary" onClick={() => setDeleteConfirmProfile(null)} disabled={isSaving}>
               Cancel
             </Button>
@@ -1974,7 +1976,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
               variant="danger"
               onClick={handleDeleteProfile}
               isLoading={isSaving}
-              className="font-bold"
+              className="font-semibold"
             >
               {isSaving ? 'Deleting from CPE...' : 'Confirm Delete from CPE'}
             </Button>

@@ -455,7 +455,7 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
       save: vi.fn().mockResolvedValue(true),
     } as any);
 
-    // 1. Ingest SetParameterValuesResponse -> marks commands as 'success'
+    // 1. Ingest SetParameterValuesResponse -> the change is accepted but not yet checked
     const spvResponseXml = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
@@ -467,14 +467,22 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
 </soapenv:Envelope>`;
 
     const updateManySpy = vi.spyOn(DeviceCommand, 'updateMany').mockResolvedValue({ acknowledged: true, modifiedCount: 1 } as any);
+    const sentCmd: any = {
+      _id: new Types.ObjectId(),
+      action: 'SET_WIFI_CONFIG',
+      status: 'sending',
+      affectedParameterPaths: ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID'],
+      save: vi.fn().mockResolvedValue(true),
+    };
+    const findOneSpy = vi.spyOn(DeviceCommand, 'findOne').mockReturnValue({ sort: vi.fn().mockResolvedValue(sentCmd) } as any);
 
     await CwmpService.handleParameterValuesResponse(spvResponseXml, '192.168.1.100', 'sess_async_1', 'rudra.ciniplay.in', 'rudra', 'conn_async_1');
 
-    expect(updateManySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        deviceId: mockDeviceId,
-        status: { $in: ['sent', 'sending'] },
-      }),
+    // Only the one change that was sent moves on, and it is checked in the router before it counts as done.
+    expect(findOneSpy).toHaveBeenCalledWith(expect.objectContaining({ deviceId: mockDeviceId, status: { $in: ['sent', 'sending'] } }));
+    expect(['applied_pending_verification', 'verifying']).toContain(sentCmd.status);
+    expect(updateManySpy).not.toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({ $set: expect.objectContaining({ status: 'success' }) })
     );
   });

@@ -6,6 +6,7 @@ import { DataTable, Column } from '../../components/ui/DataTable.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 
 export const AutomationRules: React.FC = () => {
@@ -49,9 +50,9 @@ export const AutomationRules: React.FC = () => {
     if (res.success) {
       setIsAddModalOpen(false);
       fetchRules();
-      alert('Automation rule created and activated.');
+      toast.success('Automation rule created and activated.');
     } else {
-      alert(res.error || 'Failed to create automation rule');
+      toast.error(res.error || 'Failed to create automation rule');
     }
   };
 
@@ -60,9 +61,9 @@ export const AutomationRules: React.FC = () => {
       header: 'Rule Name / Trigger',
       accessor: (r) => (
         <div>
-          <span className="font-bold text-[#0F172A] text-xs">{r.name}</span>
-          <div className="flex items-center space-x-2 text-[11px] text-[#64748B] mt-0.5">
-            <span className="font-mono text-[#1677FF]">{r.trigger}</span>
+          <span className="font-semibold text-slate-900 text-xs">{r.name}</span>
+          <div className="flex items-center space-x-2 text-xs text-slate-500 mt-0.5">
+            <span className="font-mono text-brand-600">{r.trigger}</span>
             <span>•</span>
             <span>Cooldown: {r.cooldownMinutes} mins</span>
           </div>
@@ -75,7 +76,7 @@ export const AutomationRules: React.FC = () => {
     },
     {
       header: 'Executions',
-      accessor: (r) => <span className="text-xs font-semibold text-[#1E293B]">{r.executionCount || 0} runs</span>,
+      accessor: (r) => <span className="text-xs font-semibold text-slate-800">{r.executionCount || 0} runs</span>,
     },
     {
       header: 'State',
@@ -95,7 +96,7 @@ export const AutomationRules: React.FC = () => {
         >
           {r.isActive ? (
             <>
-              <Pause className="w-3.5 h-3.5 mr-1 text-[#B45309]" />
+              <Pause className="w-3.5 h-3.5 mr-1 text-amber-700" />
               <span>Pause</span>
             </>
           ) : (
@@ -112,7 +113,7 @@ export const AutomationRules: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Event-Driven Automation Engine"
+      title="Automation rules"
       breadcrumbs={[{ label: 'Automation Rules' }]}
       primaryAction={
         <Button onClick={() => setIsAddModalOpen(true)} variant="primary" size="sm">
@@ -127,24 +128,24 @@ export const AutomationRules: React.FC = () => {
         </StateWrapper>
 
         {/* Execution Log Table */}
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-3 shadow-md">
-          <div className="flex items-center space-x-2 border-b border-[#E2E8F0] pb-3">
-            <Clock className="w-4 h-4 text-[#1677FF]" />
-            <h3 className="text-sm font-bold text-[#0F172A]">Recent Rule Executions & Audit</h3>
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-card">
+          <div className="flex items-center space-x-2 border-b border-slate-200 pb-3">
+            <Clock className="w-4 h-4 text-brand-600" />
+            <h3 className="text-sm font-semibold text-slate-900">Recent Rule Executions & Audit</h3>
           </div>
 
           <div className="space-y-2">
             {logs.length === 0 ? (
-              <p className="text-xs text-[#94A3B8] py-3 text-center">No recent rule executions logged.</p>
+              <p className="text-xs text-slate-400 py-3 text-center">No recent rule executions logged.</p>
             ) : (
               logs.map((log) => (
                 <div
                   key={log._id}
-                  className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl flex items-center justify-between text-xs"
+                  className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs"
                 >
                   <div>
                     <div className="flex items-center space-x-2">
-                      <span className="font-semibold text-[#1E293B]">{log.ruleName}</span>
+                      <span className="font-semibold text-slate-800">{log.ruleName}</span>
                       <Badge
                         variant={
                           log.result === 'SUCCESS'
@@ -157,9 +158,9 @@ export const AutomationRules: React.FC = () => {
                         {log.result}
                       </Badge>
                     </div>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">{log.message}</p>
+                    <p className="text-xs text-slate-500 mt-0.5">{log.message}</p>
                   </div>
-                  <span className="text-[11px] text-[#94A3B8] font-mono">
+                  <span className="text-xs text-slate-400 font-mono">
                     {new Date(log.timestamp).toLocaleTimeString()}
                   </span>
                 </div>
@@ -185,9 +186,9 @@ export const AutomationRules: React.FC = () => {
           />
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-[#334155]">Trigger Event</label>
+            <label className="block text-xs font-semibold text-slate-700">Trigger Event</label>
             <select
-              className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500"
               value={newRule.trigger}
               onChange={(e) => setNewRule({ ...newRule, trigger: e.target.value })}
             >
@@ -198,9 +199,9 @@ export const AutomationRules: React.FC = () => {
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-[#334155]">Automated Action</label>
+            <label className="block text-xs font-semibold text-slate-700">Automated Action</label>
             <select
-              className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500"
               value={newRule.action}
               onChange={(e) => setNewRule({ ...newRule, action: e.target.value })}
             >
@@ -217,7 +218,7 @@ export const AutomationRules: React.FC = () => {
             onChange={(e) => setNewRule({ ...newRule, cooldownMinutes: Number(e.target.value) })}
           />
 
-          <div className="flex justify-end space-x-3 pt-4 border-t border-[#E2E8F0]">
+          <div className="flex justify-end space-x-3 pt-4 border-t border-slate-200">
             <Button type="button" variant="outline" onClick={() => setIsAddModalOpen(false)}>
               Cancel
             </Button>

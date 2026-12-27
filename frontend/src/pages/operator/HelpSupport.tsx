@@ -20,17 +20,17 @@ export const HelpSupport: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Help & TR-069 Operations Guide"
+      title="Help"
       subtitle="CWMP connectivity checklist, TR-069 Issue 1 Amendment 4 fault codes, and NOC escalation tools"
       breadcrumbs={[{ label: 'Help & Support' }]}
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <Card className="lg:col-span-6 p-5 space-y-4">
           <div className="flex items-center space-x-2">
-            <Radio className="w-5 h-5 text-[#2563EB]" />
-            <h3 className="text-sm font-semibold text-[#0F172A]">ONT CWMP Provisioning Checklist</h3>
+            <Radio className="w-5 h-5 text-brand-600" />
+            <h3 className="text-sm font-semibold text-slate-900">ONT CWMP Provisioning Checklist</h3>
           </div>
-          <ul className="space-y-2.5 text-xs text-[#334155]">
+          <ul className="space-y-2.5 text-xs text-slate-700">
             <li className="flex items-start space-x-2">
               <Badge variant="info">Port 9090</Badge>
               <span>Recommended alternate CWMP listener (<code className="font-mono">:9090/tr069/&lt;tenant&gt;</code>).</span>
@@ -43,7 +43,7 @@ export const HelpSupport: React.FC = () => {
               <Badge variant="success">Port 80 /tr069</Badge>
               <span>HTTP reverse proxy route through Nginx directly to CWMP backend.</span>
             </li>
-            <li className="pt-1 text-[#64748B]">
+            <li className="pt-1 text-slate-500">
               Ensure Periodic Inform Interval is configured (`1800s`–`3600s` recommended); offline reconciliation protects ONTs up to `max(2h, 3x interval + 300s)`.
             </li>
           </ul>
@@ -59,19 +59,19 @@ export const HelpSupport: React.FC = () => {
 
         <Card className="lg:col-span-6 p-5 space-y-4">
           <div className="flex items-center space-x-2">
-            <BookOpen className="w-5 h-5 text-[#8B5CF6]" />
-            <h3 className="text-sm font-semibold text-[#0F172A]">TR-069 CWMP Fault Code Reference (v1.0–v1.3)</h3>
+            <BookOpen className="w-5 h-5 text-violet-500" />
+            <h3 className="text-sm font-semibold text-slate-900">TR-069 CWMP Fault Code Reference (v1.0–v1.3)</h3>
           </div>
-          <div className="divide-y divide-[#EEF2F7]">
+          <div className="divide-y divide-slate-100">
             {faultReference.map((f) => (
               <div key={f.code} className="py-2.5 flex items-start justify-between gap-3 text-xs">
                 <div>
-                  <span className="font-mono font-bold text-[#0F172A]">Fault {f.code}</span>
-                  <span className="mx-1.5 text-[#CBD5E1]">·</span>
-                  <span className="font-semibold text-[#334155]">{f.label}</span>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">{f.note}</p>
+                  <span className="font-mono font-semibold text-slate-900">Fault {f.code}</span>
+                  <span className="mx-1.5 text-slate-300">·</span>
+                  <span className="font-semibold text-slate-700">{f.label}</span>
+                  <p className="text-xs text-slate-500 mt-0.5">{f.note}</p>
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#CBD5E1] shrink-0 mt-1" />
+                <ArrowRight className="w-3.5 h-3.5 text-slate-300 shrink-0 mt-1" />
               </div>
             ))}
           </div>

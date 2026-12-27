@@ -29,10 +29,19 @@ export function normalizeTenantSlug(tenantSlug?: string): string {
   return clean;
 }
 
-export function deriveTenantCwmpPassword(cleanSlug: string): string {
-  if (!cleanSlug) return '';
+function deriveTenantSecret(purpose: string, cleanSlug: string): string {
   const key = (process.env.JWT_SECRET || 'ai-isp-os-dev-only-secret-key-2026').trim();
-  return `cwmp_${crypto.createHmac('sha256', key).update(`tr069-acs:${cleanSlug}`).digest('hex').slice(0, 16)}`;
+  return crypto.createHmac('sha256', key).update(`${purpose}:${cleanSlug}`).digest('hex').slice(0, 16);
+}
+
+export function deriveTenantCwmpPassword(cleanSlug: string): string {
+  return cleanSlug ? `cwmp_${deriveTenantSecret('tr069-acs', cleanSlug)}` : '';
+}
+
+/** Guessable value older releases wrote to routers. Only ever tried outbound, never handed out again. */
+export function legacyConnectionRequestPassword(tenantSlug?: string): string {
+  const cleanSlug = normalizeTenantSlug(tenantSlug);
+  return cleanSlug ? `${cleanSlug}_cpe` : '';
 }
 
 /**
@@ -50,7 +59,7 @@ export function resolveTenantCwmpCredentials(tenantSlug?: string, tenantCwmpPass
     (cleanSlug ? deriveTenantCwmpPassword(cleanSlug) : '') ||
     'cpe_cwmp_pass_2026';
   const connectionRequestUsername = process.env.CWMP_CONN_REQ_USER || (cleanSlug ? `cpe_${cleanSlug}` : 'cpe');
-  const connectionRequestPassword = process.env.CWMP_CONN_REQ_PASS || (cleanSlug ? `${cleanSlug}_cpe` : 'cpe_password');
+  const connectionRequestPassword = process.env.CWMP_CONN_REQ_PASS || `crq_${deriveTenantSecret('tr069-connreq', cleanSlug)}`;
   const envInterval = parseInt(process.env.CWMP_RECOMMENDED_INFORM_INTERVAL || '300', 10);
   const periodicInformIntervalSeconds = Number.isFinite(envInterval) ? Math.max(60, envInterval) : 300;
 

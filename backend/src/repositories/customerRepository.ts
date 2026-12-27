@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { Customer, ICustomer } from '../models/Customer.js';
+import { escapeRegex } from '../utils/regex.js';
 
 export class CustomerRepository {
   /**
@@ -55,7 +56,7 @@ export class CustomerRepository {
     }
 
     if (search) {
-      const searchRegex = new RegExp(search, 'i');
+      const searchRegex = new RegExp(escapeRegex(search), 'i');
       query.$or = [
         { fullName: searchRegex },
         { phone: searchRegex },

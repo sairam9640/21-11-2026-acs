@@ -29,6 +29,24 @@ services:
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
       DEMO_MODE: ${DEMO_MODE:-false}
+      INITIAL_SETUP_TOKEN: ${INITIAL_SETUP_TOKEN:-}
+      CWMP_DEFAULT_PASSWORD: ${CWMP_DEFAULT_PASSWORD:-}
+      CWMP_CONN_REQ_USER: ${CWMP_CONN_REQ_USER:-}
+      CWMP_CONN_REQ_PASS: ${CWMP_CONN_REQ_PASS:-}
+      CWMP_RECOMMENDED_INFORM_INTERVAL: ${CWMP_RECOMMENDED_INFORM_INTERVAL:-300}
+      ACS_HOST: ${ACS_HOST:-}
+      APP_URL: ${APP_URL:-}
+      FIRMWARE_DOWNLOAD_SECRET: ${FIRMWARE_DOWNLOAD_SECRET:-}
+      CASHFREE_WEBHOOK_SECRET: ${CASHFREE_WEBHOOK_SECRET:-}
+      PHONEPE_SALT_KEY: ${PHONEPE_SALT_KEY:-}
+      PAYTM_MERCHANT_KEY: ${PAYTM_MERCHANT_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # The container runs without root, so it cannot bind port 162 itself; the mapping below exposes it.
+      SNMP_TRAP_PORT: 1162
     dns:
       - 8.8.8.8
       - 1.1.1.1
@@ -37,8 +55,10 @@ services:
       - "0.0.0.0:7547:7547"
       - "0.0.0.0:9090:9090"
       - "0.0.0.0:3478:3478/udp"
+      - "0.0.0.0:162:1162/udp"
     volumes:
       - firmware_data:/app/uploads/firmware
+      - mobile_data:/app/uploads/mobile
       - wa_session_data:/app/data
     depends_on:
       - mongodb
@@ -142,6 +162,7 @@ volumes:
   mongo_data:
   redis_data:
   firmware_data:
+  mobile_data:
   wa_session_data:
   evolution_instances:
   postgres_evolution_data:

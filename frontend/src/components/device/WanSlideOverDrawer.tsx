@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Globe, Shield, Lock, Save, CheckCircle2, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { Button, Input } from '../ui/Button.js';
 import { api } from '../../services/api.js';
+import { isVlanInputValid, vlanFields, vlanInput } from '../../utils/vlan.js';
 
 interface WanSlideOverDrawerProps {
   isOpen: boolean;
@@ -27,7 +28,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
   const [connectionType, setConnectionType] = useState<'PPPoE' | 'IPoE_DHCP' | 'Static' | 'Bridge'>('PPPoE');
   const [serviceType, setServiceType] = useState('INTERNET');
   const [vlanMode, setVlanMode] = useState<'TAG' | 'UNTAG' | 'TRANSPARENT'>('TAG');
-  const [vlanId, setVlanId] = useState<number>(100);
+  const [vlanId, setVlanId] = useState<string>('');
   const [vlanPriority8021p, setVlanPriority8021p] = useState<number>(0);
   const [mtu, setMtu] = useState<number>(1492);
   const [natEnabled, setNatEnabled] = useState<boolean>(true);
@@ -72,7 +73,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
       setConnectionType(nextConnType);
       setServiceType(profile.bearerService || profile.serviceType || 'INTERNET');
       setVlanMode(nextVlanMode);
-      setVlanId(Number(profile.vlanId ?? 100));
+      setVlanId(vlanInput(profile));
       setVlanPriority8021p(Number(profile.vlanPriority8021p ?? 0));
       setMtu(Number(profile.mtu ?? (nextConnType === 'PPPoE' ? 1492 : 1500)));
       setNatEnabled(profile.natEnabled !== false);
@@ -98,7 +99,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
       setConnectionType('PPPoE');
       setServiceType('INTERNET');
       setVlanMode('TAG');
-      setVlanId(100);
+      setVlanId('');
       setVlanPriority8021p(0);
       setMtu(1492);
       setNatEnabled(true);
@@ -133,6 +134,10 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isTagVlan && !isVlanInputValid(vlanId)) {
+      setError('Enter a VLAN between 1 and 4094, or leave it blank to keep what the router has.');
+      return;
+    }
     setIsSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -147,9 +152,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
         serviceType,
         bearerService: serviceType,
         mode: isBridge ? 'Bridge' : 'Route',
-        vlanMode,
-        vlanEnabled: isTagVlan && Number(vlanId) > 0,
-        vlanId: isTagVlan ? Number(vlanId) || 100 : undefined,
+        ...vlanFields(vlanId, vlanMode),
         vlanPriority8021p: isTagVlan ? Number(vlanPriority8021p) || 0 : 0,
         mtu: Number(mtu) || (isPpp ? 1492 : 1500),
         natEnabled: isBridge ? false : natEnabled,
@@ -190,18 +193,18 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/45 backdrop-blur-[2px]">
-      <div className="w-full max-w-lg bg-white h-full shadow-2xl border-l border-[#E2E8F0] flex flex-col justify-between overflow-y-auto">
+      <div className="w-full max-w-lg bg-white h-full shadow-card border-l border-slate-200 flex flex-col justify-between overflow-y-auto">
         <div>
-          <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between bg-[#F8FAFC]">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
             <div className="flex items-center space-x-2.5">
-              <div className="p-2 rounded-xl bg-blue-50 text-[#2563EB] border border-blue-200">
+              <div className="p-2 rounded-xl bg-brand-50 text-brand-600 border border-brand-200">
                 <Globe className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-[#0F172A]">
+                <h3 className="text-sm font-semibold text-slate-900">
                   {profile ? 'Edit WAN Logical Interface' : 'New WAN Logical Interface'}
                 </h3>
-                <p className="text-[11px] text-[#64748B] font-mono">
+                <p className="text-xs text-slate-500 font-mono">
                   {profile?.cpeObjectPath || 'TR-069 WANConnectionDevice'}
                 </p>
               </div>
@@ -209,7 +212,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-slate-200/70 transition"
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 transition"
             >
               <X className="w-4 h-4" />
             </button>
@@ -248,12 +251,12 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                   onChange={(e) => setName(e.target.value)}
                 />
               </div>
-              <label className="flex items-center space-x-2 px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer text-xs font-semibold text-[#0F172A] h-[38px]">
+              <label className="flex items-center space-x-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer text-xs font-semibold text-slate-900 h-[38px]">
                 <input
                   type="checkbox"
                   checked={enableWan}
                   onChange={(e) => setEnableWan(e.target.checked)}
-                  className="rounded border-slate-300 text-[#2563EB]"
+                  className="rounded border-slate-300 text-brand-600"
                 />
                 <span>Enabled</span>
               </label>
@@ -261,11 +264,11 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-medium text-[#334155] block mb-1">Connection Mode</label>
+                <label className="text-xs font-medium text-slate-700 block mb-1">Connection Mode</label>
                 <select
                   value={connectionType}
                   onChange={(e) => handleConnectionTypeChange(e.target.value as any)}
-                  className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A] font-semibold"
+                  className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 font-semibold"
                 >
                   <option value="PPPoE">PPPoE (Routed)</option>
                   <option value="IPoE_DHCP">DHCP / IPoE</option>
@@ -274,11 +277,11 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                 </select>
               </div>
               <div>
-                <label className="text-xs font-medium text-[#334155] block mb-1">Bearer Service</label>
+                <label className="text-xs font-medium text-slate-700 block mb-1">Bearer Service</label>
                 <select
                   value={serviceType}
                   onChange={(e) => setServiceType(e.target.value)}
-                  className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs text-[#0F172A] font-semibold"
+                  className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 font-semibold"
                 >
                   <option value="INTERNET">INTERNET</option>
                   <option value="TR069,INTERNET">TR069 + INTERNET</option>
@@ -290,17 +293,17 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#334155] block">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+              <span className="text-xs font-semibold text-slate-700 block">
                 802.1Q VLAN &amp; Frame Encapsulation
               </span>
               <div className="grid grid-cols-3 gap-2.5">
                 <div>
-                  <label className="text-[11px] font-medium text-[#64748B] block mb-1">VLAN Mode</label>
+                  <label className="text-xs font-medium text-slate-500 block mb-1">VLAN Mode</label>
                   <select
                     value={vlanMode}
                     onChange={(e) => setVlanMode(e.target.value as any)}
-                    className="w-full bg-white border border-[#E2E8F0] rounded-lg px-2.5 py-2 text-xs text-[#0F172A] font-semibold"
+                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-900 font-semibold"
                   >
                     <option value="TAG">TAG</option>
                     <option value="UNTAG">UNTAG</option>
@@ -308,19 +311,20 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="text-[11px] font-medium text-[#64748B] block mb-1">VLAN ID (1-4094)</label>
+                  <label className="text-xs font-medium text-slate-500 block mb-1">VLAN ID (1-4094)</label>
                   <input
                     type="number"
                     min={1}
                     max={4094}
                     disabled={!isTagVlan}
                     value={isTagVlan ? vlanId : ''}
-                    onChange={(e) => setVlanId(Number(e.target.value))}
-                    className="w-full bg-white border border-[#E2E8F0] rounded-lg px-2.5 py-2 text-xs font-mono font-bold text-[#0F172A] disabled:bg-slate-100"
+                    onChange={(e) => setVlanId(e.target.value)}
+                    placeholder={isTagVlan ? 'Blank: keep as it is' : ''}
+                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-mono font-semibold text-slate-900 disabled:bg-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-medium text-[#64748B] block mb-1">802.1p / MTU</label>
+                  <label className="text-xs font-medium text-slate-500 block mb-1">802.1p / MTU</label>
                   <div className="flex gap-1.5">
                     <input
                       type="number"
@@ -330,7 +334,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                       value={isTagVlan ? vlanPriority8021p : 0}
                       onChange={(e) => setVlanPriority8021p(Number(e.target.value))}
                       title="802.1p Priority (0-7)"
-                      className="w-12 bg-white border border-[#E2E8F0] rounded-lg px-2 py-2 text-xs font-mono text-[#0F172A] disabled:bg-slate-100"
+                      className="w-12 bg-white border border-slate-200 rounded-lg px-2 py-2 text-xs font-mono text-slate-900 disabled:bg-slate-100"
                     />
                     <input
                       type="number"
@@ -339,7 +343,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                       value={mtu}
                       onChange={(e) => setMtu(Number(e.target.value))}
                       title="Max MTU"
-                      className="flex-1 min-w-0 bg-white border border-[#E2E8F0] rounded-lg px-2 py-2 text-xs font-mono text-[#0F172A]"
+                      className="flex-1 min-w-0 bg-white border border-slate-200 rounded-lg px-2 py-2 text-xs font-mono text-slate-900"
                     />
                   </div>
                 </div>
@@ -347,21 +351,21 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
 
               {!isBridge && (
                 <div className="flex items-center space-x-4 pt-1">
-                  <label className="flex items-center space-x-2 text-xs font-medium text-[#0F172A] cursor-pointer">
+                  <label className="flex items-center space-x-2 text-xs font-medium text-slate-900 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={natEnabled}
                       onChange={(e) => setNatEnabled(e.target.checked)}
-                      className="rounded border-slate-300 text-[#2563EB]"
+                      className="rounded border-slate-300 text-brand-600"
                     />
                     <span>Enable NAT / NAPT</span>
                   </label>
-                  <label className="flex items-center space-x-2 text-xs font-medium text-[#0F172A] cursor-pointer">
+                  <label className="flex items-center space-x-2 text-xs font-medium text-slate-900 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={enableDhcpServer}
                       onChange={(e) => setEnableDhcpServer(e.target.checked)}
-                      className="rounded border-slate-300 text-[#2563EB]"
+                      className="rounded border-slate-300 text-brand-600"
                     />
                     <span>Enable LAN DHCP Server</span>
                   </label>
@@ -370,8 +374,8 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
             </div>
 
             {isPpp && (
-              <div className="p-3.5 rounded-xl bg-blue-50/50 border border-blue-200 space-y-3">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB] flex items-center space-x-1">
+              <div className="p-3.5 rounded-xl bg-brand-50/50 border border-brand-200 space-y-3">
+                <span className="text-xs font-semibold text-brand-600 flex items-center space-x-1">
                   <Lock className="w-3.5 h-3.5" />
                   <span>PPPoE Subscriber Credentials</span>
                 </span>
@@ -383,16 +387,16 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                 />
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-medium text-[#334155]">
+                    <label className="text-xs font-medium text-slate-700">
                       PPPoE Password
                       {!pppoePassword && profile?.passwordConfigured && (
-                        <span className="ml-1 text-[10px] text-amber-700 font-normal">(Saved on router — masked by CPE)</span>
+                        <span className="ml-1 text-[11px] text-amber-700 font-normal">(Saved on router — masked by CPE)</span>
                       )}
                     </label>
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
-                      className="inline-flex items-center space-x-1 text-[11px] font-semibold text-[#2563EB] hover:underline"
+                      className="inline-flex items-center space-x-1 text-xs font-semibold text-brand-600 hover:underline"
                     >
                       {showPassword ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                       <span>{showPassword ? 'Hide' : 'Show'}</span>
@@ -403,22 +407,22 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                     value={pppoePassword}
                     onChange={(e) => setPppoePassword(e.target.value)}
                     placeholder={profile?.passwordConfigured ? 'Configured on ONT (type to replace)' : 'Enter PPPoE password'}
-                    className="w-full bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs font-mono text-[#0F172A]"
+                    className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono text-slate-900"
                   />
                 </div>
               </div>
             )}
 
             {serviceType !== 'TR069' && serviceType !== 'VOICE' && (
-              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#334155] block">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <span className="text-xs font-semibold text-slate-700 block">
                   LAN Port Bindings ({resolvedLanPorts.length}-Port Hardware)
                 </span>
                 <div className="flex flex-wrap gap-3">
                   {resolvedLanPorts.map((port) => {
                     const checked = lanPortBindings.includes(port.id);
                     return (
-                      <label key={port.id} className="flex items-center space-x-1.5 text-xs font-semibold text-[#0F172A] cursor-pointer">
+                      <label key={port.id} className="flex items-center space-x-1.5 text-xs font-semibold text-slate-900 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={checked}
@@ -427,7 +431,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
                               prev.includes(port.id) ? prev.filter((x) => x !== port.id) : [...prev, port.id]
                             )
                           }
-                          className="rounded border-slate-300 text-[#2563EB]"
+                          className="rounded border-slate-300 text-brand-600"
                         />
                         <span>{port.label}</span>
                       </label>
@@ -438,8 +442,8 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
             )}
 
             {isStatic && (
-              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#334155] block">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <span className="text-xs font-semibold text-slate-700 block">
                   Static IPv4 Addressing
                 </span>
                 <div className="grid grid-cols-2 gap-3">
@@ -467,7 +471,7 @@ export const WanSlideOverDrawer: React.FC<WanSlideOverDrawerProps> = ({
           </form>
         </div>
 
-        <div className="px-5 py-4 border-t border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-end space-x-2.5">
+        <div className="px-5 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end space-x-2.5">
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
             Cancel
           </Button>

@@ -141,14 +141,12 @@ export const OperatorDashboard: React.FC = () => {
   const port9090CwmpUrl = cwmpStats?.port9090CwmpUrl || `http://${activeHost}:9090/tr069/${tenantSlug}`;
   const port7547CwmpUrl = cwmpStats?.port7547CwmpUrl || `http://${activeHost}:7547/tr069/${tenantSlug}`;
   const port80CwmpUrl = cwmpStats?.port80CwmpUrl || `http://${activeHost}/tr069/${tenantSlug}`;
-  const acsUsername = cwmpStats?.authCredentials?.acsUsername || tenantSlug || 'acs';
-  const acsPassword = cwmpStats?.authCredentials?.acsPassword || tenantSlug || 'acs';
+  const acsUsername = cwmpStats?.authCredentials?.acsUsername || '';
+  const acsPassword = cwmpStats?.authCredentials?.acsPassword || '';
   const connReqUser =
-    cwmpStats?.authCredentials?.connectionRequestUsername ||
-    (tenantSlug ? `cpe_${tenantSlug}` : 'cpe');
+    cwmpStats?.authCredentials?.connectionRequestUsername || '';
   const connReqPass =
-    cwmpStats?.authCredentials?.connectionRequestPassword ||
-    (tenantSlug ? `${tenantSlug}_cpe` : 'cpe_password');
+    cwmpStats?.authCredentials?.connectionRequestPassword || '';
 
   const inventoryRows: any[] = useMemo(() => {
     const raw: any[] = Array.isArray(s.inventoryPreview) && s.inventoryPreview.length > 0
@@ -265,7 +263,7 @@ export const OperatorDashboard: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="TR-069 Device Management"
+      title="Dashboard"
       subtitle="Monitor & Manage Your ONT Network in Real-Time"
       lastUpdated={lastUpdated}
       cwmpOnline={cwmpStats ? cwmpStats.status !== 'offline' : undefined}
@@ -304,15 +302,15 @@ export const OperatorDashboard: React.FC = () => {
           <div
             className={`px-4 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between ${
               toastMsg.type === 'success'
-                ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
-                : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-rose-50 border-rose-200 text-rose-700'
             }`}
           >
             <span>{toastMsg.text}</span>
             <button
               type="button"
               onClick={() => setToastMsg(null)}
-              className="text-xs font-bold opacity-70 hover:opacity-100"
+              className="text-xs font-semibold opacity-70 hover:opacity-100"
             >
               Dismiss
             </button>
@@ -320,7 +318,7 @@ export const OperatorDashboard: React.FC = () => {
         )}
 
         {error && (
-          <div className="px-4 py-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-xs text-[#B91C1C] flex items-center justify-between">
+          <div className="px-4 py-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-center justify-between">
             <span>{error}</span>
             <Button size="sm" variant="danger" onClick={() => fetchDashboard(false)}>
               Retry
@@ -333,9 +331,10 @@ export const OperatorDashboard: React.FC = () => {
           totalOnline={totalOnline}
           totalOffline={totalOffline}
           totalDevices={totalDevices}
-          cwmpInformsCount={cwmpStats?.totalInforms ?? cwmpStats?.informsLastHour ?? 0}
-          rxMbps={Number(s.snmpOltSummary?.[0]?.totalRxMbps || 0)}
-          txMbps={Number(s.snmpOltSummary?.[0]?.totalTxMbps || 0)}
+          cwmpInformsCount={cwmpStats?.totalHits ?? 0}
+          rxMbps={(s.snmpOltSummary || []).reduce((sum: number, o: any) => sum + Number(o.totalRxMbps || 0), 0)}
+          txMbps={(s.snmpOltSummary || []).reduce((sum: number, o: any) => sum + Number(o.totalTxMbps || 0), 0)}
+          hasTraffic={(s.snmpOltSummary || []).length > 0}
           lastUpdated={lastUpdated}
           onSyncNow={() => fetchDashboard(true)}
         />
@@ -411,31 +410,31 @@ export const OperatorDashboard: React.FC = () => {
 
         {/* ROW 3: ONT Inventory Table (8 cols) + Recent Alerts Feed (4 cols) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          <div className="lg:col-span-8 bg-white border border-[#E2E8F0] rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] overflow-hidden flex flex-col">
-            <div className="px-4 py-3 border-b border-[#EEF2F7] flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
+          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] overflow-hidden flex flex-col">
+            <div className="px-4 py-3 border-b border-slate-100 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
               <div className="flex items-center space-x-2">
-                <div className="w-7 h-7 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center text-[#2563EB]">
+                <div className="w-7 h-7 rounded-lg bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-600">
                   <Router className="w-4 h-4" />
                 </div>
-                <h3 className="text-sm font-semibold text-[#0F172A]">ONT Inventory</h3>
+                <h3 className="text-sm font-semibold text-slate-900">ONT Inventory</h3>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={invSearch}
                     onChange={(e) => setInvSearch(e.target.value)}
                     placeholder="Search by MAC, Serial or IP..."
-                    className="pl-8 pr-3 py-1.5 text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-[#0F172A] placeholder-[#94A3B8] focus:bg-white focus:border-[#2563EB] focus:outline-none w-48"
+                    className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:bg-white focus:border-brand-600 focus:outline-none w-48"
                   />
                 </div>
 
                 <select
                   value={invStatus}
                   onChange={(e) => setInvStatus(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded-lg text-[#334155] focus:border-[#2563EB] focus:outline-none"
+                  className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:border-brand-600 focus:outline-none"
                 >
                   <option value="all">All Status</option>
                   <option value="online">Online</option>
@@ -460,8 +459,8 @@ export const OperatorDashboard: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto flex-1">
-              <table className="w-full text-left text-xs text-[#334155]">
-                <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-semibold text-[#64748B]">
+              <table className="w-full text-left text-xs text-slate-700">
+                <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
                   <tr>
                     <th className="px-3 py-2.5">Status</th>
                     <th className="px-3 py-2.5">Customer</th>
@@ -475,10 +474,10 @@ export const OperatorDashboard: React.FC = () => {
                     <th className="px-3 py-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#EEF2F7]">
+                <tbody className="divide-y divide-slate-100">
                   {inventoryRows.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="px-4 py-10 text-center text-xs text-[#64748B]">
+                      <td colSpan={10} className="px-4 py-10 text-center text-xs text-slate-500">
                         {isLoading ? 'Loading ONT fleet...' : 'No ONTs match the current filter.'}
                       </td>
                     </tr>
@@ -505,7 +504,7 @@ export const OperatorDashboard: React.FC = () => {
                         <tr
                           key={dev._id}
                           onClick={() => navigate(`/operator/devices/${dev._id}`)}
-                          className="hover:bg-[#F8FAFC] transition cursor-pointer"
+                          className="hover:bg-slate-50 transition cursor-pointer"
                         >
                           <td className="px-3 py-2.5 whitespace-nowrap">
                             {isUnmatched ? (
@@ -522,19 +521,19 @@ export const OperatorDashboard: React.FC = () => {
                               </Badge>
                             )}
                           </td>
-                          <td className="px-3 py-2.5 font-medium text-[#0F172A] max-w-[125px] truncate">
+                          <td className="px-3 py-2.5 font-medium text-slate-900 max-w-[125px] truncate">
                             {dev.customerId?.fullName || 'Unknown'}
                           </td>
-                          <td className="px-3 py-2.5 font-mono text-[11px] text-[#334155] whitespace-nowrap">
+                          <td className="px-3 py-2.5 font-mono text-xs text-slate-700 whitespace-nowrap">
                             {dev.macAddress || '—'}
                           </td>
-                          <td className="px-3 py-2.5 font-mono text-[11px] text-[#334155] whitespace-nowrap">
+                          <td className="px-3 py-2.5 font-mono text-xs text-slate-700 whitespace-nowrap">
                             {dev.serialNumber || '—'}
                           </td>
                           <td className="px-3 py-2.5 whitespace-nowrap max-w-[110px] truncate">
                             {dev.modelName || dev.manufacturer || 'ONT'}
                           </td>
-                          <td className="px-3 py-2.5 font-mono text-[11px] whitespace-nowrap">
+                          <td className="px-3 py-2.5 font-mono text-xs whitespace-nowrap">
                             {dev.ipAddress || '—'}
                           </td>
                           <td className="px-3 py-2.5 tabular-nums whitespace-nowrap font-medium">
@@ -542,10 +541,10 @@ export const OperatorDashboard: React.FC = () => {
                               <span
                                 className={
                                   rx < -27
-                                    ? 'text-[#EF4444]'
+                                    ? 'text-rose-600'
                                     : rx < -24.5
-                                    ? 'text-[#F59E0B]'
-                                    : 'text-[#0F172A]'
+                                    ? 'text-amber-500'
+                                    : 'text-slate-900'
                                 }
                               >
                                 {rx.toFixed(1)} dBm
@@ -557,7 +556,7 @@ export const OperatorDashboard: React.FC = () => {
                           <td className="px-3 py-2.5 whitespace-nowrap">
                             <Badge variant={wanVariant}>{wanLabel}</Badge>
                           </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-[#64748B] tabular-nums">
+                          <td className="px-3 py-2.5 whitespace-nowrap text-slate-500 tabular-nums">
                             {formatTimeShort(dev.lastInform)}
                           </td>
                           <td
@@ -568,7 +567,7 @@ export const OperatorDashboard: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => navigate(`/operator/devices/${dev._id}`)}
-                                className="p-1 text-[#2563EB] hover:bg-[#EFF6FF] rounded"
+                                className="p-1 text-brand-600 hover:bg-brand-50 rounded"
                                 title="Inspect Device"
                               >
                                 <Eye className="w-3.5 h-3.5" />
@@ -576,7 +575,7 @@ export const OperatorDashboard: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => navigate(`/operator/devices/${dev._id}`)}
-                                className="p-1 text-[#475569] hover:bg-[#F1F5F9] rounded"
+                                className="p-1 text-slate-600 hover:bg-slate-100 rounded"
                                 title="Configure WAN & Wi-Fi"
                               >
                                 <Settings className="w-3.5 h-3.5" />
@@ -585,7 +584,7 @@ export const OperatorDashboard: React.FC = () => {
                                 type="button"
                                 disabled={summoningId === dev._id}
                                 onClick={() => handleSummonDevice(dev)}
-                                className="p-1 text-[#10B981] hover:bg-[#ECFDF5] rounded disabled:opacity-40"
+                                className="p-1 text-emerald-600 hover:bg-emerald-50 rounded disabled:opacity-40"
                                 title="Summon ONT (Connection Request)"
                               >
                                 <Play className="w-3.5 h-3.5" />
@@ -600,14 +599,14 @@ export const OperatorDashboard: React.FC = () => {
               </table>
             </div>
 
-            <div className="px-4 py-2 border-t border-[#EEF2F7] bg-[#F8FAFC] flex items-center justify-between text-[11px] text-[#64748B]">
+            <div className="px-4 py-2 border-t border-slate-100 bg-slate-50 flex items-center justify-between text-xs text-slate-500">
               <span>
                 Showing {Math.min(6, inventoryRows.length)} of {totalDevices} registered ONTs
               </span>
               <button
                 type="button"
                 onClick={() => navigate('/operator/devices')}
-                className="font-semibold text-[#2563EB] hover:text-[#1D4ED8] flex items-center space-x-1"
+                className="font-semibold text-brand-600 hover:text-brand-700 flex items-center space-x-1"
               >
                 <span>Open Full Inventory</span>
                 <ArrowRight className="w-3 h-3" />
@@ -616,30 +615,30 @@ export const OperatorDashboard: React.FC = () => {
           </div>
 
           {/* Recent Alerts Panel */}
-          <div className="lg:col-span-4 bg-white border border-[#E2E8F0] rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#EEF2F7] flex items-center justify-between">
+          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center space-x-2">
-                <div className="w-7 h-7 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] flex items-center justify-center text-[#F59E0B]">
+                <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-500">
                   <Bell className="w-4 h-4" />
                 </div>
-                <h3 className="text-sm font-semibold text-[#0F172A]">Recent Alerts</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Recent Alerts</h3>
               </div>
               <button
                 type="button"
                 onClick={() => navigate('/operator/incidents')}
-                className="text-xs font-medium text-[#2563EB] hover:text-[#1D4ED8] flex items-center space-x-1"
+                className="text-xs font-medium text-brand-600 hover:text-brand-700 flex items-center space-x-1"
               >
                 <span>View All</span>
                 <ArrowRight className="w-3 h-3" />
               </button>
             </div>
 
-            <div className="divide-y divide-[#EEF2F7] flex-1">
+            <div className="divide-y divide-slate-100 flex-1">
               {recentAlerts.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[#64748B]">
-                  <CheckCircle2 className="w-6 h-6 text-[#10B981] mx-auto mb-1.5" />
-                  <p className="font-medium text-[#334155]">No active network incidents</p>
-                  <p className="mt-0.5 text-[11px]">All OLT/ONT alarms are clear.</p>
+                <div className="p-8 text-center text-xs text-slate-500">
+                  <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto mb-1.5" />
+                  <p className="font-medium text-slate-700">No active network incidents</p>
+                  <p className="mt-0.5 text-xs">All OLT/ONT alarms are clear.</p>
                 </div>
               ) : (
                 recentAlerts.slice(0, 5).map((al) => {
@@ -650,16 +649,16 @@ export const OperatorDashboard: React.FC = () => {
                     <div
                       key={al._id}
                       onClick={() => navigate('/operator/incidents')}
-                      className="px-4 py-2.5 hover:bg-[#F8FAFC] transition cursor-pointer flex items-start justify-between gap-2.5"
+                      className="px-4 py-2.5 hover:bg-slate-50 transition cursor-pointer flex items-start justify-between gap-2.5"
                     >
                       <div className="flex items-start space-x-2.5 min-w-0">
                         <span
                           className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
                             isCrit
-                              ? 'bg-[#FEF2F2] text-[#EF4444]'
+                              ? 'bg-rose-50 text-rose-600'
                               : isWarn
-                              ? 'bg-[#FFFBEB] text-[#F59E0B]'
-                              : 'bg-[#EFF6FF] text-[#2563EB]'
+                              ? 'bg-amber-50 text-amber-500'
+                              : 'bg-brand-50 text-brand-600'
                           }`}
                         >
                           {isCrit ? (
@@ -669,15 +668,15 @@ export const OperatorDashboard: React.FC = () => {
                           )}
                         </span>
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-[#0F172A] truncate">
+                          <p className="text-xs font-semibold text-slate-900 truncate">
                             {al.title || al.type || 'Network Alert'}
                           </p>
-                          <p className="text-[11px] text-[#64748B] truncate">
+                          <p className="text-xs text-slate-500 truncate">
                             {al.description || 'Device state notification recorded'}
                           </p>
                         </div>
                       </div>
-                      <span className="text-[11px] text-[#94A3B8] tabular-nums shrink-0">
+                      <span className="text-xs text-slate-400 tabular-nums shrink-0">
                         {formatTimeShort(al.createdAt)}
                       </span>
                     </div>
@@ -691,18 +690,18 @@ export const OperatorDashboard: React.FC = () => {
         {/* ROW 4: Recent CWMP Tasks (4) + Optical Power Monitoring (4) + Network Topology (4) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           {/* Recent CWMP Tasks */}
-          <div className="lg:col-span-4 bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between">
             <div className="flex items-center justify-between pb-3">
               <div className="flex items-center space-x-2">
-                <div className="w-7 h-7 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center text-[#2563EB]">
+                <div className="w-7 h-7 rounded-lg bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-600">
                   <History className="w-4 h-4" />
                 </div>
-                <h3 className="text-sm font-semibold text-[#0F172A]">Recent CWMP Tasks</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Recent CWMP Tasks</h3>
               </div>
               <button
                 type="button"
                 onClick={() => navigate('/operator/tr069/tasks')}
-                className="text-xs font-medium text-[#2563EB] hover:text-[#1D4ED8] flex items-center space-x-1"
+                className="text-xs font-medium text-brand-600 hover:text-brand-700 flex items-center space-x-1"
               >
                 <span>View All</span>
                 <ArrowRight className="w-3 h-3" />
@@ -710,13 +709,13 @@ export const OperatorDashboard: React.FC = () => {
             </div>
 
             {recentTasks.length === 0 ? (
-              <div className="py-8 text-center text-xs text-[#64748B] my-auto">
+              <div className="py-8 text-center text-xs text-slate-500 my-auto">
                 No CWMP commands dispatched yet.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[#EEF2F7] text-[11px] text-[#64748B]">
+                  <thead className="border-b border-slate-100 text-xs text-slate-500">
                     <tr>
                       <th className="pb-2 font-medium">Time</th>
                       <th className="pb-2 font-medium">Device</th>
@@ -724,20 +723,20 @@ export const OperatorDashboard: React.FC = () => {
                       <th className="pb-2 font-medium text-right">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#EEF2F7]">
+                  <tbody className="divide-y divide-slate-100">
                     {recentTasks.slice(0, 5).map((task) => {
                       const st = String(task.status || '').toLowerCase();
                       const ok = st === 'success' || st === 'completed';
                       const fail = st === 'failed' || st === 'rejected' || st === 'timed_out' || st === 'verification_failed';
                       return (
                         <tr key={task._id}>
-                          <td className="py-2 text-[#64748B] tabular-nums whitespace-nowrap">
+                          <td className="py-2 text-slate-500 tabular-nums whitespace-nowrap">
                             {formatTimeShort(task.createdAt)}
                           </td>
-                          <td className="py-2 font-mono text-[11px] text-[#334155] max-w-[110px] truncate">
+                          <td className="py-2 font-mono text-xs text-slate-700 max-w-[110px] truncate">
                             {task.device?.macAddress || task.device?.serialNumber || '—'}
                           </td>
-                          <td className="py-2 text-[#0F172A] font-medium max-w-[120px] truncate">
+                          <td className="py-2 text-slate-900 font-medium max-w-[120px] truncate">
                             {task.action}
                           </td>
                           <td className="py-2 text-right whitespace-nowrap">
@@ -779,11 +778,11 @@ export const OperatorDashboard: React.FC = () => {
 
         {/* ROW 5: OLT Uplink (Optical G1-G4) vs Downlink (Ethernet G5-G8) Live Matrix */}
         {Array.isArray(s.snmpOltSummary) && s.snmpOltSummary.length > 0 && (
-          <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center space-x-2">
-                <Radio className="w-4 h-4 text-[#1677FF]" />
-                <h3 className="text-sm font-semibold text-[#0F172A]">
+                <Radio className="w-4 h-4 text-brand-600" />
+                <h3 className="text-sm font-semibold text-slate-900">
                   OLT Uplink (Optical) vs Downlink (Ethernet) Live Ports
                 </h3>
               </div>
@@ -791,14 +790,14 @@ export const OperatorDashboard: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => navigate('/operator/snmp')}
-                  className="font-semibold text-[#1677FF] hover:underline"
+                  className="font-semibold text-brand-600 hover:underline"
                 >
                   Open SNMP Monitor &rarr;
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate('/operator/onu-fleet')}
-                  className="font-semibold text-[#047857] hover:underline"
+                  className="font-semibold text-emerald-700 hover:underline"
                 >
                   Open PON &amp; ONU Fleet &rarr;
                 </button>
@@ -806,15 +805,15 @@ export const OperatorDashboard: React.FC = () => {
             </div>
 
             {s.snmpOltSummary.map((olt: any) => (
-              <div key={olt._id} className="space-y-4 pt-2 border-t border-[#F1F5F9]">
+              <div key={olt._id} className="space-y-4 pt-2 border-t border-slate-100">
                 {/* Large Prominent Individual Uplink Data Flow Cards (G1 / G2 / G3 / G4) */}
-                <div className="border border-[#BFDBFE] bg-[#EFF6FF]/40 rounded-xl p-3.5 space-y-2.5">
+                <div className="border border-brand-200 bg-brand-50/40 rounded-xl p-3.5 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="inline-flex items-center space-x-2 font-bold text-[#1D4ED8] uppercase tracking-wider">
-                      <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" />
+                    <span className="inline-flex items-center space-x-2 font-semibold text-brand-700">
+                      <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
                       <span>{olt.name} • Live Optical Uplinks — G1–G4 ({olt.totals?.uplink?.up || 0}/{olt.totals?.uplink?.total || 0} Up)</span>
                     </span>
-                    <span className="font-mono font-bold text-[#0F172A]">
+                    <span className="font-mono font-semibold text-slate-900">
                       Aggregate Uplink: ↓ {olt.totals?.uplink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑ {olt.totals?.uplink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
                     </span>
                   </div>
@@ -824,28 +823,28 @@ export const OperatorDashboard: React.FC = () => {
                       const shortLbl = String(p.name || '').replace(/^ge0\//i, 'G');
                       const utilPct = Math.min(100, Math.round((((p.rxMbps || 0) + (p.txMbps || 0)) / Math.max(100, p.speedMbps || 1000)) * 100));
                       return (
-                        <div key={p.ifIndex} className={`p-3 rounded-xl border transition ${active ? 'bg-white border-[#60A5FA] shadow-2xs' : 'bg-[#F8FAFC] border-[#E2E8F0] opacity-80'}`}>
+                        <div key={p.ifIndex} className={`p-3 rounded-xl border transition ${active ? 'bg-white border-[#60A5FA] shadow-2xs' : 'bg-slate-50 border-slate-200 opacity-80'}`}>
                           <div className="flex items-center justify-between">
                             <div className="flex items-center space-x-1.5">
-                              <span className="px-1.5 py-0.5 rounded bg-[#1677FF] text-white font-mono text-[11px] font-bold">{shortLbl}</span>
-                              <span className="font-mono font-bold text-xs text-[#0F172A]">{p.name}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-brand-600 text-white font-mono text-xs font-semibold">{shortLbl}</span>
+                              <span className="font-mono font-semibold text-xs text-slate-900">{p.name}</span>
                             </div>
-                            <span className="text-[10px] font-bold uppercase text-[#1D4ED8]">{p.portMedia || 'optical'}</span>
+                            <span className="text-[11px] font-semibold uppercase text-brand-700">{p.portMedia || 'optical'}</span>
                           </div>
                           <div className="mt-2 grid grid-cols-2 gap-2 font-mono tabular-nums">
                             <div>
-                              <div className="text-[10px] font-sans text-[#64748B]">Rx Flow</div>
-                              <div className="text-lg font-extrabold text-[#047857]">↓{Number(p.rxMbps || 0).toFixed(2)}</div>
-                              <div className="text-[10px] font-semibold text-[#047857]">Mbps</div>
+                              <div className="text-[11px] font-sans text-slate-500">Rx Flow</div>
+                              <div className="text-lg font-semibold text-emerald-700">↓{Number(p.rxMbps || 0).toFixed(2)}</div>
+                              <div className="text-[11px] font-semibold text-emerald-700">Mbps</div>
                             </div>
                             <div>
-                              <div className="text-[10px] font-sans text-[#64748B]">Tx Flow</div>
-                              <div className="text-lg font-extrabold text-[#1D4ED8]">↑{Number(p.txMbps || 0).toFixed(2)}</div>
-                              <div className="text-[10px] font-semibold text-[#1D4ED8]">Mbps</div>
+                              <div className="text-[11px] font-sans text-slate-500">Tx Flow</div>
+                              <div className="text-lg font-semibold text-brand-700">↑{Number(p.txMbps || 0).toFixed(2)}</div>
+                              <div className="text-[11px] font-semibold text-brand-700">Mbps</div>
                             </div>
                           </div>
-                          <div className="mt-2 w-full h-1 bg-[#E2E8F0] rounded-full overflow-hidden">
-                            <div className="h-full bg-[#1677FF] rounded-full transition-all duration-500" style={{ width: `${Math.max(active ? 5 : 0, utilPct)}%` }} />
+                          <div className="mt-2 w-full h-1 bg-slate-200 rounded-full overflow-hidden">
+                            <div className="h-full bg-brand-600 rounded-full transition-all duration-500" style={{ width: `${Math.max(active ? 5 : 0, utilPct)}%` }} />
                           </div>
                         </div>
                       );
@@ -853,12 +852,12 @@ export const OperatorDashboard: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="border border-[#A7F3D0] bg-[#ECFDF5]/40 rounded-xl p-3 space-y-2">
+                <div className="border border-emerald-200 bg-emerald-50/40 rounded-xl p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-[#047857] uppercase tracking-wider">
+                    <span className="font-semibold text-emerald-700">
                       {olt.name} • Ethernet / Downlinks ({olt.totals?.downlink?.activeWithData || 0}/{olt.totals?.downlink?.total || 0} Active)
                     </span>
-                    <span className="font-mono font-semibold text-[#0F172A]">
+                    <span className="font-mono font-semibold text-slate-900">
                       ↓ {olt.totals?.downlink?.rxMbps?.toFixed(2) ?? '0.00'} / ↑ {olt.totals?.downlink?.txMbps?.toFixed(2) ?? '0.00'} Mbps
                     </span>
                   </div>
@@ -866,12 +865,12 @@ export const OperatorDashboard: React.FC = () => {
                     {(olt.downlinks || []).map((p: any) => {
                       const active = p.operStatus === 'up' || p.hasLiveTraffic;
                       return (
-                        <div key={p.ifIndex} className={`p-2 rounded-lg border text-xs ${active ? 'bg-white border-[#34D399]' : 'bg-[#F8FAFC] border-[#E2E8F0]'}`}>
-                          <div className="flex items-center justify-between font-mono font-bold text-[#0F172A]">
+                        <div key={p.ifIndex} className={`p-2 rounded-lg border text-xs ${active ? 'bg-white border-[#34D399]' : 'bg-slate-50 border-slate-200'}`}>
+                          <div className="flex items-center justify-between font-mono font-semibold text-slate-900">
                             <span>{p.name}</span>
-                            <span className="text-[9px] uppercase text-[#047857]">{p.portMedia || 'ethernet'}</span>
+                            <span className="text-[11px] uppercase text-emerald-700">{p.portMedia || 'ethernet'}</span>
                           </div>
-                          <div className="font-mono text-[11px] text-[#334155] mt-0.5">
+                          <div className="font-mono text-xs text-slate-700 mt-0.5">
                             ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps
                           </div>
                         </div>
@@ -902,19 +901,19 @@ export const OperatorDashboard: React.FC = () => {
             ].map((ep) => (
               <div
                 key={ep.key}
-                className="flex items-center justify-between bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2"
+                className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-3 py-2"
               >
                 <div className="min-w-0 pr-3">
-                  <p className="text-[11px] font-semibold text-[#64748B]">{ep.label}</p>
-                  <p className="text-xs font-mono text-[#0F172A] truncate">{ep.value}</p>
+                  <p className="text-xs font-semibold text-slate-500">{ep.label}</p>
+                  <p className="text-xs font-mono text-slate-900 truncate">{ep.value}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleCopyText(ep.value, ep.key)}
-                  className="px-2.5 py-1 text-xs font-medium bg-white border border-[#E2E8F0] rounded-md text-[#334155] hover:border-[#2563EB] flex items-center space-x-1 shrink-0"
+                  className="px-2.5 py-1 text-xs font-medium bg-white border border-slate-200 rounded-md text-slate-700 hover:border-brand-600 flex items-center space-x-1 shrink-0"
                 >
                   {copiedField === ep.key ? (
-                    <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
@@ -924,34 +923,34 @@ export const OperatorDashboard: React.FC = () => {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#EEF2F7]">
-            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3 space-y-1.5">
-              <p className="text-xs font-semibold text-[#0F172A] flex items-center space-x-1.5">
-                <Key className="w-3.5 h-3.5 text-[#2563EB]" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+              <p className="text-xs font-semibold text-slate-900 flex items-center space-x-1.5">
+                <Key className="w-3.5 h-3.5 text-brand-600" />
                 <span>ACS Inform Auth</span>
               </p>
-              <p className="text-xs text-[#475569]">
-                Username: <code className="font-mono font-semibold text-[#0F172A]">{acsUsername}</code>
+              <p className="text-xs text-slate-600">
+                Username: <code className="font-mono font-semibold text-slate-900">{acsUsername}</code>
               </p>
-              <p className="text-xs text-[#475569]">
+              <p className="text-xs text-slate-600">
                 Password:{' '}
-                <code className="font-mono font-semibold text-[#0F172A]">
+                <code className="font-mono font-semibold text-slate-900">
                   {showPassword ? acsPassword : '••••••••'}
                 </code>
               </p>
             </div>
 
-            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3 space-y-1.5">
-              <p className="text-xs font-semibold text-[#0F172A] flex items-center space-x-1.5">
-                <Lock className="w-3.5 h-3.5 text-[#10B981]" />
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+              <p className="text-xs font-semibold text-slate-900 flex items-center space-x-1.5">
+                <Lock className="w-3.5 h-3.5 text-emerald-600" />
                 <span>CPE Connection Request Auth</span>
               </p>
-              <p className="text-xs text-[#475569]">
-                Username: <code className="font-mono font-semibold text-[#0F172A]">{connReqUser}</code>
+              <p className="text-xs text-slate-600">
+                Username: <code className="font-mono font-semibold text-slate-900">{connReqUser}</code>
               </p>
-              <p className="text-xs text-[#475569]">
+              <p className="text-xs text-slate-600">
                 Password:{' '}
-                <code className="font-mono font-semibold text-[#0F172A]">
+                <code className="font-mono font-semibold text-slate-900">
                   {showPassword ? connReqPass : '••••••••'}
                 </code>
               </p>
@@ -962,7 +961,7 @@ export const OperatorDashboard: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="text-xs font-medium text-[#2563EB] hover:underline"
+              className="text-xs font-medium text-brand-600 hover:underline"
             >
               {showPassword ? 'Hide Passwords' : 'Reveal Passwords'}
             </button>

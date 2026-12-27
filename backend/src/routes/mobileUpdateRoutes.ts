@@ -92,12 +92,12 @@ mobileUpdateRouter.get('/download', (_req: Request, res: Response) => {
 
 /**
  * Upload new Android APK binary (application/vnd.android.package-archive or application/octet-stream)
- * or JSON release metadata override. Protected to super_admin / operator_admin.
+ * or JSON release metadata override. Super admin only: every tenant's users install this build.
  */
 mobileUpdateRouter.post(
   '/release',
   authenticateToken,
-  requireRole(['super_admin', 'operator_admin']),
+  requireRole(['super_admin']),
   express.raw({
     type: ['application/vnd.android.package-archive', 'application/octet-stream'],
     limit: '150mb',

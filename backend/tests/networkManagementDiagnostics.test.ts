@@ -2,7 +2,6 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import mongoose from 'mongoose';
 import { Tenant } from '../src/models/Tenant.js';
 import { Device } from '../src/models/Device.js';
-import { DiagnosticsService } from '../src/services/diagnosticsService.js';
 import { NetworkHealthService } from '../src/services/networkHealthService.js';
 
 describe('AI ISP OS Part 2.3 — Network Management, Diagnostics & Health Tests', () => {
@@ -52,44 +51,6 @@ describe('AI ISP OS Part 2.3 — Network Management, Diagnostics & Health Tests'
 
   afterAll(async () => {
     await mongoose.disconnect();
-  });
-
-  it('Should execute structured PING diagnostic and return normalized latency data', async () => {
-    const res = await DiagnosticsService.runDiagnostic({
-      tenantId: tenant._id,
-      deviceId: deviceOptimal._id,
-      diagnosticType: 'PING',
-      parameters: { host: '8.8.8.8', count: 4 },
-    });
-
-    expect(res.status).toBe('COMPLETED');
-    expect(res.data.packetsReceived).toBe(4);
-    expect(res.data.packetLossPercent).toBe(0.0);
-    expect(res.data.avgRttMs).toBeGreaterThan(0);
-  });
-
-  it('Should execute OPTICAL_READ diagnostic and reflect current power status', async () => {
-    const res = await DiagnosticsService.runDiagnostic({
-      tenantId: tenant._id,
-      deviceId: deviceOptimal._id,
-      diagnosticType: 'OPTICAL_READ',
-    });
-
-    expect(res.status).toBe('COMPLETED');
-    expect(res.data.rxPowerDbm).toBe(-20.5);
-    expect(res.data.status).toBe('OPTIMAL');
-  });
-
-  it('Should execute WIFI_SURVEY diagnostic and return channel utilization', async () => {
-    const res = await DiagnosticsService.runDiagnostic({
-      tenantId: tenant._id,
-      deviceId: deviceOptimal._id,
-      diagnosticType: 'WIFI_SURVEY',
-    });
-
-    expect(res.status).toBe('COMPLETED');
-    expect(res.data.band24G.channel).toBe(6);
-    expect(res.data.band5G.channel).toBe(36);
   });
 
   it('NetworkHealthService should assign Grade A to healthy optimal device', async () => {

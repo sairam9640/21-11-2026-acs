@@ -207,11 +207,12 @@ const CustomerSchema = new Schema<ICustomer>(
     },
     wanConfig: {
       connectionType: { type: String, default: 'PPPoE' },
-      pppoeUsername: { type: String, default: 'user@isp' },
+      pppoeUsername: { type: String, default: '' },
       pppoePasswordEncrypted: { type: String },
-      vlanId: { type: Number, default: 100 },
-      vlanMode: { type: String, enum: ['TAG', 'UNTAG', 'TRANSPARENT'], default: 'TAG' },
-      vlanEnabled: { type: Boolean, default: true },
+      // No defaults: an unknown VLAN must stay unknown, or it gets sent to a router
+      vlanId: { type: Number },
+      vlanMode: { type: String, enum: ['TAG', 'UNTAG', 'TRANSPARENT'] },
+      vlanEnabled: { type: Boolean },
       dnsPrimary: { type: String, default: '8.8.8.8' },
       dnsSecondary: { type: String, default: '1.1.1.1' },
     },

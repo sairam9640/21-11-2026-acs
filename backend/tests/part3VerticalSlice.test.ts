@@ -5,7 +5,6 @@ import { User } from '../src/models/User.js';
 import { Customer } from '../src/models/Customer.js';
 import { Device } from '../src/models/Device.js';
 import { OLT, FiberNode } from '../src/models/FiberTopology.js';
-import { DiagnosticsService } from '../src/services/diagnosticsService.js';
 import { OpticalBudgetService } from '../src/services/opticalBudgetService.js';
 import { AiTroubleshootingService } from '../src/services/aiTroubleshootingService.js';
 import { recordAuditLog } from '../middleware/audit.js';
@@ -98,19 +97,6 @@ describe('AI ISP OS Part 3.1 — Master Production Vertical Slice E2E Test Suite
     expect(tenant._id).toBeDefined();
     expect(operatorUser.role).toBe('noc_operator');
     expect(mongoose.connection.readyState).toBe(1);
-  });
-
-  it('Step 2: Operator executes diagnostic job and verifies normalized response', async () => {
-    const diag = await DiagnosticsService.runDiagnostic({
-      tenantId: tenant._id,
-      deviceId: device._id,
-      diagnosticType: 'PING',
-      parameters: { host: '8.8.8.8', count: 4 },
-    });
-
-    expect(diag.status).toBe('COMPLETED');
-    expect(diag.data.packetsReceived).toBe(4);
-    expect(diag.data.packetLossPercent).toBe(0.0);
   });
 
   it('Step 3: Optical Budget Service calculates theoretical attenuation accurately', async () => {

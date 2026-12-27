@@ -20,11 +20,17 @@ export interface ISpeedTestResult {
 }
 
 export interface IDiagnosticLog {
-  type: 'ping' | 'traceroute' | 'speedtest' | 'loopback';
+  type: 'ping' | 'traceroute' | 'speedtest' | 'loopback' | 'dns' | 'wifi_survey';
+  source?: 'router' | 'server';
   targetHost: string;
   success: boolean;
   rawOutput: string;
   latencyAvgMs?: number;
+  latencyMinMs?: number;
+  latencyMaxMs?: number;
+  packetsSent?: number;
+  packetsReceived?: number;
+  downloadMbps?: number;
   hops?: string[];
   executedAt: Date;
 }
@@ -448,10 +454,16 @@ const DeviceSchema = new Schema<IDevice>(
     diagnosticHistory: [
       {
         type: { type: String, default: 'ping' },
-        targetHost: { type: String, default: '8.8.8.8' },
-        success: { type: Boolean, default: true },
-        rawOutput: { type: String, default: '64 bytes from 8.8.8.8: icmp_seq=1 ttl=118 time=12.4 ms' },
-        latencyAvgMs: { type: Number, default: 12.4 },
+        source: { type: String, enum: ['router', 'server'] },
+        targetHost: { type: String },
+        success: { type: Boolean },
+        rawOutput: { type: String },
+        latencyAvgMs: { type: Number },
+        latencyMinMs: { type: Number },
+        latencyMaxMs: { type: Number },
+        packetsSent: { type: Number },
+        packetsReceived: { type: Number },
+        downloadMbps: { type: Number },
         hops: [{ type: String }],
         executedAt: { type: Date, default: Date.now },
       },

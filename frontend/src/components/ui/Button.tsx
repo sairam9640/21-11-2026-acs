@@ -28,12 +28,12 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const variants = {
-    primary: 'bg-[#1677FF] hover:bg-[#0B63CE] text-white focus:ring-[#1677FF] shadow-xs',
-    secondary: 'bg-white hover:bg-[#F8FAFC] text-[#0F172A] border border-[#CBD5E1] focus:ring-[#1677FF] shadow-xs',
-    danger: 'bg-[#EF4444] hover:bg-[#DC2626] text-white focus:ring-[#EF4444] shadow-xs',
-    success: 'bg-[#10B981] hover:bg-[#059669] text-white focus:ring-[#10B981] shadow-xs',
-    outline: 'bg-white hover:bg-[#F8FAFC] text-[#1677FF] border border-[#BFDBFE] focus:ring-[#1677FF]',
-    ghost: 'bg-transparent hover:bg-[#F1F5F9] text-[#475569] hover:text-[#0F172A] focus:ring-[#CBD5E1]',
+    primary: 'bg-brand-600 hover:bg-brand-700 text-white focus:ring-brand-600 shadow-xs',
+    secondary: 'bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 focus:ring-brand-600 shadow-xs',
+    danger: 'bg-rose-600 hover:bg-rose-700 text-white focus:ring-rose-600 shadow-xs',
+    success: 'bg-emerald-600 hover:bg-emerald-700 text-white focus:ring-emerald-600 shadow-xs',
+    outline: 'bg-white hover:bg-slate-50 text-brand-600 border border-brand-200 focus:ring-brand-600',
+    ghost: 'bg-transparent hover:bg-slate-100 text-slate-600 hover:text-slate-900 focus:ring-slate-300',
   };
 
   return (
@@ -47,7 +47,7 @@ export const Button: React.FC<ButtonProps> = ({
       ) : Icon ? (
         <Icon className="w-4 h-4 mr-2" />
       ) : null}
-      <span>{children}</span>
+      <span className="inline-flex items-center justify-center">{children}</span>
     </button>
   );
 };
@@ -65,28 +65,32 @@ export const Input: React.FC<InputProps> = ({
   helperText,
   icon: Icon,
   className = '',
+  id,
   ...props
 }) => {
+  const autoId = React.useId();
+  const inputId = id || autoId;
   return (
-    <div className="w-full space-y-1.5">
-      {label && <label className="block text-xs font-semibold text-[#334155]">{label}</label>}
+    <div className="w-full">
+      {label && <label htmlFor={inputId} className="mb-1.5 block text-sm font-medium text-slate-700">{label}</label>}
       <div className="relative">
         {Icon && (
-          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#94A3B8]">
+          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
             <Icon className="w-4 h-4" />
           </div>
         )}
         <input
+          id={inputId}
           className={`w-full bg-white border ${
-            error ? 'border-[#EF4444] focus:border-[#EF4444] focus:ring-[#EF4444]' : 'border-[#CBD5E1] focus:border-[#1677FF] focus:ring-[#1677FF]'
-          } rounded-lg ${Icon ? 'pl-9' : 'px-3.5'} py-2 text-sm text-[#0F172A] placeholder-[#94A3B8] focus:outline-none focus:ring-1 transition shadow-2xs ${className}`}
+            error ? 'border-rose-600 focus:border-rose-600 focus:ring-rose-600' : 'border-slate-300 focus:border-brand-600 focus:ring-brand-600'
+          } rounded-lg ${Icon ? 'pl-9' : 'px-3.5'} py-2 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 transition shadow-2xs ${className}`}
           {...props}
         />
       </div>
       {error ? (
-        <p className="text-xs text-[#EF4444]">{error}</p>
+        <p className="mt-1.5 text-xs text-rose-600">{error}</p>
       ) : helperText ? (
-        <p className="text-xs text-[#64748B]">{helperText}</p>
+        <p className="mt-1.5 text-xs text-slate-500">{helperText}</p>
       ) : null}
     </div>
   );

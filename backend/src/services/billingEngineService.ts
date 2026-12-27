@@ -39,8 +39,6 @@ export interface GeneratedInvoice {
 }
 
 export class BillingEngineService {
-  private static invoices: Map<string, GeneratedInvoice> = new Map();
-
   /**
    * Generates an immutable, deterministic invoice for a subscriber and persists it to MongoDB
    */
@@ -67,7 +65,8 @@ export class BillingEngineService {
       throw new Error('Customer not found within tenant context');
     }
 
-    const planMonthlyFee = Number(customer.servicePlan?.monthlyFee || customer.servicePlan?.price || 999);
+    const planMonthlyFee = Number(customer.servicePlan?.monthlyFee || customer.servicePlan?.price || 0);
+    if (!(planMonthlyFee > 0)) throw new Error('Set a plan price for this customer before creating an invoice');
     const planName = customer.servicePlan?.name || 'Broadband Plan';
     const safeDiscount = Math.max(0, Math.min(planMonthlyFee, Number(discountAmount) || 0));
 
@@ -105,9 +104,6 @@ export class BillingEngineService {
       issuedAt: new Date(),
       dueDate: new Date(Date.now() + 15 * 24 * 3600 * 1000),
     };
-
-    // Cache in-memory for instant recall
-    this.invoices.set(invoiceId, invoice);
 
     // Persist to MongoDB
     await Invoice.create({
@@ -155,10 +151,8 @@ export class BillingEngineService {
     amountPaid: number;
   }): Promise<GeneratedInvoice> {
     const tId = new Types.ObjectId(tenantId);
-    let invoice = this.invoices.get(invoiceId);
-
-    // If not in-memory cache, look up in MongoDB
-    if (!invoice) {
+    let invoice: GeneratedInvoice | undefined;
+    {
       const dbInvoice = await Invoice.findOne({ invoiceId, tenantId: tId });
       if (dbInvoice) {
         invoice = {
@@ -180,7 +174,6 @@ export class BillingEngineService {
           paidAt: dbInvoice.paidAt,
           paymentDetails: dbInvoice.paymentDetails,
         };
-        this.invoices.set(invoiceId, invoice);
       }
     }
 
@@ -192,6 +185,10 @@ export class BillingEngineService {
       return invoice; // Idempotent return
     }
 
+    if (amountPaid !== undefined && amountPaid !== null && !(Number(amountPaid) + 1 >= invoice.totalPayable)) {
+      throw new Error(`The full amount of ${invoice.totalPayable} is needed to mark this invoice as paid`);
+    }
+
     invoice.status = 'PAID';
     invoice.paidAt = new Date();
     invoice.paymentDetails = {
@@ -200,32 +197,16 @@ export class BillingEngineService {
       amountPaid: amountPaid || invoice.totalPayable,
     };
 
-    // Update in MongoDB
-    try {
-      await Invoice.updateOne(
-        { invoiceId, tenantId: tId },
-        {
-          $set: {
-            status: 'PAID',
-            paidAt: invoice.paidAt,
-            paymentDetails: invoice.paymentDetails,
-          },
-        }
-      );
-    } catch (err: any) {
-      console.warn(`[BillingEngine] Failed to update invoice in MongoDB: ${err.message}`);
-    }
+    await Invoice.updateOne(
+      { invoiceId, tenantId: tId },
+      { $set: { status: 'PAID', paidAt: invoice.paidAt, paymentDetails: invoice.paymentDetails } }
+    );
 
     // Automated Reactivation Workflow
     const customer = await Customer.findOne({ _id: new Types.ObjectId(invoice.customerId), tenantId: tId });
     if (customer && customer.status === 'suspended') {
       customer.status = 'active';
       await customer.save();
-
-      // Ensure device is active
-      if (customer.assignedDeviceId) {
-        await Device.findByIdAndUpdate(customer.assignedDeviceId, { status: 'online' });
-      }
     }
 
     await EventBusService.publish({
@@ -248,40 +229,26 @@ export class BillingEngineService {
     const tId = new Types.ObjectId(tenantId);
     const cId = new Types.ObjectId(customerId);
 
-    try {
-      const dbInvoices = await Invoice.find({ tenantId: tId, customerId: cId }).sort({ createdAt: -1 });
-      if (dbInvoices && dbInvoices.length > 0) {
-        return dbInvoices.map((d) => ({
-          invoiceId: d.invoiceId,
-          invoiceNumber: d.invoiceNumber,
-          tenantId: d.tenantId.toString(),
-          customerId: d.customerId.toString(),
-          accountNumber: d.accountNumber,
-          billingPeriod: d.billingPeriod,
-          lineItems: d.lineItems,
-          subtotal: d.subtotal,
-          discountAmount: d.discountAmount,
-          taxRatePercent: d.taxRatePercent,
-          taxAmount: d.taxAmount,
-          totalPayable: d.totalPayable,
-          status: d.status as any,
-          issuedAt: d.issuedAt,
-          dueDate: d.dueDate,
-          paidAt: d.paidAt,
-          paymentDetails: d.paymentDetails,
-        }));
-      }
-    } catch (err: any) {
-      console.warn(`[BillingEngine] Failed to fetch invoices from MongoDB: ${err.message}`);
-    }
-
-    const list: GeneratedInvoice[] = [];
-    for (const inv of this.invoices.values()) {
-      if (inv.tenantId === tenantId.toString() && inv.customerId === customerId.toString()) {
-        list.push(inv);
-      }
-    }
-    return list;
+    const dbInvoices = await Invoice.find({ tenantId: tId, customerId: cId }).sort({ createdAt: -1 });
+    return dbInvoices.map((d) => ({
+      invoiceId: d.invoiceId,
+      invoiceNumber: d.invoiceNumber,
+      tenantId: d.tenantId.toString(),
+      customerId: d.customerId.toString(),
+      accountNumber: d.accountNumber,
+      billingPeriod: d.billingPeriod,
+      lineItems: d.lineItems,
+      subtotal: d.subtotal,
+      discountAmount: d.discountAmount,
+      taxRatePercent: d.taxRatePercent,
+      taxAmount: d.taxAmount,
+      totalPayable: d.totalPayable,
+      status: d.status as any,
+      issuedAt: d.issuedAt,
+      dueDate: d.dueDate,
+      paidAt: d.paidAt,
+      paymentDetails: d.paymentDetails,
+    }));
   }
 
   /**

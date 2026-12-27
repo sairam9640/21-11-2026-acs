@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { Incident, Alert, IIncident, IncidentSeverity, IncidentStatus } from '../models/Incident.js';
 import { TechnicianJob } from '../models/TechnicianJob.js';
 import { Customer } from '../models/Customer.js';
+import { User } from '../models/User.js';
 
 export class IncidentService {
   /**
@@ -104,14 +105,19 @@ export class IncidentService {
     priority: 'low' | 'medium' | 'high' | 'critical';
     scheduledDate?: Date;
   }) {
-    const incident = await Incident.findById(incidentId);
+    const tId = new Types.ObjectId(tenantId);
+    const incident = await Incident.findOne({ _id: incidentId, tenantId: tId });
     if (!incident) throw new Error('Incident not found');
 
-    const customer = incident.affectedCustomerIds?.[0]
-      ? await Customer.findById(incident.affectedCustomerIds[0])
-      : await Customer.findOne({ tenantId: new Types.ObjectId(tenantId) });
+    if (!Types.ObjectId.isValid(technicianUserId)) throw new Error('Choose a technician for this job');
+    const technician = await User.exists({ _id: technicianUserId, tenantId: tId, role: 'technician' });
+    if (!technician) throw new Error('Technician not found in your team');
 
-    if (!customer) throw new Error('Customer reference required for job dispatch');
+    const customer = incident.affectedCustomerIds?.[0]
+      ? await Customer.findOne({ _id: incident.affectedCustomerIds[0], tenantId: tId })
+      : null;
+
+    if (!customer) throw new Error('Link a customer to this incident before sending a technician');
 
     const jobNumber = `JOB-${Date.now().toString().slice(-6)}`;
     const job = await TechnicianJob.create({
@@ -127,8 +133,8 @@ export class IncidentService {
       scheduledDate: scheduledDate || new Date(),
       slaDeadline: incident.slaDeadline,
       location: {
-        lat: customer.address?.coordinates?.lat || 12.9352,
-        lng: customer.address?.coordinates?.lng || 77.6245,
+        lat: customer.address?.coordinates?.lat || 0,
+        lng: customer.address?.coordinates?.lng || 0,
         address: `${customer.address?.street}, ${customer.address?.area}`,
         area: customer.address?.area || 'Kormangala',
       },

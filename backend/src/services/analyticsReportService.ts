@@ -110,7 +110,7 @@ export class AnalyticsReportService {
 
     for (const t of tickets) {
       const cust: any = t.customerId;
-      const area = cust?.address?.area || cust?.address?.city || 'Central Zone';
+      const area = cust?.address?.area || cust?.address?.city || 'Area not recorded';
       const stat = areaMap.get(area) || { totalTickets: 0, openTickets: 0, categories: {} };
 
       stat.totalTickets++;
@@ -161,11 +161,11 @@ export class AnalyticsReportService {
 
       const mttrHours = completedJobs.length > 0
         ? Number((totalDurationMins / completedJobs.length / 60).toFixed(1))
-        : 2.4;
+        : null;
 
       const slaPercent = completedJobs.length > 0
         ? Math.round((onTimeJobs / completedJobs.length) * 100)
-        : 95;
+        : null;
 
       return {
         technicianId: tech._id,

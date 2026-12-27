@@ -39,6 +39,7 @@ import { useAuth } from '../../context/AuthContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
 import { Button } from '../ui/Button.js';
 import { api } from '../../services/api.js';
+import { canOpenOperatorPage } from '../../config/access.js';
 
 export interface ShellProps {
   children: React.ReactNode;
@@ -285,7 +286,14 @@ export const Shell: React.FC<ShellProps> = ({
       ? superAdminNav
       : portalType === 'customer'
       ? customerNav
-      : operatorNav;
+      : operatorNav
+          .map((section) => ({
+            ...section,
+            children: section.children?.filter((c) => isImpersonating || canOpenOperatorPage(user?.role, c.path)),
+          }))
+          .filter((section) =>
+            section.path ? isImpersonating || canOpenOperatorPage(user?.role, section.path) : section.children?.length
+          );
 
   const isChildActive = (child: NavChild) => {
     if (child.exact) {
@@ -351,7 +359,7 @@ export const Shell: React.FC<ShellProps> = ({
       : `Tenant: ${tenant?.displayName || tenant?.slug || 'ISP Network'}`);
 
   return (
-    <div className="flex flex-col h-screen bg-[#F4F7FB] text-[#0F172A] overflow-hidden font-sans">
+    <div className="flex flex-col h-screen bg-slate-50 text-slate-900 overflow-hidden font-sans">
       {/* Super Admin Active Impersonation Top Banner */}
       {isImpersonating && (
         <div className="bg-amber-500 text-slate-950 px-4 py-1.5 text-xs font-medium flex items-center justify-between z-50 shrink-0 border-b border-amber-600">
@@ -359,7 +367,7 @@ export const Shell: React.FC<ShellProps> = ({
             <Eye className="w-4 h-4 shrink-0" />
             <span>
               <strong>Super Admin Impersonation Active:</strong> Viewing tenant{' '}
-              <span className="font-bold underline">{tenant?.displayName || 'Tenant'}</span> (
+              <span className="font-semibold underline">{tenant?.displayName || 'Tenant'}</span> (
               <code className="bg-black/10 px-1.5 py-0.5 rounded font-mono">{tenant?.slug}</code>).
             </span>
           </div>
@@ -386,17 +394,17 @@ export const Shell: React.FC<ShellProps> = ({
 
         {/* Crisp Enterprise Light Sidebar */}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-[#E2E8F0] flex flex-col transition-transform duration-200 lg:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:translate-x-0 ${
             sidebarOpen ? 'translate-x-0' : '-translate-x-full'
           } ${isImpersonating ? 'top-[33px]' : ''}`}
         >
           {/* Top Brand Lockup */}
-          <div className="h-16 px-4 border-b border-[#EEF2F7] flex items-center justify-between bg-white shrink-0">
+          <div className="h-16 px-4 border-b border-slate-100 flex items-center justify-between bg-white shrink-0">
             <Link
               to={portalType === 'superadmin' ? '/superadmin/dashboard' : '/operator/dashboard'}
               className="flex items-center space-x-2.5"
             >
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] flex items-center justify-center shadow-xs shrink-0">
+              <div className="w-9 h-9 rounded-xl flex items-center justify-center shadow-xs shrink-0 bg-brand-600">
                 <svg className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none">
                   <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" opacity="0.85" />
                   <path
@@ -408,17 +416,17 @@ export const Shell: React.FC<ShellProps> = ({
                 </svg>
               </div>
               <div className="leading-tight">
-                <h2 className="text-sm font-extrabold tracking-tight text-[#0F172A]">
+                <h2 className="text-sm font-semibold tracking-tight text-slate-900">
                   AI ISP OS
                 </h2>
-                <p className="text-[11px] font-medium text-[#64748B]">
-                  {portalType === 'superadmin' ? 'Control Plane' : 'Next Gen ISP Platform'}
+                <p className="text-xs font-medium text-slate-500">
+                  {portalType === 'superadmin' ? 'Platform admin' : 'ISP management'}
                 </p>
               </div>
             </Link>
             <button
               onClick={() => setSidebarOpen(false)}
-              className="lg:hidden p-1 text-[#64748B] hover:text-[#0F172A] rounded-md"
+              className="lg:hidden p-1 text-slate-500 hover:text-slate-900 rounded-md"
             >
               <X className="w-5 h-5" />
             </button>
@@ -436,24 +444,24 @@ export const Shell: React.FC<ShellProps> = ({
                     <button
                       type="button"
                       onClick={() => toggleGroup(section.id)}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-medium transition ${
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition ${
                         hasActiveChild
-                          ? 'bg-[#EFF6FF] text-[#2563EB] font-semibold'
-                          : 'text-[#334155] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                          ? 'bg-brand-50 text-brand-600 font-semibold'
+                          : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
                       }`}
                     >
                       <span className="flex items-center space-x-2.5 truncate">
                         <Icon
                           className={`w-4 h-4 shrink-0 ${
-                            hasActiveChild ? 'text-[#2563EB]' : 'text-[#64748B]'
+                            hasActiveChild ? 'text-brand-600' : 'text-slate-500'
                           }`}
                         />
                         <span className="truncate">{section.label}</span>
                       </span>
                       {isExpanded ? (
-                        <ChevronDown className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       ) : (
-                        <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       )}
                     </button>
 
@@ -468,13 +476,13 @@ export const Shell: React.FC<ShellProps> = ({
                               onClick={() => setSidebarOpen(false)}
                               className={`flex items-center space-x-2.5 px-3 py-1.5 rounded-lg text-xs transition ${
                                 active
-                                  ? 'text-[#2563EB] font-semibold bg-[#F8FAFF]'
-                                  : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#F8FAFC]'
+                                  ? 'text-brand-600 font-semibold bg-brand-50'
+                                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                               }`}
                             >
                               <span
                                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  active ? 'bg-[#2563EB]' : 'bg-transparent'
+                                  active ? 'bg-brand-600' : 'bg-transparent'
                                 }`}
                               />
                               <span className="truncate">{child.label}</span>
@@ -497,14 +505,14 @@ export const Shell: React.FC<ShellProps> = ({
                   key={section.id}
                   to={section.path || '/'}
                   onClick={() => setSidebarOpen(false)}
-                  className={`flex items-center space-x-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition ${
+                  className={`flex items-center space-x-2.5 px-3 py-2 rounded-lg text-sm font-medium transition ${
                     active
-                      ? 'bg-[#2563EB] text-white font-semibold shadow-xs'
-                      : 'text-[#334155] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                      ? 'bg-brand-600 text-white font-semibold shadow-xs'
+                      : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
                   }`}
                 >
                   <Icon
-                    className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-[#64748B]'}`}
+                    className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-500'}`}
                   />
                   <span className="truncate">{section.label}</span>
                 </Link>
@@ -513,15 +521,15 @@ export const Shell: React.FC<ShellProps> = ({
           </nav>
 
           {/* Sidebar Footer: Tenant Card + User Card + Logout */}
-          <div className="p-3 border-t border-[#EEF2F7] space-y-2.5 bg-white shrink-0">
-            <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-[#0F2957] via-[#154296] to-[#1E63D6] text-white px-3.5 py-3 shadow-xs">
+          <div className="p-3 border-t border-slate-100 space-y-2.5 bg-white shrink-0">
+            <div className="relative overflow-hidden rounded-xl text-white px-3.5 py-3 shadow-xs bg-brand-600">
               <div className="relative z-10">
-                <p className="text-xs font-bold truncate">
+                <p className="text-xs font-semibold truncate">
                   {portalType === 'superadmin'
                     ? 'Global SaaS Core'
                     : tenant?.displayName || tenant?.name || 'ISP Network'}
                 </p>
-                <p className="text-[10px] text-blue-200 mt-0.5 font-medium truncate">
+                <p className="text-[11px] text-brand-200 mt-0.5 font-medium truncate">
                   {portalType === 'superadmin'
                     ? 'Multi-Tenant ACS Authority'
                     : tenant?.slug
@@ -532,16 +540,16 @@ export const Shell: React.FC<ShellProps> = ({
               <div className="absolute -right-4 -bottom-4 w-16 h-16 rounded-full bg-white/10 pointer-events-none" />
             </div>
 
-            <div className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+            <div className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200">
               <div className="flex items-center space-x-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center font-bold text-xs text-[#2563EB] shrink-0">
+                <div className="w-8 h-8 rounded-full bg-brand-50 border border-brand-200 flex items-center justify-center font-semibold text-xs text-brand-600 shrink-0">
                   {user?.fullName?.charAt(0)?.toUpperCase() || 'U'}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#0F172A] truncate">
+                  <p className="text-xs font-semibold text-slate-900 truncate">
                     {user?.fullName || 'Operator'}
                   </p>
-                  <p className="text-[10px] text-[#64748B] capitalize truncate">
+                  <p className="text-[11px] text-slate-500 capitalize truncate">
                     {isImpersonating
                       ? 'Super Admin'
                       : user?.role?.replace(/_/g, ' ') || 'Operator'}
@@ -555,7 +563,7 @@ export const Shell: React.FC<ShellProps> = ({
                     portalType === 'superadmin' ? '/superadmin/settings' : '/operator/settings'
                   )
                 }
-                className="p-1 text-[#94A3B8] hover:text-[#2563EB] rounded-md"
+                className="p-1 text-slate-400 hover:text-brand-600 rounded-md"
                 title="Settings"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -565,7 +573,7 @@ export const Shell: React.FC<ShellProps> = ({
             <button
               type="button"
               onClick={handleLogout}
-              className="w-full flex items-center justify-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium text-[#475569] hover:text-[#EF4444] hover:bg-[#FEF2F2] transition"
+              className="w-full flex items-center justify-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>{t('signOut')}</span>
@@ -578,7 +586,7 @@ export const Shell: React.FC<ShellProps> = ({
           {/* Mobile / App Cobalt Blue Top Header for NOC App Views */}
           {portalType === 'operator' && location.pathname.startsWith('/operator/noc') ? (
             <>
-              <header className="lg:hidden bg-gradient-to-r from-[#0B4EC9] via-[#0F62DB] to-[#063280] text-white px-4 py-3 flex items-center justify-between shadow-md shrink-0">
+              <header className="lg:hidden text-white px-4 py-3 flex items-center justify-between shadow-card shrink-0 bg-brand-600">
                 <div className="flex items-center space-x-3 min-w-0">
                   <button
                     type="button"
@@ -589,10 +597,10 @@ export const Shell: React.FC<ShellProps> = ({
                     <Menu className="w-6 h-6" />
                   </button>
                   <div className="min-w-0">
-                    <h1 className="text-base font-extrabold tracking-tight leading-tight truncate">
+                    <h1 className="text-base font-semibold tracking-tight leading-tight truncate">
                       AI ISP OS
                     </h1>
-                    <p className="text-[11px] text-blue-100/90 font-medium truncate">
+                    <p className="text-xs text-brand-100/90 font-medium truncate">
                       Smart Network • Smart Care
                     </p>
                   </div>
@@ -603,15 +611,14 @@ export const Shell: React.FC<ShellProps> = ({
                     className="relative p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition"
                     title="Network Alerts"
                   >
-                    <Bell className="w-5 h-5" />
-                    <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#EF4444] border border-white" />
+                    <Bell className="w-5 h-5" />
                   </Link>
                   <Link
                     to="/operator/noc/snmp-config"
-                    className="w-9 h-9 rounded-full bg-[#1E56B3] border border-white/40 flex items-center justify-center font-bold text-xs text-white shadow-sm"
+                    className="w-9 h-9 rounded-full bg-brand-700 border border-white/40 flex items-center justify-center font-semibold text-xs text-white shadow-sm"
                     title="NOC Settings & Profile"
                   >
-                    {(user?.fullName || 'KS')
+                    {(user?.fullName || '?')
                       .split(/\s+/)
                       .map((p) => p[0])
                       .join('')
@@ -622,12 +629,12 @@ export const Shell: React.FC<ShellProps> = ({
               </header>
 
               {/* Desktop Enterprise Top Navbar */}
-              <header className="hidden lg:flex h-16 border-b border-[#E2E8F0] bg-white px-6 items-center justify-between gap-4 shrink-0">
+              <header className="hidden lg:flex h-16 border-b border-slate-200 bg-white px-6 items-center justify-between gap-4 shrink-0">
                 <div className="min-w-0">
-                  <h1 className="text-lg font-bold text-[#0F172A] truncate leading-tight">
+                  <h1 className="text-lg font-semibold text-slate-900 truncate leading-tight">
                     {title}
                   </h1>
-                  <p className="text-xs text-[#64748B] truncate">{derivedSubtitle}</p>
+                  <p className="text-xs text-slate-500 truncate">{derivedSubtitle}</p>
                 </div>
 
                 <div className="flex items-center space-x-2.5 shrink-0">
@@ -635,25 +642,25 @@ export const Shell: React.FC<ShellProps> = ({
                     to="/operator/tr069/overview"
                     className={`hidden md:inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition ${
                       cwmpActive === false
-                        ? 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
-                        : 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{cwmpActive === false ? 'CWMP Standby' : 'CWMP Online'}</span>
+                    <span>{cwmpActive === false ? 'ACS off' : 'ACS on'}</span>
                   </Link>
 
-                  <div className="hidden xl:flex items-center space-x-1.5 text-xs text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg tabular-nums">
-                    <Clock className="w-3.5 h-3.5 text-[#64748B]" />
-                    <span>Last Sync: {formattedSync}</span>
+                  <div className="hidden xl:flex items-center space-x-1.5 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Updated {formattedSync}</span>
                   </div>
 
-                  <div className="flex items-center space-x-0.5 bg-[#F1F5F9] p-0.5 rounded-lg border border-[#E2E8F0]">
+                  <div className="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
                     <button
                       type="button"
                       onClick={() => setLang('en')}
-                      className={`px-2 py-1 text-[11px] font-bold rounded-md transition ${
-                        lang === 'en' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-[#64748B] hover:text-[#0F172A]'
+                      className={`px-2 py-1 text-xs font-semibold rounded-md transition ${
+                        lang === 'en' ? 'bg-white text-brand-600 shadow-2xs' : 'text-slate-500 hover:text-slate-900'
                       }`}
                     >
                       EN
@@ -661,8 +668,8 @@ export const Shell: React.FC<ShellProps> = ({
                     <button
                       type="button"
                       onClick={() => setLang('te')}
-                      className={`px-2 py-1 text-[11px] font-bold rounded-md transition ${
-                        lang === 'te' ? 'bg-[#2563EB] text-white shadow-2xs' : 'text-[#64748B] hover:text-[#0F172A]'
+                      className={`px-2 py-1 text-xs font-semibold rounded-md transition ${
+                        lang === 'te' ? 'bg-brand-600 text-white shadow-2xs' : 'text-slate-500 hover:text-slate-900'
                       }`}
                     >
                       తెలుగు
@@ -672,16 +679,15 @@ export const Shell: React.FC<ShellProps> = ({
                   <button
                     type="button"
                     onClick={() => navigate('/operator/noc/alerts')}
-                    className="p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg transition relative border border-[#E2E8F0]"
+                    className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition relative border border-slate-200"
                     title="Network Events & Alerts"
                   >
-                    <Bell className="w-4 h-4" />
-                    <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
+                    <Bell className="w-4 h-4" />
                   </button>
 
-                  <div className="flex items-center space-x-2 pl-2 border-l border-[#E2E8F0]">
-                    <div className="w-8 h-8 rounded-full bg-[#0B4EC9] text-white flex items-center justify-center font-bold text-xs">
-                      {(user?.fullName || 'KS')
+                  <div className="flex items-center space-x-2 pl-2 border-l border-slate-200">
+                    <div className="w-8 h-8 rounded-full bg-brand-600 text-white flex items-center justify-center font-semibold text-xs">
+                      {(user?.fullName || '?')
                         .split(/\s+/)
                         .map((p) => p[0])
                         .join('')
@@ -689,10 +695,10 @@ export const Shell: React.FC<ShellProps> = ({
                         .toUpperCase()}
                     </div>
                     <div className="leading-tight text-left">
-                      <p className="text-xs font-semibold text-[#0F172A] max-w-[110px] truncate">
+                      <p className="text-xs font-semibold text-slate-900 max-w-[110px] truncate">
                         {user?.fullName || 'admin'}
                       </p>
-                      <p className="text-[10px] text-[#64748B] capitalize">
+                      <p className="text-[11px] text-slate-500 capitalize">
                         {user?.role?.replace(/_/g, ' ') || 'Operator'}
                       </p>
                     </div>
@@ -701,20 +707,20 @@ export const Shell: React.FC<ShellProps> = ({
               </header>
             </>
           ) : (
-            <header className="h-16 border-b border-[#E2E8F0] bg-white px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
+            <header className="h-16 border-b border-slate-200 bg-white px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
             <div className="flex items-center space-x-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="lg:hidden p-1.5 text-[#64748B] hover:text-[#0F172A] rounded-lg border border-[#E2E8F0]"
+                className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 rounded-lg border border-slate-200"
               >
                 <Menu className="w-5 h-5" />
               </button>
               <div className="min-w-0">
-                <h1 className="text-base sm:text-lg font-bold text-[#0F172A] truncate leading-tight">
+                <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate leading-tight">
                   {title}
                 </h1>
-                <p className="text-xs text-[#64748B] truncate">{derivedSubtitle}</p>
+                <p className="text-xs text-slate-500 truncate">{derivedSubtitle}</p>
               </div>
             </div>
 
@@ -724,29 +730,29 @@ export const Shell: React.FC<ShellProps> = ({
                   to="/operator/tr069/overview"
                   className={`hidden md:inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition ${
                     cwmpActive === false
-                      ? 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
-                      : 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{cwmpActive === false ? 'CWMP Standby' : 'CWMP Online'}</span>
+                  <span>{cwmpActive === false ? 'ACS off' : 'ACS on'}</span>
                 </Link>
               )}
 
-              <div className="hidden xl:flex items-center space-x-1.5 text-xs text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg tabular-nums">
-                <Clock className="w-3.5 h-3.5 text-[#64748B]" />
-                <span>Last Sync: {formattedSync}</span>
+              <div className="hidden xl:flex items-center space-x-1.5 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg tabular-nums">
+                <Clock className="w-3.5 h-3.5 text-slate-500" />
+                <span>Updated {formattedSync}</span>
               </div>
 
               {/* Language Switcher Pill */}
-              <div className="flex items-center space-x-0.5 bg-[#F1F5F9] p-0.5 rounded-lg border border-[#E2E8F0]">
+              <div className="flex items-center space-x-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
                 <button
                   type="button"
                   onClick={() => setLang('en')}
-                  className={`px-2 py-1 text-[11px] font-bold rounded-md transition ${
+                  className={`px-2 py-1 text-xs font-semibold rounded-md transition ${
                     lang === 'en'
-                      ? 'bg-white text-[#2563EB] shadow-2xs'
-                      : 'text-[#64748B] hover:text-[#0F172A]'
+                      ? 'bg-white text-brand-600 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
                   EN
@@ -754,10 +760,10 @@ export const Shell: React.FC<ShellProps> = ({
                 <button
                   type="button"
                   onClick={() => setLang('te')}
-                  className={`px-2 py-1 text-[11px] font-bold rounded-md transition ${
+                  className={`px-2 py-1 text-xs font-semibold rounded-md transition ${
                     lang === 'te'
-                      ? 'bg-[#2563EB] text-white shadow-2xs'
-                      : 'text-[#64748B] hover:text-[#0F172A]'
+                      ? 'bg-brand-600 text-white shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
                   తెలుగు
@@ -771,22 +777,21 @@ export const Shell: React.FC<ShellProps> = ({
                     portalType === 'superadmin' ? '/superadmin/incidents' : '/operator/incidents'
                   )
                 }
-                className="p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg transition relative border border-[#E2E8F0]"
+                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition relative border border-slate-200"
                 title="Network Events & Alerts"
               >
-                <Bell className="w-4 h-4" />
-                <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
+                <Bell className="w-4 h-4" />
               </button>
 
-              <div className="hidden sm:flex items-center space-x-2 pl-2 border-l border-[#E2E8F0]">
-                <div className="w-8 h-8 rounded-full bg-[#E2E8F0] text-[#334155] flex items-center justify-center font-bold text-xs">
+              <div className="hidden sm:flex items-center space-x-2 pl-2 border-l border-slate-200">
+                <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-semibold text-xs">
                   {user?.fullName?.charAt(0)?.toUpperCase() || 'A'}
                 </div>
                 <div className="leading-tight text-left">
-                  <p className="text-xs font-semibold text-[#0F172A] max-w-[110px] truncate">
+                  <p className="text-xs font-semibold text-slate-900 max-w-[110px] truncate">
                     {user?.fullName || 'admin'}
                   </p>
-                  <p className="text-[10px] text-[#64748B] capitalize">
+                  <p className="text-[11px] text-slate-500 capitalize">
                     {user?.role?.replace(/_/g, ' ') || 'Operator'}
                   </p>
                 </div>
@@ -796,30 +801,30 @@ export const Shell: React.FC<ShellProps> = ({
           )}
 
           {/* Main Workspace Canvas */}
-          <main className={`flex-1 p-3 sm:p-6 overflow-y-auto bg-[#EEF4FB] ${portalType === 'operator' && location.pathname.startsWith('/operator/noc') ? 'pb-24 lg:pb-6' : ''}`}>
+          <main className={`flex-1 p-3 sm:p-6 overflow-y-auto bg-slate-50 ${portalType === 'operator' && location.pathname.startsWith('/operator/noc') ? 'pb-24 lg:pb-6' : ''}`}>
             <div className="max-w-[1440px] mx-auto space-y-5">
               {(breadcrumbs.length > 0 || primaryAction) && (
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div className="flex items-center space-x-1.5 text-xs text-[#64748B]">
+                  <div className="flex items-center space-x-1.5 text-xs text-slate-500">
                     <Link
                       to={
                         portalType === 'superadmin'
                           ? '/superadmin/dashboard'
                           : '/operator/dashboard'
                       }
-                      className="hover:text-[#2563EB] font-medium"
+                      className="hover:text-brand-600 font-medium"
                     >
-                      {portalType === 'superadmin' ? 'Control Plane' : 'Dashboard'}
+                      {portalType === 'superadmin' ? 'Platform admin' : 'Dashboard'}
                     </Link>
                     {breadcrumbs.map((b, i) => (
                       <React.Fragment key={i}>
-                        <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8]" />
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                         {b.href ? (
-                          <Link to={b.href} className="hover:text-[#2563EB] font-medium">
+                          <Link to={b.href} className="hover:text-brand-600 font-medium">
                             {b.label}
                           </Link>
                         ) : (
-                          <span className="text-[#0F172A] font-semibold">{b.label}</span>
+                          <span className="text-slate-900 font-semibold">{b.label}</span>
                         )}
                       </React.Fragment>
                     ))}
@@ -876,14 +881,14 @@ export const Shell: React.FC<ShellProps> = ({
                   <Link
                     key={item.label}
                     to={item.path}
-                    className={`relative flex flex-col items-center justify-center space-y-0.5 text-[11px] font-semibold transition ${
-                      item.active ? 'text-[#38BDF8]' : 'text-blue-100/80 hover:text-white'
+                    className={`relative flex flex-col items-center justify-center space-y-0.5 text-xs font-semibold transition ${
+                      item.active ? 'text-brand-400' : 'text-brand-100/80 hover:text-white'
                     }`}
                   >
                     <Icon className="w-5 h-5" />
                     <span>{item.label}</span>
                     {item.active && (
-                      <span className="absolute bottom-1 w-10 h-0.5 rounded-full bg-[#38BDF8]" />
+                      <span className="absolute bottom-1 w-10 h-0.5 rounded-full bg-brand-400" />
                     )}
                   </Link>
                 );

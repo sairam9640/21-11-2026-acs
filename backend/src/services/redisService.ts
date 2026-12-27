@@ -95,6 +95,29 @@ export class RedisService {
     }
   }
 
+  /** Atomically adds one to a counter and returns the new value. The window starts at the first hit. */
+  static async increment(key: string, ttlSeconds: number): Promise<number> {
+    if (this.isOnline && this.client) {
+      try {
+        const result = await this.client.multi().set(key, 0, 'EX', ttlSeconds, 'NX').incr(key).exec();
+        const count = Number(result?.[1]?.[1]);
+        if (Number.isFinite(count)) return count;
+      } catch {
+        // Fall through to memory
+      }
+    }
+
+    const now = Date.now();
+    if (this.fallbackMap.size > 10_000) {
+      for (const [k, v] of this.fallbackMap) if (v.expiresAt <= now) this.fallbackMap.delete(k);
+    }
+    const item = this.fallbackMap.get(key);
+    const active = item && item.expiresAt > now ? item : null;
+    const count = (active ? Number(active.value) || 0 : 0) + 1;
+    this.fallbackMap.set(key, { value: String(count), expiresAt: active?.expiresAt ?? now + ttlSeconds * 1000 });
+    return count;
+  }
+
   static async del(key: string): Promise<void> {
     if (this.isOnline && this.client) {
       try {

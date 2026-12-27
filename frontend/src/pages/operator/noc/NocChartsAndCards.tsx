@@ -15,7 +15,7 @@ export const STATUS_COLORS: Record<string, string> = {
   online: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   offline: 'bg-rose-50 text-rose-700 border-rose-200',
   los: 'bg-amber-50 text-amber-800 border-amber-200',
-  dying_gasp: 'bg-purple-50 text-purple-700 border-purple-200',
+  dying_gasp: 'bg-violet-50 text-violet-700 border-violet-200',
   degraded: 'bg-amber-50 text-amber-800 border-amber-200',
 };
 
@@ -23,7 +23,7 @@ export const OntStatusBadge: React.FC<{ status?: string }> = ({ status }) => {
   const s = String(status || 'offline').toLowerCase();
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wide ${
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
         STATUS_COLORS[s] || STATUS_COLORS.offline
       }`}
     >
@@ -34,7 +34,7 @@ export const OntStatusBadge: React.FC<{ status?: string }> = ({ status }) => {
 
 export const OpticalPowerBadge: React.FC<{ value?: number | null; bucket?: string }> = ({ value, bucket }) => {
   if (value === null || value === undefined) {
-    return <span className="text-[11px] text-slate-400 font-medium">Unavailable</span>;
+    return <span className="text-xs text-slate-400 font-medium">Unavailable</span>;
   }
   const color =
     bucket === 'critical' || value < -27
@@ -42,10 +42,10 @@ export const OpticalPowerBadge: React.FC<{ value?: number | null; bucket?: strin
       : bucket === 'warning' || value < -25
       ? 'bg-amber-50 text-amber-800 border-amber-200'
       : bucket === 'overpowered' || value >= -8
-      ? 'bg-sky-50 text-sky-700 border-sky-200'
+      ? 'bg-brand-50 text-brand-700 border-brand-200'
       : 'bg-emerald-50 text-emerald-700 border-emerald-200';
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border tabular-nums ${color}`}>
+    <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border tabular-nums ${color}`}>
       {value.toFixed(2)} dBm
     </span>
   );
@@ -53,10 +53,10 @@ export const OpticalPowerBadge: React.FC<{ value?: number | null; bucket?: strin
 
 export const DistanceBadge: React.FC<{ meters?: number | null }> = ({ meters }) => {
   if (!meters || meters <= 0) {
-    return <span className="text-[11px] text-slate-400 font-medium">Unavailable</span>;
+    return <span className="text-xs text-slate-400 font-medium">Unavailable</span>;
   }
   return (
-    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-700 border border-emerald-300 tabular-nums">
+    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700 border border-emerald-300 tabular-nums">
       {meters} m
     </span>
   );
@@ -100,8 +100,8 @@ export const DonutRingChart: React.FC<{
             })}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center leading-tight pointer-events-none">
-          <span className="text-sm font-extrabold text-slate-900 tabular-nums">{centerTitle}</span>
-          <span className="text-[10px] font-semibold text-slate-500">{centerSub}</span>
+          <span className="text-sm font-semibold text-slate-900 tabular-nums">{centerTitle}</span>
+          <span className="text-[11px] font-semibold text-slate-500">{centerSub}</span>
         </div>
       </div>
 
@@ -109,12 +109,12 @@ export const DonutRingChart: React.FC<{
         {segments.map((s) => {
           const pct = total > 0 ? ((s.value / total) * 100).toFixed(1) : '0.0';
           return (
-            <div key={s.label} className="flex items-center justify-between gap-2 text-[11px]">
+            <div key={s.label} className="flex items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center space-x-1.5 text-slate-700 font-semibold truncate">
                 <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
                 <span className="truncate">{s.label}</span>
               </span>
-              <span className="font-bold text-slate-900 tabular-nums shrink-0">
+              <span className="font-semibold text-slate-900 tabular-nums shrink-0">
                 {s.value} <span className="text-slate-400 font-normal">({pct}%)</span>
               </span>
             </div>
@@ -135,7 +135,7 @@ export const OpticalDistributionBarChart: React.FC<{
         const pct = Math.max(12, Math.round((b.value / max) * 100));
         return (
           <div key={b.shortLabel} className="flex flex-col items-center text-center">
-            <span className="text-xs font-extrabold text-slate-900 tabular-nums mb-1">{b.value}</span>
+            <span className="text-xs font-semibold text-slate-900 tabular-nums mb-1">{b.value}</span>
             <div className="w-full h-20 flex items-end justify-center bg-slate-50 rounded-lg px-2 py-1 border border-slate-100">
               <div
                 className="w-full max-w-[36px] rounded-t-md transition-all"
@@ -143,7 +143,7 @@ export const OpticalDistributionBarChart: React.FC<{
                 title={`${b.label}: ${b.value}`}
               />
             </div>
-            <span className="text-[10px] font-semibold text-slate-600 mt-1.5 leading-tight">{b.shortLabel}</span>
+            <span className="text-[11px] font-semibold text-slate-600 mt-1.5 leading-tight">{b.shortLabel}</span>
           </div>
         );
       })}
@@ -156,7 +156,7 @@ export const AvailabilitySparkline: React.FC<{
 }> = ({ points }) => {
   if (!points.length) {
     return (
-      <div className="mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-400 text-center">
+      <div className="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-400 text-center">
         Availability history accumulates automatically from live polls
       </div>
     );
@@ -185,7 +185,7 @@ export const AvailabilitySparkline: React.FC<{
           <circle key={idx} cx={c.x} cy={c.y} r="2.6" fill="#1D6BE4" stroke="#FFFFFF" strokeWidth="1" />
         ))}
       </svg>
-      <div className="flex justify-between text-[10px] text-slate-400 font-semibold px-1">
+      <div className="flex justify-between text-[11px] text-slate-400 font-semibold px-1">
         <span>24h ago</span>
         <span>12h</span>
         <span>6h</span>

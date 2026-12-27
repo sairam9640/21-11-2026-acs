@@ -5,7 +5,6 @@ import { User } from '../src/models/User.js';
 import { Customer } from '../src/models/Customer.js';
 import { Device } from '../src/models/Device.js';
 import { FiberNode } from '../src/models/FiberTopology.js';
-import { DiagnosticsService } from '../src/services/diagnosticsService.js';
 import { OpticalBudgetService } from '../src/services/opticalBudgetService.js';
 import { WorkOrderService } from '../src/services/workOrderService.js';
 import { BillingEngineService } from '../src/services/billingEngineService.js';
@@ -104,16 +103,7 @@ describe('AI ISP OS Part 3.6 — Master Production Hardening & Full Lifecycle Te
     expect(mongoose.connection.readyState).toBe(1);
   });
 
-  it('Stage 2: Diagnostics & Optical Link Budget Calculation', async () => {
-    const diag = await DiagnosticsService.runDiagnostic({
-      tenantId: tenant._id,
-      deviceId: device._id,
-      diagnosticType: 'PING',
-      parameters: { host: '8.8.8.8', count: 4 },
-    });
-    expect(diag.status).toBe('COMPLETED');
-    expect(diag.data.packetsReceived).toBe(4);
-
+  it('Stage 2: Optical Link Budget Calculation', async () => {
     const budget = await OpticalBudgetService.calculateCustomerOpticalBudget(tenant._id, customer._id);
     expect(budget.expectedRxPowerDbm).toBeLessThan(0);
     expect(['OPTIMAL', 'DEGRADED']).toContain(budget.opticalHealthStatus);

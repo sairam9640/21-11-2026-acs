@@ -75,8 +75,11 @@ export class ZtpService {
           connectionType: customer.wanConfig?.connectionType || 'PPPoE',
           pppoeUsername: customer.wanConfig?.pppoeUsername || '',
           pppoePassword: decodedPass,
-          vlanEnabled: Boolean(customer.wanConfig?.vlanId),
-          vlanId: customer.wanConfig?.vlanId || 100,
+          ...(customer.wanConfig?.vlanMode === 'UNTAG'
+            ? { vlanMode: 'UNTAG', vlanEnabled: false }
+            : Number(customer.wanConfig?.vlanId) > 0
+              ? { vlanMode: 'TAG', vlanEnabled: true, vlanId: Number(customer.wanConfig?.vlanId) }
+              : {}),
           enableWan: true,
           natEnabled: true,
         };

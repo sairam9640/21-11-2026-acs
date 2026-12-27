@@ -27,9 +27,6 @@ export const FirmwareManagement: React.FC = () => {
     vendor: 'SYROTECH',
     modelName: '',
     targetVersion: '',
-    fileName: '',
-    fileSize: '',
-    filePath: '',
     description: '',
   });
   const [isSaving, setIsSaving] = useState(false);
@@ -37,6 +34,7 @@ export const FirmwareManagement: React.FC = () => {
   const [deployModal, setDeployModal] = useState<{ mode: 'single' | 'batch'; firmware: any } | null>(null);
   const [targetDeviceId, setTargetDeviceId] = useState('');
   const [isDeploying, setIsDeploying] = useState(false);
+  const [regFile, setRegFile] = useState<File | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const loadData = useCallback(async () => {
@@ -66,20 +64,24 @@ export const FirmwareManagement: React.FC = () => {
     setIsSaving(true);
     setFeedback(null);
     try {
-      const res = await api.registerFirmware({
-        ...regForm,
-        fileSize: Number(regForm.fileSize) || 0,
-      });
+      if (!regFile) {
+        setFeedback({ type: 'error', text: 'Choose the firmware file first.' });
+        return;
+      }
+      const upload = await api.uploadFirmwareFile(regFile);
+      if (!upload.success) {
+        setFeedback({ type: 'error', text: upload.error || 'Upload failed.' });
+        return;
+      }
+      const res = await api.registerFirmware({ ...regForm, fileName: regFile.name, uploadId: upload.uploadId });
       if (res?.success) {
         setFeedback({ type: 'success', text: res.message || 'Firmware registered.' });
         setIsRegisterOpen(false);
+        setRegFile(null);
         setRegForm({
           vendor: 'SYROTECH',
           modelName: '',
           targetVersion: '',
-          fileName: '',
-          fileSize: '',
-          filePath: '',
           description: '',
         });
         await loadData();
@@ -136,8 +138,8 @@ export const FirmwareManagement: React.FC = () => {
       header: 'Vendor & Model',
       accessor: (f) => (
         <div>
-          <p className="font-semibold text-[#0F172A]">{f.vendor}</p>
-          <p className="text-[11px] text-[#64748B] font-mono">{f.modelName}</p>
+          <p className="font-semibold text-slate-900">{f.vendor}</p>
+          <p className="text-xs text-slate-500 font-mono">{f.modelName}</p>
         </div>
       ),
       sortValue: (f) => `${f.vendor} ${f.modelName}`,
@@ -150,8 +152,8 @@ export const FirmwareManagement: React.FC = () => {
       header: 'Binary Package',
       accessor: (f) => (
         <div>
-          <p className="font-mono text-xs text-[#0F172A]">{f.fileName}</p>
-          <p className="text-[11px] text-[#64748B] tabular-nums">
+          <p className="font-mono text-xs text-slate-900">{f.fileName}</p>
+          <p className="text-xs text-slate-500 tabular-nums">
             {f.fileSize ? `${(Number(f.fileSize) / (1024 * 1024)).toFixed(2)} MB` : '—'}
           </p>
         </div>
@@ -168,7 +170,7 @@ export const FirmwareManagement: React.FC = () => {
     {
       header: 'Registered',
       accessor: (f) => (
-        <span className="text-xs text-[#64748B] tabular-nums">
+        <span className="text-xs text-slate-500 tabular-nums">
           {new Date(f.createdAt).toLocaleDateString('en-GB')}
         </span>
       ),
@@ -202,8 +204,8 @@ export const FirmwareManagement: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="ONT Firmware Repository & OTA Rollout"
-      subtitle="Manage signed vendor firmware packages and schedule safe TR-069 CWMP Download RPCs"
+      title="Firmware"
+      subtitle="Upload vendor firmware and send it to your ONTs"
       breadcrumbs={[{ label: 'Firmware' }]}
       primaryAction={
         <div className="flex items-center space-x-2">
@@ -211,7 +213,7 @@ export const FirmwareManagement: React.FC = () => {
             Refresh
           </Button>
           <Button size="sm" variant="primary" icon={Plus} onClick={() => setIsRegisterOpen(true)}>
-            Register Firmware
+            Add firmware
           </Button>
         </div>
       }
@@ -221,12 +223,12 @@ export const FirmwareManagement: React.FC = () => {
           <div
             className={`px-4 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between ${
               feedback.type === 'success'
-                ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
-                : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-rose-50 border-rose-200 text-rose-700'
             }`}
           >
             <span>{feedback.text}</span>
-            <button type="button" onClick={() => setFeedback(null)} className="text-xs font-bold">
+            <button type="button" onClick={() => setFeedback(null)} className="text-xs font-semibold">
               Dismiss
             </button>
           </div>
@@ -256,81 +258,62 @@ export const FirmwareManagement: React.FC = () => {
       <Modal
         isOpen={isRegisterOpen}
         onClose={() => setIsRegisterOpen(false)}
-        title="Register Firmware Package"
-        subtitle="Add vendor ONT firmware metadata & storage path for CWMP Download RPC"
+        title="Add firmware"
+        subtitle="Upload the file and say which model it is for"
       >
         <form onSubmit={handleRegister} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1">Vendor</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Vendor</label>
               <input
                 required
                 value={regForm.vendor}
                 onChange={(e) => setRegForm({ ...regForm, vendor: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                 placeholder="SYROTECH"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1">Model Name</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Model Name</label>
               <input
                 required
                 value={regForm.modelName}
                 onChange={(e) => setRegForm({ ...regForm, modelName: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                 placeholder="SY-GPON-2010-WADONT"
               />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1">Target Version</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Target Version</label>
               <input
                 required
                 value={regForm.targetVersion}
                 onChange={(e) => setRegForm({ ...regForm, targetVersion: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg font-mono"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
                 placeholder="V2.4.18"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1">File Size (Bytes)</label>
+              <label htmlFor="fw-file" className="block text-xs font-semibold text-slate-700 mb-1">Firmware file</label>
               <input
+                id="fw-file"
                 required
-                type="number"
-                value={regForm.fileSize}
-                onChange={(e) => setRegForm({ ...regForm, fileSize: e.target.value })}
-                className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg font-mono"
-                placeholder="16777216"
+                type="file"
+                accept=".bin,.img,.tar,.zip,.w,.fw,.upf"
+                onChange={(e) => setRegFile(e.target.files?.[0] || null)}
+                className="w-full text-xs text-slate-700 file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700 file:font-semibold"
               />
             </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#334155] mb-1">File Name</label>
-            <input
-              required
-              value={regForm.fileName}
-              onChange={(e) => setRegForm({ ...regForm, fileName: e.target.value })}
-              className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg font-mono"
-              placeholder="syrotech_v2.4.18.bin"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#334155] mb-1">Server Storage Path</label>
-            <input
-              required
-              value={regForm.filePath}
-              onChange={(e) => setRegForm({ ...regForm, filePath: e.target.value })}
-              className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg font-mono"
-              placeholder="/var/acs/firmware/syrotech_v2.4.18.bin"
-            />
-          </div>
+          <p className="text-xs text-slate-500">Up to 128 MB. Use only the file your ONT vendor gave you for this exact model.</p>
           <div className="flex justify-end space-x-2 pt-2">
             <Button type="button" size="sm" variant="secondary" onClick={() => setIsRegisterOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" size="sm" variant="primary" isLoading={isSaving}>
-              Save Package
+              Upload and save
             </Button>
           </div>
         </form>
@@ -348,7 +331,7 @@ export const FirmwareManagement: React.FC = () => {
         }
       >
         <div className="space-y-4">
-          <div className="p-3 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#B45309] flex items-start space-x-2">
+          <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-700 flex items-start space-x-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
               Pre-flight safety checks verify optical stability and online status. ONTs with optical LOS (&lt; -27 dBm) are automatically skipped.
@@ -357,11 +340,11 @@ export const FirmwareManagement: React.FC = () => {
 
           {deployModal?.mode === 'single' && (
             <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1">Select Target ONT</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Select Target ONT</label>
               <select
                 value={targetDeviceId}
                 onChange={(e) => setTargetDeviceId(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg"
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
               >
                 {devices.map((d) => (
                   <option key={d._id} value={d._id}>
@@ -383,7 +366,7 @@ export const FirmwareManagement: React.FC = () => {
               disabled={deployModal?.mode === 'single' && !targetDeviceId}
               onClick={handleConfirmDeploy}
             >
-              Confirm &amp; Queue Download RPC
+              Send upgrade
             </Button>
           </div>
         </div>

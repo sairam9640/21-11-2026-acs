@@ -18,7 +18,7 @@ import {
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Card } from '../../components/ui/Card.js';
-import { Button } from '../../components/ui/Button.js';
+import { Button, Input } from '../../components/ui/Button.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { api } from '../../services/api.js';
@@ -36,7 +36,7 @@ interface IGateway {
 const GATEWAY_METADATA = {
   RAZORPAY: {
     name: 'Razorpay',
-    color: 'from-blue-600 to-indigo-700',
+    color: 'from-brand-600 to-brand-700',
     description: 'UPI, Credit/Debit Cards, NetBanking, Autopay Recurring Mandates',
     fields: [
       { key: 'keyId', label: 'Key ID (rzp_live / rzp_test)', type: 'text', placeholder: 'rzp_live_xxxxxxxx' },
@@ -46,7 +46,7 @@ const GATEWAY_METADATA = {
   },
   CASHFREE: {
     name: 'Cashfree Payments',
-    color: 'from-emerald-600 to-teal-700',
+    color: 'from-emerald-600 to-brand-700',
     description: 'Instant Auto-Collect UPI, QR Codes, NetBanking & Subscriptions',
     fields: [
       { key: 'appId', label: 'App ID / Client ID', type: 'text', placeholder: 'CF_APP_xxxxxx' },
@@ -56,7 +56,7 @@ const GATEWAY_METADATA = {
   },
   PHONEPE: {
     name: 'PhonePe PG',
-    color: 'from-purple-600 to-violet-800',
+    color: 'from-violet-600 to-violet-800',
     description: 'PhonePe UPI Intent, QR & Credit/Debit Card Gateway',
     fields: [
       { key: 'merchantId', label: 'Merchant ID (MID)', type: 'text', placeholder: 'M1234567890' },
@@ -66,7 +66,7 @@ const GATEWAY_METADATA = {
   },
   PAYTM: {
     name: 'Paytm Payment Gateway',
-    color: 'from-sky-600 to-blue-800',
+    color: 'from-brand-600 to-brand-800',
     description: 'Paytm Wallet, UPI, Netbanking & EMI Checkout',
     fields: [
       { key: 'merchantId', label: 'Merchant ID (MID)', type: 'text', placeholder: 'PAYTM_MID_xxxx' },
@@ -101,6 +101,25 @@ export const PaymentGatewaySettings: React.FC = () => {
   });
   const [showSecrets, setShowSecrets] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  const [upiId, setUpiId] = useState('');
+  const [isSavingUpi, setIsSavingUpi] = useState(false);
+
+  useEffect(() => {
+    api.getUpiId().then((res: any) => res.success && setUpiId(res.upiId || ''));
+  }, []);
+
+  const handleSaveUpi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingUpi(true);
+    const res: any = await api.updateUpiId(upiId.trim());
+    setIsSavingUpi(false);
+    setFeedback(
+      res.success
+        ? { type: 'success', message: upiId.trim() ? 'UPI ID saved. Customers can now pay to it.' : 'UPI payments turned off.' }
+        : { type: 'error', message: res.error || 'Could not save the UPI ID.' }
+    );
+  };
 
   const fetchGateways = async () => {
     setIsLoading(true);
@@ -172,28 +191,23 @@ export const PaymentGatewaySettings: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Payment Gateway Plugins"
+      title="Payment settings"
       breadcrumbs={[{ label: 'Billing & Payments' }, { label: 'Gateway Configurations' }]}
     >
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchGateways}>
         <div className="space-y-6 max-w-7xl mx-auto pb-12">
-          {/* Security Banner */}
-          <div className="p-4 bg-gradient-to-r from-sky-50 to-blue-50 border border-sky-200 rounded-2xl flex items-center justify-between shadow-xs">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-xs">
-                <Lock className="w-5 h-5" />
+          <Card className="p-5">
+            <h3 className="text-sm font-semibold text-slate-900">Direct UPI</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Customers pay straight to your UPI ID with no gateway fee. You confirm each payment on the reconciliation page before the plan renews.
+            </p>
+            <form onSubmit={handleSaveUpi} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="w-full sm:max-w-sm">
+                <Input label="Your UPI ID" value={upiId} onChange={(e) => setUpiId(e.target.value)} placeholder="yourisp@okhdfcbank" />
               </div>
-              <div>
-                <h3 className="text-sm font-bold text-sky-900">Enterprise-Grade Key Vault (AES-256-GCM)</h3>
-                <p className="text-xs text-sky-700 mt-0.5">
-                  All merchant API secrets and keys are encrypted at rest with hardware-isolated cryptography. Webhooks enforce cryptographic signature verification.
-                </p>
-              </div>
-            </div>
-            <Badge variant="info" className="font-mono text-xs">
-              Multi-Tenant Isolated
-            </Badge>
-          </div>
+              <Button type="submit" isLoading={isSavingUpi}>Save UPI ID</Button>
+            </form>
+          </Card>
 
           {feedback && (
             <div
@@ -205,7 +219,7 @@ export const PaymentGatewaySettings: React.FC = () => {
                 {feedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertCircle className="w-4 h-4 text-rose-600" />}
                 <span className="font-medium">{feedback.message}</span>
               </div>
-              <button onClick={() => setFeedback(null)} className="underline font-mono text-[11px]">Dismiss</button>
+              <button onClick={() => setFeedback(null)} className="underline font-mono text-xs">Dismiss</button>
             </div>
           )}
 
@@ -219,18 +233,18 @@ export const PaymentGatewaySettings: React.FC = () => {
               return (
                 <Card
                   key={gwKey}
-                  className="overflow-hidden border border-slate-200 bg-white rounded-2xl shadow-xs flex flex-col justify-between hover:shadow-md transition-all"
+                  className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs flex flex-col justify-between hover:shadow-md transition-all"
                 >
                   <div className="p-5 space-y-4">
                     {/* Header */}
                     <div className="flex items-start justify-between">
                       <div className="flex items-center space-x-3">
-                        <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${meta.color} text-white flex items-center justify-center shadow-xs font-bold text-sm font-mono`}>
+                        <div className={`w-10 h-10 rounded-xl bg-brand-600 ${meta.color} text-white flex items-center justify-center shadow-xs font-semibold text-sm font-mono`}>
                           {gwKey.slice(0, 2)}
                         </div>
                         <div>
-                          <h4 className="font-bold text-slate-900 text-sm">{meta.name}</h4>
-                          <span className="text-[11px] text-slate-400 font-mono">{gwKey}</span>
+                          <h4 className="font-semibold text-slate-900 text-sm">{meta.name}</h4>
+                          <span className="text-xs text-slate-400 font-mono">{gwKey}</span>
                         </div>
                       </div>
 
@@ -242,27 +256,31 @@ export const PaymentGatewaySettings: React.FC = () => {
                     <p className="text-xs text-slate-600 leading-relaxed">{meta.description}</p>
 
                     {config?.publicMetadata?.keyId && (
-                      <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono space-y-1">
-                        <span className="text-slate-400 uppercase text-[10px] block">Merchant / App Key</span>
-                        <p className="font-bold text-slate-800 truncate">{config.publicMetadata.keyId}</p>
+                      <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono space-y-1">
+                        <span className="text-slate-400 uppercase text-[11px] block">Merchant / App Key</span>
+                        <p className="font-semibold text-slate-800 truncate">{config.publicMetadata.keyId}</p>
                       </div>
                     )}
 
+                    {gwKey !== 'RAZORPAY' && (
+                      <p className="text-xs text-amber-700">You can save the keys now. Online checkout works with Razorpay only at the moment.</p>
+                    )}
+
                     {config?.webhookEndpointUrl && (
-                      <div className="p-2 bg-sky-50 border border-sky-100 rounded-lg text-[10px] text-sky-800 font-mono truncate">
-                        <span className="font-bold">Webhook:</span> {config.webhookEndpointUrl}
+                      <div className="p-2 bg-brand-50 border border-brand-100 rounded-lg text-[11px] text-brand-800 font-mono truncate">
+                        <span className="font-semibold">Webhook:</span> {window.location.origin}{config.webhookEndpointUrl}
                       </div>
                     )}
                   </div>
 
                   <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
-                    <span className="text-[11px] text-slate-400 font-mono">
+                    <span className="text-xs text-slate-400 font-mono">
                       {isConfigured ? 'Active Gateway' : 'Not Configured'}
                     </span>
                     <Button
                       size="sm"
                       onClick={() => openConfigModal(gwKey)}
-                      className="text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white flex items-center space-x-1"
+                      className="text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white flex items-center space-x-1"
                     >
                       <Settings className="w-3 h-3 mr-1" />
                       <span>Configure</span>
@@ -286,17 +304,17 @@ export const PaymentGatewaySettings: React.FC = () => {
           <form onSubmit={handleSaveGateway} className="space-y-4">
             {/* Toggles */}
             <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
-              <label className="flex items-center space-x-2 text-xs font-bold text-slate-800 cursor-pointer">
+              <label className="flex items-center space-x-2 text-xs font-semibold text-slate-800 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={gwForm.isEnabled}
                   onChange={(e) => setGwForm({ ...gwForm, isEnabled: e.target.checked })}
-                  className="w-4 h-4 rounded text-sky-600"
+                  className="w-4 h-4 rounded text-brand-600"
                 />
                 <span>Enable Gateway</span>
               </label>
 
-              <label className="flex items-center space-x-2 text-xs font-bold text-slate-800 cursor-pointer">
+              <label className="flex items-center space-x-2 text-xs font-semibold text-slate-800 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={gwForm.isTestMode}
@@ -311,7 +329,7 @@ export const PaymentGatewaySettings: React.FC = () => {
             <div className="space-y-3">
               {GATEWAY_METADATA[selectedGw].fields.map((field) => (
                 <div key={field.key}>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">{field.label} *</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{field.label} *</label>
                   <input
                     type={field.type === 'password' && !showSecrets ? 'password' : 'text'}
                     required
@@ -323,7 +341,7 @@ export const PaymentGatewaySettings: React.FC = () => {
                         credentials: { ...gwForm.credentials, [field.key]: e.target.value },
                       })
                     }
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono focus:ring-2 focus:ring-brand-500"
                   />
                 </div>
               ))}
@@ -343,7 +361,7 @@ export const PaymentGatewaySettings: React.FC = () => {
                 <Button type="button" variant="outline" onClick={() => setSelectedGw(null)} className="text-xs">
                   Cancel
                 </Button>
-                <Button type="submit" disabled={isSaving} className="text-xs bg-sky-600 hover:bg-sky-700 text-white font-bold">
+                <Button type="submit" disabled={isSaving} className="text-xs bg-brand-600 hover:bg-brand-700 text-white font-semibold">
                   {isSaving ? 'Encrypting...' : 'Save & Encrypt'}
                 </Button>
               </div>

@@ -1,3 +1,4 @@
+import { linkModeCodes } from './wanVlan.js';
 import crypto from 'crypto';
 import { SupportedParameterCache } from '../models/SupportedParameterCache';
 
@@ -594,13 +595,28 @@ export async function buildDynamicTr098WanParams(
     const slotNum = wanDevMatch ? wanDevMatch[2] : '1';
     const slotPrefix = `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.`;
 
-    const rawKeys = Object.keys(rawParams || {});
+    // Some firmware spells the object X_CT_COM_ instead of X_CT-COM_: use the router's own spelling when writing.
+    const allKeys = Object.keys(rawParams || {});
+    const usesUnderscore =
+      allKeys.some((k) => /X_CT_COM_WAN\w*LinkConfig/.test(k)) && !allKeys.some((k) => /X_CT-COM_WAN\w*LinkConfig/.test(k));
+    const rawKeys = usesUnderscore ? allKeys.map((k) => k.replace(/X_CT_COM_(WAN\w*LinkConfig)/, 'X_CT-COM_$1')) : allKeys;
+    // A connection that was just created has no VLAN setting in our copy yet: use the one its neighbours have.
+    const connType = basePath.match(/\.(WAN(?:PPP|IP)Connection)\.\d+$/)?.[1];
+    const leafOf = (k: string) =>
+      k.match(/\.WANConnectionDevice\.\d+\.(WAN(?:PPP|IP)Connection)\.\d+\.(X_HW_VLAN|X_ZTE-COM_VLAN(?:ID|Enable)?|X_BROADCOM_COM_VlanMuxID|X_CT[-_]COM_VlanID|X_CT-COM_VLAN(?:Enabled)?|VLANID|VLANEnabled)$/);
+    if (!rawKeys.some((k) => k.startsWith(`${basePath}.`) && leafOf(k))) {
+      const found = rawKeys.map(leafOf).filter(Boolean) as RegExpMatchArray[];
+      const same = found.filter((m) => m[1] === connType);
+      for (const leaf of new Set((same.length ? same : found).map((m) => m[2]))) rawKeys.push(`${basePath}.${leaf}`);
+    }
+    const firstVlanParam = rawCandidateParams.length;
     const vlanIdNum = hasVlanTag ? Number(profile.vlanId) : 0;
     const vlanPriority = profile.vlanPriority8021p !== undefined ? Number(profile.vlanPriority8021p) : 0;
 
-    // In China Telecom CTC 3.0 & Realtek Luna TR-098 standards:
-    // Mode 1 = Tagged (VLAN ID tagging enabled), Mode 2 = Transparent / Untagged
-    const vlanModeCode = hasVlanTag ? 1 : 2;
+    // The number that means "tagged" differs per vendor: use the one this router itself uses, else the common 1 / 2.
+    const codes = linkModeCodes(rawParams || {});
+    const tagCode = Number(codes.tag ?? 1);
+    const vlanModeCode = hasVlanTag ? tagCode : Number(codes.untag ?? (tagCode === 2 ? 0 : 2));
 
     // Check slot-scoped keys first, then device-wide LinkConfig indicators
     const hasSlotEpon = rawKeys.some((k) => k.startsWith(`${slotPrefix}X_CT-COM_WANEponLinkConfig`));
@@ -627,7 +643,10 @@ export async function buildDynamicTr098WanParams(
       if (hasGponMode || hasSlotGpon) {
         rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANGponLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
       }
-      if (hasVlanTag) {
+      if (!hasVlanTag) {
+        // A left-over number would read as "still tagged"
+        rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANGponLinkConfig.VLANIDMark`, 0, 'xsd:int']);
+      } else {
         rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANGponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
         if (rawKeys.some((k) => k.includes('802_1pMark'))) {
           rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANGponLinkConfig.802_1pMark`, vlanPriority, 'xsd:int']);
@@ -637,7 +656,10 @@ export async function buildDynamicTr098WanParams(
       if (hasEponMode || hasSlotEpon) {
         rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANEponLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
       }
-      if (hasVlanTag) {
+      if (!hasVlanTag) {
+        // A left-over number would read as "still tagged"
+        rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANEponLinkConfig.VLANIDMark`, 0, 'xsd:int']);
+      } else {
         rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANEponLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
         if (rawKeys.some((k) => k.includes('802_1pMark'))) {
           rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANEponLinkConfig.802_1pMark`, vlanPriority, 'xsd:int']);
@@ -647,7 +669,10 @@ export async function buildDynamicTr098WanParams(
       if (rawKeys.some((k) => k.includes('X_CT-COM_WANLinkConfig.Mode'))) {
         rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANLinkConfig.Mode`, vlanModeCode, 'xsd:int']);
       }
-      if (hasVlanTag) {
+      if (!hasVlanTag) {
+        // A left-over number would read as "still tagged"
+        rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANLinkConfig.VLANIDMark`, 0, 'xsd:int']);
+      } else {
         rawCandidateParams.push([`${slotPrefix}X_CT-COM_WANLinkConfig.VLANIDMark`, vlanIdNum, 'xsd:int']);
       }
     } else if (hasConnCtComVlanId || hasConnVlanEnabled) {
@@ -659,23 +684,24 @@ export async function buildDynamicTr098WanParams(
         const vidKey = rawKeys.find((k) => k === `${basePath}.X_CT-COM_VlanID` || k === `${basePath}.X_CT_COM_VlanID`) || `${basePath}.X_CT-COM_VlanID`;
         rawCandidateParams.push([vidKey, vlanIdNum, 'xsd:int']);
       }
-    } else if (hasVlanTag && hasConnCtComVlan) {
+    } else if (hasConnCtComVlan) {
       rawCandidateParams.push([`${basePath}.X_CT-COM_VLAN`, vlanIdNum, 'xsd:int']);
-    } else if (hasVlanTag && hasHwVlan) {
+    } else if (hasHwVlan) {
       rawCandidateParams.push([`${basePath}.X_HW_VLAN`, vlanIdNum, 'xsd:int']);
     } else if (hasZteVlan) {
       if (rawKeys.some((k) => k === `${basePath}.X_ZTE-COM_VLANEnable`)) {
         rawCandidateParams.push([`${basePath}.X_ZTE-COM_VLANEnable`, hasVlanTag, 'xsd:boolean']);
       }
-      if (hasVlanTag) {
+      if (hasVlanTag || !rawKeys.some((k) => k === `${basePath}.X_ZTE-COM_VLANEnable`)) {
         const zVidKey = rawKeys.find((k) => k === `${basePath}.X_ZTE-COM_VLANID` || k === `${basePath}.X_ZTE-COM_VLAN`) || `${basePath}.X_ZTE-COM_VLANID`;
         rawCandidateParams.push([zVidKey, vlanIdNum, 'xsd:int']);
       }
-    } else if (hasVlanTag && hasBroadcomVlan) {
-      rawCandidateParams.push([`${basePath}.X_BROADCOM_COM_VlanMuxID`, vlanIdNum, 'xsd:int']);
-    } else if (hasVlanTag && hasSlotVlan) {
+    } else if (hasBroadcomVlan) {
+      // Broadcom uses -1 for "no VLAN"
+      rawCandidateParams.push([`${basePath}.X_BROADCOM_COM_VlanMuxID`, hasVlanTag ? vlanIdNum : -1, 'xsd:int']);
+    } else if (hasSlotVlan) {
       rawCandidateParams.push([`${slotPrefix}VLANID`, vlanIdNum, 'xsd:int']);
-    } else if (hasVlanTag && hasConnVlanId) {
+    } else if (hasConnVlanId) {
       rawCandidateParams.push([`${basePath}.VLANID`, vlanIdNum, 'xsd:int']);
     } else {
       // Only suppress VLAN writes if a FULL WAN discovery tree was already captured AND confirmed zero VLAN parameters exist
@@ -692,6 +718,9 @@ export async function buildDynamicTr098WanParams(
       } else {
         console.warn(`[TR-098 Discovery] 🛡️ No supported VLAN parameter found in ${rawKeys.length} discovered keys for slot ${slotNum}. Suppressed candidate VLAN to prevent Fault 9005.`);
       }
+    }
+    if (usesUnderscore) {
+      for (const p of rawCandidateParams.slice(firstVlanParam)) p[0] = p[0].replace(/X_CT-COM_(WAN\w*LinkConfig)/, 'X_CT_COM_$1');
     }
   }
 

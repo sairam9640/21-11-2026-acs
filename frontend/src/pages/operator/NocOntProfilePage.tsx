@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Shell } from '../../components/layout/Shell.js';
 import { api } from '../../services/api.js';
+import { formatDbm } from '../../utils/format.js';
 
 type TabId = 'overview' | 'optical' | 'device' | 'network' | 'events';
 type RangeId = '1h' | '6h' | '24h' | '7d' | '30d';
@@ -48,7 +49,7 @@ const STATUS_BADGE: Record<string, string> = {
   online: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   offline: 'bg-rose-50 text-rose-700 border-rose-200',
   los: 'bg-amber-50 text-amber-800 border-amber-200',
-  dying_gasp: 'bg-purple-50 text-purple-700 border-purple-200',
+  dying_gasp: 'bg-violet-50 text-violet-700 border-violet-200',
 };
 
 function MultiSeriesOpticalSvg({
@@ -64,8 +65,8 @@ function MultiSeriesOpticalSvg({
 }) {
   if (!points.length) {
     return (
-      <div className="h-52 flex flex-col items-center justify-center bg-[#F8FBFF] border border-dashed border-blue-200 rounded-xl text-xs text-slate-500">
-        <Activity className="w-6 h-6 text-blue-300 mb-1.5" />
+      <div className="h-52 flex flex-col items-center justify-center bg-[#F8FBFF] border border-dashed border-brand-200 rounded-xl text-xs text-slate-500">
+        <Activity className="w-6 h-6 text-brand-300 mb-1.5" />
         <span>No historical optical readings recorded in this time window yet.</span>
       </div>
     );
@@ -131,7 +132,7 @@ function MultiSeriesOpticalSvg({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600">
+      <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-600">
         {seriesMeta.map((s) => (
           <span key={s.key} className="inline-flex items-center space-x-1.5">
             <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: s.color }} />
@@ -231,7 +232,7 @@ export const NocOntProfilePage: React.FC = () => {
     <Shell
       portalType="operator"
       title={ont ? `ONT ${ont.ontName || `${ponPort} #${onuIndex}`}` : 'ONT Detailed Profile'}
-      subtitle="TEEVRA NOC Telemetry • Directional Optical Power • TR-069 Correlation"
+      subtitle="Optical power in both directions, matched with TR-069"
       breadcrumbs={[
         { label: 'NOC Monitoring', href: '/operator/noc' },
         { label: 'ONT Monitoring', href: '/operator/noc/onts' },
@@ -244,7 +245,7 @@ export const NocOntProfilePage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('/operator/noc/onts')}
-            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-white border border-blue-200 text-xs font-bold text-[#0B4EC9] shadow-2xs hover:bg-blue-50 transition"
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-white border border-brand-200 text-xs font-semibold text-brand-600 shadow-2xs hover:bg-brand-50 transition"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to ONT Inventory</span>
@@ -253,7 +254,7 @@ export const NocOntProfilePage: React.FC = () => {
           <button
             type="button"
             onClick={loadDetail}
-            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-[#0B4EC9] text-white text-xs font-bold shadow-2xs hover:bg-[#083B9C] transition"
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-semibold shadow-2xs hover:bg-brand-700 transition"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh Telemetry</span>
@@ -270,22 +271,22 @@ export const NocOntProfilePage: React.FC = () => {
         {ont && (
           <>
             {/* Hero Profile Card matching App Aesthetic */}
-            <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-              <div className="bg-gradient-to-r from-[#0B4EC9] to-[#083380] px-4 py-3 text-white flex flex-wrap items-center justify-between gap-2">
+            <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+              <div className="px-4 py-3 text-white flex flex-wrap items-center justify-between gap-2 bg-brand-600">
                 <div className="min-w-0">
                   <div className="flex items-center space-x-2">
-                    <Router className="w-4 h-4 text-sky-300 shrink-0" />
-                    <h2 className="text-sm sm:text-base font-extrabold truncate">
+                    <Router className="w-4 h-4 text-brand-300 shrink-0" />
+                    <h2 className="text-sm sm:text-base font-semibold truncate">
                       {ont.customerName || ont.ontName || `${ont.ponPort} / ONU-${ont.ontId}`}
                     </h2>
                   </div>
-                  <p className="text-[11px] text-blue-100 mt-0.5 truncate">
+                  <p className="text-xs text-brand-100 mt-0.5 truncate">
                     {ont.oltName} • {ont.ponPort} • ONT #{ont.ontId} • SN: {valOrUnavailable(ont.serialNumber)} • MAC:{' '}
                     {valOrUnavailable(ont.macAddress)}
                   </p>
                 </div>
                 <span
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border uppercase ${
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border uppercase ${
                     STATUS_BADGE[statusKey] || STATUS_BADGE.offline
                   }`}
                 >
@@ -295,9 +296,9 @@ export const NocOntProfilePage: React.FC = () => {
 
               <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 text-center">
                 <div className="p-3">
-                  <p className="text-[11px] text-slate-500 font-semibold">ONT RX Power</p>
+                  <p className="text-xs text-slate-500 font-semibold">ONT RX Power</p>
                   <p
-                    className={`text-sm sm:text-base font-extrabold tabular-nums mt-0.5 ${
+                    className={`text-sm sm:text-base font-semibold tabular-nums mt-0.5 ${
                       ont.ontRxPowerDbm == null
                         ? 'text-slate-400'
                         : ont.ontRxPowerDbm < -27
@@ -307,14 +308,14 @@ export const NocOntProfilePage: React.FC = () => {
                         : 'text-emerald-600'
                     }`}
                   >
-                    {ont.ontRxPowerDbm != null ? `${ont.ontRxPowerDbm} dBm` : 'Unavailable'}
+                    {formatDbm(ont.ontRxPowerDbm, 'Unavailable')}
                   </p>
                 </div>
                 <div className="p-3">
-                  <p className="text-[11px] text-slate-500 font-semibold">Fiber Distance</p>
+                  <p className="text-xs text-slate-500 font-semibold">Fiber Distance</p>
                   <p className="mt-0.5">
                     {ont.distanceMeters && ont.distanceMeters > 0 ? (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-700 border border-emerald-300">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700 border border-emerald-300">
                         {ont.distanceMeters} m
                       </span>
                     ) : (
@@ -323,13 +324,13 @@ export const NocOntProfilePage: React.FC = () => {
                   </p>
                 </div>
                 <div className="p-3">
-                  <p className="text-[11px] text-slate-500 font-semibold">Live Traffic</p>
-                  <p className="text-xs sm:text-sm font-bold text-slate-800 tabular-nums mt-0.5">
+                  <p className="text-xs text-slate-500 font-semibold">Live Traffic</p>
+                  <p className="text-xs sm:text-sm font-semibold text-slate-800 tabular-nums mt-0.5">
                     ↓ {Number(ont.rxMbps || 0).toFixed(2)} / ↑ {Number(ont.txMbps || 0).toFixed(2)} Mbps
                   </p>
                 </div>
                 <div className="p-3">
-                  <p className="text-[11px] text-slate-500 font-semibold">Last Polled</p>
+                  <p className="text-xs text-slate-500 font-semibold">Last Polled</p>
                   <p className="text-xs font-semibold text-slate-700 mt-0.5">{fmtDate(ont.lastPollTime)}</p>
                 </div>
               </div>
@@ -345,10 +346,10 @@ export const NocOntProfilePage: React.FC = () => {
                     key={item.id}
                     type="button"
                     onClick={() => setTab(item.id)}
-                    className={`shrink-0 inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                    className={`shrink-0 inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
                       active
-                        ? 'bg-[#0B4EC9] text-white border-[#0B4EC9] shadow-sm'
-                        : 'bg-white text-slate-700 border-blue-100 hover:bg-blue-50'
+                        ? 'bg-brand-600 text-white border-brand-600 shadow-sm'
+                        : 'bg-white text-slate-700 border-brand-100 hover:bg-brand-50'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -361,8 +362,8 @@ export const NocOntProfilePage: React.FC = () => {
             {/* Tab Panels */}
             {tab === 'overview' && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                  <div className="bg-[#0B3D8F] text-white px-4 py-2.5 text-xs font-bold">
+                <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                  <div className="bg-brand-700 text-white px-4 py-2.5 text-xs font-semibold">
                     ONT Identity & OLT Placement
                   </div>
                   <dl className="divide-y divide-slate-100 text-xs">
@@ -380,19 +381,19 @@ export const NocOntProfilePage: React.FC = () => {
                     ].map(([k, v]) => (
                       <div key={k} className="px-4 py-2.5 flex items-center justify-between gap-4">
                         <dt className="text-slate-500 font-medium">{k}</dt>
-                        <dd className="font-bold text-slate-900 text-right break-all">{v}</dd>
+                        <dd className="font-semibold text-slate-900 text-right break-all">{v}</dd>
                       </div>
                     ))}
                   </dl>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                  <div className="bg-[#0B3D8F] text-white px-4 py-2.5 text-xs font-bold flex items-center justify-between">
+                <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                  <div className="bg-brand-700 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between">
                     <span>Customer & Subscriber Correlation</span>
                     {customer?._id && (
                       <Link
                         to={`/operator/customers/${customer._id}`}
-                        className="inline-flex items-center space-x-1 text-sky-200 hover:text-white"
+                        className="inline-flex items-center space-x-1 text-brand-200 hover:text-white"
                       >
                         <span>Customer 360</span>
                         <ExternalLink className="w-3 h-3" />
@@ -410,7 +411,7 @@ export const NocOntProfilePage: React.FC = () => {
                     ].map(([k, v]) => (
                       <div key={k} className="px-4 py-2.5 flex items-center justify-between gap-4">
                         <dt className="text-slate-500 font-medium">{k}</dt>
-                        <dd className="font-bold text-slate-900 text-right break-all">{v}</dd>
+                        <dd className="font-semibold text-slate-900 text-right break-all">{v}</dd>
                       </div>
                     ))}
                   </dl>
@@ -423,13 +424,13 @@ export const NocOntProfilePage: React.FC = () => {
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                   {[
                     { label: 'ONT RX Power', val: ont.ontRxPowerDbm, unit: 'dBm', accent: 'text-emerald-600' },
-                    { label: 'ONT TX Power', val: ont.ontTxPowerDbm, unit: 'dBm', accent: 'text-blue-600' },
+                    { label: 'ONT TX Power', val: ont.ontTxPowerDbm, unit: 'dBm', accent: 'text-brand-600' },
                     { label: 'OLT RX Power', val: ont.oltRxPowerDbm, unit: 'dBm', accent: 'text-amber-600' },
                     { label: 'OLT TX Power', val: ont.oltTxPowerDbm, unit: 'dBm', accent: 'text-violet-600' },
                   ].map((card) => (
-                    <div key={card.label} className="bg-white rounded-2xl border border-blue-100 p-3.5 shadow-2xs">
-                      <p className="text-[11px] font-semibold text-slate-500">{card.label}</p>
-                      <p className={`text-lg font-extrabold mt-1 tabular-nums ${card.val != null ? card.accent : 'text-slate-400'}`}>
+                    <div key={card.label} className="bg-white rounded-xl border border-brand-100 p-3.5 shadow-2xs">
+                      <p className="text-xs font-semibold text-slate-500">{card.label}</p>
+                      <p className={`text-lg font-semibold mt-1 tabular-nums ${card.val != null ? card.accent : 'text-slate-400'}`}>
                         {card.val != null ? `${card.val} ${card.unit}` : 'Not Supported'}
                       </p>
                     </div>
@@ -437,55 +438,55 @@ export const NocOntProfilePage: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="bg-white rounded-2xl border border-blue-100 p-3.5 flex items-center space-x-3">
+                  <div className="bg-white rounded-xl border border-brand-100 p-3.5 flex items-center space-x-3">
                     <Gauge className="w-5 h-5 text-emerald-600 shrink-0" />
                     <div>
-                      <p className="text-[11px] text-slate-500 font-semibold">Distance</p>
-                      <p className="text-sm font-extrabold text-emerald-700">
+                      <p className="text-xs text-slate-500 font-semibold">Distance</p>
+                      <p className="text-sm font-semibold text-emerald-700">
                         {ont.distanceMeters && ont.distanceMeters > 0 ? `${ont.distanceMeters} m` : 'Unavailable'}
                       </p>
                     </div>
                   </div>
-                  <div className="bg-white rounded-2xl border border-blue-100 p-3.5 flex items-center space-x-3">
-                    <Thermometer className="w-5 h-5 text-orange-500 shrink-0" />
+                  <div className="bg-white rounded-xl border border-brand-100 p-3.5 flex items-center space-x-3">
+                    <Thermometer className="w-5 h-5 text-amber-500 shrink-0" />
                     <div>
-                      <p className="text-[11px] text-slate-500 font-semibold">Temperature</p>
-                      <p className="text-sm font-extrabold text-slate-900">
+                      <p className="text-xs text-slate-500 font-semibold">Temperature</p>
+                      <p className="text-sm font-semibold text-slate-900">
                         {ont.opticalTempC != null ? `${ont.opticalTempC} °C` : 'Unavailable'}
                       </p>
                     </div>
                   </div>
-                  <div className="bg-white rounded-2xl border border-blue-100 p-3.5 flex items-center space-x-3">
-                    <Zap className="w-5 h-5 text-blue-600 shrink-0" />
+                  <div className="bg-white rounded-xl border border-brand-100 p-3.5 flex items-center space-x-3">
+                    <Zap className="w-5 h-5 text-brand-600 shrink-0" />
                     <div>
-                      <p className="text-[11px] text-slate-500 font-semibold">Supply Voltage</p>
-                      <p className="text-sm font-extrabold text-slate-900">
+                      <p className="text-xs text-slate-500 font-semibold">Supply Voltage</p>
+                      <p className="text-sm font-semibold text-slate-900">
                         {ont.opticalVoltageV != null ? `${ont.opticalVoltageV} V` : 'Unavailable'}
                       </p>
                     </div>
                   </div>
-                  <div className="bg-white rounded-2xl border border-blue-100 p-3.5 flex items-center space-x-3">
-                    <Activity className="w-5 h-5 text-indigo-600 shrink-0" />
+                  <div className="bg-white rounded-xl border border-brand-100 p-3.5 flex items-center space-x-3">
+                    <Activity className="w-5 h-5 text-brand-600 shrink-0" />
                     <div>
-                      <p className="text-[11px] text-slate-500 font-semibold">Laser Bias Current</p>
-                      <p className="text-sm font-extrabold text-slate-900">
+                      <p className="text-xs text-slate-500 font-semibold">Laser Bias Current</p>
+                      <p className="text-sm font-semibold text-slate-900">
                         {ont.laserBiasMa != null ? `${ont.laserBiasMa} mA` : 'Unavailable'}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                  <div className="bg-[#0B3D8F] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold">Historical Optical Power Trend</span>
+                <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                  <div className="bg-brand-700 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">Historical Optical Power Trend</span>
                     <div className="flex items-center space-x-1">
                       {(['1h', '6h', '24h', '7d', '30d'] as RangeId[]).map((r) => (
                         <button
                           key={r}
                           type="button"
                           onClick={() => setRange(r)}
-                          className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
-                            range === r ? 'bg-white text-[#0B3D8F]' : 'bg-white/10 text-blue-100 hover:bg-white/20'
+                          className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
+                            range === r ? 'bg-white text-brand-700' : 'bg-white/10 text-brand-100 hover:bg-white/20'
                           }`}
                         >
                           {r}
@@ -501,13 +502,13 @@ export const NocOntProfilePage: React.FC = () => {
             )}
 
             {tab === 'device' && (
-              <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                <div className="bg-[#0B3D8F] text-white px-4 py-2.5 text-xs font-bold flex items-center justify-between">
+              <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                <div className="bg-brand-700 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between">
                   <span>Hardware & Firmware Details</span>
                   {tr069Network?.deviceId && (
                     <Link
                       to={`/operator/devices/${tr069Network.deviceId}`}
-                      className="inline-flex items-center space-x-1 text-sky-200 hover:text-white"
+                      className="inline-flex items-center space-x-1 text-brand-200 hover:text-white"
                     >
                       <span>Open TR-069 Device</span>
                       <ExternalLink className="w-3 h-3" />
@@ -525,7 +526,7 @@ export const NocOntProfilePage: React.FC = () => {
                   ].map(([k, v]) => (
                     <div key={k} className="px-4 py-2.5 flex items-center justify-between gap-4">
                       <dt className="text-slate-500 font-medium">{k}</dt>
-                      <dd className="font-bold text-slate-900 text-right">{v}</dd>
+                      <dd className="font-semibold text-slate-900 text-right">{v}</dd>
                     </div>
                   ))}
                 </dl>
@@ -535,13 +536,13 @@ export const NocOntProfilePage: React.FC = () => {
             {tab === 'network' && (
               <div className="space-y-4">
                 {!tr069Network ? (
-                  <div className="bg-white rounded-2xl border border-blue-100 p-6 text-center text-xs text-slate-500">
+                  <div className="bg-white rounded-xl border border-brand-100 p-6 text-center text-xs text-slate-500">
                     No TR-069 CWMP CPE matched to this ONT yet (matching uses Serial Number or MAC Address).
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                      <div className="bg-[#0B3D8F] text-white px-4 py-2.5 text-xs font-bold">
+                    <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                      <div className="bg-brand-700 text-white px-4 py-2.5 text-xs font-semibold">
                         WAN / PPPoE / IP Telemetry
                       </div>
                       <dl className="divide-y divide-slate-100 text-xs">
@@ -553,28 +554,28 @@ export const NocOntProfilePage: React.FC = () => {
                         ].map(([k, v]) => (
                           <div key={k} className="px-4 py-2.5 flex items-center justify-between">
                             <dt className="text-slate-500 font-medium">{k}</dt>
-                            <dd className="font-bold text-slate-900">{v}</dd>
+                            <dd className="font-semibold text-slate-900">{v}</dd>
                           </div>
                         ))}
                       </dl>
                     </div>
 
-                    <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                      <div className="bg-[#0B3D8F] text-white px-4 py-2.5 text-xs font-bold flex items-center space-x-2">
+                    <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                      <div className="bg-brand-700 text-white px-4 py-2.5 text-xs font-semibold flex items-center space-x-2">
                         <Wifi className="w-3.5 h-3.5" />
                         <span>Wi-Fi & Active WAN Interfaces</span>
                       </div>
                       <div className="p-4 space-y-3 text-xs">
                         <div className="grid grid-cols-2 gap-2">
-                          <div className="p-2.5 rounded-xl bg-blue-50/60 border border-blue-100">
-                            <p className="text-[10px] font-bold text-slate-500 uppercase">Wi-Fi 2.4 GHz</p>
-                            <p className="font-bold text-slate-900 truncate mt-0.5">
+                          <div className="p-2.5 rounded-xl bg-brand-50/60 border border-brand-100">
+                            <p className="text-[11px] font-semibold text-slate-500 uppercase">Wi-Fi 2.4 GHz</p>
+                            <p className="font-semibold text-slate-900 truncate mt-0.5">
                               {valOrUnavailable(tr069Network.wifi24?.ssid)}
                             </p>
                           </div>
-                          <div className="p-2.5 rounded-xl bg-blue-50/60 border border-blue-100">
-                            <p className="text-[10px] font-bold text-slate-500 uppercase">Wi-Fi 5 GHz</p>
-                            <p className="font-bold text-slate-900 truncate mt-0.5">
+                          <div className="p-2.5 rounded-xl bg-brand-50/60 border border-brand-100">
+                            <p className="text-[11px] font-semibold text-slate-500 uppercase">Wi-Fi 5 GHz</p>
+                            <p className="font-semibold text-slate-900 truncate mt-0.5">
                               {valOrUnavailable(tr069Network.wifi5g?.ssid)}
                             </p>
                           </div>
@@ -582,13 +583,13 @@ export const NocOntProfilePage: React.FC = () => {
                         {(tr069Network.wanProfiles || []).map((w: any, idx: number) => (
                           <div key={idx} className="p-2.5 rounded-xl border border-slate-100 flex items-center justify-between">
                             <div>
-                              <p className="font-bold text-slate-900">{w.name || w.connectionType || `WAN ${idx + 1}`}</p>
-                              <p className="text-[11px] text-slate-500">
+                              <p className="font-semibold text-slate-900">{w.name || w.connectionType || `WAN ${idx + 1}`}</p>
+                              <p className="text-xs text-slate-500">
                                 VLAN {valOrUnavailable(w.vlanId)} • {valOrUnavailable(w.ipAddress)} •{' '}
                                 {valOrUnavailable(w.pppoeUsername)}
                               </p>
                             </div>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                               {valOrUnavailable(w.status)}
                             </span>
                           </div>
@@ -601,10 +602,10 @@ export const NocOntProfilePage: React.FC = () => {
             )}
 
             {tab === 'events' && (
-              <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                <div className="bg-[#0B3D8F] text-white px-4 py-2.5 text-xs font-bold flex items-center justify-between">
+              <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                <div className="bg-brand-700 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between">
                   <span>ONT State & Optical Transition Events</span>
-                  <span className="text-[11px] text-blue-200">{eventHistory.length} records</span>
+                  <span className="text-xs text-brand-200">{eventHistory.length} records</span>
                 </div>
                 {eventHistory.length === 0 ? (
                   <div className="p-6 text-center text-xs text-slate-500">
@@ -625,17 +626,17 @@ export const NocOntProfilePage: React.FC = () => {
                             }`}
                           />
                           <div>
-                            <p className="font-bold text-slate-900">{ev.eventType.replace(/_/g, ' ')}</p>
+                            <p className="font-semibold text-slate-900">{ev.eventType.replace(/_/g, ' ')}</p>
                             <p className="text-slate-600">{ev.message}</p>
                             {(ev.previousRxDbm != null || ev.newRxDbm != null) && (
-                              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                                 RX: {valOrUnavailable(ev.previousRxDbm, ' dBm')} →{' '}
                                 {valOrUnavailable(ev.newRxDbm, ' dBm')}
                               </p>
                             )}
                           </div>
                         </div>
-                        <span className="text-[11px] text-slate-500 font-medium inline-flex items-center space-x-1">
+                        <span className="text-xs text-slate-500 font-medium inline-flex items-center space-x-1">
                           <Clock className="w-3 h-3" />
                           <span>{fmtDate(ev.timestamp)}</span>
                         </span>

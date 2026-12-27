@@ -425,6 +425,23 @@ export interface SnmpIngestPayload {
   pollDurationMs?: number;
 }
 
+const POLL_CONCURRENCY = 10;
+
+/** Maps a trap to an alarm type, or null when it does not describe a link or power event. */
+export function classifyTrap(
+  trapOid: string,
+  varbinds: Record<string, unknown>,
+  genericTrap?: number
+): SnmpAlarmEventType | null {
+  const values = Object.values(varbinds).map(String).join(' ');
+  if (/dying[\s_-]*gasp|power[\s_-]*(off|fail|loss|down)/i.test(values)) return 'DYING_GASP';
+  if (trapOid === TRAP_OIDS.linkUp || genericTrap === 3) return 'LINK_UP';
+  if (trapOid === TRAP_OIDS.linkDown || genericTrap === 2) return 'LINK_DOWN';
+  if (/\blos\b|loss of signal/i.test(values)) return 'PON_LOS';
+  if (/\b(link|port|onu|ont|pon)\b.*\b(down|offline|fail\w*)\b/i.test(values)) return 'LINK_DOWN';
+  return null;
+}
+
 export class SnmpService {
   private static pollerTimer: NodeJS.Timeout | null = null;
   private static isPollingCycle = false;
@@ -461,7 +478,7 @@ export class SnmpService {
         target.v3AuthProtocol === 'md5' ? netSnmp.AuthProtocols.md5 : netSnmp.AuthProtocols.sha;
       const privProto =
         target.v3PrivProtocol === 'des' ? netSnmp.PrivProtocols.des : netSnmp.PrivProtocols.aes;
-      const level = target.v3PrivKey
+      const level = target.v3PrivKey && target.v3AuthKey
         ? netSnmp.SecurityLevel.authPriv
         : target.v3AuthKey
         ? netSnmp.SecurityLevel.authNoPriv
@@ -2310,12 +2327,15 @@ export class SnmpService {
           collectionMode: 'DIRECT_POLL',
         });
         const now = Date.now();
-        for (const t of targets) {
+        const due = targets.filter((t) => {
           const pollMs = Math.max(5_000, (t.pollIntervalSeconds || 15) * 1000);
-          if (!t.lastPolledAt || now - new Date(t.lastPolledAt).getTime() >= pollMs) {
-            await this.pollTargetDirect(t).catch(() => {});
-          }
-        }
+          return !t.lastPolledAt || now - new Date(t.lastPolledAt).getTime() >= pollMs;
+        });
+        // Several at a time, so one unreachable OLT cannot hold up every other tenant.
+        const worker = async () => {
+          for (let t = due.shift(); t; t = due.shift()) await this.pollTargetDirect(t).catch(() => {});
+        };
+        await Promise.all(Array.from({ length: Math.min(POLL_CONCURRENCY, due.length) }, worker));
       } catch (err: any) {
         console.warn('[SnmpService Poller] Cycle warning:', err?.message);
       } finally {
@@ -2349,30 +2369,26 @@ export class SnmpService {
               const sVal = bufferOrValToString(vb.value);
               vbMap[vb.oid] = sVal;
               if (vb.oid === '1.3.6.1.6.3.1.1.4.1.0') trapOid = sVal;
-              if (vb.oid.startsWith('1.3.6.1.2.1.2.2.1.1')) ifIndexVal = sVal;
-              if (vb.oid.startsWith('1.3.6.1.2.1.31.1.1.1.1')) ifIndexVal = sVal;
+              if (vb.oid.startsWith('1.3.6.1.2.1.2.2.1.1.')) ifIndexVal = sVal;
+              if (vb.oid.startsWith('1.3.6.1.2.1.31.1.1.1.1.')) ifIndexVal = sVal;
             }
 
-            const targets = await SnmpTarget.find({ ipAddress: sourceIp, enabled: true });
-            for (const target of targets) {
-              const isDown = trapOid === TRAP_OIDS.linkDown || /down|los|fail|dying/i.test(JSON.stringify(vbMap));
-              const isDyingGasp = /dying|gasp|power/i.test(JSON.stringify(vbMap));
-              const isUp = trapOid === TRAP_OIDS.linkUp;
-              const eventType: SnmpAlarmEventType = isDyingGasp
-                ? 'DYING_GASP'
-                : isDown
-                ? 'LINK_DOWN'
-                : isUp
-                ? 'LINK_UP'
-                : 'PON_LOS';
+            const eventType = classifyTrap(trapOid, vbMap, notification.pdu?.generic);
+            if (!eventType) return;
 
+            let targets = await SnmpTarget.find({ ipAddress: sourceIp, enabled: true });
+            if (new Set(targets.map((t) => String(t.tenantId))).size > 1) {
+              // Tenants can reuse the same private address; the community says whose device this is.
+              targets = targets.filter((t) => t.readOnlyCommunity === notification.pdu?.community);
+            }
+            for (const target of targets) {
               await this.recordSnmpAlarm({
                 tenantId: target.tenantId,
                 targetId: target._id,
                 sourceIp,
                 targetName: target.name,
                 trapOid,
-                severity: isUp ? 'info' : isDyingGasp ? 'major' : 'critical',
+                severity: eventType === 'LINK_UP' ? 'info' : eventType === 'DYING_GASP' ? 'major' : 'critical',
                 eventType,
                 interfaceName: ifIndexVal ? `ifIndex ${ifIndexVal}` : undefined,
                 areaTag: target.locationName,
@@ -2397,7 +2413,7 @@ export class SnmpService {
   static generateLocalAgentScript(target: ISnmpTarget, ingestEndpointUrl: string): string {
     return `#!/usr/bin/env node
 /**
- * Read-Only Local SNMP Collector Agent for ${target.name} (${target.ipAddress})
+ * Read-Only Local SNMP Collector Agent for ${String(target.name).replace(/\*\/|[\r\n]/g, ' ')}
  * Strictly READ-ONLY (SNMP GET / SUBTREE only). Sends encrypted HTTPS snapshots to ACS.
  * Usage:
  *   npm install net-snmp
@@ -2431,7 +2447,7 @@ const COMMUNITY = ${JSON.stringify(target.readOnlyCommunity || 'public')};
 const V3_USER = ${JSON.stringify(target.v3Username || '')};
 const V3_AUTH_PROTO = ${JSON.stringify(target.v3AuthProtocol || 'sha')};
 const V3_AUTH_KEY = ${JSON.stringify(target.v3AuthKey || '')};
-const V3_PRIV_PROTO = ${JSON.stringify(target.v3PrivProtocol || 'des')};
+const V3_PRIV_PROTO = ${JSON.stringify(target.v3PrivProtocol || 'aes')};
 const V3_PRIV_KEY = ${JSON.stringify(target.v3PrivKey || '')};
 const POLL_INTERVAL_MS = ${Math.max(15, Number(target.pollIntervalSeconds || 60)) * 1000};
 const INGEST_URL = ${JSON.stringify(ingestEndpointUrl)};

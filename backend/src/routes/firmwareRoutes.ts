@@ -5,6 +5,7 @@ import { Firmware } from '../models/Firmware.js';
 import { Device } from '../models/Device.js';
 import { DeviceCommand } from '../models/DeviceCommand.js';
 import { FirmwareService } from '../services/firmwareService.js';
+import { escapeRegex } from '../utils/regex.js';
 
 export const firmwareRouter = Router();
 
@@ -85,13 +86,13 @@ firmwareRouter.get(
       }
 
       if (req.query.vendor) {
-        query.vendor = new RegExp(`^${(req.query.vendor as string).trim()}$`, 'i');
+        query.vendor = new RegExp(`^${escapeRegex(String(req.query.vendor).trim())}$`, 'i');
       }
       if (req.query.modelName) {
-        query.modelName = new RegExp(`^${(req.query.modelName as string).trim()}$`, 'i');
+        query.modelName = new RegExp(`^${escapeRegex(String(req.query.modelName).trim())}$`, 'i');
       }
 
-      const firmwares = await Firmware.find(query).sort({ createdAt: -1 });
+      const firmwares = await Firmware.find(query).select('-filePath').sort({ createdAt: -1 });
       return res.json({
         success: true,
         count: firmwares.length,
@@ -99,6 +100,26 @@ firmwareRouter.get(
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+);
+
+/**
+ * POST /api/v1/operator/firmware/upload
+ * Receives the firmware file itself (application/octet-stream) and returns an uploadId for registration
+ */
+firmwareRouter.post(
+  '/api/v1/operator/firmware/upload',
+  authenticateToken as any,
+  requireRole(['operator_admin', 'noc_operator']) as any,
+  async (req: Request, res: Response) => {
+    try {
+      const tenantId = (req as any).user.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, error: 'Open an operator account first.' });
+      const upload = await FirmwareService.receiveUpload(tenantId, req);
+      return res.status(201).json({ success: true, ...upload });
+    } catch (err: any) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.statusCode ? err.message : 'Upload failed' });
     }
   }
 );
@@ -122,19 +143,21 @@ firmwareRouter.post(
         targetVersion,
         minVersion,
         fileName,
-        fileSize,
-        filePath,
-        fileMd5,
-        fileSha256,
+        uploadId,
         description,
       } = req.body;
 
-      if (!vendor || !modelName || !targetVersion || !fileName || !fileSize || !filePath) {
+      if (!vendor || !modelName || !targetVersion || !fileName || !uploadId) {
         return res.status(400).json({
           success: false,
-          error: 'Missing required fields: vendor, modelName, targetVersion, fileName, fileSize, filePath',
+          error: 'Vendor, model, version and an uploaded firmware file are required',
         });
       }
+
+      if (!tenantId) return res.status(400).json({ success: false, error: 'Open an operator account first.' });
+      const filePath = FirmwareService.uploadedFilePath(tenantId, String(uploadId));
+      if (!filePath) return res.status(400).json({ success: false, error: 'Upload the firmware file first.' });
+      const { md5: fileMd5, sha256: fileSha256, size: fileSize } = await FirmwareService.computeFileChecksums(filePath);
 
       const firmware = await Firmware.create({
         tenantId,
@@ -155,8 +178,8 @@ firmwareRouter.post(
 
       return res.status(201).json({
         success: true,
-        message: `Firmware ${targetVersion} for ${vendor} ${modelName} registered successfully.`,
-        firmware,
+        message: `Firmware ${targetVersion} for ${vendor} ${modelName} was added.`,
+        firmware: { ...firmware.toObject(), filePath: undefined },
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message });
@@ -176,6 +199,7 @@ firmwareRouter.post(
     try {
       const user = (req as any).user;
       const { deviceId, firmwareId } = req.body;
+      const tenantId = user.tenantId;
 
       if (!deviceId || !firmwareId) {
         return res.status(400).json({
@@ -193,7 +217,8 @@ firmwareRouter.post(
         deviceId,
         firmwareId,
         user.id,
-        baseUrl
+        baseUrl,
+        tenantId
       );
 
       if (!result.success) {
@@ -232,7 +257,7 @@ firmwareRouter.post(
         return res.status(400).json({ success: false, error: 'firmwareId is required' });
       }
 
-      const firmware = await Firmware.findById(firmwareId);
+      const firmware = await Firmware.findOne({ _id: firmwareId, tenantId });
       if (!firmware) {
         return res.status(404).json({ success: false, error: 'Firmware not found' });
       }
@@ -259,7 +284,8 @@ firmwareRouter.post(
           dev._id,
           firmware._id,
           user.id,
-          baseUrl
+          baseUrl,
+          tenantId
         );
 
         if (queueRes.success) {
@@ -294,7 +320,7 @@ firmwareRouter.get(
   async (req: Request, res: Response) => {
     try {
       const { deviceId } = req.params;
-      const device = await Device.findById(deviceId);
+      const device = await Device.findOne({ _id: deviceId, tenantId: (req as any).user.tenantId });
       if (!device) {
         return res.status(404).json({ success: false, error: 'Device not found' });
       }

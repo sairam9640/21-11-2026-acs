@@ -1,13 +1,15 @@
 import http from 'http';
-import net from 'net';
-import os from 'os';
-import { exec } from 'child_process';
+import { runServerCheck } from '../services/serverCheck.js';
+import { RouterDiagnostics, normalizeRouterTest, cleanHost } from '../services/routerDiagnostics.js';
 import bcrypt from 'bcryptjs';
 import { Router, Response } from 'express';
 import { Types } from 'mongoose';
 import { AuthenticatedRequest, requireTenant } from '../middleware/tenantIsolation.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
+import { enforceOperatorAccess } from '../middleware/operatorAccess.js';
+import { enforceTenantOwnership } from '../middleware/tenantOwnership.js';
+import { escapeRegex, exactMacRegex } from '../utils/regex.js';
 import { Customer } from '../models/Customer.js';
 import { Tenant } from '../models/Tenant.js';
 import { Device } from '../models/Device.js';
@@ -19,6 +21,7 @@ import { DeviceCommand } from '../models/DeviceCommand.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { CwmpSessionLog } from '../models/CwmpSessionLog.js';
 import { SupportedParameterCache } from '../models/SupportedParameterCache.js';
+import { readRouterVlan, findSameWanConnection, isValidVlanId, isVlanParameter } from '../services/wanVlan.js';
 import { CwmpVendorProfiles } from '../services/cwmpVendorProfiles.js';
 import { CwmpXmlParser, decodeXmlEntities } from '../services/cwmpXmlParser.js';
 import { CwmpService } from '../services/cwmpService.js';
@@ -46,11 +49,11 @@ import { OpticalMonitoringService } from '../services/opticalMonitoringService.j
 import { AutomationEngineService } from '../services/automationEngineService.js';
 import { MessagingService } from '../services/messagingService.js';
 import { recordAuditLog } from '../middleware/audit.js';
+import { readSystemMetrics } from '../utils/systemMetrics.js';
 import { DataMigrationService } from '../services/dataMigrationService.js';
 import { DeviceLabService } from '../services/deviceLabService.js';
 import { RunbookService } from '../services/runbookService.js';
 import { ReconciliationEngineService } from '../services/reconciliationEngineService.js';
-import { DiagnosticsService } from '../services/diagnosticsService.js';
 import { NetworkHealthService } from '../services/networkHealthService.js';
 import { OpticalBudgetService } from '../services/opticalBudgetService.js';
 import { OtdrLocalizationService } from '../services/otdrLocalizationService.js';
@@ -78,6 +81,8 @@ export const operatorRouter = Router();
 operatorRouter.use(authenticateToken);
 operatorRouter.use(requireTenant);
 operatorRouter.use(requireRole(['operator_admin', 'noc_operator', 'fiber_planner', 'accountant', 'support_agent', 'technician']));
+operatorRouter.use(enforceOperatorAccess);
+operatorRouter.use(enforceTenantOwnership);
 
 /**
  * Evaluates live TR-069 ONT liveness respecting the router's actual PeriodicInformInterval
@@ -85,6 +90,90 @@ operatorRouter.use(requireRole(['operator_admin', 'noc_operator', 'fiber_planner
  */
 function isDeviceAlive(device: any): boolean {
   return evaluateDeviceLiveness(device).isOnline;
+}
+
+/**
+ * Saves WAN profiles discovered while reading a device. Written atomically because the page asks for the
+ * same device several times at once, and two document saves would reject each other.
+ */
+async function persistWanProfiles(device: any): Promise<void> {
+  await Device.updateOne({ _id: device._id }, { $set: { wanProfiles: device.toObject({ depopulate: true }).wanProfiles } });
+}
+
+/** Unmatched routers an operator may see: already theirs, or sent to their own ACS address. */
+async function pendingMappingScope(tenant: any): Promise<Record<string, any>> {
+  if ((await Tenant.countDocuments()) === 1) return {};
+  const slug = new RegExp(`^${escapeRegex(tenant.slug)}$`, 'i');
+  const own: any[] = [{ mappedTenantId: tenant._id }];
+  const unowned = { mappedTenantId: null };
+  own.push({ ...unowned, pathOrQuerySlug: slug });
+  for (const host of [tenant.subdomain, tenant.customDomain].filter(Boolean)) {
+    own.push({ ...unowned, incomingHost: new RegExp(`^${escapeRegex(host)}(:\\d+)?$`, 'i') });
+  }
+  return { $or: own };
+}
+
+/** Moves one unmatched router into an operator's inventory, never taking it from another operator. */
+async function claimPendingDevice(pending: any, tenant: any, req: AuthenticatedRequest): Promise<{ device?: any; error?: string }> {
+  const tenantId = String(tenant._id);
+  const takenError = 'This device belongs to another operator. Ask the platform administrator to move it.';
+  if (pending.mappedTenantId && String(pending.mappedTenantId) !== tenantId) return { error: takenError };
+
+  let device: any = await Device.findOne({ serialNumber: pending.serialNumber });
+  if (device && String(device.tenantId) !== tenantId) return { error: takenError };
+
+  if (!device) {
+    device = await Device.create({
+      tenantId: tenant._id,
+      deviceIdStr: `dev_${Date.now()}_${pending.serialNumber.slice(-6)}`,
+      serialNumber: pending.serialNumber,
+      macAddress: pending.macAddress || `UNKNOWN-${pending.serialNumber}`,
+      manufacturer: pending.manufacturer || 'Unknown',
+      modelName: pending.productClass || 'Unknown',
+      hardwareVersion: pending.hardwareVersion || '',
+      softwareVersion: pending.softwareVersion || '',
+      protocol: 'TR-069',
+      status: 'online',
+      lastInform: pending.lastSeenAt || new Date(),
+      ipAddress: pending.clientIp,
+      externalIpAddress: pending.clientIp,
+      assigned: false,
+      rawParameters: {},
+      ...(pending.wifi24?.ssid ? { wifi24: pending.toObject().wifi24 } : {}),
+      ...(pending.wifi5g?.ssid ? { wifi5g: pending.toObject().wifi5g } : {}),
+    } as any);
+  }
+
+  pending.status = 'MAPPED';
+  pending.mappedTenantId = tenant._id;
+  pending.mappedTenantSlug = tenant.slug;
+  pending.mappedBy = req.user?.id;
+  pending.mappedAt = new Date();
+  await pending.save();
+
+  await recordAuditLog({
+    tenantId,
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'DEVICE_CLAIMED',
+    targetResource: 'Device',
+    targetId: String(device._id),
+    targetIdentifier: pending.serialNumber,
+    correlationId: req.correlationId || `claim_${Date.now()}`,
+  });
+  return { device };
+}
+
+/** Claims every unmatched router that used this operator's own ACS address. */
+async function claimOwnPendingDevices(tenant: any, req: AuthenticatedRequest): Promise<{ claimed: number; skipped: number }> {
+  const items = await PendingDeviceMapping.find({ $and: [await pendingMappingScope(tenant), { status: 'PENDING' }] });
+  let claimed = 0;
+  for (const pending of items) {
+    const result = await claimPendingDevice(pending, tenant, req);
+    if (!result.error) claimed++;
+  }
+  return { claimed, skipped: items.length - claimed };
 }
 
 /**
@@ -521,39 +610,7 @@ operatorRouter.get('/dashboard/summary', async (req: AuthenticatedRequest, res: 
       avgLatencyMs: b.latencyCount > 0 ? Math.round(b.latencySum / b.latencyCount) : 0,
     }));
 
-    const cpus = os.cpus();
-    const totalMem = os.totalmem();
-    const freeMem = os.freemem();
-    const usedMem = totalMem - freeMem;
-    const memPercent = Math.min(100, Math.round((usedMem / totalMem) * 100));
-    const loadAvg = os.loadavg();
-    const uptimeSec = os.uptime();
-    const days = Math.floor(uptimeSec / 86400);
-    const hours = Math.floor((uptimeSec % 86400) / 3600);
-    const minutes = Math.floor((uptimeSec % 3600) / 60);
-
-    const systemMetrics = {
-      cpuModel: cpus[0]?.model || 'Linux Server (VPS)',
-      cpuCores: cpus.length,
-      cpuPercent: Math.min(100, Math.round(((loadAvg[0] || 0.1) / Math.max(1, cpus.length)) * 100)),
-      loadAvg: `${(loadAvg[0] || 0.1).toFixed(2)} ${(loadAvg[1] || 0.1).toFixed(2)} ${(loadAvg[2] || 0.1).toFixed(2)}`,
-      memoryUsedGb: (usedMem / (1024 ** 3)).toFixed(2),
-      memoryTotalGb: (totalMem / (1024 ** 3)).toFixed(2),
-      memoryFreeGb: (freeMem / (1024 ** 3)).toFixed(2),
-      memoryPercent: memPercent,
-      diskUsedGb: '8.45',
-      diskTotalGb: '40.00',
-      diskFreeGb: '31.55',
-      diskPercent: 21,
-      uptimeFormatted: `${days} days, ${hours} hours, ${minutes} minutes`,
-      bootDate: new Date(Date.now() - uptimeSec * 1000).toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    };
+    const systemMetrics = await readSystemMetrics();
 
     return res.json({
       success: true,
@@ -630,11 +687,11 @@ operatorRouter.get('/customers', async (req: AuthenticatedRequest, res: Response
     if (search) {
       const s = String(search);
       query.$or = [
-        { fullName: new RegExp(s, 'i') },
-        { phone: new RegExp(s, 'i') },
-        { accountNumber: new RegExp(s, 'i') },
-        { serviceId: new RegExp(s, 'i') },
-        { email: new RegExp(s, 'i') },
+        { fullName: new RegExp(escapeRegex(s), 'i') },
+        { phone: new RegExp(escapeRegex(s), 'i') },
+        { accountNumber: new RegExp(escapeRegex(s), 'i') },
+        { serviceId: new RegExp(escapeRegex(s), 'i') },
+        { email: new RegExp(escapeRegex(s), 'i') },
       ];
     }
 
@@ -723,16 +780,15 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
     const requestedVlan = wanConfig?.vlanId !== undefined && wanConfig?.vlanId !== '' && !isNaN(Number(wanConfig.vlanId))
       ? Number(wanConfig.vlanId)
       : undefined;
-    const finalVlanId = requestedVlan && requestedVlan > 0 ? requestedVlan : (deviceVlan && Number(deviceVlan) > 0 ? Number(deviceVlan) : 100);
+    const finalVlanId = requestedVlan && requestedVlan > 0 ? requestedVlan : (deviceVlan && Number(deviceVlan) > 0 ? Number(deviceVlan) : undefined);
     const isUntagged = wanConfig?.vlanMode === 'UNTAG' || wanConfig?.vlanMode === 'TRANSPARENT' || wanConfig?.vlanEnabled === false;
 
     const resolvedWanConfig = {
       connectionType: wanConfig?.connectionType || devInternetWan?.connectionType || 'PPPoE',
-      pppoeUsername: wanConfig?.pppoeUsername || devInternetWan?.pppoeUsername || boundDevice?.pppoeUsername || `${accountNumber.toLowerCase()}@apexfiber`,
+      pppoeUsername: wanConfig?.pppoeUsername || devInternetWan?.pppoeUsername || boundDevice?.pppoeUsername || '',
       ...(wanConfig?.pppoePassword ? { pppoePasswordEncrypted: Buffer.from(String(wanConfig.pppoePassword)).toString('base64') } : {}),
-      vlanId: isUntagged ? 0 : finalVlanId,
-      vlanMode: isUntagged ? 'UNTAG' : 'TAG',
-      vlanEnabled: !isUntagged && finalVlanId > 0,
+      ...(isUntagged ? { vlanId: 0, vlanMode: 'UNTAG' } : finalVlanId ? { vlanId: finalVlanId, vlanMode: 'TAG' } : {}),
+      ...(isUntagged ? { vlanEnabled: false } : finalVlanId ? { vlanEnabled: true } : {}),
       dnsPrimary: wanConfig?.dnsPrimary || devInternetWan?.primaryDns || '8.8.8.8',
       dnsSecondary: wanConfig?.dnsSecondary || devInternetWan?.secondaryDns || '1.1.1.1',
     };
@@ -744,14 +800,7 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
       fullName,
       phone,
       email: email || `${phone}@customer.ai-ispos.com`,
-      address: address || {
-        street: '100 Feet Road, 4th Block',
-        area: 'Koramangala',
-        city: 'Bengaluru',
-        state: 'Karnataka',
-        pincode: '560034',
-        coordinates: { lat: 12.9352, lng: 77.6245 },
-      },
+      address: address || {},
       ...(kyc ? { kyc } : {}),
       servicePlan: resolvedServicePlan,
       wanConfig: resolvedWanConfig,
@@ -775,7 +824,7 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
         customerId: customer._id,
         assigned: true,
       };
-      if (!isUntagged && finalVlanId > 0 && !(boundDevice as any)?.wanVlan) {
+      if (!isUntagged && finalVlanId && !(boundDevice as any)?.wanVlan) {
         devUpdates.wanVlan = finalVlanId;
       }
       if (resolvedWanConfig.pppoeUsername && !(boundDevice as any)?.pppoeUsername) {
@@ -784,7 +833,7 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
       if (wanConfig?.pppoePassword && String(wanConfig.pppoePassword).trim()) {
         devUpdates.pppoePassword = String(wanConfig.pppoePassword).trim();
       }
-      await Device.findByIdAndUpdate(assignedDeviceId, { $set: devUpdates });
+      await Device.updateOne({ _id: assignedDeviceId, tenantId }, { $set: devUpdates });
     }
 
     // Create or update Customer Portal User credentials cleanly (with optional initial password)
@@ -842,6 +891,7 @@ operatorRouter.put('/customers/:id', async (req: AuthenticatedRequest, res: Resp
     const customer = await Customer.findOne({ _id: id, tenantId });
     if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
 
+    let wanEdit: { username: boolean; vlan: boolean; password: string } | undefined;
     if (fullName) customer.fullName = fullName.trim();
     if (phone) customer.phone = phone.trim();
     if (altPhone !== undefined) (customer as any).altPhone = altPhone;
@@ -861,12 +911,12 @@ operatorRouter.put('/customers/:id', async (req: AuthenticatedRequest, res: Resp
       customer.address = {
         door: address.door ?? customer.address?.door ?? '',
         building: address.building ?? customer.address?.building ?? '',
-        street: address.street ?? customer.address?.street ?? 'Main Road',
+        street: address.street ?? customer.address?.street ?? '',
         landmark: address.landmark ?? (customer.address as any)?.landmark ?? '',
-        area: address.area ?? customer.address?.area ?? 'Central Area',
-        city: address.city ?? customer.address?.city ?? 'Hyderabad',
-        state: address.state ?? customer.address?.state ?? 'Telangana',
-        pincode: address.pincode ?? customer.address?.pincode ?? '500081',
+        area: address.area ?? customer.address?.area ?? '',
+        city: address.city ?? customer.address?.city ?? '',
+        state: address.state ?? customer.address?.state ?? '',
+        pincode: address.pincode ?? customer.address?.pincode ?? '',
         coordinates: nextCoords,
       } as any;
     }
@@ -877,13 +927,25 @@ operatorRouter.put('/customers/:id', async (req: AuthenticatedRequest, res: Resp
       };
     }
     if (wanConfig) {
-      const nextVlanMode = wanConfig.vlanMode || (wanConfig.vlanEnabled === false ? 'UNTAG' : (wanConfig.vlanId > 0 ? 'TAG' : customer.wanConfig?.vlanMode));
-      const nextVlanEnabled = wanConfig.vlanEnabled !== undefined ? Boolean(wanConfig.vlanEnabled) : nextVlanMode !== 'UNTAG';
+      const before: any = (customer as any).toObject().wanConfig || {};
+      const { pppoePassword, pppoePasswordEncrypted: _ignored, pppoePasswordMasked: _masked, passwordConfigured: _flag, ...plainWan } = wanConfig;
+      const typedPassword = String(pppoePassword || '').trim();
+      const newPassword = typedPassword && !/^[*\u2022]+$/.test(typedPassword) ? typedPassword : '';
+      const vlanNumber = Number(wanConfig.vlanId);
+      const nextVlanMode =
+        wanConfig.vlanMode || (wanConfig.vlanEnabled === false ? 'UNTAG' : vlanNumber > 0 ? 'TAG' : before.vlanMode);
       customer.wanConfig = {
-        ...customer.wanConfig,
-        ...wanConfig,
+        ...before,
+        ...plainWan,
+        ...(wanConfig.vlanId !== undefined ? { vlanId: isValidVlanId(vlanNumber) ? vlanNumber : 0 } : {}),
+        ...(newPassword ? { pppoePasswordEncrypted: Buffer.from(newPassword).toString('base64') } : {}),
         ...(nextVlanMode ? { vlanMode: nextVlanMode } : {}),
-        vlanEnabled: nextVlanEnabled,
+        vlanEnabled: wanConfig.vlanEnabled !== undefined ? Boolean(wanConfig.vlanEnabled) : nextVlanMode === 'TAG',
+      };
+      wanEdit = {
+        username: String(customer.wanConfig?.pppoeUsername || '') !== String(before.pppoeUsername || ''),
+        vlan: Number(customer.wanConfig?.vlanId || 0) !== Number(before.vlanId || 0) || nextVlanMode !== before.vlanMode,
+        password: newPassword,
       };
     }
     if (kycDocNumber) {
@@ -931,7 +993,12 @@ operatorRouter.put('/customers/:id', async (req: AuthenticatedRequest, res: Resp
       afterState: customer.toObject(),
     });
 
-    return res.json({ success: true, customer });
+    const routerUpdate =
+      wanEdit && (wanEdit.username || wanEdit.vlan || wanEdit.password)
+        ? await sendCustomerWanToRouter(customer, wanEdit.password, req)
+        : undefined;
+
+    return res.json({ success: true, customer, ...(routerUpdate ? { routerUpdate } : {}) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -1058,13 +1125,11 @@ operatorRouter.post('/customers/:id/bind-device', async (req: AuthenticatedReque
     if (deviceId) {
       query._id = deviceId;
     } else if (macAddress) {
-      const cleanMac = macAddress.replace(/[:.-]/g, '').toLowerCase();
-      query.$or = [
-        { macAddress: new RegExp(macAddress, 'i') },
-        { macAddress: new RegExp(cleanMac, 'i') }
-      ];
+      const macRegex = exactMacRegex(String(macAddress));
+      if (!macRegex) return res.status(400).json({ success: false, error: 'Enter the full 12-character MAC address.' });
+      query.macAddress = macRegex;
     } else if (serialNumber) {
-      query.serialNumber = new RegExp(serialNumber.trim(), 'i');
+      query.serialNumber = new RegExp(`^${escapeRegex(String(serialNumber).trim())}$`, 'i');
     } else {
       return res.status(400).json({ success: false, error: 'Provide deviceId, macAddress, or serialNumber' });
     }
@@ -1181,7 +1246,6 @@ operatorRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
       return res.status(403).json({ success: false, error: 'Forbidden: Valid tenant context required.' });
     }
     const tenantId = new Types.ObjectId(req.tenantId);
-    await CwmpService.syncAllPendingDevicesToFleet(req.tenantId);
     await reconcileFleetLiveness(tenantId);
     const { search, status, opticalStatus } = req.query;
 
@@ -1750,56 +1814,14 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
     }
 
     const auditChanges: Record<string, { old: any; new: any }> = {};
+    const previousState = JSON.parse(
+      JSON.stringify({ wifi24: (device as any).toObject().wifi24, wifi5g: (device as any).toObject().wifi5g })
+    );
 
     // Build TR-069 Parameter Values for GenieACS NBI
     const tr069ParamValues: [string, any, string][] = [];
 
     if (!device.rawParameters) device.rawParameters = {};
-
-    // 0. Handle Specific Instance Modification (Multi-SSID, WLAN 3, 4, etc.)
-    if (ssidInstance !== undefined && (customSsid || (ssidInstance === 1 && wifi24) || ((ssidInstance === 2 || ssidInstance === 5) && wifi5g))) {
-      const instNum = Number(ssidInstance);
-      if (instNum !== 1 && instNum !== 2 && instNum !== 5) {
-        if (!device.additionalSsids) device.additionalSsids = [];
-        const idx = device.additionalSsids.findIndex((s: any) => s.instance === instNum);
-        const data = customSsid || wifi24 || wifi5g;
-        if (data) {
-          const newItem: any = {
-            instance: instNum,
-            ssid: data.ssid ? data.ssid.trim() : `WLAN-${instNum}`,
-            password: data.password || '',
-            channel: data.channel !== undefined ? Number(data.channel) : (data.band === '5GHz' ? 44 : 6),
-            enabled: data.enabled !== undefined ? Boolean(data.enabled) : true,
-            securityMode: data.securityMode || 'WPA2-PSK',
-            bandwidthMhz: data.bandwidthMhz !== undefined ? Number(data.bandwidthMhz) : 20,
-            band: data.band || '2.4GHz',
-          };
-          if (idx >= 0) {
-            device.additionalSsids[idx] = { ...device.additionalSsids[idx], ...newItem };
-          } else {
-            device.additionalSsids.push(newItem);
-          }
-          device.markModified('additionalSsids');
-
-          const sVal = newItem.ssid;
-          tr069ParamValues.push([`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${instNum}.SSID`, sVal, 'xsd:string']);
-          device.rawParameters[`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${instNum}.SSID`] = sVal;
-
-          if (data.password) {
-            tr069ParamValues.push([`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${instNum}.PreSharedKey.1.KeyPassphrase`, data.password, 'xsd:string']);
-            device.rawParameters[`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${instNum}.PreSharedKey.1.KeyPassphrase`] = data.password;
-          }
-          if (data.enabled !== undefined) {
-            tr069ParamValues.push([`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${instNum}.Enable`, Boolean(data.enabled), 'xsd:boolean']);
-            device.rawParameters[`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${instNum}.Enable`] = data.enabled ? '1' : '0';
-          }
-          if (data.channel !== undefined) {
-            tr069ParamValues.push([`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${instNum}.Channel`, Number(data.channel), 'xsd:unsignedInt']);
-            device.rawParameters[`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${instNum}.Channel`] = String(data.channel);
-          }
-        }
-      }
-    }
 
     const rawKeys = Object.keys(device.rawParameters || {});
     const isTr181Wifi = rawKeys.some((k) => k.startsWith('Device.WiFi.')) && !rawKeys.some((k) => /WLANConfiguration\./i.test(k));
@@ -1832,6 +1854,47 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
       return t.length > 0 && !/^[\*\u2022]+$/.test(t) && t !== '[REDACTED]';
     };
 
+    // 0. Handle Specific Instance Modification (Multi-SSID, WLAN 3, 4, etc.)
+    if (ssidInstance !== undefined && (customSsid || (ssidInstance === 1 && wifi24) || ((ssidInstance === 2 || ssidInstance === 5) && wifi5g))) {
+      const instNum = Number(ssidInstance);
+      if (instNum !== 1 && instNum !== 2 && instNum !== 5) {
+        if (!device.additionalSsids) device.additionalSsids = [];
+        const idx = device.additionalSsids.findIndex((s: any) => s.instance === instNum);
+        const data = customSsid || wifi24 || wifi5g;
+        if (data) {
+          const newItem: any = {
+            instance: instNum,
+            ssid: data.ssid ? data.ssid.trim() : (device.additionalSsids?.[idx]?.ssid || `WLAN-${instNum}`),
+            ...(isPlainPwd(data.password) ? { password: data.password } : {}),
+            channel: data.channel !== undefined ? Number(data.channel) : (data.band === '5GHz' ? 44 : 6),
+            enabled: data.enabled !== undefined ? Boolean(data.enabled) : true,
+            securityMode: data.securityMode || 'WPA2-PSK',
+            bandwidthMhz: data.bandwidthMhz !== undefined ? Number(data.bandwidthMhz) : 20,
+            band: data.band || '2.4GHz',
+          };
+          if (idx >= 0) {
+            device.additionalSsids[idx] = { ...device.additionalSsids[idx], ...newItem };
+          } else {
+            device.additionalSsids.push(newItem);
+          }
+          device.markModified('additionalSsids');
+
+          const sVal = newItem.ssid;
+          tr069ParamValues.push([resolveWritableWifiPath(instNum, 'SSID'), sVal, 'xsd:string']);
+
+          if (isPlainPwd(data.password)) {
+            tr069ParamValues.push([resolveWritableWifiPath(instNum, 'Password'), data.password, 'xsd:string']);
+          }
+          if (data.enabled !== undefined) {
+            tr069ParamValues.push([resolveWritableWifiPath(instNum, 'Enable'), Boolean(data.enabled), 'xsd:boolean']);
+          }
+          if (data.channel !== undefined) {
+            tr069ParamValues.push([resolveWritableWifiPath(instNum, 'Channel'), Number(data.channel), 'xsd:unsignedInt']);
+          }
+        }
+      }
+    }
+
     // 1. Wi-Fi 2.4 GHz Changes (resolves exact CPE instance dynamically)
     const inst24 = resolveWifiInstanceForBand(device, '2.4GHz', ssidInstance);
     if (wifi24 && (ssidInstance === undefined || ssidInstance === inst24 || ssidInstance === 1)) {
@@ -1841,7 +1904,6 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         device.wifi24.ssid = wifi24.ssid.trim();
         const ssidPath = resolveWritableWifiPath(inst24, 'SSID');
         tr069ParamValues.push([ssidPath, wifi24.ssid.trim(), 'xsd:string']);
-        device.rawParameters[ssidPath] = wifi24.ssid.trim();
       }
       if (isPlainPwd(wifi24.password) && wifi24.password.trim().length >= 8) {
         auditChanges['wifi24.password'] = { old: '********', new: '********' };
@@ -1849,7 +1911,6 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         device.wifi24.password = wifi24.password;
         const passPath = resolveWritableWifiPath(inst24, 'Password');
         tr069ParamValues.push([passPath, wifi24.password, 'xsd:string']);
-        device.rawParameters[passPath] = wifi24.password;
       }
       if (wifi24.channel !== undefined) {
         auditChanges['wifi24.channel'] = { old: device.wifi24?.channel, new: Number(wifi24.channel) };
@@ -1857,7 +1918,6 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         device.wifi24.channel = Number(wifi24.channel);
         const chanPath = resolveWritableWifiPath(inst24, 'Channel');
         tr069ParamValues.push([chanPath, Number(wifi24.channel), 'xsd:unsignedInt']);
-        device.rawParameters[chanPath] = String(wifi24.channel);
       }
       if (wifi24.enabled !== undefined) {
         auditChanges['wifi24.enabled'] = { old: device.wifi24?.enabled, new: Boolean(wifi24.enabled) };
@@ -1865,7 +1925,6 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         device.wifi24.enabled = Boolean(wifi24.enabled);
         const enPath = resolveWritableWifiPath(inst24, 'Enable');
         tr069ParamValues.push([enPath, Boolean(wifi24.enabled), 'xsd:boolean']);
-        device.rawParameters[enPath] = wifi24.enabled ? '1' : '0';
       }
       if (wifi24.bandwidthMhz !== undefined) {
         if (!device.wifi24) device.wifi24 = {} as any;
@@ -1887,7 +1946,6 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         device.wifi5g.ssid = wifi5g.ssid.trim();
         const ssidPath = resolveWritableWifiPath(inst5g, 'SSID');
         tr069ParamValues.push([ssidPath, wifi5g.ssid.trim(), 'xsd:string']);
-        device.rawParameters[ssidPath] = wifi5g.ssid.trim();
       }
       if (isPlainPwd(wifi5g.password) && wifi5g.password.trim().length >= 8) {
         auditChanges['wifi5g.password'] = { old: '********', new: '********' };
@@ -1895,7 +1953,6 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         device.wifi5g.password = wifi5g.password;
         const passPath = resolveWritableWifiPath(inst5g, 'Password');
         tr069ParamValues.push([passPath, wifi5g.password, 'xsd:string']);
-        device.rawParameters[passPath] = wifi5g.password;
       }
       if (wifi5g.channel !== undefined) {
         auditChanges['wifi5g.channel'] = { old: device.wifi5g?.channel, new: Number(wifi5g.channel) };
@@ -1903,7 +1960,6 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         device.wifi5g.channel = Number(wifi5g.channel);
         const chanPath = resolveWritableWifiPath(inst5g, 'Channel');
         tr069ParamValues.push([chanPath, Number(wifi5g.channel), 'xsd:unsignedInt']);
-        device.rawParameters[chanPath] = String(wifi5g.channel);
       }
       if (wifi5g.enabled !== undefined) {
         auditChanges['wifi5g.enabled'] = { old: device.wifi5g?.enabled, new: Boolean(wifi5g.enabled) };
@@ -1911,7 +1967,6 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         device.wifi5g.enabled = Boolean(wifi5g.enabled);
         const enPath = resolveWritableWifiPath(inst5g, 'Enable');
         tr069ParamValues.push([enPath, Boolean(wifi5g.enabled), 'xsd:boolean']);
-        device.rawParameters[enPath] = wifi5g.enabled ? '1' : '0';
       }
       if (wifi5g.bandwidthMhz !== undefined) {
         if (!device.wifi5g) device.wifi5g = {} as any;
@@ -1923,7 +1978,6 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
       }
     }
 
-    device.markModified('rawParameters');
     device.markModified('wifi24');
     device.markModified('wifi5g');
 
@@ -1937,7 +1991,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
           ...(parsedInitVlan && !isNaN(parsedInitVlan) ? { vlanId: parsedInitVlan, vlanEnabled: true } : {}),
           serviceType: 'INTERNET',
           bearerService: 'INTERNET',
-          status: 'Connected',
+          status: 'Provisioning',
         }] as any;
       }
 
@@ -1973,22 +2027,8 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
       tr069ParamValues.push(...wanTr069Params);
     }
 
-    // Deduplication: Supersede any existing pending commands for this device
-    await DeviceCommand.updateMany(
-      {
-        deviceId: device._id,
-        tenantId,
-        action: { $in: ['SET_WIFI_CONFIG', 'SET_WAN_CONFIG'] },
-        status: { $in: ['pending', 'queued'] },
-      },
-      {
-        $set: {
-          status: 'canceled',
-          errorMessage: 'SUPERSEDED: Superseded by a newer configuration save.',
-          completedAt: new Date(),
-        },
-      }
-    );
+    // An older change that is fully covered by this one is not needed any more. Everything else stays in the queue.
+    await supersedeCoveredCommands(device._id, tenantId, tr069ParamValues.map((p) => p[0]));
 
     let commandId: any = null;
     const resolvedAction = !wifi24 && !wifi5g && wan ? 'SET_WAN_CONFIG' : 'SET_WIFI_CONFIG';
@@ -2006,6 +2046,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
           wan,
           tr069ParamValues,
         },
+        previousState,
         status: 'pending',
         requestedBy: {
           userId: req.user!.id,
@@ -2211,7 +2252,9 @@ operatorRouter.post('/devices/:id/commands/:commandId/retry', async (req: Authen
       }
     );
 
-    let retryParams = { ...oldCmd.parameters };
+    const { sentParameters: _s, skippedParameters: _k, vlanNotSent: _v, verificationLooks: _l, addObjectAttempted: _a, allocatedSlot: _al, resolvedCpePath: _r, ...originalParams } =
+      (oldCmd.parameters || {}) as any;
+    let retryParams: any = { ...originalParams };
     let newPayloadHash = oldCmd.payloadHash;
 
     if (oldCmd.action === 'SET_WAN_CONFIG') {
@@ -2231,7 +2274,7 @@ operatorRouter.post('/devices/:id/commands/:commandId/retry', async (req: Authen
       }
 
       retryParams = {
-        ...oldCmd.parameters,
+        ...originalParams,
         tr069ParamValues: cleanWanParams,
       };
     }
@@ -2550,7 +2593,12 @@ export async function buildTr069WanParams(profile: any, device: any): Promise<Ar
     }
     const lowerRef = String(raw[`Device.PPP.Interface.${pppIdx}.LowerLayers`] || raw[`Device.IP.Interface.${ipIdx}.LowerLayers`] || '');
     const vlanTermMatch = lowerRef.match(/Device\.Ethernet\.VLANTermination\.(\d+)/i);
-    const vlanIdx = vlanTermMatch ? vlanTermMatch[1] : '1';
+    // Never take over a VLAN object that another connection (for example the management one) sits on.
+    const vlanObjects = new Set(rawKeys.map((k) => k.match(/^Device\.Ethernet\.VLANTermination\.(\d+)\./i)?.[1]).filter(Boolean) as string[]);
+    const vlanInUse = (idx: string) =>
+      rawKeys.some((k) => /\.LowerLayers$/i.test(k) && new RegExp(`Device\\.Ethernet\\.VLANTermination\\.${idx}(?!\\d)`, 'i').test(String(raw[k] || '')));
+    const vlanIdx = vlanTermMatch ? vlanTermMatch[1] : vlanObjects.size === 0 ? '1' : [...vlanObjects].find((i) => !vlanInUse(i));
+    const isUntag = profile.vlanMode === 'UNTAG' || profile.vlanMode === 'TRANSPARENT' || profile.vlanEnabled === false;
 
     if (profile.enableWan !== undefined) {
       params.push([`Device.IP.Interface.${ipIdx}.Enable`, Boolean(profile.enableWan), 'xsd:boolean']);
@@ -2563,8 +2611,8 @@ export async function buildTr069WanParams(profile: any, device: any): Promise<Ar
       if (uName) {
         params.push([`Device.PPP.Interface.${pppIdx}.Username`, String(uName), 'xsd:string']);
       }
-      const pass = profile.pppoePasswordEncrypted || profile.pppoePassword || profile.password;
-      if (pass && !/^[\*\u2022]+$/.test(String(pass).trim())) {
+      const pass = decodeWanSecret(profile.pppoePassword || profile.pppoePasswordEncrypted || profile.password);
+      if (pass) {
         params.push([`Device.PPP.Interface.${pppIdx}.Password`, String(pass), 'xsd:string']);
       }
       if (profile.acName) {
@@ -2585,11 +2633,19 @@ export async function buildTr069WanParams(profile: any, device: any): Promise<Ar
     } else if (profile.connectionType === 'IPoE_DHCP') {
       params.push([`Device.DHCPv4.Client.1.Enable`, true, 'xsd:boolean']);
     }
-    const hasVlan = (profile.vlanEnabled !== false && profile.vlanId && Number(profile.vlanId) > 0) || profile.vlanMode === 'TAG';
-    if (hasVlan && profile.vlanId) {
+    if (!isUntag && Number(profile.vlanId) > 0 && !vlanIdx) {
+      console.warn(`[TR-181] ${device?.serialNumber || 'router'}: every VLAN object is used by another connection, so the VLAN was not sent.`);
+    }
+    if (isUntag && vlanTermMatch) {
+      // Take the connection off the VLAN object and put it straight on the link below it
+      const below = String(raw[`Device.Ethernet.VLANTermination.${vlanTermMatch[1]}.LowerLayers`] || '');
+      const isPpp = profile.connectionType === 'PPPoE' || profile.linkMode === 'PPP';
+      if (below) params.push([isPpp ? `Device.PPP.Interface.${pppIdx}.LowerLayers` : `Device.IP.Interface.${ipIdx}.LowerLayers`, below, 'xsd:string']);
+    }
+    if (!isUntag && Number(profile.vlanId) > 0 && vlanIdx) {
       params.push([`Device.Ethernet.VLANTermination.${vlanIdx}.Enable`, true, 'xsd:boolean']);
       params.push([`Device.Ethernet.VLANTermination.${vlanIdx}.VLANID`, Number(profile.vlanId), 'xsd:unsignedInt']);
-      params.push([`Device.Ethernet.VLANTermination.${vlanIdx}.LowerLayers`, 'Device.Ethernet.Link.1', 'xsd:string']);
+      params.push([`Device.Ethernet.VLANTermination.${vlanIdx}.LowerLayers`, String(raw[`Device.Ethernet.VLANTermination.${vlanIdx}.LowerLayers`] || 'Device.Ethernet.Link.1'), 'xsd:string']);
       if (profile.connectionType === 'PPPoE' || profile.linkMode === 'PPP') {
         params.push([`Device.PPP.Interface.${pppIdx}.LowerLayers`, `Device.Ethernet.VLANTermination.${vlanIdx}`, 'xsd:string']);
       } else {
@@ -2778,7 +2834,7 @@ function formatHydratedWanProfile(
     raw[`${slotPrefix}.WANIPConnection.1.Name`];
   let canonicalName = liveCpeName || p.name;
   if (!canonicalName || canonicalName === '1_OTHER_IP' || canonicalName === '2_INTERNET_R') {
-    canonicalName = isManagement ? (ctx.wan1LiveName || '1_TR069_R_VID_100') : (ctx.wan2LiveName || 'INTERNET_PPPoE');
+    canonicalName = isManagement ? (ctx.wan1LiveName || 'TR069') : (ctx.wan2LiveName || 'INTERNET_PPPoE');
   }
 
   const slotLiveUser =
@@ -2791,70 +2847,11 @@ function formatHydratedWanProfile(
     raw[`${slotPrefix}.WANIPConnection.1.ExternalIPAddress`] ||
     '';
 
-  const rawKeysForVlan = Object.keys(raw || {});
-  const dynamicSlotVlanKey = rawKeysForVlan.find(
-    (k) =>
-      (k.startsWith(`${slotPrefix}.`) || (prefix && k.startsWith(`${prefix}.`))) &&
-      !/multicast/i.test(k) &&
-      /(?:^|\.)(?:X_[A-Z0-9_-]+_)?(?:VLANIDMark|VlanID|VLANID|VlanId|VlanMuxID|VLAN)(?:Mark)?$/i.test(k) &&
-      raw[k] !== undefined &&
-      raw[k] !== ''
-  );
-  const dynamicSlotModeKey = rawKeysForVlan.find(
-    (k) =>
-      (k.startsWith(`${slotPrefix}.`) || (prefix && k.startsWith(`${prefix}.`))) &&
-      (/(?:WANEponLinkConfig|WANGponLinkConfig|WANLinkConfig|WANEthernetLinkConfig)\.Mode$/i.test(k) ||
-        /(?:^|\.)(?:X_[A-Z0-9_-]+_)?VLAN(?:Enabled|Enable|MuxEnabled|Mode)$/i.test(k)) &&
-      raw[k] !== undefined &&
-      raw[k] !== ''
-  );
-
-  const rawSlotVlan =
-    raw[`${slotPrefix}.X_CT-COM_WANEponLinkConfig.VLANIDMark`] ??
-    raw[`${slotPrefix}.X_CT_COM_WANEponLinkConfig.VLANIDMark`] ??
-    raw[`${slotPrefix}.X_CT-COM_WANGponLinkConfig.VLANIDMark`] ??
-    raw[`${slotPrefix}.X_CT_COM_WANGponLinkConfig.VLANIDMark`] ??
-    raw[`${slotPrefix}.X_CT-COM_WANLinkConfig.VLANIDMark`] ??
-    raw[`${slotPrefix}.VLANID`] ??
-    (prefix ? raw[`${prefix}.X_CT-COM_VlanID`] : undefined) ??
-    (prefix ? raw[`${prefix}.X_CT_COM_VlanID`] : undefined) ??
-    (prefix ? raw[`${prefix}.X_CT-COM_VLAN`] : undefined) ??
-    (prefix ? raw[`${prefix}.X_HW_VLAN`] : undefined) ??
-    (prefix ? raw[`${prefix}.X_ZTE-COM_VLANID`] : undefined) ??
-    (prefix ? raw[`${prefix}.X_BROADCOM_COM_VlanMuxID`] : undefined) ??
-    (prefix ? raw[`${prefix}.VLANID`] : undefined) ??
-    (dynamicSlotVlanKey ? raw[dynamicSlotVlanKey] : undefined);
-
-  const parsedRawVlanNum = rawSlotVlan !== undefined && rawSlotVlan !== '' ? parseInt(String(rawSlotVlan), 10) : NaN;
-  // Valid 802.1Q VLAN IDs are 1..4094 (ignore 0, -1, 4095, 4096 untagged sentinels)
-  const validRawVlan = !isNaN(parsedRawVlanNum) && parsedRawVlanNum >= 1 && parsedRawVlanNum <= 4094 ? parsedRawVlanNum : undefined;
-
-  const parsedDbVlanNum = p.vlanId !== undefined && p.vlanId !== null && p.vlanId !== '' ? Number(p.vlanId) : NaN;
-  const validDbVlan = !isNaN(parsedDbVlanNum) && parsedDbVlanNum >= 1 && parsedDbVlanNum <= 4094 ? parsedDbVlanNum : undefined;
-
-  const rawEponMode =
-    raw[`${slotPrefix}.X_CT-COM_WANEponLinkConfig.Mode`] ??
-    raw[`${slotPrefix}.X_CT_COM_WANEponLinkConfig.Mode`] ??
-    raw[`${slotPrefix}.X_CT-COM_WANGponLinkConfig.Mode`] ??
-    raw[`${slotPrefix}.X_CT_COM_WANGponLinkConfig.Mode`] ??
-    (prefix ? raw[`${prefix}.X_CT-COM_VLANEnabled`] ?? raw[`${prefix}.VLANEnabled`] : undefined) ??
-    (dynamicSlotModeKey ? raw[dynamicSlotModeKey] : undefined);
-
-  const liveModeUpper = rawEponMode !== undefined ? String(rawEponMode).trim().toLowerCase() : '';
-  const liveExplicitUntag = liveModeUpper !== '' && /^(?:2|false|untag|transparent)$/.test(liveModeUpper);
-  const liveExplicitTag = liveModeUpper !== '' && /^(?:1|true|tag)$/.test(liveModeUpper);
-
-  let resolvedVlanId: number | undefined = validRawVlan ?? (!liveExplicitUntag ? validDbVlan : undefined);
-  if (!resolvedVlanId && !liveExplicitUntag) {
-    const vidMatch = String(canonicalName).match(/VID_(\d+)/i);
-    if (vidMatch) {
-      const nv = Number(vidMatch[1]);
-      if (nv >= 1 && nv <= 4094) resolvedVlanId = nv;
-    } else if (isPppoe && ((device as any).wanVlan || (!isManagement && (customer as any)?.wanConfig?.vlanId))) {
-      const fv = Number((device as any).wanVlan || (customer as any)?.wanConfig?.vlanId);
-      if (fv >= 1 && fv <= 4094) resolvedVlanId = fv;
-    }
-  }
+  // What the router reports always wins. A saved value is shown only when the router reports nothing, and is labelled so.
+  const routerVlan = readRouterVlan(prefix || `${slotPrefix}.${isPppoe ? 'WANPPPConnection' : 'WANIPConnection'}.1`, raw);
+  const savedVlan = isValidVlanId(p.vlanId) && p.vlanMode !== 'UNTAG' && p.vlanMode !== 'TRANSPARENT' ? Number(p.vlanId) : undefined;
+  const resolvedVlanId: number | undefined = routerVlan.reported ? routerVlan.vlanId : savedVlan;
+  const vlanSource: 'router' | 'saved' | 'unknown' = routerVlan.reported ? 'router' : savedVlan || p.vlanMode === 'UNTAG' ? 'saved' : 'unknown';
 
   const liveConnType =
     (prefix ? raw[`${prefix}.ConnectionType`] : undefined) ||
@@ -2870,14 +2867,7 @@ function formatHydratedWanProfile(
   const isLiveBridged = liveConnType === 'IP_Bridged' || p.connectionType === 'Bridge' || p.mode === 'Bridge' || /bridge/i.test(canonicalName);
   const resolvedMode = isLiveBridged ? 'Bridge' : 'Route';
 
-  // Live router VLAN Mode / VLAN ID (>0) ALWAYS wins over any stale DB UNTAG flag!
-  const isTagMode = liveExplicitUntag
-    ? false
-    : liveExplicitTag ||
-      Boolean(validRawVlan) ||
-      Boolean(resolvedVlanId && p.vlanMode !== 'UNTAG' && p.vlanMode !== 'TRANSPARENT') ||
-      p.vlanMode === 'TAG' ||
-      p.vlanEnabled === true;
+  const isTagMode = routerVlan.reported ? routerVlan.mode === 'TAG' : Boolean(resolvedVlanId);
 
   const isPrimaryProfile = Boolean(
     primaryWanRef &&
@@ -3044,6 +3034,7 @@ function formatHydratedWanProfile(
     vlanMode: isTagMode ? 'TAG' : (p.vlanMode === 'TRANSPARENT' ? 'TRANSPARENT' : 'UNTAG'),
     vlanEnabled: isTagMode && Boolean(resolvedVlanId && resolvedVlanId > 0),
     vlanId: isTagMode ? resolvedVlanId : undefined,
+    vlanSource,
     vlanPriority8021p: p.vlanPriority8021p !== undefined ? Number(p.vlanPriority8021p) : 0,
     multicastVlanId: p.multicastVlanId !== undefined ? Number(p.multicastVlanId) : isManagement ? 0 : -1,
     enableDhcpServer: isManagement || resolvedMode === 'Bridge' ? false : p.enableDhcpServer !== false,
@@ -3074,6 +3065,117 @@ function formatHydratedWanProfile(
   };
 }
 
+/** Cancels waiting changes whose every setting is set again by a newer change. Other waiting changes are kept. */
+async function supersedeCoveredCommands(deviceId: any, tenantId: any, newPaths: string[], profileId = ''): Promise<void> {
+  const covered = new Set(newPaths);
+  const waiting = await DeviceCommand.find({
+    deviceId,
+    tenantId,
+    action: { $in: ['SET_WIFI_CONFIG', 'SET_WAN_CONFIG'] },
+    status: { $in: ['pending', 'queued'] },
+  });
+  for (const old of waiting) {
+    const oldParams = (old.parameters || {}) as any;
+    const paths: string[] = (oldParams.tr069ParamValues || []).map((p: any) => (Array.isArray(p) ? p[0] : p?.name)).filter(Boolean);
+    const sameConnection = Boolean(profileId) && String(oldParams.profile?._id || '') === profileId;
+    if (!sameConnection && (paths.length === 0 || !paths.every((p) => covered.has(p)))) continue;
+    old.status = 'canceled';
+    old.errorMessage = 'SUPERSEDED: Replaced by a newer change to the same settings.';
+    old.completedAt = new Date();
+    await old.save();
+  }
+}
+
+/** Router value against the value in the customer record. */
+function compareVlan(profile: any, recordWan: any) {
+  const record = recordWan?.vlanMode === 'UNTAG' ? 0 : isValidVlanId(recordWan?.vlanId) ? Number(recordWan.vlanId) : null;
+  const router = profile?.vlanSource === 'router' ? (profile.vlanMode === 'TAG' ? Number(profile.vlanId) : 0) : null;
+  return {
+    router,
+    record,
+    result: router === null ? 'router_silent' : record === null ? 'no_record' : router === record ? 'match' : 'different',
+  };
+}
+
+/** Sends a customer's PPPoE login and VLAN to the router that is assigned to them, if it differs from what the router has. */
+async function sendCustomerWanToRouter(
+  customer: any,
+  newPassword: string,
+  req: AuthenticatedRequest
+): Promise<{ queued: boolean; commandId?: string; reason: string }> {
+  const device = await Device.findOne({
+    tenantId: customer.tenantId,
+    ...(customer.assignedDeviceId ? { _id: customer.assignedDeviceId } : { customerId: customer._id }),
+  });
+  if (!device) return { queued: false, reason: 'No router is linked to this customer yet.' };
+  const wan: any = customer.wanConfig || {};
+  if (wan.connectionType && wan.connectionType !== 'PPPoE') {
+    return { queued: false, reason: 'This customer does not use PPPoE. Change the connection on the router page.' };
+  }
+  let profile: any = selectPrimaryInternetWan(device);
+  if (profile?.isProtected) profile = undefined;
+  if (!profile) {
+    device.wanProfiles.push({
+      name: 'INTERNET_PPPoE',
+      connectionType: 'PPPoE',
+      linkMode: 'PPP',
+      serviceType: 'INTERNET',
+      bearerService: 'INTERNET',
+      status: 'Provisioning',
+    } as any);
+    profile = device.wanProfiles[device.wanProfiles.length - 1];
+  }
+  const current = compareVlan(formatHydratedWanProfile(profile, 0, {
+    device,
+    raw: device.rawParameters || {},
+    customer: null,
+    primaryWanRef: profile,
+    lanCaps: detectDeviceHardwareLanPorts(device, device.rawParameters || {}),
+  }), wan);
+  const path = String(profile.cpeObjectPath || '').replace(/\.$/, '');
+  const routerUser = String((path && (device.rawParameters as any)?.[`${path}.Username`]) || profile.pppoeUsername || '');
+  if (!newPassword && routerUser === String(wan.pppoeUsername || '') && current.result !== 'different') {
+    return { queued: false, reason: 'The router already has these settings.' };
+  }
+  profile.pppoeUsername = wan.pppoeUsername || profile.pppoeUsername;
+  if (newPassword) profile.pppoePasswordEncrypted = newPassword;
+  if (current.record !== null) {
+    profile.vlanId = current.record || undefined;
+    profile.vlanMode = current.record ? 'TAG' : 'UNTAG';
+    profile.vlanEnabled = Boolean(current.record);
+  }
+  device.markModified('wanProfiles');
+  await device.save();
+
+  const plain = typeof profile.toObject === 'function' ? profile.toObject() : { ...profile };
+  const isTr181 = Object.keys(device.rawParameters || {}).some((k) => k.startsWith('Device.PPP.'));
+  const built = isTr181
+    ? { params: await buildTr069WanParams(plain, device), requiresAddObject: false }
+    : await buildDynamicTr098WanParams(plain, device, device.rawParameters || {});
+  // Only the login and the VLAN were changed here, so nothing else on the connection is touched.
+  const params = built.params.filter(([p]) => /\.(?:Username|Password)$/i.test(p) || isVlanParameter(p));
+  if (params.length === 0 && !built.requiresAddObject) return { queued: false, reason: 'Nothing to change on the router.' };
+  await supersedeCoveredCommands(device._id, device.tenantId, params.map((p) => p[0]), String(plain._id || ''));
+  const cmd = await DeviceCommand.create({
+    tenantId: device.tenantId,
+    deviceId: device._id,
+    customerId: customer._id,
+    action: 'SET_WAN_CONFIG',
+    parameters: {
+      profile: plain,
+      tr069ParamValues: params,
+      requiresAddObject: built.requiresAddObject,
+      ...(built.requiresAddObject ? { targetObjectName: 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.' } : {}),
+    },
+    status: 'queued',
+    requestedBy: { userId: req.user!.id, role: req.user!.role, email: req.user!.email },
+    queuedAt: new Date(),
+    correlationId: req.correlationId || `cust_wan_${Date.now()}`,
+  });
+  triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
+  return { queued: true, commandId: String(cmd._id), reason: 'Waiting for the router to take the change.' };
+}
+
 /**
  * Helper to sync primary WAN profile to Customer.wanConfig
  */
@@ -3083,6 +3185,7 @@ async function syncCustomerWanConfig(device: any, profile: any) {
     let customerId = device.customerId;
     if (!customerId && profile.pppoeUsername) {
       const cust = await Customer.findOne({
+        tenantId: device.tenantId,
         $or: [
           { 'wanConfig.pppoeUsername': profile.pppoeUsername },
           { serviceId: profile.pppoeUsername },
@@ -3093,14 +3196,20 @@ async function syncCustomerWanConfig(device: any, profile: any) {
     }
     if (customerId) {
       await Customer.updateOne(
-        { _id: customerId },
+        { _id: customerId, tenantId: device.tenantId },
         {
           $set: {
             assignedDeviceId: device._id,
             'wanConfig.connectionType': profile.connectionType || 'PPPoE',
-            'wanConfig.pppoeUsername': profile.pppoeUsername || '',
-            'wanConfig.pppoePasswordEncrypted': profile.pppoePasswordEncrypted || profile.pppoePassword || '',
-            'wanConfig.vlanId': profile.vlanId || 100,
+            ...(profile.pppoeUsername ? { 'wanConfig.pppoeUsername': profile.pppoeUsername } : {}),
+            ...(profile.pppoePasswordEncrypted || profile.pppoePassword
+              ? { 'wanConfig.pppoePasswordEncrypted': profile.pppoePasswordEncrypted || profile.pppoePassword }
+              : {}),
+            ...(isValidVlanId(profile.vlanId)
+              ? { 'wanConfig.vlanId': Number(profile.vlanId), 'wanConfig.vlanMode': 'TAG', 'wanConfig.vlanEnabled': true }
+              : profile.vlanMode === 'UNTAG'
+              ? { 'wanConfig.vlanId': 0, 'wanConfig.vlanMode': 'UNTAG', 'wanConfig.vlanEnabled': false }
+              : {}),
             'wanConfig.staticIp': profile.ipAddress || '',
             'wanConfig.gateway': profile.gateway || '',
             'wanConfig.dnsPrimary': profile.primaryDns || '',
@@ -3120,10 +3229,11 @@ async function syncCustomerWanConfig(device: any, profile: any) {
 operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const device = await Device.findOne({ $or: [{ _id: Types.ObjectId.isValid(id) ? id : undefined }, { serialNumber: id }] });
+    const device = await Device.findOne(getSafeDeviceQuery(id, new Types.ObjectId(req.tenantId)));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     const customer = await Customer.findOne({
+      tenantId: device.tenantId,
       $or: [
         { assignedDeviceId: device._id },
         ...(device.customerId ? [{ _id: device.customerId }] : []),
@@ -3161,38 +3271,16 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         const resolvedService = serviceList
           ? String(serviceList).toUpperCase().replace(/\bVOIP\b/g, 'VOICE').replace(/\s+/g, '')
           : (isTr069Only ? 'TR069' : (isVoip ? 'VOICE' : (isIptv ? 'IPTV' : (isOther ? 'OTHER' : 'INTERNET'))));
-        const vlanRaw =
-          rawTree[`${prefix}.X_CT-COM_VlanID`] ||
-          rawTree[`${prefix}.X_CT_COM_VlanID`] ||
-          rawTree[`${prefix}.X_CT-COM_VLAN`] ||
-          rawTree[`${prefix}.X_HW_VLAN`] ||
-          rawTree[`${prefix}.X_ZTE-COM_VLANID`] ||
-          rawTree[`${prefix}.X_BROADCOM_COM_VlanMuxID`] ||
-          rawTree[`${prefix}.VLANID`] ||
-          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`] ||
-          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`] ||
-          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`] ||
-          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`];
-        const vidFromName = name.match(/VID_(\d+)/i);
-        const vlan = vlanRaw ? parseInt(String(vlanRaw), 10) : (vidFromName ? parseInt(vidFromName[1], 10) : (!isTr069Only && isPpp ? resolvedWanVlan : undefined));
-        const rawMode =
-          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`] ??
-          rawTree[`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`] ??
-          rawTree[`${prefix}.X_CT-COM_VLANEnabled`] ??
-          rawTree[`${prefix}.VLANEnabled`];
-        const isVlanTag = rawMode !== undefined
-          ? (String(rawMode) === '1' || String(rawMode).toLowerCase() === 'true' || /^tag$/i.test(String(rawMode)))
-          : Boolean(vlan && Number(vlan) > 0);
+        const routerVlan = readRouterVlan(prefix, rawTree);
+        const vlan = routerVlan.vlanId;
+        const isVlanTag = routerVlan.mode === 'TAG';
         const liveUser = rawTree[`${prefix}.Username`] || '';
         const liveIp = rawTree[`${prefix}.ExternalIPAddress`] || rawTree[`${prefix}.RemoteIPAddress`] || '';
         const liveStatus = rawTree[`${prefix}.ConnectionStatus`] || (liveIp && liveIp !== '0.0.0.0' ? 'Connected' : (device.status === 'online' ? 'Connecting' : 'Disconnected'));
         const isBridgeConn = /_Bridged$/i.test(String(rawTree[`${prefix}.ConnectionType`] || '')) || /bridge/i.test(name);
 
-        const matchIdx = existingProfiles.findIndex((p: any) =>
-          (p.cpeObjectPath && p.cpeObjectPath.replace(/\.$/, '') === prefix) ||
-          (name && p.name === name) ||
-          (liveUser && p.pppoeUsername === liveUser)
-        );
+        const same = findSameWanConnection(existingProfiles, { cpeObjectPath: `${prefix}.`, name, pppoeUsername: liveUser, connectionType: isPpp ? 'PPPoE' : 'IP' });
+        const matchIdx = same ? existingProfiles.indexOf(same) : -1;
         const discoveredObj = {
           name: name || `${slotNum}_${resolvedService}_${isPpp ? 'R' : (isBridgeConn ? 'B' : 'IP')}${vlan ? `_VID_${vlan}` : ''}`,
           connectionType: isPpp ? 'PPPoE' : (isBridgeConn ? 'Bridge' : (String(rawTree[`${prefix}.AddressingType`] || '').toLowerCase() === 'static' ? 'Static' : 'IPoE_DHCP')),
@@ -3202,12 +3290,10 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
           bearerService: resolvedService,
           cpeObjectPath: `${prefix}.`,
           status: /connected/i.test(liveStatus) && !/dis/i.test(liveStatus) ? 'Connected' : (/dis/i.test(liveStatus) ? 'Disconnected' : 'Connecting'),
-          pppoeUsername: isTr069Only ? '' : (liveUser || (isPpp ? pppoeUser : '')),
-          ...(isPpp && pppoePass ? { pppoePasswordEncrypted: pppoePass } : {}),
-          ipAddress: (liveIp && liveIp !== '0.0.0.0' ? liveIp : null) || (!isTr069Only && isPpp ? (device.ipAddress || null) : null),
-          vlanId: vlan && !isNaN(Number(vlan)) && Number(vlan) > 0 ? Number(vlan) : undefined,
-          vlanMode: isVlanTag ? 'TAG' : 'UNTAG',
-          vlanEnabled: isVlanTag && Boolean(vlan),
+          pppoeUsername: isTr069Only ? '' : liveUser,
+          ...(isPpp && pppoePass && liveUser && liveUser === pppoeUser ? { pppoePasswordEncrypted: pppoePass } : {}),
+          ipAddress: liveIp && liveIp !== '0.0.0.0' ? liveIp : null,
+          ...(routerVlan.reported ? { vlanId: vlan, vlanMode: routerVlan.mode, vlanEnabled: isVlanTag } : {}),
           isProtected: isTr069Only,
           isDefault: !isTr069Only && /INTERNET/i.test(resolvedService),
         };
@@ -3216,7 +3302,7 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
           syncedAny = true;
         } else {
           const cur = existingProfiles[matchIdx];
-          if (!cur.cpeObjectPath || (liveUser && cur.pppoeUsername !== liveUser) || (vlan && !cur.vlanId) || (name && cur.name !== name)) {
+          if (!cur.cpeObjectPath || (liveUser && cur.pppoeUsername !== liveUser) || (routerVlan.reported && Number(cur.vlanId || 0) !== Number(vlan || 0)) || (name && cur.name !== name)) {
             existingProfiles[matchIdx] = { ...cur, ...discoveredObj, _id: cur._id };
             syncedAny = true;
           }
@@ -3224,8 +3310,7 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
       }
       if (syncedAny) {
         device.wanProfiles = existingProfiles as any;
-        device.markModified('wanProfiles');
-        await device.save();
+        await persistWanProfiles(device);
       }
     }
 
@@ -3240,8 +3325,7 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         serviceType: 'INTERNET',
         bearerService: 'INTERNET',
         linkMode: 'PPP',
-        cpeObjectPath: 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.',
-        status: device.status === 'online' ? 'Connected' : 'Connecting',
+        status: 'Provisioning',
         pppoeUsername: pppoeUser,
         ...(pppoePass ? { pppoePasswordEncrypted: pppoePass } : {}),
         ipAddress: device.ipAddress || null,
@@ -3249,7 +3333,7 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         isDefault: (device.wanProfiles || []).length === 0,
       };
       device.wanProfiles = [...(device.wanProfiles || []), pppProfile] as any;
-      await device.save();
+      await persistWanProfiles(device);
     }
     const raw = device.rawParameters || {};
     const lanCaps = detectDeviceHardwareLanPorts(device, raw);
@@ -3292,30 +3376,15 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         wan1LiveIp,
       });
 
-      const rawKeys = Object.keys(device?.rawParameters || {});
-      const confirmedPppKey = rawKeys.find(k => /WANConnectionDevice\.\d+\.WANPPPConnection\.\d+\./i.test(k));
-      let dynamicCustomerPath = '';
-      if (confirmedPppKey) {
-        const m = confirmedPppKey.match(/(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANPPPConnection\.\d+)/i);
-        if (m) dynamicCustomerPath = `${m[1]}.`;
-      }
-      if (!dynamicCustomerPath) {
-        dynamicCustomerPath = lanCaps.is2PortModel
-          ? 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.'
-          : 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.';
-      }
-      const cpePath = hydrated.cpeObjectPath || (hydrated.isProtected
-        ? 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.'
-        : dynamicCustomerPath);
+      // Which router connection this is comes from the router. Guessing here made edits go to the wrong connection.
+      const cpePath = hydrated.cpeObjectPath || '';
 
       const stableId = p._id ? String(p._id) : new Types.ObjectId().toString();
       if (
         !p._id ||
         p.name !== hydrated.name ||
-        p.cpeObjectPath !== cpePath ||
-        (hydrated.vlanId && p.vlanId !== hydrated.vlanId) ||
-        p.vlanMode !== hydrated.vlanMode ||
-        p.vlanEnabled !== hydrated.vlanEnabled
+        (p.cpeObjectPath || '') !== cpePath ||
+        (hydrated.vlanSource === 'router' && (p.vlanId !== hydrated.vlanId || p.vlanMode !== hydrated.vlanMode))
       ) {
         hasModifications = true;
       }
@@ -3329,8 +3398,7 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
         ...(p.pppoePassword ? { pppoePasswordEncrypted: p.pppoePassword } : {}),
         _id: Types.ObjectId.isValid(p._id) ? new Types.ObjectId(p._id) : new Types.ObjectId(),
       })) as any;
-      device.markModified('wanProfiles');
-      await device.save();
+      await persistWanProfiles(device);
     }
 
     return res.json({ success: true, profiles, wanProfiles: profiles, hardwareCapabilities: lanCaps });
@@ -3345,7 +3413,7 @@ operatorRouter.get('/devices/:id/wan/profiles', async (req: AuthenticatedRequest
 operatorRouter.get('/devices/:id/wan/profiles/:profileId', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id, profileId } = req.params;
-    const device = await Device.findOne({ $or: [{ _id: Types.ObjectId.isValid(id) ? id : undefined }, { serialNumber: id }] });
+    const device = await Device.findOne(getSafeDeviceQuery(id, new Types.ObjectId(req.tenantId)));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     let targetIdx = (device.wanProfiles || []).findIndex((p: any) => p._id && String(p._id) === profileId);
@@ -3360,6 +3428,7 @@ operatorRouter.get('/devices/:id/wan/profiles/:profileId', async (req: Authentic
     }
 
     const customer = await Customer.findOne({
+      tenantId: device.tenantId,
       $or: [
         { assignedDeviceId: device._id },
         ...(device.customerId ? [{ _id: device.customerId }] : []),
@@ -3427,7 +3496,7 @@ const handleAddWanProfile = async (req: AuthenticatedRequest, res: Response) => 
       secondaryDns = '',
     } = req.body;
 
-    const device = await Device.findOne({ $or: [{ _id: Types.ObjectId.isValid(id) ? id : undefined }, { serialNumber: id }] });
+    const device = await Device.findOne(getSafeDeviceQuery(id, new Types.ObjectId(req.tenantId)));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     if (!device.wanProfiles) device.wanProfiles = [];
@@ -3543,7 +3612,7 @@ const handleAddWanProfile = async (req: AuthenticatedRequest, res: Response) => 
         },
         queuedAt: new Date(),
         correlationId: req.correlationId || `wan_add_${Date.now()}`,
-      }).catch(() => null);
+      });
     }
 
     if (savedProfile.isDefault) {
@@ -3742,43 +3811,13 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
     device.markModified('wanProfiles');
     await device.save();
 
-    // COMMAND LOCK: If a high-priority command is actively sending/verifying, warn but still save locally
+    // Another change may be on its way to the router right now. This one still goes into the queue and is sent next.
     const inFlightCmd = await DeviceCommand.findOne({
       deviceId: device._id,
       action: { $nin: ['SUMMON_LIVE_POLL', 'GET_PARAMETERS', 'REFRESH_TELEMETRY'] },
       status: { $in: ['sending', 'verifying', 'applied_pending_verification'] },
+      sentAt: { $gte: new Date(Date.now() - 90_000) },
     });
-    if (inFlightCmd) {
-      const ageMs = Date.now() - new Date(inFlightCmd.sentAt || inFlightCmd.queuedAt).getTime();
-      if (ageMs < 90_000) {
-        // Profile is saved locally; TR-069 push will be queued but blocked until in-flight cmd resolves
-        return res.json({
-          success: true,
-          status: 'SAVED_LOCALLY_COMMAND_LOCKED',
-          message: `WAN Profile [${currentProfile.name}] saved. TR-069 delivery is queued — waiting for active command (${inFlightCmd.action}) to complete first.`,
-          profile: currentProfile,
-          wanProfiles: device.wanProfiles,
-          commandLocked: true,
-          activeCommandId: inFlightCmd._id,
-        });
-      }
-    }
-
-    // DEDUP: Cancel any existing queued/pending SET_WAN_CONFIG for this device
-    await DeviceCommand.updateMany(
-      {
-        deviceId: device._id,
-        action: 'SET_WAN_CONFIG',
-        status: { $in: ['pending', 'queued'] },
-      },
-      {
-        $set: {
-          status: 'canceled',
-          errorMessage: 'SUPERSEDED: Replaced by newer WAN edit request.',
-          completedAt: new Date(),
-        },
-      }
-    );
 
     // Freshness check: Check if device rawParameters is stale or un-polled (> 60s)
     const lastActive = device.lastInform || (device as any).lastGpvTimestamp || device.updatedAt;
@@ -3797,6 +3836,8 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
       : await buildDynamicTr098WanParams(currentProfile, device, device.rawParameters || {});
     const tr069Params = dynamicResult.params;
     const requiresAddObject = dynamicResult.requiresAddObject || (!editIsTr181 && !currentProfile.cpeObjectPath);
+    // Only an older change to this same connection is replaced; changes to other connections stay in the queue.
+    await supersedeCoveredCommands(device._id, device.tenantId, tr069Params.map((p) => p[0]), String(currentProfile._id || ''));
 
     let commandId: any = null;
     if (requiresAddObject || tr069Params.length > 0) {
@@ -3819,8 +3860,8 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
         },
         queuedAt: new Date(),
         correlationId: req.correlationId || `wan_edit_${Date.now()}`,
-      }).catch(() => null);
-      if (cmd) commandId = cmd._id;
+      });
+      commandId = cmd._id;
     }
 
     if (targetIdx === 0 || currentProfile.isDefault) {
@@ -3840,10 +3881,13 @@ const handleEditWanProfile = async (req: AuthenticatedRequest, res: Response) =>
       success: true,
       status: commandId ? 'SAVED_AND_QUEUED' : 'SAVED_LOCALLY',
       message: commandId
-        ? `WAN Profile [${currentProfile.name}] saved and queued for TR-069 delivery. Monitor Pending Updates for CPE verification.`
+        ? inFlightCmd
+          ? `WAN [${currentProfile.name}] is in the queue. It will be sent as soon as the change before it is finished.`
+          : `WAN [${currentProfile.name}] is in the queue for the router. See "Changes sent" for the result.`
         : `WAN Profile [${currentProfile.name}] saved locally (no TR-069 parameters to push).`,
       profile: hydratedEdited,
       wanProfiles: hydratedProfilesEdit,
+      waitingForOtherChange: Boolean(inFlightCmd),
       hardwareCapabilities: editCaps,
       commandId,
     });
@@ -3862,7 +3906,7 @@ operatorRouter.put('/devices/:id/wan', handleEditWanProfile);
 operatorRouter.post('/devices/:id/wan/profiles/:profileId/duplicate', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id, profileId } = req.params;
-    const device = await Device.findOne({ $or: [{ _id: Types.ObjectId.isValid(id) ? id : undefined }, { serialNumber: id }] });
+    const device = await Device.findOne(getSafeDeviceQuery(id, new Types.ObjectId(req.tenantId)));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     let targetProfile = (device.wanProfiles || []).find((p: any) => p._id && String(p._id) === profileId);
@@ -3880,8 +3924,8 @@ operatorRouter.post('/devices/:id/wan/profiles/:profileId/duplicate', async (req
       connectionType: orig.connectionType || 'PPPoE',
       serviceType: orig.serviceType || 'INTERNET',
       serviceUsage: orig.serviceUsage ? { ...orig.serviceUsage } : { internet: true },
-      vlanEnabled: orig.vlanEnabled !== undefined ? orig.vlanEnabled : true,
-      vlanId: (orig.vlanId || 100) + 1,
+      vlanEnabled: Boolean(orig.vlanId) && orig.vlanEnabled !== false,
+      vlanId: orig.vlanId || undefined,
       vlanPriority8021p: orig.vlanPriority8021p || 0,
       mtu: orig.mtu || 1492,
       natEnabled: orig.natEnabled !== undefined ? orig.natEnabled : true,
@@ -3917,7 +3961,7 @@ operatorRouter.post('/devices/:id/wan/profiles/:profileId/duplicate', async (req
 operatorRouter.post('/devices/:id/wan/sync-live', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const device = await Device.findOne({ $or: [{ _id: Types.ObjectId.isValid(id) ? id : undefined }, { serialNumber: id }] });
+    const device = await Device.findOne(getSafeDeviceQuery(id, new Types.ObjectId(req.tenantId)));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     // In TR-069, querying the branch object paths returns all existing instances without Fault 9005
@@ -3947,6 +3991,7 @@ operatorRouter.post('/devices/:id/wan/sync-live', async (req: AuthenticatedReque
     triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
 
     const customer = await Customer.findOne({
+      tenantId: device.tenantId,
       $or: [
         { assignedDeviceId: device._id },
         ...(device.customerId ? [{ _id: device.customerId }] : []),
@@ -3985,7 +4030,7 @@ operatorRouter.post('/devices/:id/wan/sync-live', async (req: AuthenticatedReque
 operatorRouter.delete('/devices/:id/wan/profiles/:profileId', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id, profileId } = req.params;
-    const device = await Device.findOne({ $or: [{ _id: Types.ObjectId.isValid(id) ? id : undefined }, { serialNumber: id }] });
+    const device = await Device.findOne(getSafeDeviceQuery(id, new Types.ObjectId(req.tenantId)));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
     // If device.wanProfiles is empty, discover dynamically from rawParameters
@@ -4079,7 +4124,7 @@ operatorRouter.delete('/devices/:id/wan/profiles/:profileId', async (req: Authen
     if (targetIdx === -1 && /ppp|internet|wan_2|wan2|customer/i.test(cleanProfId)) {
       targetIdx = (device.wanProfiles || []).findIndex((p: any) => 
         (p.serviceType === 'INTERNET' || p.connectionType === 'PPPoE' || p.name?.includes('INTERNET') || p.name?.includes('488') || p.name?.includes('480')) &&
-        !p.name?.includes('TR069') && p.serviceType !== 'TR069' && p.vlanId !== 100 && !p.isProtected
+        !p.name?.includes('TR069') && p.serviceType !== 'TR069' && !p.isProtected
       );
     }
 
@@ -4087,7 +4132,7 @@ operatorRouter.delete('/devices/:id/wan/profiles/:profileId', async (req: Authen
     if (targetIdx === -1 && device.wanProfiles && device.wanProfiles.length > 0) {
       const nonMgmt = device.wanProfiles
         .map((p: any, idx: number) => ({ p, idx }))
-        .filter(({ p }: any) => p.serviceType !== 'TR069' && !p.name?.includes('TR069') && p.vlanId !== 100 && !p.isProtected);
+        .filter(({ p }: any) => p.serviceType !== 'TR069' && !p.name?.includes('TR069') && !p.isProtected);
       if (nonMgmt.length === 1) {
         targetIdx = nonMgmt[0].idx;
       }
@@ -4120,8 +4165,10 @@ operatorRouter.delete('/devices/:id/wan/profiles/:profileId', async (req: Authen
       ));
 
       if (slotCandidates.length > 0) {
-        targetSlot = (cleanSlotMatch && slotCandidates.includes(cleanSlotMatch[1])) ? cleanSlotMatch[1] : slotCandidates[0];
-        removedName = cleanProfId || `Slot_${targetSlot}_WAN`;
+        if (cleanSlotMatch && slotCandidates.includes(cleanSlotMatch[1])) {
+          targetSlot = cleanSlotMatch[1];
+          removedName = cleanProfId || `Slot_${targetSlot}_WAN`;
+        }
       }
     }
 
@@ -4142,7 +4189,11 @@ operatorRouter.delete('/devices/:id/wan/profiles/:profileId', async (req: Authen
       targetSlot = cleanSlotMatch[1];
     }
     if (!targetSlot) {
-      targetSlot = '2';
+      return res.status(404).json({
+        success: false,
+        error: 'This WAN connection was not found on the router. Refresh the page and choose it again.',
+        code: 'WAN_NOT_FOUND',
+      });
     }
     if (!removedName) {
       removedName = cleanProfId || `WAN_Slot_${targetSlot}`;
@@ -4313,23 +4364,8 @@ operatorRouter.post('/devices/:id/wan/profiles/:profileId/commit', async (req: A
       }
     }
 
-    // DEDUP: Cancel any existing queued/pending SET_WAN_CONFIG for this device
-    await DeviceCommand.updateMany(
-      {
-        deviceId: device._id,
-        action: 'SET_WAN_CONFIG',
-        status: { $in: ['pending', 'queued'] },
-      },
-      {
-        $set: {
-          status: 'canceled',
-          errorMessage: 'SUPERSEDED: Replaced by newer WAN commit request.',
-          completedAt: new Date(),
-        },
-      }
-    );
-
     const tr069Params = await buildTr069WanParams(targetProfile, device);
+    await supersedeCoveredCommands(device._id, device.tenantId, tr069Params.map((p) => p[0]), String((targetProfile as any)._id || ''));
     const command = await DeviceCommand.create({
       tenantId: device.tenantId,
       deviceId: device._id,
@@ -4972,11 +5008,14 @@ operatorRouter.post('/devices/:id/scan-wifi', async (req: AuthenticatedRequest, 
  */
 operatorRouter.post('/devices/sync-fleet', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const synced = await CwmpService.syncAllPendingDevicesToFleet(req.tenantId);
+    const tenant = await Tenant.findById(req.tenantId);
+    if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found' });
+    const { claimed } = await claimOwnPendingDevices(tenant, req);
+    await reconcileFleetLiveness(new Types.ObjectId(req.tenantId));
     return res.json({
       success: true,
-      message: `Fleet discovery reconciliation completed. ${synced} active CPEs synchronized.`,
-      syncedCount: synced,
+      message: claimed > 0 ? `${claimed} new device(s) added to your inventory.` : 'Your inventory is up to date.',
+      syncedCount: claimed,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -4993,22 +5032,32 @@ operatorRouter.get('/pending-mappings', async (req: AuthenticatedRequest, res: R
     const pageNum = Math.max(1, parseInt(page as string, 10));
     const limitNum = Math.min(100, Math.max(1, parseInt(limit as string, 10)));
 
-    const query: any = {};
-    if (status && status !== 'ALL' && status !== 'undefined' && status !== 'null') {
-      query.status = status;
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found' });
+
+    const cleanSearch = search && search !== 'undefined' && search !== 'null' ? String(search).trim() : '';
+    const visible = await pendingMappingScope(tenant);
+    const conditions: any[] = [visible];
+    const cleanStatus = String(status || '').toUpperCase();
+    if (cleanStatus && !['ALL', 'UNDEFINED', 'NULL'].includes(cleanStatus)) {
+      conditions.push({ status: cleanStatus });
     }
 
-    if (search && search !== 'undefined' && search !== 'null') {
-      const s = String(search).trim();
-      if (s) {
-        query.$or = [
-          { serialNumber: new RegExp(s, 'i') },
-          { manufacturer: new RegExp(s, 'i') },
-          { productClass: new RegExp(s, 'i') },
-          { clientIp: new RegExp(s, 'i') },
-          { macAddress: new RegExp(s, 'i') },
-        ];
-      }
+    if (cleanSearch) {
+      const rx = new RegExp(escapeRegex(cleanSearch), 'i');
+      conditions.push({
+        $or: [{ serialNumber: rx }, { manufacturer: rx }, { productClass: rx }, { clientIp: rx }, { macAddress: rx }],
+      });
+    }
+    let query: any = { $and: conditions };
+    if (cleanSearch.length >= 6) {
+      // A router that never named its ISP is shown only to someone who types its complete serial number.
+      query = {
+        $or: [
+          query,
+          { serialNumber: new RegExp(`^${escapeRegex(cleanSearch)}$`, 'i'), status: 'PENDING', mappedTenantId: null },
+        ],
+      };
     }
 
     const [items, total, pendingCount, mappedCount] = await Promise.all([
@@ -5018,12 +5067,12 @@ operatorRouter.get('/pending-mappings', async (req: AuthenticatedRequest, res: R
         .limit(limitNum)
         .populate('mappedTenantId', 'name displayName slug'),
       PendingDeviceMapping.countDocuments(query),
-      PendingDeviceMapping.countDocuments({ status: 'PENDING' }),
-      PendingDeviceMapping.countDocuments({ status: 'MAPPED' }),
+      PendingDeviceMapping.countDocuments({ $and: [visible, { status: 'PENDING' }] }),
+      PendingDeviceMapping.countDocuments({ $and: [visible, { status: 'MAPPED' }] }),
     ]);
 
     const serials = items.map((i) => i.serialNumber);
-    const existingDevices = await Device.find({ serialNumber: { $in: serials } }).lean();
+    const existingDevices = await Device.find({ serialNumber: { $in: serials }, tenantId }).lean();
     const deviceMap = new Map<string, any>();
     for (const d of existingDevices) {
       deviceMap.set(d.serialNumber, d);
@@ -5084,75 +5133,19 @@ operatorRouter.get('/pending-mappings', async (req: AuthenticatedRequest, res: R
  */
 operatorRouter.post('/pending-mappings/:id/claim', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const tenantId = new Types.ObjectId(req.tenantId);
-    const tenant = await Tenant.findById(tenantId);
+    const tenant = await Tenant.findById(req.tenantId);
     if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found' });
 
     const pending = await PendingDeviceMapping.findById(req.params.id);
     if (!pending) return res.status(404).json({ success: false, error: 'Pending device not found' });
 
-    pending.status = 'MAPPED';
-    pending.mappedTenantId = tenant._id as any;
-    pending.mappedTenantSlug = tenant.slug;
-    pending.mappedAt = new Date();
-    await pending.save();
-
-    let device = await Device.findOne({ serialNumber: pending.serialNumber });
-    if (device) {
-      device.tenantId = tenant._id as any;
-      device.status = 'online';
-      await device.save();
-    } else {
-      device = await Device.create({
-        tenantId: tenant._id,
-        deviceIdStr: `dev_${Date.now()}_${pending.serialNumber.slice(-4)}`,
-        serialNumber: pending.serialNumber,
-        macAddress: pending.macAddress || `00:E0:${pending.clientIp?.split('.').map((p) => parseInt(p).toString(16).padStart(2, '0')).slice(-4).join(':') || '00:00:00:00'}`,
-        manufacturer: pending.manufacturer || 'Generic GPON',
-        modelName: pending.productClass || 'GPON-ONT',
-        hardwareVersion: pending.hardwareVersion || 'V1.0',
-        softwareVersion: pending.softwareVersion || 'V1.0.0',
-        protocol: 'TR-069',
-        status: 'online',
-        lastInform: new Date(),
-        ipAddress: pending.clientIp,
-        externalIpAddress: pending.clientIp,
-        opticalStatus: 'normal',
-        assigned: false,
-        rawParameters: {},
-        wanProfiles: [{
-          name: 'Internet_TR069',
-          connectionType: 'PPPoE',
-          serviceType: 'INTERNET',
-          status: 'Connected',
-        }],
-        wifi24: {
-          ssid: '',
-          password: '',
-          enabled: true,
-          channel: 6,
-          channelAuto: true,
-          bandwidthMhz: 20,
-          securityMode: 'WPA2-PSK',
-          txPowerPercent: 100,
-        },
-        wifi5g: {
-          ssid: '',
-          password: '',
-          enabled: true,
-          channel: 44,
-          channelAuto: true,
-          bandwidthMhz: 80,
-          securityMode: 'WPA2-PSK',
-          txPowerPercent: 100,
-        },
-      });
-    }
+    const result = await claimPendingDevice(pending, tenant, req);
+    if (!result.device) return res.status(409).json({ success: false, code: 'DEVICE_NOT_CLAIMABLE', error: result.error });
 
     return res.json({
       success: true,
-      message: `Device ${pending.serialNumber} successfully claimed and added to your fleet inventory.`,
-      device,
+      message: `Device ${pending.serialNumber} was added to your inventory.`,
+      device: result.device,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -5160,87 +5153,22 @@ operatorRouter.post('/pending-mappings/:id/claim', async (req: AuthenticatedRequ
 });
 
 /**
- * 8.0.6.4 Operator Claim All Pending / Network-Wide CPEs
+ * 8.0.6.4 Operator Claim All Pending CPEs that reported to this operator's own ACS address
  */
 operatorRouter.post('/pending-mappings/claim-all', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const tenantId = new Types.ObjectId(req.tenantId);
-    const tenant = await Tenant.findById(tenantId);
+    const tenant = await Tenant.findById(req.tenantId);
     if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found' });
 
-    // 1. Claim all pending mappings
-    const pendingItems = await PendingDeviceMapping.find();
-    for (const p of pendingItems) {
-      p.status = 'MAPPED';
-      p.mappedTenantId = tenant._id as any;
-      p.mappedTenantSlug = tenant.slug;
-      p.mappedAt = new Date();
-      await p.save();
-
-      let device = await Device.findOne({ serialNumber: p.serialNumber });
-      if (device) {
-        device.tenantId = tenant._id as any;
-        device.status = 'online';
-        await device.save();
-      } else {
-        await Device.create({
-          tenantId: tenant._id,
-          deviceIdStr: `dev_${Date.now()}_${p.serialNumber.slice(-4)}`,
-          serialNumber: p.serialNumber,
-          macAddress: p.macAddress || `00:E0:${p.clientIp?.split('.').map((x) => parseInt(x).toString(16).padStart(2, '0')).slice(-4).join(':') || '00:00:00:00'}`,
-          manufacturer: p.manufacturer || 'Generic GPON',
-          modelName: p.productClass || 'GPON-ONT',
-          hardwareVersion: p.hardwareVersion || 'V1.0',
-          softwareVersion: p.softwareVersion || 'V1.0.0',
-          protocol: 'TR-069',
-          status: 'online',
-          lastInform: new Date(),
-          ipAddress: p.clientIp,
-          externalIpAddress: p.clientIp,
-          opticalStatus: 'normal',
-          assigned: false,
-          rawParameters: {},
-          wanProfiles: [{
-            name: 'Internet_TR069',
-            connectionType: 'PPPoE',
-            serviceType: 'INTERNET',
-            status: 'Connected',
-          }],
-          wifi24: {
-            ssid: '',
-            password: '',
-            enabled: true,
-            channel: 6,
-            channelAuto: true,
-            bandwidthMhz: 20,
-            securityMode: 'WPA2-PSK',
-            txPowerPercent: 100,
-          },
-          wifi5g: {
-            ssid: '',
-            password: '',
-            enabled: true,
-            channel: 44,
-            channelAuto: true,
-            bandwidthMhz: 80,
-            securityMode: 'WPA2-PSK',
-            txPowerPercent: 100,
-          },
-        }).catch(() => {});
-      }
-    }
-
-    // 2. Also re-assign any orphan devices in DB to this tenant
-    const reassignRes = await Device.updateMany(
-      {},
-      { $set: { tenantId: tenant._id } }
-    );
+    const { claimed: claimedCount, skipped: skippedCount } = await claimOwnPendingDevices(tenant, req);
 
     return res.json({
       success: true,
-      message: `All discovered CPEs (${pendingItems.length}) and fleet devices (${reassignRes.modifiedCount}) assigned to ${tenant.name}.`,
-      claimedCount: pendingItems.length,
-      fleetCount: reassignRes.modifiedCount,
+      message:
+        `${claimedCount} device(s) added to your inventory.` +
+        (skippedCount ? ` ${skippedCount} skipped because they belong to another operator.` : ''),
+      claimedCount,
+      skippedCount,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -5593,7 +5521,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           (detectedBand === '5GHz' ? d.wifi5g?.password : d.wifi24?.password) ||
           (customerObj?.wanConfig?.wifiPassword || null);
 
-        const beaconVal = beaconKey ? rawParams[beaconKey] : (detectedBand === '5GHz' ? d.wifi5g?.securityMode : d.wifi24?.securityMode) || 'WPA2-PSK';
+        const beaconVal = beaconKey ? rawParams[beaconKey] : null;
         const statusKey = rawKeys.find((k) => new RegExp(`(WLANConfiguration\\.${idx}\\.Status$|Device\\.WiFi\\.SSID\\.${idx}\\.Status$)`, 'i').test(k));
         const statusRawVal = statusKey ? String(rawParams[statusKey] || '').toLowerCase() : '';
         const enableRawVal = enableKey ? rawParams[enableKey] : undefined;
@@ -5614,8 +5542,9 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           ssid: resolvedSsid ? String(resolvedSsid) : (detectedBand === '5GHz' ? (d.wifi5g?.ssid || 'Wi-Fi 5GHz') : (d.wifi24?.ssid || 'Wi-Fi 2.4GHz')),
           band: detectedBand,
           channel: !isNaN(chanVal as number) ? (chanVal as number) : null,
-          security: beaconVal || 'WPA2-PSK',
+          security: beaconVal || null,
           password: passVal || null,
+          passwordSource: passFromRaw ? 'router' : passVal ? 'saved' : null,
           status: isEnabled ? 'Active' : 'Disabled',
           sourcePaths: {
             ssidPath: ssidKey,
@@ -5765,7 +5694,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
       const isGe = bitRateVal ? bitRateVal.includes('1000') : isGeByModel;
       const portLabel = workspaceLanCaps.is2PortModel ? (portNum === 1 ? 'LAN 1 (GE - 1000M)' : 'LAN 2 (FE - 100M)') : `LAN ${portNum}`;
       const statusKey = rawKeys.find((k) => k.includes(`LANEthernetInterfaceConfig.${portNum}.Status`) || k.includes(`Ethernet.Interface.${portNum}.Status`));
-      const statusVal = statusKey ? rawParams[statusKey] : (portNum === 1 ? 'UP' : 'DOWN');
+      const statusVal = statusKey ? rawParams[statusKey] : 'NOT_REPORTED';
       const isUp = /^(?:up|connected|true|1)$/i.test(String(statusVal || '').trim());
 
       const explicitBoundWan = workspaceHydratedWans.find((p: any) =>
@@ -5880,14 +5809,14 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           lastTelemetryUpdate: device.lastInform || new Date(),
         },
         ratings: {
-          overallScore: overallHealthScore ?? 100,
-          pingHealth: pingScore != null ? `${pingScore}%` : '100%',
-          signalHealth: signalScore != null ? `${signalScore}%` : '100%',
-          hardwareHealth: hardwareScore != null ? `${hardwareScore}%` : '100%',
-          wanHealth: wanScore != null ? `${wanScore}%` : '100%',
-          wifiHealth: wifiScore != null ? `${wifiScore}%` : '100%',
-          opticalHealth: opticalScore != null ? `${opticalScore}%` : '100%',
-          quality: overallHealthScore != null ? (overallHealthScore >= 80 ? 'Excellent' : overallHealthScore >= 60 ? 'Good' : 'Fair') : 'Good',
+          overallScore: overallHealthScore ?? null,
+          pingHealth: pingScore != null ? `${pingScore}%` : null,
+          signalHealth: signalScore != null ? `${signalScore}%` : null,
+          hardwareHealth: hardwareScore != null ? `${hardwareScore}%` : null,
+          wanHealth: wanScore != null ? `${wanScore}%` : null,
+          wifiHealth: wifiScore != null ? `${wifiScore}%` : null,
+          opticalHealth: opticalScore != null ? `${opticalScore}%` : null,
+          quality: overallHealthScore != null ? (overallHealthScore >= 80 ? 'Excellent' : overallHealthScore >= 60 ? 'Good' : 'Fair') : 'INSUFFICIENT_DATA',
         },
         device: {
           _id: device._id,
@@ -5920,8 +5849,8 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           biasCurrentMa: d.opticalBiasCurrent != null ? d.opticalBiasCurrent : (d.biasCurrentMa != null ? d.biasCurrentMa : null),
           opticalVoltageV: d.opticalVoltage != null ? d.opticalVoltage : (d.opticalVoltageV != null ? d.opticalVoltageV : null),
           temperatureC: d.opticalTemperature != null ? d.opticalTemperature : (d.temperatureC != null ? d.temperatureC : null),
-          losStatus: rxDbm != null ? (rxDbm < -30 ? 'CRITICAL_LOS' : 'NORMAL') : 'NORMAL',
-          opticalAlarm: rxDbm != null ? (rxDbm < -27 ? 'HIGH_ATTENUATION_ALARM' : 'NONE') : 'NONE',
+          losStatus: rxDbm != null ? (rxDbm < -30 ? 'CRITICAL_LOS' : 'NORMAL') : 'UNKNOWN',
+          opticalAlarm: rxDbm != null ? (rxDbm < -27 ? 'HIGH_ATTENUATION_ALARM' : 'NONE') : 'UNKNOWN',
           source: sourceLabel,
           status: rxDbm != null ? 'LIVE' : 'NOT_RETURNED_BY_CPE',
           sourcePath: d.opticalTelemetrySourcePath || null,
@@ -5941,14 +5870,15 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
             status: primary24?.status || (d.wifi24?.enabled ? 'Active' : 'Disabled'),
             channel: primary24?.channel ?? d.wifi24?.channel ?? null,
             bandwidthMhz: d.wifi24?.bandwidthMhz || 20,
-            security: primary24?.security || d.wifi24?.securityMode || 'WPA2-PSK',
+            security: primary24?.security || null,
             password: primary24?.password || d.wifi24?.password || null,
+            passwordSource: primary24?.passwordSource || (d.wifi24?.password ? 'saved' : null),
             radioPath: primary24?.sourcePaths?.channelPath || 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.',
             sourcePaths: primary24?.sourcePaths || {},
             txPowerPercent: d.wifi24?.txPowerPercent || 100,
             connectedClients: connectedDevices.filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline' && (c.band === '2.4GHz' || c.interfaceType === '2.4GHz')).length,
-            noiseDbm: d.wifi24?.noiseDbm ?? -92,
-            signalQuality: d.wifi24?.signalQuality ?? (primary24?.ssid ? 'Good' : '—'),
+            noiseDbm: d.wifi24?.noiseDbm ?? null,
+            signalQuality: d.wifi24?.signalQuality ?? null,
             passwordConfigured: Boolean(
               primary24?.password ||
               d.wifi24?.password ||
@@ -5968,14 +5898,15 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
             status: isDualBandCapable ? (primary5g?.status || (d.wifi5g?.enabled ? 'Active' : 'Disabled')) : 'NOT_SUPPORTED',
             channel: isDualBandCapable ? (primary5g?.channel ?? d.wifi5g?.channel ?? null) : null,
             bandwidthMhz: isDualBandCapable ? (d.wifi5g?.bandwidthMhz || 80) : null,
-            security: isDualBandCapable ? (primary5g?.security || d.wifi5g?.securityMode || 'WPA2-PSK') : null,
+            security: isDualBandCapable ? (primary5g?.security || null) : null,
             password: isDualBandCapable ? (primary5g?.password || d.wifi5g?.password || null) : null,
+            passwordSource: isDualBandCapable ? (primary5g?.passwordSource || (d.wifi5g?.password ? 'saved' : null)) : null,
             radioPath: isDualBandCapable ? (primary5g?.sourcePaths?.channelPath || 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.') : null,
             sourcePaths: isDualBandCapable ? (primary5g?.sourcePaths || {}) : {},
             txPowerPercent: isDualBandCapable ? (d.wifi5g?.txPowerPercent || 100) : null,
             connectedClients: isDualBandCapable ? connectedDevices.filter((c: any) => c.connected !== false && c.active !== false && c.status !== 'Offline' && (c.band === '5GHz' || c.interfaceType === '5GHz')).length : 0,
-            noiseDbm: isDualBandCapable ? (d.wifi5g?.noiseDbm ?? -95) : null,
-            signalQuality: isDualBandCapable ? (d.wifi5g?.signalQuality ?? (primary5g?.ssid ? 'Excellent' : '—')) : '—',
+            noiseDbm: isDualBandCapable ? (d.wifi5g?.noiseDbm ?? null) : null,
+            signalQuality: isDualBandCapable ? (d.wifi5g?.signalQuality ?? null) : null,
             passwordConfigured: isDualBandCapable && Boolean(
               primary5g?.password ||
               d.wifi5g?.password ||
@@ -6000,9 +5931,12 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
             ip: wsPrimary?.ipAddress || realWanIp || 'Unassigned',
             pppoeUsername: wsPrimary?.pppoeUsername || realWanUser || null,
             pppoePassword: wsPrimary?.pppoePassword || '',
-            vlanId: wsPrimary?.vlanId ?? mainWanVlan,
+            vlanId: wsPrimary ? (wsPrimary.vlanId ?? null) : mainWanVlan,
+            vlanMode: wsPrimary?.vlanMode ?? null,
+            vlanSource: wsPrimary?.vlanSource ?? 'unknown',
             connectionType: wsPrimary?.connectionType || internetWan?.connectionType || 'PPPoE',
-            status: (wsPrimary?.status === 'Connected' || internetWan?.status === 'Connected' || device.status === 'online') ? 'Connected' : 'Disconnected',
+            status: device.status === 'online' ? (wsPrimary?.status || internetWan?.status || 'Unknown') : 'Disconnected',
+            vlanCheck: compareVlan(wsPrimary, customerObj?.wanConfig),
             subnetMask: wsPrimary?.subnetMask || realWanSubnet || internetWan?.subnetMask || null,
             gateway: wsPrimary?.gateway || realWanGateway || internetWan?.gateway || null,
             dns: wsPrimary?.dns || realWanDns || internetWan?.dns || null,
@@ -6116,17 +6050,19 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
 
           // Human-readable status label for Pending Updates tab
           const statusLabel: Record<string, string> = {
-            pending: 'Queued',
-            sending: 'In Progress',
-            sent: 'Sent to ONT',
-            verifying: 'Verifying on CPE',
-            applied_pending_verification: 'Applied — Awaiting Verification',
-            verified: 'Verified on CPE ✅',
-            verification_failed: 'Verification Failed ❌',
-            success: 'Completed ✅',
-            failed: 'Failed ❌',
-            timed_out: 'Timed Out',
-            expired: 'Expired',
+            pending: 'Waiting for router',
+            sending: 'Sending',
+            sent: 'Sending',
+            verifying: 'Checking in router',
+            applied_pending_verification: 'Accepted, checking',
+            verified: 'Checked in router',
+            verification_failed: 'Router has a different value',
+            success: 'Router accepted',
+            waiting_for_result: 'Test is running on the router',
+            waiting_for_wan_slot: 'Waiting for a WAN slot on the router',
+            failed: 'Router refused',
+            timed_out: 'No answer from router',
+            expired: 'Not sent in time',
             canceled: 'Cancelled',
             cancelled: 'Cancelled',
             rolled_back: 'Rolled Back',
@@ -6231,160 +6167,70 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
 });
 
 /**
- * 8.0.6 Execute Real Diagnostic Test (Ping, Traceroute, DNS, Speedtest)
+ * 8.0.6 Tests. "router" asks the customer's router to run the test, "server" runs it on this server.
  */
-operatorRouter.post('/devices/:id/diagnostics/run', async (req: AuthenticatedRequest, res: Response) => {
+const handleRunDiagnostic = async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const tenantId = new Types.ObjectId(req.tenantId);
-    const { id } = req.params;
-    const { type = 'ping', targetHost = '8.8.8.8', diagnosticType, parameters } = req.body;
-
-    const device = await Device.findOne(getSafeDeviceQuery(id, tenantId));
+    const body = req.body || {};
+    const device = await Device.findOne(getSafeDeviceQuery(req.params.id, new Types.ObjectId(req.tenantId)));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
-    const effectiveType = String(type || diagnosticType || 'ping').toLowerCase();
-    const effectiveHost = String(targetHost || parameters?.host || parameters?.domain || '8.8.8.8').trim();
-    const sanitizedHost = effectiveHost.replace(/[^a-zA-Z0-9.-]/g, '') || '8.8.8.8';
+    const requested = String(body.diagnosticType || body.type || 'ping').toLowerCase().replace(/^dns_lookup$/, 'dns');
+    const givenHost = body.targetHost || body.host || body.parameters?.host || body.parameters?.domain;
+    const host = cleanHost(givenHost) || (requested === 'dns' ? 'google.com' : '8.8.8.8');
 
-    let output = '';
-    let latency = 0;
-    let isSuccess = false;
-
-    if (effectiveType === 'ping') {
-      try {
-        const pingCmd = process.platform === 'win32'
-          ? `ping -n 3 -w 2000 ${sanitizedHost}`
-          : `ping -c 3 -W 2 ${sanitizedHost}`;
-        const stdout = await new Promise<string>((resolve, reject) => {
-          exec(pingCmd, { timeout: 8000 }, (err, out, stderrOut) => {
-            if (err && !out) return reject(new Error(stderrOut || err.message));
-            resolve(out || '');
-          });
-        });
-        output = stdout.trim();
-        isSuccess =
-          !/100(\.0+)?%\s*(packet\s*)?loss/i.test(output) &&
-          !/Destination host unreachable|100% loss|permission denied/i.test(output);
-        // Handle both BusyBox/Linux "min/avg/max = 12.1/14.5/18.2 ms" and Windows "Average = 14ms"
-        const busyboxMatch = output.match(/(?:min\/avg\/max(?:\/mdev)?|rtt[^=]*)\s*=\s*[\d.]+\/([\d.]+)\/[\d.]+/i);
-        const winMatch = output.match(/Average\s*=\s*([0-9.]+)\s*ms/i);
-        const singleMatch = output.match(/time[=<]\s*([0-9.]+)\s*ms/i);
-        latency = busyboxMatch ? parseFloat(busyboxMatch[1]) : winMatch ? parseFloat(winMatch[1]) : singleMatch ? parseFloat(singleMatch[1]) : 0;
-      } catch (pingErr: any) {
-        // If container ICMP raw sockets are restricted, run real TCP RTT reachability check to port 443/80/53
-        const tcpReachProbe = (hostToTest: string, port: number): Promise<number | null> =>
-          new Promise((resolve) => {
-            const started = Date.now();
-            const sock = net.createConnection({ host: hostToTest, port, timeout: 2500 }, () => {
-              const rtt = Date.now() - started;
-              sock.destroy();
-              resolve(rtt);
-            });
-            sock.on('error', () => { sock.destroy(); resolve(null); });
-            sock.on('timeout', () => { sock.destroy(); resolve(null); });
-          });
-
-        const tcpRtt = (await tcpReachProbe(sanitizedHost, 443)) ?? (await tcpReachProbe(sanitizedHost, 80)) ?? (await tcpReachProbe(sanitizedHost, 53));
-        if (tcpRtt !== null) {
-          isSuccess = true;
-          latency = tcpRtt;
-          output = `ACS Reachability Probe to ${sanitizedHost}: OK (${tcpRtt} ms via TCP)\nNote: Container ICMP socket unavailable (${pingErr.message}); CPE TR-069 IPPingDiagnostics also queued.`;
-        } else {
-          output = `PING ${sanitizedHost} failed: ${pingErr.message}\nNote: CPE TR-069 IPPingDiagnostics queued if device is online.`;
-          isSuccess = false;
-          latency = 0;
-        }
+    if (body.from === 'server' || requested === 'dns') {
+      if (!['ping', 'traceroute', 'dns'].includes(requested)) {
+        return res.status(400).json({ success: false, error: 'This test runs on the router only.' });
       }
-    } else if (effectiveType === 'traceroute') {
-      try {
-        const traceCmd = process.platform === 'win32'
-          ? `tracert -d -h 6 -w 1000 ${sanitizedHost}`
-          : `traceroute -m 6 -w 1 ${sanitizedHost}`;
-        const stdout = await new Promise<string>((resolve, reject) => {
-          exec(traceCmd, { timeout: 10000 }, (err, out) => {
-            if (err && !out) return reject(err);
-            resolve(out || '');
-          });
-        });
-        output = stdout.trim();
-        isSuccess = true;
-        latency = 12.0;
-      } catch (traceErr: any) {
-        output = `Traceroute to ${sanitizedHost} failed: ${traceErr.message}`;
-        isSuccess = false;
-        latency = 0;
-      }
-    } else if (effectiveType === 'dns') {
-      try {
-        const dnsCmd = `nslookup ${sanitizedHost} 8.8.8.8`;
-        const stdout = await new Promise<string>((resolve, reject) => {
-          exec(dnsCmd, { timeout: 6000 }, (err, out) => {
-            if (err && !out) return reject(err);
-            resolve(out || '');
-          });
-        });
-        output = stdout.trim();
-        isSuccess = !output.includes("Can't find") && !output.includes("server can't find");
-        latency = 8.0;
-      } catch (dnsErr: any) {
-        output = `DNS lookup for ${sanitizedHost} failed: ${dnsErr.message}`;
-        isSuccess = false;
-        latency = 0;
-      }
-    } else {
-      isSuccess = true;
-      latency = 0;
-      output = `TR-143 DownloadDiagnostics speed test queued for CPE execution on ONT ${device.serialNumber}. Results will appear automatically after the device completes its diagnostic Inform cycle (8 DIAGNOSTICS COMPLETE).`;
+      const result = await runServerCheck(requested as 'ping' | 'traceroute' | 'dns', host);
+      await Device.updateOne(
+        { _id: device._id },
+        { $push: { diagnosticHistory: { $each: [result], $position: 0, $slice: 20 } } }
+      );
+      return res.json({ success: true, test: { id: null, type: requested, targetHost: host, state: 'done', result } });
     }
 
-    const diagEntry = {
-      type: effectiveType,
-      targetHost: sanitizedHost,
-      success: isSuccess,
-      rawOutput: output,
-      latencyAvgMs: latency,
-      hops: ['100.64.10.1', '103.15.22.1', sanitizedHost],
-      executedAt: new Date(),
-    };
-
-    if (!device.diagnosticHistory) device.diagnosticHistory = [];
-    device.diagnosticHistory.unshift(diagEntry as any);
-    if (device.diagnosticHistory.length > 20) device.diagnosticHistory.pop();
-
-    await device.save();
-
-    // Also queue TR-069 RUN_DIAGNOSTICS command for on-device execution
-    try {
-      await DeviceCommand.create({
-        tenantId,
-        deviceId: device._id,
-        serialNumber: device.serialNumber,
-        action: 'RUN_DIAGNOSTICS',
-        status: 'pending',
-        queuedAt: new Date(),
-        parameters: {
-          diagnosticType: effectiveType.toUpperCase(),
-          host: sanitizedHost,
-          count: 3,
-        },
-        requestedBy: {
-          userId: req.user!.id,
-          role: req.user!.role,
-          email: req.user!.email,
-        },
-        correlationId: `diag_${Date.now()}`,
-        rollbackOnFailure: false,
+    const type = normalizeRouterTest(requested);
+    if (!type) return res.status(400).json({ success: false, error: 'Unknown test. Use ping, traceroute, speedtest, wifi_survey or dns.' });
+    if (device.status !== 'online') {
+      return res.status(409).json({
+        success: false,
+        code: 'DEVICE_OFFLINE',
+        error: 'The router is offline, so it cannot run a test. Check its power and fibre first.',
       });
-      triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
-    } catch (cmdErr: any) {
-      console.warn('[Diagnostics] Notice queuing CPE diagnostic command:', cmdErr.message);
     }
+    const cmd = await RouterDiagnostics.start(
+      device,
+      type,
+      { host, count: body.count || body.parameters?.count },
+      { id: req.user!.id, role: req.user!.role, email: req.user!.email },
+      req.correlationId
+    );
+    return res.json({ success: true, test: RouterDiagnostics.view(cmd) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+};
+operatorRouter.post('/devices/:id/diagnostics/run', handleRunDiagnostic);
+operatorRouter.post('/devices/:id/diagnostics', handleRunDiagnostic);
+operatorRouter.post('/devices/:id/diagnostics/structured', handleRunDiagnostic);
 
-    return res.json({
-      success: true,
-      diagnostic: diagEntry,
-      result: diagEntry,
-    });
+operatorRouter.get('/devices/:id/diagnostics/:testId', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!Types.ObjectId.isValid(req.params.testId)) return res.status(404).json({ success: false, error: 'Test not found' });
+    const device = await Device.findOne(getSafeDeviceQuery(req.params.id, new Types.ObjectId(req.tenantId))).select('_id');
+    const cmd =
+      device &&
+      (await DeviceCommand.findOne({
+        _id: req.params.testId,
+        deviceId: device._id,
+        tenantId: new Types.ObjectId(req.tenantId),
+        action: 'RUN_DIAGNOSTICS',
+      }));
+    if (!cmd) return res.status(404).json({ success: false, error: 'Test not found' });
+    await RouterDiagnostics.expireIfOld(cmd);
+    return res.json({ success: true, test: RouterDiagnostics.view(cmd) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -6416,7 +6262,7 @@ operatorRouter.post('/devices/:id/actions/:action', async (req: AuthenticatedReq
     } else if (action.toLowerCase() === 'reboot') {
       commandAction = 'REBOOT_DEVICE';
     } else if (action.toLowerCase() === 'sync' || action.toLowerCase() === 'refresh') {
-      commandAction = 'RUN_DIAGNOSTICS';
+      commandAction = 'SUMMON_LIVE_POLL';
     }
 
     // Deduplication: Cancel existing pending commands for same device/action
@@ -6682,7 +6528,7 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
     const cycleDays = Number(catalogPlan?.billingCycleDays || 30);
     const renewalDate = endDate ? new Date(endDate) : new Date(Date.now() + cycleDays * 86400000);
     const activationDate = startDate ? new Date(startDate) : new Date();
-    const parsedVlan = vlanId !== undefined && vlanId !== '' && !isNaN(Number(vlanId)) ? Number(vlanId) : ((device as any).wanVlan || 100);
+    const parsedVlan = vlanId !== undefined && vlanId !== '' && !isNaN(Number(vlanId)) ? Number(vlanId) : (Number((device as any).wanVlan) || undefined);
 
     const customer = await Customer.create({
       tenantId,
@@ -6691,13 +6537,7 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
       fullName: fullName.trim(),
       phone: `+91${cleanPhone.slice(-10)}`,
       email: email ? String(email).trim().toLowerCase() : `${cleanPhone.slice(-10)}@customer.${process.env.BASE_DOMAIN || 'isp.local'}`,
-      address: address || {
-        door: 'Flat 101',
-        street: 'Main Road',
-        city: 'Hyderabad',
-        state: 'Telangana',
-        pincode: '500081',
-      },
+      address: address || {},
       servicePlan: {
         planId: catalogPlan ? String(catalogPlan._id) : `plan_${downloadSpeedMbps || 100}mbps`,
         name: catalogPlan?.name || planName || 'Fiber Express 100 Mbps Unlimited',
@@ -6712,11 +6552,10 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
       },
       wanConfig: {
         connectionType: 'PPPoE',
-        pppoeUsername: pppoeUsername || `${accountNumber.toLowerCase()}@${process.env.ISP_REALM || 'isp'}`,
-        pppoePasswordEncrypted: pppoePassword ? Buffer.from(pppoePassword).toString('base64') : Buffer.from('internet123').toString('base64'),
-        vlanId: parsedVlan,
-        vlanMode: parsedVlan > 0 ? 'TAG' : 'UNTAG',
-        vlanEnabled: parsedVlan > 0,
+        pppoeUsername: pppoeUsername || '',
+        ...(pppoePassword ? { pppoePasswordEncrypted: Buffer.from(String(pppoePassword)).toString('base64') } : {}),
+        ...(parsedVlan === undefined ? {} : { vlanId: parsedVlan, vlanMode: parsedVlan > 0 ? 'TAG' : 'UNTAG' }),
+        ...(parsedVlan === undefined ? {} : { vlanEnabled: parsedVlan > 0 }),
         dnsPrimary: '8.8.8.8',
         dnsSecondary: '1.1.1.1',
       },
@@ -6728,27 +6567,13 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
     if (catalogPlan) {
       await CustomerPlan.updateOne({ _id: catalogPlan._id }, { $inc: { activeSubscribersCount: 1 } });
     }
-    if (parsedVlan > 0 && !(device as any).wanVlan) {
+    if (parsedVlan && !(device as any).wanVlan) {
       (device as any).wanVlan = parsedVlan;
     }
 
     // Bind device to customer
     device.customerId = customer._id;
     device.assigned = true;
-    
-    // Update device WAN profile with subscriber's PPPoE info
-    if (pppoeUsername) {
-      device.wanProfiles = [
-        {
-          name: 'Internet_PPPoE',
-          connectionType: 'PPPoE',
-          vlanId: vlanId || 100,
-          serviceType: 'INTERNET',
-          pppoeUsername,
-          status: 'Connected',
-        },
-      ];
-    }
     
     await device.save();
 
@@ -6777,7 +6602,10 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
       correlationId: req.correlationId || `cust_create_${Date.now()}`,
     });
 
-    return res.status(201).json({ success: true, customer, device });
+    // The PPPoE login typed here has to reach the router, otherwise the customer has no internet.
+    const routerUpdate = pppoeUsername ? await sendCustomerWanToRouter(customer, String(pppoePassword || '').trim(), req) : undefined;
+
+    return res.status(201).json({ success: true, customer, device, ...(routerUpdate ? { routerUpdate } : {}) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -6836,26 +6664,6 @@ operatorRouter.post('/devices/:id/block-client', async (req: AuthenticatedReques
       deviceId: req.params.id,
       action,
       parameters: { mac },
-      user: req.user!,
-      correlationId: req.correlationId!,
-    });
-
-    return res.json({ success: true, result });
-  } catch (error: any) {
-    return res.status(400).json({ success: false, error: error.message });
-  }
-});
-
-/**
- * 8.5 Remote Diagnostics (Ping, Traceroute, Speedtest)
- */
-operatorRouter.post('/devices/:id/diagnostics', async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const result = await DeviceManagementService.queueAndExecuteCommand({
-      tenantId: req.tenantId!,
-      deviceId: req.params.id,
-      action: 'RUN_DIAGNOSTICS',
-      parameters: req.body,
       user: req.user!,
       correlationId: req.correlationId!,
     });
@@ -7119,9 +6927,9 @@ operatorRouter.get('/network/nodes', async (req: AuthenticatedRequest, res: Resp
     if (search) {
       const s = String(search).trim();
       query.$or = [
-        { nodeCode: new RegExp(s, 'i') },
-        { name: new RegExp(s, 'i') },
-        { 'location.address': new RegExp(s, 'i') },
+        { nodeCode: new RegExp(escapeRegex(s), 'i') },
+        { name: new RegExp(escapeRegex(s), 'i') },
+        { 'location.address': new RegExp(escapeRegex(s), 'i') },
       ];
     }
 
@@ -7273,8 +7081,8 @@ operatorRouter.get('/network/segments', async (req: AuthenticatedRequest, res: R
     if (search) {
       const s = String(search).trim();
       query.$or = [
-        { cableCode: new RegExp(s, 'i') },
-        { name: new RegExp(s, 'i') },
+        { cableCode: new RegExp(escapeRegex(s), 'i') },
+        { name: new RegExp(escapeRegex(s), 'i') },
       ];
     }
 
@@ -7639,9 +7447,9 @@ operatorRouter.get('/plans/catalog', async (req: AuthenticatedRequest, res: Resp
     if (search && String(search).trim()) {
       const s = String(search).trim();
       query.$or = [
-        { name: new RegExp(s, 'i') },
-        { code: new RegExp(s, 'i') },
-        { description: new RegExp(s, 'i') },
+        { name: new RegExp(escapeRegex(s), 'i') },
+        { code: new RegExp(escapeRegex(s), 'i') },
+        { description: new RegExp(escapeRegex(s), 'i') },
       ];
     }
 
@@ -8487,7 +8295,7 @@ operatorRouter.post('/automation-rules', async (req: AuthenticatedRequest, res: 
 
 operatorRouter.patch('/automation-rules/:id/toggle', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const rule = await AutomationRule.findById(req.params.id);
+    const rule = await AutomationRule.findOne({ _id: req.params.id, tenantId: new Types.ObjectId(req.tenantId) });
     if (!rule) return res.status(404).json({ success: false, error: 'Rule not found' });
     rule.isActive = !rule.isActive;
     await rule.save();
@@ -8649,28 +8457,8 @@ operatorRouter.get('/reconciliation/audit', async (req: AuthenticatedRequest, re
 });
 
 /**
- * Part 2.3: Structured Diagnostics & Network Health Scoring
+ * Network Health Scoring
  */
-operatorRouter.post('/devices/:id/diagnostics/structured', async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const { diagnosticType, parameters } = req.body;
-    if (!diagnosticType) {
-      return res.status(400).json({ success: false, error: 'diagnosticType is required (PING | TRACEROUTE | DNS_LOOKUP | SPEEDTEST | OPTICAL_READ | WIFI_SURVEY)' });
-    }
-
-    const result = await DiagnosticsService.runDiagnostic({
-      tenantId: req.tenantId!,
-      deviceId: req.params.id,
-      diagnosticType,
-      parameters: parameters || {},
-    });
-
-    return res.json({ success: true, result });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
-});
-
 operatorRouter.get('/devices/:id/health-score', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const score = await NetworkHealthService.calculateDeviceHealth(req.tenantId!, req.params.id);
@@ -8873,8 +8661,7 @@ operatorRouter.get('/billing/invoices/:id/download', async (req: AuthenticatedRe
         amount: Number(
           fallbackCust.servicePlan?.lastPaymentAmount ||
             fallbackCust.servicePlan?.price ||
-            fallbackCust.servicePlan?.monthlyFee ||
-            699
+            fallbackCust.servicePlan?.monthlyFee || 0
         ),
       });
       res.setHeader('Content-Type', 'text/html');
@@ -9003,32 +8790,6 @@ operatorRouter.post('/settings/whatsapp/pairing-code', async (req: Authenticated
   }
 });
 
-operatorRouter.post('/settings/whatsapp/confirm-scan', async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const { phone = '', deviceInfo = 'WhatsApp Web Client for Operator NOC' } = req.body;
-    const session = await WhatsAppService.confirmTenantPairing(req.tenantId!, phone, deviceInfo);
-
-    await recordAuditLog({
-      tenantId: new Types.ObjectId(req.tenantId),
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'OPERATOR_WHATSAPP_PAIRED',
-      targetResource: 'Tenant',
-      targetId: req.tenantId!,
-      correlationId: req.correlationId || `wa_op_${Date.now()}`,
-    });
-
-    return res.json({
-      success: true,
-      message: `WhatsApp Web session paired successfully for operator ${phone}`,
-      whatsapp: session,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
-});
-
 operatorRouter.post('/settings/whatsapp/disconnect', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const session = await WhatsAppService.disconnectTenantSession(req.tenantId!);
@@ -9051,6 +8812,41 @@ operatorRouter.get('/payments/gateways', async (req: AuthenticatedRequest, res: 
   try {
     const gateways = await PaymentGatewayService.getTenantGateways(req.tenantId!);
     return res.json({ success: true, gateways });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.get('/payments/upi', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenant = await Tenant.findById(req.tenantId).select('upiId').lean();
+    return res.json({ success: true, upiId: tenant?.upiId || '' });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.put('/payments/gateways/upi', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const upiId = String(req.body?.upiId || '').trim();
+    if (upiId && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}$/.test(upiId)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid UPI ID, for example yourisp@okhdfcbank.' });
+    }
+    const before = await Tenant.findById(req.tenantId).select('upiId').lean();
+    await Tenant.updateOne({ _id: req.tenantId }, upiId ? { $set: { upiId } } : { $unset: { upiId: 1 } });
+    await recordAuditLog({
+      tenantId: req.tenantId,
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'UPI_ID_UPDATED',
+      targetResource: 'Tenant',
+      targetId: String(req.tenantId),
+      beforeState: { upiId: before?.upiId },
+      afterState: { upiId },
+      correlationId: req.correlationId || `upi_${Date.now()}`,
+    });
+    return res.json({ success: true, upiId });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -9134,11 +8930,14 @@ operatorRouter.post('/payments/transactions/:id/sync', async (req: Authenticated
     const txn = await ReconciliationService.syncTransactionStatus(
       req.tenantId!,
       req.params.id,
-      req.body.status
+      { id: req.user!.id, email: req.user!.email, role: req.user!.role },
+      typeof req.body?.received === 'boolean'
+        ? { received: req.body.received, reference: req.body.reference }
+        : undefined
     );
-    return res.json({ success: true, transaction: txn, message: 'Transaction status synchronized.' });
+    return res.json({ success: true, transaction: txn, message: `Payment status: ${txn.status}` });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(400).json({ success: false, error: error.message });
   }
 });
 
@@ -9423,7 +9222,7 @@ operatorRouter.get('/tr069/tasks', async (req: AuthenticatedRequest, res: Respon
     }
 
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const rx = new RegExp(escapeRegex(String(search).trim()), 'i');
       query.$or = [{ action: rx }, { errorMessage: rx }, { cwmpRequestId: rx }];
     }
 
@@ -9476,7 +9275,7 @@ operatorRouter.get('/tr069/informs', async (req: AuthenticatedRequest, res: Resp
       query.faultCode = { $exists: true, $ne: null };
     }
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const rx = new RegExp(escapeRegex(String(search).trim()), 'i');
       query.$or = [{ serialNumber: rx }, { rpcMethod: rx }, { faultCode: rx }, { faultString: rx }];
     }
 

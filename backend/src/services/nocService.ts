@@ -855,10 +855,15 @@ export class NocService {
 
   static async getOrCreateScheduler(tenantId: Types.ObjectId | string) {
     const tId = typeof tenantId === 'string' ? new Types.ObjectId(tenantId) : tenantId;
-    let cfg = await NocSchedulerConfig.findOne({ tenantId: tId });
-    if (!cfg) {
-      cfg = await NocSchedulerConfig.create({ tenantId: tId });
+    const existing = await NocSchedulerConfig.findOne({ tenantId: tId });
+    if (existing) return existing;
+    try {
+      return await NocSchedulerConfig.create({ tenantId: tId });
+    } catch (error: any) {
+      // Another request created it at the same moment.
+      const created = error?.code === 11000 ? await NocSchedulerConfig.findOne({ tenantId: tId }) : null;
+      if (created) return created;
+      throw error;
     }
-    return cfg;
   }
 }

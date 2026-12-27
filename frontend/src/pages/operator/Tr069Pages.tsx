@@ -32,6 +32,8 @@ import { Card } from '../../components/ui/Card.js';
 import { api } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
+import { formatDbm } from '../../utils/format.js';
+import { toast } from '../../components/ui/Feedback.js';
 
 /* ============================================================================
  * 1. TR-069 Overview (/operator/tr069/overview)
@@ -94,7 +96,7 @@ export const Tr069Overview: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="TR-069 / CWMP ACS Overview"
+      title="ACS overview"
       subtitle="TR-069 Issue 1 Amendment 1 & Amendment 4 (CWMP v1.0 / v1.1 / v1.2 / v1.3) Engine"
       breadcrumbs={[{ label: 'TR-069' }, { label: 'Overview' }]}
       cwmpOnline={cwmpStats ? cwmpStats.status !== 'offline' : undefined}
@@ -144,8 +146,8 @@ export const Tr069Overview: React.FC = () => {
           <Card className="lg:col-span-7 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-semibold text-[#0F172A]">Active CWMP ACS Endpoints</h3>
-                <p className="text-xs text-[#64748B]">
+                <h3 className="text-sm font-semibold text-slate-900">Active CWMP ACS Endpoints</h3>
+                <p className="text-xs text-slate-500">
                   Configure on subscriber ONTs — supports HTTP Digest/Basic auth &amp; dynamic Connection Request
                 </p>
               </div>
@@ -158,21 +160,21 @@ export const Tr069Overview: React.FC = () => {
               {endpoints.map((ep) => (
                 <div
                   key={ep.key}
-                  className="flex items-center justify-between bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2.5"
+                  className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5"
                 >
                   <div className="min-w-0 pr-3">
-                    <p className="text-[11px] font-semibold text-[#64748B]">{ep.label}</p>
-                    <p className="text-xs font-mono text-[#0F172A] truncate">{ep.url}</p>
+                    <p className="text-xs font-semibold text-slate-500">{ep.label}</p>
+                    <p className="text-xs font-mono text-slate-900 truncate">{ep.url}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleCopy(ep.url, ep.key)}
-                    className="px-2.5 py-1 text-xs font-medium bg-white border border-[#E2E8F0] rounded-md hover:border-[#2563EB] flex items-center space-x-1 shrink-0"
+                    className="px-2.5 py-1 text-xs font-medium bg-white border border-slate-200 rounded-md hover:border-brand-600 flex items-center space-x-1 shrink-0"
                   >
                     {copiedKey === ep.key ? (
-                      <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
                     ) : (
-                      <Copy className="w-3.5 h-3.5 text-[#64748B]" />
+                      <Copy className="w-3.5 h-3.5 text-slate-500" />
                     )}
                     <span>{copiedKey === ep.key ? 'Copied' : 'Copy'}</span>
                   </button>
@@ -182,8 +184,8 @@ export const Tr069Overview: React.FC = () => {
           </Card>
 
           <Card className="lg:col-span-5 p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-[#0F172A]">TR-069 Protocol &amp; Operations Launchpad</h3>
-            <p className="text-xs text-[#64748B]">
+            <h3 className="text-sm font-semibold text-slate-900">TR-069 Protocol &amp; Operations Launchpad</h3>
+            <p className="text-xs text-slate-500">
               CWMP v1.0 strict session fallback, v1.1 GPN/GPV/SPV &amp; v1.3 (cwmp-1-2) RPCs (`AutonomousTransferComplete`, `ScheduleDownload`, `CancelTransfer`, `GetAllQueuedTransfers`, `ChangeDUState`).
             </p>
             <div className="grid grid-cols-2 gap-2.5 pt-1">
@@ -199,13 +201,13 @@ export const Tr069Overview: React.FC = () => {
                     key={item.path}
                     type="button"
                     onClick={() => navigate(item.path)}
-                    className="p-3 text-left rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-[#EFF6FF] hover:border-[#BFDBFE] transition flex items-center justify-between"
+                    className="p-3 text-left rounded-xl border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-200 transition flex items-center justify-between"
                   >
-                    <span className="flex items-center space-x-2 text-xs font-semibold text-[#0F172A]">
-                      <Icon className="w-4 h-4 text-[#2563EB]" />
+                    <span className="flex items-center space-x-2 text-xs font-semibold text-slate-900">
+                      <Icon className="w-4 h-4 text-brand-600" />
                       <span>{item.label}</span>
                     </span>
-                    <ArrowRight className="w-3.5 h-3.5 text-[#94A3B8]" />
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
                   </button>
                 );
               })}
@@ -295,7 +297,7 @@ export const Tr069RemoteActions: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="TR-069 Remote Actions"
+      title="Remote actions"
       subtitle="Dispatch live CWMP Connection Requests, parameter syncs, diagnostics, reboot, and recovery RPCs"
       breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Remote Actions' }]}
     >
@@ -304,12 +306,12 @@ export const Tr069RemoteActions: React.FC = () => {
           <div
             className={`px-4 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between ${
               feedback.type === 'success'
-                ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
-                : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-rose-50 border-rose-200 text-rose-700'
             }`}
           >
             <span>{feedback.text}</span>
-            <button type="button" onClick={() => setFeedback(null)} className="text-xs font-bold">
+            <button type="button" onClick={() => setFeedback(null)} className="text-xs font-semibold">
               Dismiss
             </button>
           </div>
@@ -318,13 +320,13 @@ export const Tr069RemoteActions: React.FC = () => {
         <Card className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex flex-1 flex-wrap items-center gap-3">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter device..."
-                className="pl-8 pr-3 py-1.5 text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg w-48 focus:outline-none focus:border-[#2563EB]"
+                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg w-48 focus:outline-none focus:border-brand-600"
               />
             </div>
 
@@ -332,7 +334,7 @@ export const Tr069RemoteActions: React.FC = () => {
               value={selectedId}
               onChange={(e) => setSelectedId(e.target.value)}
               disabled={isLoading || filteredDevices.length === 0}
-              className="px-3 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] min-w-[260px] focus:outline-none focus:border-[#2563EB]"
+              className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 min-w-[260px] focus:outline-none focus:border-brand-600"
             >
               {filteredDevices.length === 0 ? (
                 <option value="">No ONTs available</option>
@@ -351,7 +353,7 @@ export const Tr069RemoteActions: React.FC = () => {
               <Badge variant={selectedDevice.status === 'online' ? 'success' : 'danger'} dot>
                 {selectedDevice.status}
               </Badge>
-              <span className="text-xs text-[#64748B] font-mono">
+              <span className="text-xs text-slate-500 font-mono">
                 {selectedDevice.modelName || selectedDevice.manufacturer}
               </span>
             </div>
@@ -361,10 +363,10 @@ export const Tr069RemoteActions: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <Card className="p-4 space-y-3">
             <div className="flex items-center space-x-2">
-              <Radio className="w-4 h-4 text-[#2563EB]" />
-              <h3 className="text-sm font-semibold text-[#0F172A]">Summon &amp; Session Wakeup</h3>
+              <Radio className="w-4 h-4 text-brand-600" />
+              <h3 className="text-sm font-semibold text-slate-900">Summon &amp; Session Wakeup</h3>
             </div>
-            <p className="text-xs text-[#64748B]">
+            <p className="text-xs text-slate-500">
               Trigger HTTP Connection Request to wake the ONT immediately for queued CWMP RPCs.
             </p>
             <Button
@@ -381,10 +383,10 @@ export const Tr069RemoteActions: React.FC = () => {
 
           <Card className="p-4 space-y-3">
             <div className="flex items-center space-x-2">
-              <RefreshCw className="w-4 h-4 text-[#10B981]" />
-              <h3 className="text-sm font-semibold text-[#0F172A]">Full Parameter Refresh (GPV)</h3>
+              <RefreshCw className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-sm font-semibold text-slate-900">Full Parameter Refresh (GPV)</h3>
             </div>
-            <p className="text-xs text-[#64748B]">
+            <p className="text-xs text-slate-500">
               Re-read DeviceInfo, WAN connections, optical RX/TX, Wi-Fi SSIDs, and connected hosts.
             </p>
             <Button
@@ -405,10 +407,10 @@ export const Tr069RemoteActions: React.FC = () => {
 
           <Card className="p-4 space-y-3">
             <div className="flex items-center space-x-2">
-              <Globe className="w-4 h-4 text-[#8B5CF6]" />
-              <h3 className="text-sm font-semibold text-[#0F172A]">Sync Live WAN Profiles</h3>
+              <Globe className="w-4 h-4 text-violet-500" />
+              <h3 className="text-sm font-semibold text-slate-900">Sync Live WAN Profiles</h3>
             </div>
-            <p className="text-xs text-[#64748B]">
+            <p className="text-xs text-slate-500">
               Query TR-098 / TR-181 WAN connection instances and PPPoE/IPoE/VLAN link parameters.
             </p>
             <Button
@@ -425,10 +427,10 @@ export const Tr069RemoteActions: React.FC = () => {
 
           <Card className="p-4 space-y-3">
             <div className="flex items-center space-x-2">
-              <Wifi className="w-4 h-4 text-[#0891B2]" />
-              <h3 className="text-sm font-semibold text-[#0F172A]">Scan Neighbor Wi-Fi Channels</h3>
+              <Wifi className="w-4 h-4 text-brand-700" />
+              <h3 className="text-sm font-semibold text-slate-900">Scan Neighbor Wi-Fi Channels</h3>
             </div>
-            <p className="text-xs text-[#64748B]">
+            <p className="text-xs text-slate-500">
               Request site interference scan across surrounding 2.4GHz and 5GHz APs.
             </p>
             <Button
@@ -445,15 +447,15 @@ export const Tr069RemoteActions: React.FC = () => {
 
           <Card className="p-4 space-y-3">
             <div className="flex items-center space-x-2">
-              <Activity className="w-4 h-4 text-[#2563EB]" />
-              <h3 className="text-sm font-semibold text-[#0F172A]">CPE IPPing Diagnostics</h3>
+              <Activity className="w-4 h-4 text-brand-600" />
+              <h3 className="text-sm font-semibold text-slate-900">CPE IPPing Diagnostics</h3>
             </div>
             <div className="flex items-center space-x-2">
               <input
                 type="text"
                 value={pingHost}
                 onChange={(e) => setPingHost(e.target.value)}
-                className="flex-1 px-2.5 py-1.5 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg font-mono"
+                className="flex-1 px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg font-mono"
                 placeholder="8.8.8.8"
               />
               <Button
@@ -465,7 +467,7 @@ export const Tr069RemoteActions: React.FC = () => {
                   runAction('PingDiag', () =>
                     api.post(`/operator/devices/${selectedDevice._id}/diagnostics/run`, {
                       type: 'ping',
-                      host: pingHost.trim(),
+                      targetHost: pingHost.trim(),
                       count: 4,
                     })
                   )
@@ -476,12 +478,12 @@ export const Tr069RemoteActions: React.FC = () => {
             </div>
           </Card>
 
-          <Card className="p-4 space-y-3 border-[#FECACA]">
+          <Card className="p-4 space-y-3 border-rose-200">
             <div className="flex items-center space-x-2">
-              <AlertTriangle className="w-4 h-4 text-[#EF4444]" />
-              <h3 className="text-sm font-semibold text-[#B91C1C]">Critical Recovery RPCs</h3>
+              <AlertTriangle className="w-4 h-4 text-rose-600" />
+              <h3 className="text-sm font-semibold text-rose-700">Critical Recovery RPCs</h3>
             </div>
-            <p className="text-xs text-[#64748B]">
+            <p className="text-xs text-slate-500">
               Service-impacting RPCs require explicit confirmation before dispatch.
             </p>
             <div className="flex items-center space-x-2">
@@ -518,14 +520,14 @@ export const Tr069RemoteActions: React.FC = () => {
         subtitle={selectedDevice ? `${selectedDevice.serialNumber} (${selectedDevice.macAddress})` : ''}
       >
         <div className="space-y-4">
-          <p className="text-xs text-[#334155]">
+          <p className="text-xs text-slate-700">
             {confirmModal === 'factory-reset'
               ? 'This sends TR-069 FactoryReset, erasing subscriber Wi-Fi & WAN configuration unless re-provisioned via ZTP.'
               : 'This sends TR-069 Reboot and will temporarily disconnect the subscriber session.'}
           </p>
           {confirmModal === 'factory-reset' && (
             <div>
-              <label className="block text-xs font-semibold text-[#B91C1C] mb-1">
+              <label className="block text-xs font-semibold text-rose-700 mb-1">
                 Type CONFIRM to authorize Factory Reset
               </label>
               <input
@@ -533,7 +535,7 @@ export const Tr069RemoteActions: React.FC = () => {
                 value={confirmText}
                 onChange={(e) => setConfirmText(e.target.value)}
                 placeholder="CONFIRM"
-                className="w-full px-3 py-2 text-xs border border-[#FECACA] rounded-lg font-mono focus:outline-none focus:border-[#EF4444]"
+                className="w-full px-3 py-2 text-xs border border-rose-200 rounded-lg font-mono focus:outline-none focus:border-rose-600"
               />
             </div>
           )}
@@ -639,14 +641,14 @@ export const Tr069ParameterExplorer: React.FC = () => {
     },
     {
       header: 'TR-069 Parameter Path',
-      accessor: (r) => <span className="font-mono text-[11px] text-[#0F172A] break-all">{r.path}</span>,
+      accessor: (r) => <span className="font-mono text-xs text-slate-900 break-all">{r.path}</span>,
       sortValue: (r) => r.path,
     },
     {
       header: 'Value',
       accessor: (r) => (
-        <span className="font-mono text-[11px] text-[#334155] break-all">
-          {r.value || <span className="text-[#94A3B8]">—</span>}
+        <span className="font-mono text-xs text-slate-700 break-all">
+          {r.value || <span className="text-slate-400">—</span>}
         </span>
       ),
     },
@@ -661,10 +663,10 @@ export const Tr069ParameterExplorer: React.FC = () => {
             setCopiedPath(r.path);
             setTimeout(() => setCopiedPath(null), 1500);
           }}
-          className="p-1 text-[#64748B] hover:text-[#2563EB] rounded"
+          className="p-1 text-slate-500 hover:text-brand-600 rounded"
           title="Copy path"
         >
-          {copiedPath === r.path ? <Check className="w-3.5 h-3.5 text-[#10B981]" /> : <Copy className="w-3.5 h-3.5" />}
+          {copiedPath === r.path ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
         </button>
       ),
     },
@@ -673,7 +675,7 @@ export const Tr069ParameterExplorer: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="TR-069 Parameter Explorer"
+      title="Parameters"
       subtitle="Browse discovered TR-098 / TR-181 parameter trees without Fault 9005 speculative guessing"
       breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Parameter Explorer' }]}
       primaryAction={
@@ -685,7 +687,7 @@ export const Tr069ParameterExplorer: React.FC = () => {
       <DataTable
         title="Discovered Parameter Tree"
         subtitle={`${rows.length} parameters matching filter`}
-        headerIcon={<Terminal className="w-4 h-4 text-[#2563EB]" />}
+        headerIcon={<Terminal className="w-4 h-4 text-brand-600" />}
         columns={columns}
         data={rows}
         keyExtractor={(r) => r.path}
@@ -700,7 +702,7 @@ export const Tr069ParameterExplorer: React.FC = () => {
             <select
               value={selectedId}
               onChange={(e) => setSelectedId(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded-lg text-[#0F172A] max-w-[230px]"
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 max-w-[230px]"
             >
               {devices.map((d) => (
                 <option key={d._id} value={d._id}>
@@ -711,7 +713,7 @@ export const Tr069ParameterExplorer: React.FC = () => {
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded-lg text-[#334155]"
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
             >
               <option value="all">All Categories</option>
               <option value="DeviceInfo">DeviceInfo</option>
@@ -774,7 +776,7 @@ export const Tr069TaskHistory: React.FC = () => {
     {
       header: 'Timestamp',
       accessor: (t) => (
-        <span className="text-xs text-[#475569] tabular-nums whitespace-nowrap">
+        <span className="text-xs text-slate-600 tabular-nums whitespace-nowrap">
           {new Date(t.createdAt).toLocaleString('en-GB')}
         </span>
       ),
@@ -784,16 +786,16 @@ export const Tr069TaskHistory: React.FC = () => {
       header: 'Device (MAC / Serial)',
       accessor: (t) => (
         <div>
-          <p className="font-mono text-xs font-semibold text-[#0F172A]">
+          <p className="font-mono text-xs font-semibold text-slate-900">
             {t.deviceId?.serialNumber || '—'}
           </p>
-          <p className="font-mono text-[11px] text-[#64748B]">{t.deviceId?.macAddress || ''}</p>
+          <p className="font-mono text-xs text-slate-500">{t.deviceId?.macAddress || ''}</p>
         </div>
       ),
     },
     {
       header: 'RPC / Action',
-      accessor: (t) => <span className="font-semibold text-[#0F172A]">{t.action}</span>,
+      accessor: (t) => <span className="font-semibold text-slate-900">{t.action}</span>,
       sortValue: (t) => t.action || '',
     },
     {
@@ -817,7 +819,7 @@ export const Tr069TaskHistory: React.FC = () => {
     {
       header: 'Details / Fault',
       accessor: (t) => (
-        <span className="text-xs text-[#64748B] max-w-[300px] block truncate">
+        <span className="text-xs text-slate-500 max-w-[300px] block truncate">
           {t.errorMessage || (t.completedAt ? `Completed ${new Date(t.completedAt).toLocaleTimeString('en-GB')}` : 'Queued for CPE session')}
         </span>
       ),
@@ -827,7 +829,7 @@ export const Tr069TaskHistory: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="CWMP Task Queue & Fault History"
+      title="Tasks and faults"
       subtitle="Tenant-scoped TR-069 RPC executions, queued provisioning tasks, and fault diagnostics"
       breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Task History' }]}
       primaryAction={
@@ -855,7 +857,7 @@ export const Tr069TaskHistory: React.FC = () => {
           searchPlaceholder="Search action, request ID, or error..."
           pageSize={20}
           filterSlot={
-            <div className="flex items-center space-x-1 bg-[#F8FAFC] p-0.5 rounded-lg border border-[#E2E8F0]">
+            <div className="flex items-center space-x-1 bg-slate-50 p-0.5 rounded-lg border border-slate-200">
               {[
                 { id: 'all', label: 'All' },
                 { id: 'pending', label: 'Pending' },
@@ -867,7 +869,7 @@ export const Tr069TaskHistory: React.FC = () => {
                   type="button"
                   onClick={() => handleStatusChange(tab.id)}
                   className={`px-2.5 py-1 text-xs font-medium rounded-md transition ${
-                    statusFilter === tab.id ? 'bg-[#2563EB] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+                    statusFilter === tab.id ? 'bg-brand-600 text-white' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {tab.label}
@@ -894,9 +896,9 @@ export const Tr069UnmatchedDevices: React.FC = () => {
   const loadUnmatched = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await api.getOperatorPendingMappings({ status: 'pending', search: search || undefined, limit: 100 });
+      const res = await api.getOperatorPendingMappings({ status: 'PENDING', search: search || undefined, limit: 100 });
       if (res?.success) {
-        setMappings(res.mappings || res.pendingMappings || []);
+        setMappings(res.items || []);
       }
     } finally {
       setIsLoading(false);
@@ -912,8 +914,10 @@ export const Tr069UnmatchedDevices: React.FC = () => {
     try {
       const res = await api.claimPendingMapping(id);
       if (res?.success) {
-        setNotice(res.message || 'Device claimed into your tenant ONT inventory.');
+        setNotice(res.message || 'Device added to your inventory.');
         await loadUnmatched();
+      } else {
+        toast.error(res?.error || 'Could not claim this device');
       }
     } finally {
       setBusyId(null);
@@ -925,8 +929,10 @@ export const Tr069UnmatchedDevices: React.FC = () => {
     try {
       const res = await api.claimAllPendingMappings();
       if (res?.success) {
-        setNotice(res.message || 'All eligible unmatched ONTs claimed.');
+        setNotice(res.message || 'Devices added to your inventory.');
         await loadUnmatched();
+      } else {
+        toast.error(res?.error || 'Could not claim the devices');
       }
     } finally {
       setBusyId(null);
@@ -936,13 +942,13 @@ export const Tr069UnmatchedDevices: React.FC = () => {
   const columns: Column<any>[] = [
     {
       header: 'Serial Number',
-      accessor: (m) => <span className="font-mono font-semibold text-[#0F172A]">{m.serialNumber || '—'}</span>,
+      accessor: (m) => <span className="font-mono font-semibold text-slate-900">{m.serialNumber || '—'}</span>,
       sortValue: (m) => m.serialNumber || '',
     },
     {
       header: 'MAC / OUI',
       accessor: (m) => (
-        <span className="font-mono text-xs text-[#334155]">
+        <span className="font-mono text-xs text-slate-700">
           {m.macAddress || m.oui || '—'}
         </span>
       ),
@@ -958,7 +964,7 @@ export const Tr069UnmatchedDevices: React.FC = () => {
     {
       header: 'Received At',
       accessor: (m) => (
-        <span className="text-xs text-[#64748B] tabular-nums">
+        <span className="text-xs text-slate-500 tabular-nums">
           {m.lastSeenAt || m.createdAt ? new Date(m.lastSeenAt || m.createdAt).toLocaleString('en-GB') : '—'}
         </span>
       ),
@@ -982,7 +988,7 @@ export const Tr069UnmatchedDevices: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Unmatched TR-069 Devices"
+      title="Unmatched devices"
       subtitle="Pending ONTs awaiting strict MAC/Serial tenant binding (zero PPPoE cross-tenant leakage)"
       breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Unmatched Devices' }]}
       primaryAction={
@@ -1000,7 +1006,7 @@ export const Tr069UnmatchedDevices: React.FC = () => {
     >
       <div className="space-y-4">
         {notice && (
-          <div className="px-4 py-2.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-xs font-medium text-[#047857]">
+          <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-700">
             {notice}
           </div>
         )}
@@ -1056,7 +1062,7 @@ export const Tr069InformLogs: React.FC = () => {
     {
       header: 'Timestamp',
       accessor: (l) => (
-        <span className="text-xs text-[#475569] tabular-nums whitespace-nowrap">
+        <span className="text-xs text-slate-600 tabular-nums whitespace-nowrap">
           {new Date(l.timestamp || l.createdAt).toLocaleString('en-GB')}
         </span>
       ),
@@ -1075,7 +1081,7 @@ export const Tr069InformLogs: React.FC = () => {
     },
     {
       header: 'RPC Method',
-      accessor: (l) => <span className="font-mono text-xs text-[#0F172A]">{l.rpcMethod}</span>,
+      accessor: (l) => <span className="font-mono text-xs text-slate-900">{l.rpcMethod}</span>,
     },
     {
       header: 'Fault / Status',
@@ -1091,7 +1097,7 @@ export const Tr069InformLogs: React.FC = () => {
     {
       header: 'Duration',
       accessor: (l) => (
-        <span className="text-xs text-[#64748B] tabular-nums">
+        <span className="text-xs text-slate-500 tabular-nums">
           {typeof l.durationMs === 'number' ? `${l.durationMs} ms` : '—'}
         </span>
       ),
@@ -1101,7 +1107,7 @@ export const Tr069InformLogs: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="CWMP Inform & RPC Session History"
+      title="Router sessions"
       subtitle="Audit live TR-069 SOAP envelopes, Inform event codes, AutonomousTransferComplete, and CWMP faults"
       breadcrumbs={[{ label: 'TR-069', href: '/operator/tr069/overview' }, { label: 'Inform & Faults' }]}
       primaryAction={
@@ -1126,7 +1132,7 @@ export const Tr069InformLogs: React.FC = () => {
             <select
               value={rpcMethod}
               onChange={(e) => setRpcMethod(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded-lg text-[#334155]"
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
             >
               <option value="all">All RPC Methods</option>
               <option value="Inform">Inform</option>
@@ -1137,12 +1143,12 @@ export const Tr069InformLogs: React.FC = () => {
               <option value="DUStateChangeComplete">DUStateChangeComplete</option>
               <option value="TransferComplete">TransferComplete</option>
             </select>
-            <label className="inline-flex items-center space-x-1.5 text-xs font-medium text-[#334155] cursor-pointer px-2.5 py-1.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg">
+            <label className="inline-flex items-center space-x-1.5 text-xs font-medium text-slate-700 cursor-pointer px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg">
               <input
                 type="checkbox"
                 checked={faultsOnly}
                 onChange={(e) => setFaultsOnly(e.target.checked)}
-                className="rounded border-[#CBD5E1] text-[#2563EB]"
+                className="rounded border-slate-300 text-brand-600"
               />
               <span>Faults Only</span>
             </label>
@@ -1206,8 +1212,8 @@ export const Tr069CrossCheck: React.FC = () => {
       header: 'GPON Serial / Customer',
       accessor: (r) => (
         <div>
-          <p className="text-xs font-mono font-bold text-[#0F172A]">{r.serialNumber}</p>
-          <p className="text-[11px] text-[#64748B]">
+          <p className="text-xs font-mono font-semibold text-slate-900">{r.serialNumber}</p>
+          <p className="text-xs text-slate-500">
             {r.customerName ? `${r.customerName} (${r.accountNumber || ''})` : r.macAddress || 'Unbound'}
           </p>
         </div>
@@ -1220,8 +1226,8 @@ export const Tr069CrossCheck: React.FC = () => {
           <Badge variant={r.acsStatus === 'online' ? 'success' : r.acsStatus === 'unmanaged' ? 'neutral' : 'danger'}>
             {r.acsStatus}
           </Badge>
-          <p className="text-[11px] font-mono text-[#475569]">
-            {r.acsRxPowerDbm !== null ? `${r.acsRxPowerDbm} dBm` : r.offlineReason || '—'}
+          <p className="text-xs font-mono text-slate-600">
+            {r.acsRxPowerDbm != null ? formatDbm(r.acsRxPowerDbm) : r.offlineReason || '—'}
           </p>
         </div>
       ),
@@ -1232,12 +1238,12 @@ export const Tr069CrossCheck: React.FC = () => {
         r.oltName ? (
           <div className="space-y-0.5">
             <Badge variant={r.oltStatus === 'online' ? 'success' : 'danger'}>{r.oltStatus}</Badge>
-            <p className="text-[11px] font-mono text-[#475569]">
-              {r.oltName} • {r.ponPort} {r.oltRxPowerDbm !== null ? `• ${r.oltRxPowerDbm} dBm` : ''}
+            <p className="text-xs font-mono text-slate-600">
+              {r.oltName} • {r.ponPort} {r.oltRxPowerDbm != null ? `• ${formatDbm(r.oltRxPowerDbm)}` : ''}
             </p>
           </div>
         ) : (
-          <span className="text-xs text-[#94A3B8]">Not on OLT</span>
+          <span className="text-xs text-slate-400">Not on OLT</span>
         ),
     },
     {
@@ -1252,7 +1258,7 @@ export const Tr069CrossCheck: React.FC = () => {
             Device
           </Button>
         ) : (
-          <span className="text-[11px] text-[#64748B]">Add ACS URL on ONT</span>
+          <span className="text-xs text-slate-500">Add ACS URL on ONT</span>
         ),
     },
   ];
@@ -1260,7 +1266,7 @@ export const Tr069CrossCheck: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="OLT SNMP ↔ TR-069 Cross-Check"
+      title="SNMP and TR-069 cross-check"
       subtitle="Compare OLT PON Inventory against TR-069 ACS to pinpoint Unmanaged, Unpolled & Disagreed ONTs"
       primaryAction={
         <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isLoading} onClick={loadCrossCheck}>
@@ -1292,7 +1298,7 @@ export const Tr069CrossCheck: React.FC = () => {
             <select
               value={source}
               onChange={(e) => setSource(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded-lg text-[#334155]"
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
             >
               <option value="all">All Sources</option>
               <option value="disagree">Sources Disagree (OLT vs ACS)</option>

@@ -52,7 +52,7 @@ export class EmailService {
   static async sendOtpEmail(toEmail: string, otpCode: string, recipientName = 'Super Administrator'): Promise<{ success: boolean; messageId?: string; error?: string }> {
     const config = await this.getSmtpConfig();
     if (!config || !config.user || !config.pass) {
-      console.warn(`[EmailService] SMTP not configured. OTP [${otpCode}] for [${toEmail}] logged to server console.`);
+      console.warn(`[EmailService] SMTP not configured. Login code for [${toEmail}] was not emailed.`);
       return {
         success: false,
         error: 'Gmail SMTP credentials not configured. Please configure Google Email and App Password in Super Admin Settings.',

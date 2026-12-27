@@ -159,12 +159,12 @@ export class AICommandService {
     interaction.approvalStatus = 'approved';
     interaction.approvedByUserId = new Types.ObjectId(userId);
     interaction.approvedAt = new Date();
-    interaction.executionResult = 'Privileged action approved and enqueued to Network Engine.';
+    interaction.executionResult = 'Approved by operator. No command is sent automatically.';
     await interaction.save();
 
     return {
       success: true,
-      message: 'AI recommendation approved and queued for network execution.',
+      message: 'Recommendation approved and recorded. Run the suggested step from the device page.',
     };
   }
 }

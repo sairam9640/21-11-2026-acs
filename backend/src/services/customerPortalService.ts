@@ -19,7 +19,7 @@ export interface CustomerDashboardSummary {
     deviceIdStr: string;
     serialNumber: string;
     status: string;
-    currentRxPowerDbm: number;
+    currentRxPowerDbm: number | null;
     wifiSsid?: string;
   };
   invoices: any[];
@@ -78,12 +78,12 @@ export class CustomerPortalService {
     }
 
     const device = customer.assignedDeviceId as any;
-    const rx = device?.currentRxPowerDbm || -21.0;
+    const rx: number | null = device?.currentRxPowerDbm || null;
 
     let serviceStatus: 'ONLINE' | 'DEGRADED' | 'OFFLINE' | 'MAINTENANCE' = 'ONLINE';
-    if (customer.status !== 'active') {
+    if (customer.status !== 'active' || (device && device.status !== 'online')) {
       serviceStatus = 'OFFLINE';
-    } else if (rx < -26.0) {
+    } else if (rx !== null && rx < -26.0) {
       serviceStatus = 'DEGRADED';
     }
 
@@ -96,13 +96,13 @@ export class CustomerPortalService {
       serviceStatus,
       plan: {
         name: customer.servicePlan?.name || 'Broadband Plan',
-        downloadSpeedMbps: customer.servicePlan?.downloadSpeedMbps || 100,
-        monthlyFee: customer.servicePlan?.monthlyFee || 999,
+        downloadSpeedMbps: customer.servicePlan?.downloadSpeedMbps || 0,
+        monthlyFee: customer.servicePlan?.monthlyFee || 0,
       },
       device: {
-        deviceIdStr: device?.deviceIdStr || 'ONT-001',
-        serialNumber: device?.serialNumber || 'HWTC-DEFAULT',
-        status: device?.status || 'online',
+        deviceIdStr: device?.deviceIdStr || '',
+        serialNumber: device?.serialNumber || '',
+        status: device?.status || 'not_assigned',
         currentRxPowerDbm: rx,
         wifiSsid: device?.wifi24?.ssid || device?.wifi5g?.ssid || 'Unavailable',
       },

@@ -95,13 +95,10 @@ export async function cwmpDigestAuthMiddleware(
 
   const authHeader = req.headers['authorization'];
 
-  // If Authorization header is a Bearer token (JWT REST API authentication), pass through immediately
-  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
-    return next();
-  }
-
-  // CWMP authentication is required if explicitly enabled via CWMP_REQUIRE_AUTH=true
-  const isAuthRequired = process.env.CWMP_REQUIRE_AUTH === 'true';
+  // Required when CWMP_REQUIRE_AUTH=true, and by default in production unless explicitly set to false.
+  const isAuthRequired =
+    process.env.CWMP_REQUIRE_AUTH === 'true' ||
+    (process.env.NODE_ENV === 'production' && process.env.CWMP_REQUIRE_AUTH !== 'false');
 
   // If no auth required globally (dev only) and CPE sent no credentials, allow through (e.g. initial ZTP discovery)
   if (!isAuthRequired && !authHeader) {
