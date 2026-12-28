@@ -1,3 +1,4 @@
+import { opticalLevels } from './opticalLevels.js';
 /**
  * Strict Read-Only SNMP & OLT/Switch NMS Service (Multi-Tenant Isolated)
  *
@@ -58,7 +59,8 @@ import {
   ISnmpOnuOpticalSnapshot,
   SnmpAlarmEventType,
 } from '../models/SnmpTarget.js';
-import { OLT, PONPort, FiberNode } from '../models/FiberTopology.js';
+import { OLT, PONPort } from '../models/FiberTopology.js';
+import { FiberNetwork } from './fiberNetwork.js';
 import { Customer } from '../models/Customer.js';
 import { Device } from '../models/Device.js';
 import { Alert, Incident } from '../models/Incident.js';
@@ -1775,8 +1777,9 @@ export class SnmpService {
     if (normalizedIncomingOnus && normalizedIncomingOnus.length > 0) {
       const losOnus = normalizedIncomingOnus.filter((o) => o.status === 'los');
       const dyingGaspOnus = normalizedIncomingOnus.filter((o) => o.status === 'dying_gasp');
+      const limits = await opticalLevels(target.tenantId);
       const lowSignalOnus = normalizedIncomingOnus.filter(
-        (o) => o.rxPowerDbm !== null && o.rxPowerDbm !== undefined && o.rxPowerDbm < -27.0
+        (o) => o.rxPowerDbm !== null && o.rxPowerDbm !== undefined && o.rxPowerDbm < limits.criticalDbm
       );
 
       // Group LOS by PON port to detect branch/feeder outage
@@ -1924,9 +1927,6 @@ export class SnmpService {
       }
     }
 
-    // 5. Run Multi-Tenant Fiber Splitter / FAT Box Outage Localization across Customer & Device models
-    await this.correlateFiberSplitterOutages(target.tenantId).catch(() => {});
-
     await this.emitTenantEvent(target.tenantId, 'snmp:update', {
       targetId: target._id,
       name: target.name,
@@ -1940,117 +1940,21 @@ export class SnmpService {
     return target;
   }
 
-  /**
-   * Correlates offline / optical-LOS customers grouped by Fiber FAT Box / Splitter / Area
-   * strictly within one tenant so field engineers get immediate area outage localization.
-   */
+  /** Boxes below which every router is off, read from the fibre map. Used by the monitoring page. */
   static async correlateFiberSplitterOutages(tenantId: Types.ObjectId | string) {
-    const tId = new Types.ObjectId(tenantId);
-    const offlineOrCriticalDevices = await Device.find({
-      tenantId: tId,
-      $or: [{ status: 'offline' }, { opticalStatus: 'critical' }],
-    })
-      .select('_id serialNumber customerId currentRxPowerDbm status opticalStatus oltName ponPort')
-      .lean();
-
-    if (offlineOrCriticalDevices.length === 0) return [];
-
-    const custIds = offlineOrCriticalDevices.map((d) => d.customerId).filter(Boolean);
-    const customers = await Customer.find({ _id: { $in: custIds }, tenantId: tId })
-      .select('_id fullName accountNumber fiberTermination address')
-      .lean();
-
-    const custById = new Map(customers.map((c: any) => [String(c._id), c]));
-    interface OutageCluster {
-      groupKey: string;
-      nodeType: 'FAT_BOX' | 'SPLITTER' | 'PON_PORT';
-      nodeName: string;
-      areaLabel: string;
-      customers: Array<{ id: string; name: string; accountNumber: string; serial: string; status: string; rxDbm?: number }>;
-    }
-    const clusters = new Map<string, OutageCluster>();
-
-    for (const rawDev of offlineOrCriticalDevices) {
-      const dev = rawDev as any;
-      const cust: any = dev.customerId ? custById.get(String(dev.customerId)) : null;
-      const ft = cust?.fiberTermination || {};
-      const fatName = ft.fatBoxName || '';
-      const splitterName = ft.splitterName || '';
-      const ponName = ft.ponPortName || dev.ponPort || (dev.ponPortId ? String(dev.ponPortId) : '');
-
-      const groupKey = fatName
-        ? `FAT:${fatName}`
-        : splitterName
-        ? `SPL:${splitterName}`
-        : ponName
-        ? `PON:${dev.oltName || 'OLT'}:${ponName}`
-        : '';
-      if (!groupKey) continue;
-
-      const areaLabel = cust?.address
-        ? [cust.address.street, cust.address.city].filter(Boolean).join(', ')
-        : 'Mapped Fiber Zone';
-
-      const nodeType: 'FAT_BOX' | 'SPLITTER' | 'PON_PORT' = fatName
-        ? 'FAT_BOX'
-        : splitterName
-        ? 'SPLITTER'
-        : 'PON_PORT';
-
-      let existing = clusters.get(groupKey);
-      if (!existing) {
-        existing = {
-          groupKey,
-          nodeType,
-          nodeName: fatName || splitterName || ponName,
-          areaLabel,
-          customers: [],
-        };
-      }
-      existing.customers.push({
-        id: cust ? String(cust._id) : '',
-        name: cust?.fullName || dev.serialNumber,
-        accountNumber: cust?.accountNumber || '—',
-        serial: dev.serialNumber,
-        status: dev.status,
-        rxDbm: dev.currentRxPowerDbm,
-      });
-      clusters.set(groupKey, existing);
-    }
-
-    const outages = Array.from(clusters.values()).filter((c) => c.customers.length >= 2);
-    for (const outage of outages) {
-      const fiveMinsAgo = new Date(Date.now() - 5 * 60 * 1000);
-      const alreadyLogged = await SnmpTrapLog.exists({
-        tenantId: tId,
-        eventType: 'SPLITTER_OUTAGE',
-        splitterOrFatName: outage.nodeName,
-        createdAt: { $gte: fiveMinsAgo },
-      });
-      if (!alreadyLogged) {
-        const nodeDoc: any = await FiberNode.findOne({
-          tenantId: tId,
-          $or: [{ name: outage.nodeName }, { code: outage.nodeName }],
-        }).lean();
-
-        await this.recordSnmpAlarm({
-          tenantId: tId,
-          sourceIp: 'FiberGIS-Correlation',
-          targetName: nodeDoc?.name || outage.nodeName,
-          severity: 'critical',
-          eventType: 'SPLITTER_OUTAGE',
-          splitterOrFatName: outage.nodeName,
-          areaTag: nodeDoc?.location?.address || outage.areaLabel,
-          affectedCount: outage.customers.length,
-          message: `Fiber Cut / Splitter Outage at ${outage.nodeName} (${outage.areaLabel}): ${outage.customers.length} customers down/LOS (${outage.customers
-            .slice(0, 4)
-            .map((c) => c.name)
-            .join(', ')}${outage.customers.length > 4 ? '...' : ''}).`,
-        });
-      }
-    }
-
-    return outages;
+    const faults = await (await FiberNetwork.load(tenantId)).suspectedFaults();
+    const customers: any[] = await Customer.find({ tenantId, _id: { $in: faults.flatMap((f) => f.customerIds) } }).select('fullName accountNumber').lean();
+    return faults.map((f) => ({
+      groupKey: f.nodeId,
+      nodeType: 'FAT_BOX' as const,
+      nodeName: f.nodeName,
+      areaLabel: f.area || f.nodeCode,
+      kind: f.kind,
+      text: f.text,
+      customers: customers
+        .filter((c) => f.customerIds.includes(String(c._id)))
+        .map((c) => ({ id: String(c._id), name: c.fullName, accountNumber: c.accountNumber, serial: '', status: 'offline' })),
+    }));
   }
 
   private static async recordSnmpAlarm(input: {
@@ -2069,6 +1973,22 @@ export class SnmpService {
     rawVarbinds?: Record<string, any>;
   }) {
     const tId = new Types.ObjectId(input.tenantId);
+
+    // Every poll sees the same trouble again; one line per half hour is enough. Traps are single events.
+    if (!input.trapOid) {
+      const same = await SnmpTrapLog.findOneAndUpdate(
+        {
+          tenantId: tId,
+          sourceIp: input.sourceIp,
+          eventType: input.eventType,
+          ...(input.eventType === 'HIGH_ATTENUATION' ? {} : { interfaceName: input.interfaceName ?? null }),
+          createdAt: { $gte: new Date(Date.now() - 30 * 60_000) },
+        },
+        { $set: { message: input.message, affectedCount: input.affectedCount || 1 } },
+        { new: true }
+      );
+      if (same) return same;
+    }
 
     const log = await SnmpTrapLog.create({
       tenantId: tId,

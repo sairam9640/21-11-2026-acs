@@ -1,3 +1,4 @@
+import { DEFAULT_LEVELS, OpticalLevels, opticalLevels, opticalStatusOf } from './opticalLevels.js';
 import { Device, IDevice, IRxPowerRecord } from '../models/Device.js';
 import { Tenant, ITenant } from '../models/Tenant.js';
 import { CwmpService } from './cwmpService.js';
@@ -50,7 +51,7 @@ export class UspService {
   /**
    * Normalizes TR-181 Device:2 parameters received from USP Agent into standard ONT schema
    */
-  static normalizeUspData(endpointId: string, parameters: IUspParameter[]): Partial<IDevice> {
+  static normalizeUspData(endpointId: string, parameters: IUspParameter[], levels: OpticalLevels = DEFAULT_LEVELS): Partial<IDevice> {
     const paramMap = new Map<string, any>();
     parameters.forEach((p) => paramMap.set(p.path, p.value));
 
@@ -89,7 +90,7 @@ export class UspService {
       const num = parseFloat(rxPower);
       if (!isNaN(num)) {
         update.currentRxPowerDbm = num > 0 && num < 40 ? -num : num;
-        update.opticalStatus = update.currentRxPowerDbm < -27 ? 'critical' : update.currentRxPowerDbm < -24.5 ? 'warning' : 'normal';
+        update.opticalStatus = opticalStatusOf(update.currentRxPowerDbm, levels);
       }
     }
 
@@ -133,13 +134,9 @@ export class UspService {
     const enabled24 = getFirst(['Device.WiFi.SSID.1.Enable', 'Device.WiFi.Radio.1.Enable']);
     if (ssid24 || channel24 !== undefined) {
       update.wifi24 = {
-        ssid: ssid24 || 'USP-Wi-Fi-2.4G',
+        ssid: ssid24 || '',
         enabled: enabled24 !== undefined ? Boolean(enabled24 === true || enabled24 === 'true' || enabled24 === '1') : true,
-        channel: channel24 ? parseInt(channel24, 10) : 6,
-        channelAuto: true,
-        bandwidthMhz: 20,
-        securityMode: 'WPA2-PSK',
-        txPowerPercent: 100,
+        ...(channel24 ? { channel: parseInt(channel24, 10) } : {}),
       };
     }
 
@@ -148,13 +145,9 @@ export class UspService {
     const enabled5g = getFirst(['Device.WiFi.SSID.2.Enable', 'Device.WiFi.Radio.2.Enable']);
     if (ssid5g || channel5g !== undefined) {
       update.wifi5g = {
-        ssid: ssid5g || 'USP-Wi-Fi-5G',
+        ssid: ssid5g || '',
         enabled: enabled5g !== undefined ? Boolean(enabled5g === true || enabled5g === 'true' || enabled5g === '1') : true,
-        channel: channel5g ? parseInt(channel5g, 10) : 44,
-        channelAuto: true,
-        bandwidthMhz: 80,
-        securityMode: 'WPA2-PSK',
-        txPowerPercent: 100,
+        ...(channel5g ? { channel: parseInt(channel5g, 10) } : {}),
       };
     }
 
@@ -266,7 +259,7 @@ export class UspService {
     if (!session) return { success: false, error: 'Failed to resolve tenant for USP Agent' };
 
     const serialNumber = session.serialNumber;
-    const updateData = this.normalizeUspData(record.endpointId, record.parameters || []);
+    const updateData = this.normalizeUspData(record.endpointId, record.parameters || [], await opticalLevels(session.tenantId));
 
     // Cache parameters in agent session
     if (record.parameters && Array.isArray(record.parameters)) {
@@ -309,11 +302,10 @@ export class UspService {
         tenantId: session.tenantId,
         deviceIdStr: `usp_${Date.now()}_${serialNumber.slice(-4)}`,
         serialNumber,
-        macAddress: updateData.macAddress || `00:E0:USP:${serialNumber.slice(-4)}`,
-        manufacturer: updateData.manufacturer || 'USP-Compliant',
-        modelName: updateData.modelName || 'TR-369 Device',
-        hardwareVersion: updateData.hardwareVersion || 'V1.0',
-        softwareVersion: updateData.softwareVersion || 'TR369-V1.0',
+        manufacturer: updateData.manufacturer || 'Unknown',
+        modelName: updateData.modelName || 'Unknown',
+        hardwareVersion: updateData.hardwareVersion || '',
+        softwareVersion: updateData.softwareVersion || '',
         protocol: 'TR-369',
         status: 'online',
         ipAddress: updateData.ipAddress || clientIp,

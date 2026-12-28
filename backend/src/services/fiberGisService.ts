@@ -1,11 +1,22 @@
 import { Types } from 'mongoose';
-import { Customer, ICustomer } from '../models/Customer.js';
-import { Device, IDevice } from '../models/Device.js';
-import { OLT, PONPort, FiberNode, FiberSegment, IFiberNode, IFiberSegment, IOLT, IPONPort } from '../models/FiberTopology.js';
+import { Customer } from '../models/Customer.js';
+import { Device } from '../models/Device.js';
+import { OLT, PONPort, FiberNode, FiberSegment } from '../models/FiberTopology.js';
+import { escapeRegex } from '../utils/regex.js';
+import { boxOfCustomer, coreColour, FiberNetwork, lineLength, metersBetween, placeOf } from './fiberNetwork.js';
+import { SPLITTER_LOSS_DB } from './opticalBudgetService.js';
+
+/** The cores of this cable that are joined in this box, e.g. "Core 3 (Green)". */
+const coresOn = (box: any, cable: any): string | undefined => {
+  const cores = (box.splices || [])
+    .filter((s: any) => String(s.fromCableId) === String(cable._id))
+    .map((s: any) => `${s.fromCore} (${coreColour(s.fromCore)})`);
+  return cores.length ? `Core ${cores.join(', ')}` : undefined;
+};
 
 export interface IRouteTraceSegment {
   step: number;
-  nodeType: 'CUSTOMER_PREMISE' | 'ONT_DEVICE' | 'DROP_CABLE' | 'FAT_NAP_BOX' | 'DISTRIBUTION_CABLE' | 'PRIMARY_SPLITTER' | 'SECONDARY_SPLITTER' | 'FEEDER_CABLE' | 'PON_PORT' | 'OLT_CHASSIS';
+  nodeType: 'CUSTOMER_PREMISE' | 'ONT_DEVICE' | 'DROP_CABLE' | 'FAT_NAP_BOX' | 'JOINT_BOX' | 'DISTRIBUTION_CABLE' | 'PRIMARY_SPLITTER' | 'SECONDARY_SPLITTER' | 'FEEDER_CABLE' | 'PON_PORT' | 'OLT_CHASSIS';
   nodeCode: string;
   name: string;
   coordinates?: { lat: number; lng: number };
@@ -70,607 +81,313 @@ export interface IFaultImpactResult {
   totalMonthlyRevenueAtRisk: number;
 }
 
+type TraceType = 'customer' | 'ont' | 'mac' | 'splitter' | 'fat' | 'olt' | 'auto';
+const NOT_SET = 'Not Configured';
+const round = (n: number) => Number(n.toFixed(2));
+
 export class FiberGisService {
-  /**
-   * Universal Search & Visual Route Tracer:
-   * Supports Search by: Customer (Name/Account/Phone), ONT (Serial), MAC Address, Splitter (Code/Name), FAT Box (Code/Name), OLT (Code/Name).
-   * Strict Real Data Policy: If any link is unconfigured, reports 'Not Configured' with zero fake data.
-   */
-  static async traceElement(
-    tenantId: string,
-    query: string,
-    queryType?: 'customer' | 'ont' | 'mac' | 'splitter' | 'fat' | 'olt' | 'auto'
-  ): Promise<IRouteTraceResult> {
-    const tId = new Types.ObjectId(tenantId);
+  /** Finds what was typed. An exact code or number wins over a name that only contains the text. */
+  private static async find(tId: Types.ObjectId, query: string, type: TraceType) {
+    const exact = new RegExp(`^${escapeRegex(query)}$`, 'i');
+    const part = new RegExp(escapeRegex(query), 'i');
+    const byId = Types.ObjectId.isValid(query) && query.length === 24 ? [{ _id: new Types.ObjectId(query) }] : [];
+    const wants = (...types: TraceType[]) => type === 'auto' || types.includes(type);
+    const digits = query.replace(/\D/g, '');
+
+    if (wants('customer')) {
+      const customer = await Customer.findOne({
+        tenantId: tId,
+        $or: [{ accountNumber: exact }, { serviceId: exact }, ...(digits.length >= 10 ? [{ phone: new RegExp(`${digits.slice(-10)}$`) }] : []), ...byId],
+      });
+      if (customer) return { customer, type: 'customer' as TraceType };
+    }
+    if (wants('ont', 'mac')) {
+      const device = await Device.findOne({ tenantId: tId, $or: [{ serialNumber: exact }, { macAddress: exact }, ...byId] });
+      if (device) {
+        const customer = await Customer.findOne({ tenantId: tId, $or: [{ _id: device.customerId }, { assignedDeviceId: device._id }] });
+        return { device, customer, type: (exact.test(device.macAddress || '') ? 'mac' : 'ont') as TraceType };
+      }
+    }
+    for (const match of [exact, part]) {
+      if (wants('fat', 'splitter')) {
+        const node = await FiberNode.findOne({ tenantId: tId, $or: [{ nodeCode: match }, { name: match }, ...byId] });
+        if (node) return { node, type: (node.type.includes('SPLITTER') ? 'splitter' : 'fat') as TraceType };
+      }
+      if (wants('olt')) {
+        const olt = await OLT.findOne({ tenantId: tId, $or: [{ code: match }, { name: match }, { ipAddress: query }, ...byId] });
+        if (olt) return { olt, type: 'olt' as TraceType };
+      }
+      if (match === exact && wants('customer')) {
+        const customer = await Customer.findOne({ tenantId: tId, fullName: part });
+        if (customer) return { customer, type: 'customer' as TraceType };
+      }
+    }
+    return null;
+  }
+
+  /** The way from a customer, router, box or OLT up to the OLT. A link that is not recorded is shown as missing. */
+  static async traceElement(tenantId: string, query: string, queryType?: TraceType): Promise<IRouteTraceResult> {
+    const tId = new Types.ObjectId(String(tenantId));
     const cleanQuery = String(query || '').trim();
     if (!cleanQuery) throw new Error('Search query is required');
+    const found: any = await this.find(tId, cleanQuery, queryType || 'auto');
+    if (!found) throw new Error(`Nothing found for "${cleanQuery}".`);
 
-    let resolvedCustomer: ICustomer | null = null;
-    let resolvedDevice: IDevice | null = null;
-    let resolvedNode: IFiberNode | null = null;
-    let resolvedOlt: IOLT | null = null;
-    let detectedType = queryType || 'auto';
-
-    // 1. Auto-Resolution across models
-    if (detectedType === 'customer' || detectedType === 'auto') {
-      resolvedCustomer = await Customer.findOne({
-        tenantId: tId,
-        $or: [
-          { accountNumber: new RegExp(`^${cleanQuery}$`, 'i') },
-          { serviceId: new RegExp(`^${cleanQuery}$`, 'i') },
-          { phone: cleanQuery },
-          { fullName: new RegExp(cleanQuery, 'i') },
-          ...(Types.ObjectId.isValid(cleanQuery) ? [{ _id: new Types.ObjectId(cleanQuery) }] : []),
-        ],
-      });
-      if (resolvedCustomer) detectedType = 'customer';
-    }
-
-    if (!resolvedCustomer && (detectedType === 'ont' || detectedType === 'mac' || detectedType === 'auto')) {
-      resolvedDevice = await Device.findOne({
-        tenantId: tId,
-        $or: [
-          { serialNumber: new RegExp(`^${cleanQuery}$`, 'i') },
-          { macAddress: new RegExp(`^${cleanQuery}$`, 'i') },
-        ],
-      });
-      if (resolvedDevice) {
-        detectedType = resolvedDevice.serialNumber.toLowerCase() === cleanQuery.toLowerCase() ? 'ont' : 'mac';
-        // Try finding bound customer
-        if (resolvedDevice.customerId) {
-          resolvedCustomer = await Customer.findOne({ _id: resolvedDevice.customerId, tenantId: tId });
-        } else {
-          resolvedCustomer = await Customer.findOne({ assignedDeviceId: resolvedDevice._id, tenantId: tId });
-        }
-      }
-    }
-
-    if (!resolvedCustomer && !resolvedDevice && (detectedType === 'fat' || detectedType === 'splitter' || detectedType === 'auto')) {
-      resolvedNode = await FiberNode.findOne({
-        tenantId: tId,
-        $or: [
-          { nodeCode: new RegExp(`^${cleanQuery}$`, 'i') },
-          { name: new RegExp(cleanQuery, 'i') },
-          ...(Types.ObjectId.isValid(cleanQuery) ? [{ _id: new Types.ObjectId(cleanQuery) }] : []),
-        ],
-      });
-      if (resolvedNode) detectedType = resolvedNode.type.includes('SPLITTER') ? 'splitter' : 'fat';
-    }
-
-    if (!resolvedCustomer && !resolvedDevice && !resolvedNode && (detectedType === 'olt' || detectedType === 'auto')) {
-      resolvedOlt = await OLT.findOne({
-        tenantId: tId,
-        $or: [
-          { code: new RegExp(`^${cleanQuery}$`, 'i') },
-          { name: new RegExp(cleanQuery, 'i') },
-          { ipAddress: cleanQuery },
-          ...(Types.ObjectId.isValid(cleanQuery) ? [{ _id: new Types.ObjectId(cleanQuery) }] : []),
-        ],
-      });
-      if (resolvedOlt) detectedType = 'olt';
-    }
-
-    if (!resolvedCustomer && !resolvedDevice && !resolvedNode && !resolvedOlt) {
-      throw new Error(`No fiber asset or subscriber found matching "${cleanQuery}" in your tenant context.`);
-    }
-
-    // Step 2: Build Trace Chain based on matched entity
+    const network = await FiberNetwork.load(tId);
     const pathNodes: IRouteTraceSegment[] = [];
-    const polylineCoordinates: Array<{ lat: number; lng: number }> = [];
-    let totalDistance = 0;
-    let totalLoss = 0;
-    let stepCount = 1;
-    let isFullyLinked = true;
-    let unlinkedReason: string | undefined;
+    const line: Array<{ lat: number; lng: number }> = [];
+    let distance = 0;
+    let loss = 0;
+    let gap: string | undefined;
+    const push = (hop: Omit<IRouteTraceSegment, 'step'>) => pathNodes.push({ step: pathNodes.length + 1, ...hop });
+    const missing = (nodeType: IRouteTraceSegment['nodeType'], name: string, reason: string) => {
+      push({ nodeType, nodeCode: NOT_SET, name, status: 'NOT_CONFIGURED', isConfigured: false });
+      gap ||= reason;
+    };
+    const draw = (...points: Array<{ lat: number; lng: number } | null | undefined>) =>
+      points.forEach((p) => p && line.push({ lat: Number(p.lat), lng: Number(p.lng) }));
 
-    // A. CUSTOMER / ONT ORIGINATED TRACE
-    if (resolvedCustomer || resolvedDevice) {
-      const cust = resolvedCustomer;
-      const dev = resolvedDevice || (cust?.assignedDeviceId ? await Device.findById(cust.assignedDeviceId) : null);
+    const { customer, node, olt } = found as { customer?: any; node?: any; olt?: any };
+    let device: any = found.device || null;
+    if (customer && !device) {
+      device = await Device.findOne({ tenantId: tId, $or: [{ _id: customer.assignedDeviceId }, { customerId: customer._id }] });
+    }
 
-      // Step 1: Customer Premise
-      if (cust) {
-        const hasGps = cust.address?.coordinates?.lat && cust.address?.coordinates?.lng;
-        pathNodes.push({
-          step: stepCount++,
+    let startBox = '';
+    if (customer || device) {
+      const drop: any = customer?.fiberDropInfo || {};
+      if (customer) {
+        const home = customer.address?.coordinates?.lat && customer.address?.coordinates?.lng ? customer.address.coordinates : null;
+        push({
           nodeType: 'CUSTOMER_PREMISE',
-          nodeCode: cust.accountNumber || 'Not Configured',
-          name: cust.fullName || 'Subscriber',
-          coordinates: hasGps ? cust.address.coordinates : undefined,
-          address: `${cust.address?.street || ''}, ${cust.address?.area || ''}, ${cust.address?.city || ''}`.trim() || 'Not Configured',
-          status: cust.status || 'active',
-          isConfigured: Boolean(cust.accountNumber),
+          nodeCode: customer.accountNumber,
+          name: customer.fullName,
+          coordinates: home ? { lat: home.lat, lng: home.lng } : undefined,
+          address: [customer.address?.street, customer.address?.area, customer.address?.city].filter(Boolean).join(', ') || NOT_SET,
+          status: customer.status,
+          isConfigured: true,
         });
-        if (hasGps) polylineCoordinates.push(cust.address.coordinates);
+        draw(home);
       }
-
-      // Step 2: ONT Device
-      if (dev) {
-        pathNodes.push({
-          step: stepCount++,
+      if (device) {
+        push({
           nodeType: 'ONT_DEVICE',
-          nodeCode: dev.serialNumber,
-          name: `${dev.manufacturer || 'ONT'} ${dev.modelName || 'Device'} (${dev.macAddress || 'No MAC'})`,
-          status: dev.status,
+          nodeCode: device.serialNumber,
+          name: [device.manufacturer, device.modelName].filter(Boolean).join(' ') || 'Router',
+          status: device.status,
           isConfigured: true,
-          notes: `Rx: ${dev.currentRxPowerDbm ?? 'N/A'} dBm | Status: ${dev.opticalStatus || 'normal'}`,
+          notes: device.currentRxPowerDbm != null ? `Signal ${device.currentRxPowerDbm} dBm` : 'Signal not reported',
         });
+      } else missing('ONT_DEVICE', 'No router is linked to this customer', 'No router is linked to this customer');
+
+      startBox = boxOfCustomer(customer);
+      const port = drop.fatPortNumber ?? drop.portNumber;
+      const box = network.nodes.get(startBox);
+      const meters = Number(drop.dropCableLengthMeters) || 0;
+      if (box) {
+        const dropLoss = round((meters / 1000) * 0.35);
+        push({
+          nodeType: 'DROP_CABLE',
+          nodeCode: port ? `Port ${port}` : 'Port not entered',
+          name: meters ? `Drop cable (${meters} m)` : 'Drop cable (length not entered)',
+          segmentLengthMeters: meters,
+          segmentLossDb: dropLoss,
+          status: 'healthy',
+          isConfigured: true,
+        });
+        distance += meters;
+        loss += dropLoss;
       } else {
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'ONT_DEVICE',
-          nodeCode: 'Not Configured',
-          name: 'No ONT Assigned to Customer',
-          status: 'NOT_CONFIGURED',
-          isConfigured: false,
-        });
-        isFullyLinked = false;
-        unlinkedReason = 'Customer has no assigned ONT Device';
+        startBox = '';
+        missing('FAT_NAP_BOX', 'FAT box not linked', 'The customer is not linked to a FAT box');
       }
+    } else if (node) startBox = String(node._id);
 
-      // Step 3: Drop Cable Segment
-      const dropInfo = cust?.fiberDropInfo;
-      const dropCableLength = dropInfo?.dropCableLengthMeters;
-      pathNodes.push({
-        step: stepCount++,
-        nodeType: 'DROP_CABLE',
-        nodeCode: dropInfo?.fatPortNumber ? `DROP-PORT-${dropInfo.fatPortNumber}` : 'Not Configured',
-        name: dropCableLength ? `Drop Cable (${dropCableLength}m)` : 'Drop Cable (Length Not Configured)',
-        segmentLengthMeters: dropCableLength || 0,
-        segmentLossDb: dropCableLength ? parseFloat((dropCableLength * 0.00035).toFixed(2)) : 0,
-        status: dropInfo?.fatBoxId ? 'healthy' : 'NOT_CONFIGURED',
-        isConfigured: Boolean(dropInfo?.fatBoxId),
-      });
-      if (dropCableLength) {
-        totalDistance += dropCableLength;
-        totalLoss += parseFloat((dropCableLength * 0.00035).toFixed(2));
-      }
-
-      // Step 4: FAT / NAP Box
-      let currentFat: IFiberNode | null = null;
-      if (dropInfo?.fatBoxId) {
-        currentFat = await FiberNode.findById(dropInfo.fatBoxId);
-      }
-      if (currentFat) {
-        const hasGps = currentFat.location?.lat && currentFat.location?.lng;
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'FAT_NAP_BOX',
-          nodeCode: currentFat.nodeCode,
-          name: `${currentFat.name} (Port ${dropInfo?.fatPortNumber || 1}/${currentFat.totalCapacity})`,
-          coordinates: hasGps ? { lat: currentFat.location.lat, lng: currentFat.location.lng } : undefined,
-          address: currentFat.location?.address || 'Not Configured',
-          photos: currentFat.photos || [],
-          totalCapacity: currentFat.totalCapacity,
-          usedCapacity: currentFat.usedCapacity,
-          darkCores: Math.max(0, currentFat.totalCapacity - currentFat.usedCapacity),
-          liveCores: currentFat.usedCapacity,
-          status: currentFat.status,
-          isConfigured: true,
-        });
-        if (hasGps) polylineCoordinates.push({ lat: currentFat.location.lat, lng: currentFat.location.lng });
-      } else {
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'FAT_NAP_BOX',
-          nodeCode: 'Not Configured',
-          name: 'FAT / NAP Terminal Box Not Linked',
-          status: 'NOT_CONFIGURED',
-          isConfigured: false,
-        });
-        isFullyLinked = false;
-        if (!unlinkedReason) unlinkedReason = 'Customer drop is not connected to a FAT/NAP Box';
-      }
-
-      // Step 5: Distribution Cable Segment
-      let distSegment: IFiberSegment | null = null;
-      if (currentFat) {
-        distSegment = await FiberSegment.findOne({
-          tenantId: tId,
-          $or: [{ toNodeId: currentFat._id }, { fromNodeId: currentFat._id }],
-        });
-      }
-      if (distSegment) {
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'DISTRIBUTION_CABLE',
-          nodeCode: distSegment.cableCode,
-          name: `${distSegment.name} (${distSegment.totalCores}C: ${distSegment.liveCores} Live, ${distSegment.darkCores} Dark)`,
-          totalCapacity: distSegment.totalCores,
-          liveCores: distSegment.liveCores,
-          darkCores: distSegment.darkCores,
-          segmentLengthMeters: distSegment.lengthMeters,
-          segmentLossDb: distSegment.measuredLossDb,
-          photos: distSegment.photos || [],
-          status: distSegment.status,
-          isConfigured: true,
-        });
-        totalDistance += distSegment.lengthMeters;
-        totalLoss += distSegment.measuredLossDb;
-        if (distSegment.coordinates && distSegment.coordinates.length > 0) {
-          for (const pt of distSegment.coordinates) {
-            polylineCoordinates.push(pt);
-          }
-        }
-      }
-
-      // Step 6: Splitter (Primary / Secondary)
-      let currentSplitter: IFiberNode | null = null;
-      if (dropInfo?.splitterId) {
-        currentSplitter = await FiberNode.findById(dropInfo.splitterId);
-      } else if (currentFat?.upstreamNodeId) {
-        currentSplitter = await FiberNode.findById(currentFat.upstreamNodeId);
-      }
-      if (currentSplitter) {
-        const hasGps = currentSplitter.location?.lat && currentSplitter.location?.lng;
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: currentSplitter.type.includes('PRIMARY') ? 'PRIMARY_SPLITTER' : 'SECONDARY_SPLITTER',
-          nodeCode: currentSplitter.nodeCode,
-          name: currentSplitter.name,
-          coordinates: hasGps ? { lat: currentSplitter.location.lat, lng: currentSplitter.location.lng } : undefined,
-          address: currentSplitter.location?.address || 'Not Configured',
-          photos: currentSplitter.photos || [],
-          totalCapacity: currentSplitter.totalCapacity,
-          usedCapacity: currentSplitter.usedCapacity,
-          status: currentSplitter.status,
-          isConfigured: true,
-        });
-        if (hasGps) polylineCoordinates.push({ lat: currentSplitter.location.lat, lng: currentSplitter.location.lng });
-      } else {
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'PRIMARY_SPLITTER',
-          nodeCode: 'Not Configured',
-          name: 'Optical Splitter Not Configured',
-          status: 'NOT_CONFIGURED',
-          isConfigured: false,
-        });
-        isFullyLinked = false;
-        if (!unlinkedReason) unlinkedReason = 'No upstream Splitter linked to this terminal path';
-      }
-
-      // Step 7: Feeder Cable Segment
-      let feederSegment: IFiberSegment | null = null;
-      if (currentSplitter) {
-        feederSegment = await FiberSegment.findOne({
-          tenantId: tId,
-          category: 'FEEDER',
-          $or: [{ toNodeId: currentSplitter._id }, { fromNodeId: currentSplitter._id }],
-        });
-      }
-      if (feederSegment) {
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'FEEDER_CABLE',
-          nodeCode: feederSegment.cableCode,
-          name: `${feederSegment.name} (Feeder ${feederSegment.totalCores}C)`,
-          totalCapacity: feederSegment.totalCores,
-          liveCores: feederSegment.liveCores,
-          darkCores: feederSegment.darkCores,
-          segmentLengthMeters: feederSegment.lengthMeters,
-          segmentLossDb: feederSegment.measuredLossDb,
-          photos: feederSegment.photos || [],
-          status: feederSegment.status,
-          isConfigured: true,
-        });
-        totalDistance += feederSegment.lengthMeters;
-        totalLoss += feederSegment.measuredLossDb;
-        if (feederSegment.coordinates && feederSegment.coordinates.length > 0) {
-          for (const pt of feederSegment.coordinates) {
-            polylineCoordinates.push(pt);
-          }
-        }
-      }
-
-      // Step 8: PON Port
-      let currentPon: IPONPort | null = null;
-      if (dropInfo?.ponPortId) {
-        currentPon = await PONPort.findById(dropInfo.ponPortId);
-      } else if (currentSplitter?.ponPortId) {
-        currentPon = await PONPort.findById(currentSplitter.ponPortId);
-      } else if (currentFat?.ponPortId) {
-        currentPon = await PONPort.findById(currentFat.ponPortId);
-      }
-      if (currentPon) {
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'PON_PORT',
-          nodeCode: `PON-${currentPon.portIdentifier}`,
-          name: `PON Port ${currentPon.portIdentifier} (Tx: +${currentPon.txPowerDbm} dBm | Ratio: ${currentPon.splitRatio})`,
-          totalCapacity: currentPon.maxOnts,
-          usedCapacity: currentPon.connectedOntsCount,
-          status: currentPon.status,
-          isConfigured: true,
-        });
-      } else {
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'PON_PORT',
-          nodeCode: 'Not Configured',
-          name: 'OLT PON Port Not Linked',
-          status: 'NOT_CONFIGURED',
-          isConfigured: false,
-        });
-        isFullyLinked = false;
-        if (!unlinkedReason) unlinkedReason = 'No PON Port linked to this optical distribution segment';
-      }
-
-      // Step 9: OLT Chassis
-      let currentOlt: IOLT | null = null;
-      if (dropInfo?.oltId) {
-        currentOlt = await OLT.findById(dropInfo.oltId);
-      } else if (currentPon?.oltId) {
-        currentOlt = await OLT.findById(currentPon.oltId);
-      } else if (currentSplitter?.oltId) {
-        currentOlt = await OLT.findById(currentSplitter.oltId);
-      }
-      if (currentOlt) {
-        const hasGps = currentOlt.location?.lat && currentOlt.location?.lng;
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'OLT_CHASSIS',
-          nodeCode: currentOlt.code,
-          name: `${currentOlt.vendor} ${currentOlt.modelName} (${currentOlt.name} - ${currentOlt.ipAddress})`,
-          coordinates: hasGps ? { lat: currentOlt.location.lat, lng: currentOlt.location.lng } : undefined,
-          address: currentOlt.location?.address || 'Not Configured',
-          photos: currentOlt.photos || [],
-          totalCapacity: currentOlt.totalPonPorts,
-          status: currentOlt.status,
-          isConfigured: true,
-        });
-        if (hasGps) polylineCoordinates.push({ lat: currentOlt.location.lat, lng: currentOlt.location.lng });
-      } else {
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'OLT_CHASSIS',
-          nodeCode: 'Not Configured',
-          name: 'OLT Chassis Not Linked',
-          status: 'NOT_CONFIGURED',
-          isConfigured: false,
-        });
-        isFullyLinked = false;
-        if (!unlinkedReason) unlinkedReason = 'Physical path does not terminate at an OLT Chassis';
-      }
-
-      return {
-        query: cleanQuery,
-        searchType: detectedType,
-        matchedTarget: {
-          id: (cust?._id || dev?._id)!.toString(),
-          label: cust?.fullName || dev?.serialNumber || cleanQuery,
-          type: detectedType.toUpperCase(),
-        },
-        customerId: cust?._id?.toString(),
-        customerName: cust?.fullName,
-        serviceId: cust?.serviceId,
-        ontSerial: dev?.serialNumber,
-        macAddress: dev?.macAddress,
-        currentRxPowerDbm: dev?.currentRxPowerDbm,
-        currentTxPowerDbm: dev?.currentTxPowerDbm,
-        opticalStatus: dev?.opticalStatus,
-        oltName: currentOlt?.name,
-        oltCode: currentOlt?.code,
-        ponPortIdentifier: currentPon?.portIdentifier,
-        totalDistanceMeters: totalDistance,
-        estimatedTotalLossDb: parseFloat(totalLoss.toFixed(2)),
-        pathNodes,
-        polylineCoordinates,
-        isFullyLinked,
-        unlinkedReason,
-      };
-    }
-
-    // B. NODE (FAT / SPLITTER) ORIGINATED TRACE
-    if (resolvedNode) {
-      const node = resolvedNode;
-      const hasGps = node.location?.lat && node.location?.lng;
-
-      pathNodes.push({
-        step: stepCount++,
-        nodeType: node.type.includes('SPLITTER') ? 'PRIMARY_SPLITTER' : 'FAT_NAP_BOX',
-        nodeCode: node.nodeCode,
-        name: node.name,
-        coordinates: hasGps ? { lat: node.location.lat, lng: node.location.lng } : undefined,
-        address: node.location?.address || 'Not Configured',
-        photos: node.photos || [],
-        totalCapacity: node.totalCapacity,
-        usedCapacity: node.usedCapacity,
-        darkCores: Math.max(0, node.totalCapacity - node.usedCapacity),
-        liveCores: node.usedCapacity,
-        status: node.status,
+    const path = network.pathUp(startBox);
+    let below: any = customer || null;
+    path.steps.forEach(({ node: box, cable }) => {
+      const ratio = network.splitterRatio(box);
+      const place = placeOf(box);
+      const splitLoss = ratio ? SPLITTER_LOSS_DB[ratio] ?? 3.5 * Math.log2(ratio) : 0;
+      push({
+        nodeType: box.type.includes('SPLITTER') ? (box.type.includes('SECONDARY') ? 'SECONDARY_SPLITTER' : 'PRIMARY_SPLITTER') : box.type === 'FAT_NAP_BOX' ? 'FAT_NAP_BOX' : 'JOINT_BOX',
+        nodeCode: box.nodeCode,
+        name: ratio ? `${box.name} (1:${ratio})` : box.name,
+        coordinates: place || undefined,
+        address: box.location?.address || NOT_SET,
+        photos: box.photos || [],
+        totalCapacity: box.totalCapacity,
+        usedCapacity: box.usedCapacity,
+        segmentLossDb: splitLoss || undefined,
+        status: box.status,
         isConfigured: true,
       });
-      if (hasGps) polylineCoordinates.push({ lat: node.location.lat, lng: node.location.lng });
-
-      // Traverse upstream to OLT
-      let upOlt: IOLT | null = node.oltId ? await OLT.findById(node.oltId) : null;
-      let upPon: IPONPort | null = node.ponPortId ? await PONPort.findById(node.ponPortId) : null;
-      if (upPon && !upOlt && upPon.oltId) {
-        upOlt = await OLT.findById(upPon.oltId);
-      }
-
-      if (upPon) {
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'PON_PORT',
-          nodeCode: `PON-${upPon.portIdentifier}`,
-          name: `PON Port ${upPon.portIdentifier}`,
-          totalCapacity: upPon.maxOnts,
-          usedCapacity: upPon.connectedOntsCount,
-          status: upPon.status,
+      loss += splitLoss + 0.1;
+      draw(place);
+      if (cable) {
+        const shape = (cable.coordinates || []).map((p: any) => ({ lat: Number(p.lat), lng: Number(p.lng) }));
+        const meters = Number(cable.lengthMeters) || lineLength(shape);
+        const cableLoss = Number(cable.measuredLossDb) || round((meters / 1000) * (cable.attenuationDbPerKm || 0.35));
+        const cores = coresOn(box, cable);
+        push({
+          nodeType: cable.category === 'FEEDER' ? 'FEEDER_CABLE' : 'DISTRIBUTION_CABLE',
+          nodeCode: cable.cableCode,
+          name: `${cable.name} (${cable.totalCores} cores)`,
+          totalCapacity: cable.totalCores,
+          liveCores: cable.liveCores,
+          darkCores: cable.darkCores,
+          segmentLengthMeters: Math.round(meters),
+          segmentLossDb: cableLoss,
+          status: cable.status,
           isConfigured: true,
+          notes: cores,
         });
+        distance += meters + (Number(box.slackMeters) || 0);
+        loss += cableLoss;
+        // Drawn from either end, so turn it round when it starts at the far side
+        if (place && shape.length > 1 && metersBetween(shape[0], place) > metersBetween(shape[shape.length - 1], place)) shape.reverse();
+        draw(...shape);
       }
-
-      if (upOlt) {
-        const oltGps = upOlt.location?.lat && upOlt.location?.lng;
-        pathNodes.push({
-          step: stepCount++,
-          nodeType: 'OLT_CHASSIS',
-          nodeCode: upOlt.code,
-          name: `${upOlt.name} (${upOlt.ipAddress})`,
-          coordinates: oltGps ? { lat: upOlt.location.lat, lng: upOlt.location.lng } : undefined,
-          address: upOlt.location?.address || 'Not Configured',
-          photos: upOlt.photos || [],
-          status: upOlt.status,
-          isConfigured: true,
-        });
-        if (oltGps) polylineCoordinates.push({ lat: upOlt.location.lat, lng: upOlt.location.lng });
-      }
-
-      return {
-        query: cleanQuery,
-        searchType: detectedType,
-        matchedTarget: {
-          id: node._id.toString(),
-          label: `${node.nodeCode} — ${node.name}`,
-          type: node.type.includes('SPLITTER') ? 'SPLITTER' : (node.type === 'FAT_NAP_BOX' ? 'FAT_NODE' : 'FIBER_NODE'),
-        },
-        oltName: upOlt?.name,
-        oltCode: upOlt?.code,
-        ponPortIdentifier: upPon?.portIdentifier,
-        totalDistanceMeters: totalDistance,
-        estimatedTotalLossDb: 0,
-        pathNodes,
-        polylineCoordinates,
-        isFullyLinked: Boolean(upOlt),
-        unlinkedReason: upOlt ? undefined : 'Fiber Node is not linked upstream to an OLT chassis',
-      };
-    }
-
-    // C. OLT ORIGINATED TRACE
-    const olt = resolvedOlt!;
-    const oltGps = olt.location?.lat && olt.location?.lng;
-    pathNodes.push({
-      step: stepCount++,
-      nodeType: 'OLT_CHASSIS',
-      nodeCode: olt.code,
-      name: `${olt.vendor} ${olt.modelName} (${olt.name} - ${olt.ipAddress})`,
-      coordinates: oltGps ? { lat: olt.location.lat, lng: olt.location.lng } : undefined,
-      address: olt.location?.address || 'Not Configured',
-      photos: olt.photos || [],
-      totalCapacity: olt.totalPonPorts,
-      status: olt.status,
-      isConfigured: true,
+      below = box;
     });
-    if (oltGps) polylineCoordinates.push({ lat: olt.location.lat, lng: olt.location.lng });
 
-    const ponPorts = await PONPort.find({ oltId: olt._id, tenantId: tId });
-    for (const pon of ponPorts) {
-      pathNodes.push({
-        step: stepCount++,
-        nodeType: 'PON_PORT',
-        nodeCode: `PON-${pon.portIdentifier}`,
-        name: `Slot ${pon.slotNumber} Port ${pon.portNumber} (${pon.connectedOntsCount}/${pon.maxOnts} Subscribers)`,
-        totalCapacity: pon.maxOnts,
-        usedCapacity: pon.connectedOntsCount,
-        status: pon.status,
-        isConfigured: true,
+    if (olt) {
+      const place = placeOf(olt);
+      push({
+        nodeType: 'OLT_CHASSIS', nodeCode: olt.code, name: `${olt.name} (${olt.ipAddress})`, coordinates: place || undefined,
+        address: olt.location?.address || NOT_SET, photos: olt.photos || [], totalCapacity: olt.totalPonPorts, status: olt.status, isConfigured: true,
       });
+      draw(place);
+      for (const pon of [...network.pons.values()].filter((p) => String(p.oltId) === String(olt._id))) {
+        push({
+          nodeType: 'PON_PORT', nodeCode: `PON-${pon.portIdentifier}`, name: `PON ${pon.portIdentifier}`,
+          totalCapacity: pon.maxOnts, usedCapacity: pon.connectedOntsCount, status: pon.status, isConfigured: true,
+        });
+      }
+    } else {
+      if ((customer || device) && startBox && !path.steps.some((s) => network.splitterRatio(s.node) || s.node.type.includes('SPLITTER'))) {
+        missing('PRIMARY_SPLITTER', 'Splitter not recorded', 'No splitter is recorded on this path');
+      }
+      // What the OLT itself reported about the router fills in a path that nobody drew yet
+      const drop: any = customer?.fiberDropInfo || {};
+      const pon = path.pon || network.pons.get(String(drop.ponPortId || device?.ponPortId || ''));
+      const root = path.olt || network.olts.get(String(pon?.oltId || drop.oltId || device?.oltId || ''));
+      if (pon) {
+        push({
+          nodeType: 'PON_PORT', nodeCode: `PON-${pon.portIdentifier}`, name: `PON ${pon.portIdentifier}`,
+          totalCapacity: pon.maxOnts, usedCapacity: pon.connectedOntsCount, status: pon.status, isConfigured: true,
+        });
+      } else missing('PON_PORT', 'PON port not linked', 'No PON port is linked to this path');
+      if (root) {
+        const place = placeOf(root);
+        push({
+          nodeType: 'OLT_CHASSIS', nodeCode: root.code, name: `${root.name} (${root.ipAddress})`, coordinates: place || undefined,
+          address: root.location?.address || NOT_SET, photos: root.photos || [], totalCapacity: root.totalPonPorts, status: root.status, isConfigured: true,
+        });
+        draw(place);
+        found.root = root;
+        if (startBox && !path.complete) gap ||= `${below?.name || 'The last box'} is not linked to the OLT`;
+      } else missing('OLT_CHASSIS', 'OLT not linked', 'The path does not reach an OLT');
+      found.pon = pon;
     }
 
+    const type = found.type as TraceType;
+    const root = olt || found.root;
     return {
       query: cleanQuery,
-      searchType: 'olt',
-      matchedTarget: {
-        id: olt._id.toString(),
-        label: `${olt.code} — ${olt.name}`,
-        type: 'OLT',
-      },
-      oltName: olt.name,
-      oltCode: olt.code,
-      totalDistanceMeters: 0,
-      estimatedTotalLossDb: 0,
+      searchType: type,
+      matchedTarget: customer || device
+        ? { id: String((customer || device)._id), label: customer?.fullName || device.serialNumber, type: type.toUpperCase() }
+        : node
+          ? { id: String(node._id), label: `${node.nodeCode} — ${node.name}`, type: node.type.includes('SPLITTER') ? 'SPLITTER' : node.type === 'FAT_NAP_BOX' ? 'FAT_NODE' : 'FIBER_NODE' }
+          : { id: String(olt._id), label: `${olt.code} — ${olt.name}`, type: 'OLT' },
+      customerId: customer ? String(customer._id) : undefined,
+      customerName: customer?.fullName,
+      serviceId: customer?.serviceId,
+      ontSerial: device?.serialNumber,
+      macAddress: device?.macAddress,
+      currentRxPowerDbm: device?.currentRxPowerDbm,
+      currentTxPowerDbm: device?.currentTxPowerDbm,
+      opticalStatus: device?.opticalStatus,
+      oltName: root?.name,
+      oltCode: root?.code,
+      ponPortIdentifier: found.pon?.portIdentifier,
+      totalDistanceMeters: Math.round(distance),
+      estimatedTotalLossDb: round(loss),
       pathNodes,
-      polylineCoordinates,
-      isFullyLinked: true,
+      polylineCoordinates: line,
+      isFullyLinked: olt ? true : node ? path.complete : !gap,
+      unlinkedReason: olt || (node && path.complete) ? undefined : gap,
     };
   }
 
-  /**
-   * Helper to trace route directly from Customer ID
-   */
   static async traceCustomerRoute(customerId: string): Promise<IRouteTraceResult> {
-    const cust = await Customer.findById(customerId);
-    if (!cust) throw new Error(`Customer not found with ID ${customerId}`);
-    return this.traceElement(cust.tenantId.toString(), customerId, 'customer');
+    const customer = Types.ObjectId.isValid(String(customerId)) ? await Customer.findById(customerId).select('tenantId').lean() : null;
+    if (!customer) throw new Error('Customer not found');
+    return this.traceElement(String(customer.tenantId), String(customerId), 'customer');
   }
 
-  /**
-   * Reverse Fault Impact: Determines all customers affected by a broken cable or faulty node
-   */
+  /** Everyone who loses internet when this box, cable, PON port or OLT fails. */
   static async calculateFaultImpact(
     tenantId: string,
     componentType: 'FIBER_SEGMENT' | 'FIBER_NODE' | 'PON_PORT' | 'OLT',
     componentId: string
   ): Promise<IFaultImpactResult> {
-    const tId = new Types.ObjectId(tenantId);
-    let affectedCustomerQuery: any = { tenantId: tId };
-    let componentCode = 'UNKNOWN';
-    let componentName = 'Unknown Component';
+    const tId = new Types.ObjectId(String(tenantId));
+    const network = await FiberNetwork.load(tId);
+    const key = String(componentId);
+    let code = '';
+    let name = '';
+    let boxes = new Set<string>();
+    const extra: any[] = [];
 
-    if (componentType === 'FIBER_NODE') {
-      const node = await FiberNode.findOne({ _id: componentId, tenantId: tId });
-      if (node) {
-        componentCode = node.nodeCode;
-        componentName = node.name;
-        affectedCustomerQuery.$or = [
-          { 'fiberDropInfo.fatBoxId': node._id },
-          { 'fiberDropInfo.splitterId': node._id },
-        ];
-      }
+    if (componentType === 'FIBER_NODE' && network.nodes.has(key)) {
+      const node = network.nodes.get(key);
+      [code, name, boxes] = [node.nodeCode, node.name, network.below(key)];
     } else if (componentType === 'FIBER_SEGMENT') {
-      const seg = await FiberSegment.findOne({ _id: componentId, tenantId: tId });
-      if (seg) {
-        componentCode = seg.cableCode;
-        componentName = seg.name;
-        affectedCustomerQuery.$or = [
-          { 'fiberDropInfo.fatBoxId': seg.toNodeId },
-          { 'fiberDropInfo.splitterId': seg.fromNodeId },
-        ];
+      const cable = network.cables.find((c) => String(c._id) === key);
+      if (cable) {
+        const end = network.farEnd(cable);
+        if (!network.nodes.has(end)) throw new Error('Choose where this cable starts and ends first.');
+        [code, name, boxes] = [cable.cableCode, cable.name, network.below(end)];
       }
-    } else if (componentType === 'PON_PORT') {
-      const pon = await PONPort.findOne({ _id: componentId, tenantId: tId });
-      if (pon) {
-        componentCode = `PON-${pon.portIdentifier}`;
-        componentName = `PON Port ${pon.portIdentifier}`;
-        affectedCustomerQuery['fiberDropInfo.ponPortId'] = pon._id;
-      }
-    } else if (componentType === 'OLT') {
-      const olt = await OLT.findOne({ _id: componentId, tenantId: tId });
-      if (olt) {
-        componentCode = olt.code;
-        componentName = olt.name;
-        affectedCustomerQuery['fiberDropInfo.oltId'] = olt._id;
-      }
+    } else if (componentType === 'PON_PORT' && network.pons.has(key)) {
+      const pon = network.pons.get(key);
+      [code, name] = [`PON-${pon.portIdentifier}`, `PON ${pon.portIdentifier}`];
+      for (const nodeId of network.nodes.keys()) if (String(network.pathUp(nodeId).pon?._id) === key) boxes.add(nodeId);
+      const routers = await Device.find({ tenantId: tId, ponPortId: pon._id }).distinct('_id');
+      extra.push({ 'fiberDropInfo.ponPortId': pon._id }, { assignedDeviceId: { $in: routers } });
+    } else if (componentType === 'OLT' && network.olts.has(key)) {
+      const olt = network.olts.get(key);
+      [code, name] = [olt.code, olt.name];
+      for (const nodeId of network.nodes.keys()) if (String(network.pathUp(nodeId).olt?._id) === key) boxes.add(nodeId);
+      const pons = [...network.pons.values()].filter((p) => String(p.oltId) === key).map((p) => p._id);
+      const routers = await Device.find({ tenantId: tId, oltId: olt._id }).distinct('_id');
+      extra.push({ 'fiberDropInfo.oltId': olt._id }, { 'fiberDropInfo.ponPortId': { $in: pons } }, { assignedDeviceId: { $in: routers } });
     }
+    if (!code) throw new Error('That item is not on your fibre map.');
 
-    const customers = await Customer.find(affectedCustomerQuery).populate('assignedDeviceId');
-
-    const impactedList = customers.map((c) => {
-      const dev = c.assignedDeviceId as any;
-      return {
-        customerId: c._id.toString(),
-        accountNumber: c.accountNumber,
-        name: c.fullName,
-        phone: c.phone,
-        address: `${c.address?.street || ''}, ${c.address?.area || ''}`.trim() || 'Address Not Configured',
-        ontSerial: dev?.serialNumber,
-        ontStatus: dev?.status,
-        monthlyFee: c.servicePlan?.monthlyFee || 0,
-      };
-    });
-
-    const totalRevenueAtRisk = impactedList.reduce((sum, item) => sum + item.monthlyFee, 0);
-
+    const customers: any[] = await FiberNetwork.customersOf(tId, boxes, extra)
+      .select('accountNumber fullName phone address servicePlan.monthlyFee assignedDeviceId')
+      .populate('assignedDeviceId', 'serialNumber status')
+      .lean();
+    const impactedCustomers = customers.map((c) => ({
+      customerId: String(c._id),
+      accountNumber: c.accountNumber,
+      name: c.fullName,
+      phone: c.phone,
+      address: [c.address?.street, c.address?.area].filter(Boolean).join(', ') || NOT_SET,
+      ontSerial: c.assignedDeviceId?.serialNumber,
+      ontStatus: c.assignedDeviceId?.status,
+      monthlyFee: c.servicePlan?.monthlyFee || 0,
+    }));
     return {
       faultComponentType: componentType,
-      faultComponentCode: componentCode,
-      faultName: componentName,
-      totalImpactedCustomers: impactedList.length,
-      impactedCustomers: impactedList,
-      totalMonthlyRevenueAtRisk: totalRevenueAtRisk,
+      faultComponentCode: code,
+      faultName: name,
+      totalImpactedCustomers: impactedCustomers.length,
+      impactedCustomers,
+      totalMonthlyRevenueAtRisk: impactedCustomers.reduce((sum, c) => sum + c.monthlyFee, 0),
     };
   }
 

@@ -1,3 +1,4 @@
+import { opticalLevels } from './opticalLevels.js';
 import { Types } from 'mongoose';
 import { Customer } from '../models/Customer.js';
 import { Device } from '../models/Device.js';
@@ -15,6 +16,7 @@ export class ReportService {
   static async getReports(tenantId?: string) {
     const filter = tenantId ? { tenantId: new Types.ObjectId(tenantId) } : {};
 
+    const limits = await opticalLevels(tenantId);
     const [
       totalCustomers,
       activeCustomers,
@@ -30,12 +32,14 @@ export class ReportService {
       fiberSegments,
       customersWithPlans,
       snmpTargets,
+      weakSignal,
+      goodSignal,
     ] = await Promise.all([
       Customer.countDocuments(filter),
       Customer.countDocuments({ ...filter, status: 'active' }),
       Device.countDocuments(filter),
       Device.countDocuments({ ...filter, status: 'online' }),
-      Device.countDocuments({ ...filter, currentRxPowerDbm: { $lt: -27 } }),
+      Device.countDocuments({ ...filter, currentRxPowerDbm: { $lt: limits.criticalDbm } }),
       Incident.countDocuments(filter),
       Incident.countDocuments({ ...filter, status: 'resolved' }),
       Ticket.countDocuments(filter),
@@ -45,6 +49,8 @@ export class ReportService {
       FiberSegment.find(filter),
       Customer.find(filter).select('servicePlan status'),
       SnmpTarget.find({ ...filter, enabled: true }).lean(),
+      Device.countDocuments({ ...filter, currentRxPowerDbm: { $gte: limits.criticalDbm, $lt: limits.warningDbm } }),
+      Device.countDocuments({ ...filter, currentRxPowerDbm: { $gte: limits.warningDbm } }),
     ]);
 
     const oltTelemetry = {
@@ -111,13 +117,11 @@ export class ReportService {
         currency: 'INR',
       },
       networkHealth: {
-        uptimePercent: totalDevices > 0 ? Number(onlineRatio.toFixed(2)) : 100,
-        averageLatencyMs: 4.2,
-        packetLossPercent: 0.0,
+        uptimePercent: totalDevices > 0 ? Number(onlineRatio.toFixed(2)) : null,
         opticalPowerDistribution: {
-          optimal: Math.max(0, totalDevices - degradedDevices),
-          warning: Math.round(degradedDevices * 0.7),
-          critical: Math.round(degradedDevices * 0.3),
+          optimal: goodSignal,
+          warning: weakSignal,
+          critical: degradedDevices,
         },
       },
       operations: {

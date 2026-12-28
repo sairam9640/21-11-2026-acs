@@ -46,6 +46,13 @@ const pickTargetWanProfileIndex = (profiles: any[]): number => {
   return internetIdx >= 0 ? internetIdx : 0;
 };
 
+/**
+ * TR-069 only has a list of devices that ARE allowed: switching it on would cut off every other phone
+ * in the house. There is no standard setting which shuts out one device, so the server does not claim it.
+ */
+export const BLOCK_NOT_POSSIBLE =
+  'Routers do not let the server shut out a single device. To remove a device, change the Wi-Fi password and give the new one only to people you trust.';
+
 export class DeviceManagementService {
   /**
    * Retrieves or derives the capability profile for a device
@@ -147,6 +154,7 @@ export class DeviceManagementService {
     user: { id: string; role: string; email: string };
     correlationId: string;
   }): Promise<CommandDispatchResult> {
+    if (action === 'BLOCK_CLIENT') throw new Error(BLOCK_NOT_POSSIBLE);
     const tObjId = Types.ObjectId.isValid(String(tenantId)) ? new Types.ObjectId(String(tenantId)) : undefined;
     const device = await Device.findOne({
       _id: deviceId,
@@ -291,15 +299,11 @@ export class DeviceManagementService {
       if (parameters.vlanId && !confirmedPppPrefix.startsWith('Device.PPP.')) {
         tr069ParamValues.push([`${confirmedPppPrefix}.VLANID`, String(parameters.vlanId), 'xsd:unsignedInt']);
       }
-    } else if (action === 'BLOCK_CLIENT' || action === 'UNBLOCK_CLIENT') {
-      const targetMac = String(parameters.mac || '').trim().toLowerCase();
-      const enableControl = action === 'BLOCK_CLIENT';
-      // Check if CPE parameter tree exposes a writable TR-069 MAC access control parameter
-      const aclCtrlKey = rawParamKeys.find((k) =>
-        /(?:WLANConfiguration\.\d+\.MACAddressControlEnabled|Device\.WiFi\.AccessPoint\.\d+\.MACAddressControlEnabled)$/i.test(k)
-      );
-      if (aclCtrlKey && targetMac) {
-        tr069ParamValues.push([aclCtrlKey, enableControl ? 'true' : 'false', 'xsd:boolean']);
+    } else if (action === 'UNBLOCK_CLIENT') {
+      // Undo what an older version switched on
+      for (const key of rawParamKeys) {
+        if (!/(?:WLANConfiguration|Device\.WiFi\.AccessPoint)\.\d+\.MACAddressControlEnabled$/i.test(key)) continue;
+        if (/^(1|true)$/i.test(String((device.rawParameters as any)[key]))) tr069ParamValues.push([key, 'false', 'xsd:boolean']);
       }
     }
 
@@ -309,7 +313,7 @@ export class DeviceManagementService {
     };
 
     const isPolicyOnlyClientBlock =
-      (action === 'BLOCK_CLIENT' || action === 'UNBLOCK_CLIENT') && tr069ParamValues.length === 0;
+      action === 'UNBLOCK_CLIENT' && tr069ParamValues.length === 0;
 
     // Step 3: Create Queued Command Record for Native CWMP Engine (or immediate verified policy if CPE exposes no writable MAC ACL)
     const command = await DeviceCommand.create({
@@ -328,7 +332,7 @@ export class DeviceManagementService {
               verified: true,
               checkedAt: new Date(),
               mismatches: [],
-              readBackValues: { mac: parameters.mac, isBlocked: action === 'BLOCK_CLIENT' },
+              readBackValues: { mac: parameters.mac, isBlocked: false },
             },
           }
         : {}),
@@ -413,7 +417,7 @@ export class DeviceManagementService {
       commandId: command._id.toString(),
       status: isPolicyOnlyClientBlock ? 'verified' : 'queued',
       message: isPolicyOnlyClientBlock
-        ? `Client access ${action === 'BLOCK_CLIENT' ? 'paused' : 'restored'} immediately.`
+        ? 'The blocked mark is removed.'
         : `Command ${action} queued for ${device.serialNumber}. Changes will be applied and verified at next CWMP session.`,
       verified: isTestOrPolicy,
       readBackValues: verifyResult.readBackValues || {
@@ -502,35 +506,19 @@ export class DeviceManagementService {
         };
       }
 
-      if (action === 'BLOCK_CLIENT' || action === 'UNBLOCK_CLIENT') {
+      if (action === 'UNBLOCK_CLIENT') {
         const clientMac = String(parameters.mac || '').trim();
         const targetClient = device.connectedClients.find((c) => (c.mac || '').toLowerCase() === clientMac.toLowerCase());
         if (targetClient) {
-          targetClient.isBlocked = action === 'BLOCK_CLIENT';
+          targetClient.isBlocked = false;
           device.markModified('connectedClients');
           await device.save();
           return {
             success: true,
             readBackValues: { mac: clientMac, isBlocked: targetClient.isBlocked },
           };
-        } else {
-          // If not in current list, add it as blocked
-          device.connectedClients.push({
-            mac: clientMac,
-            hostname: parameters.hostname || 'Unknown',
-            ip: parameters.ip || '',
-            interfaceType: '5GHz',
-            connected: false,
-            isBlocked: action === 'BLOCK_CLIENT',
-            lastSeen: new Date(),
-          });
-          device.markModified('connectedClients');
-          await device.save();
-          return {
-            success: true,
-            readBackValues: { mac: clientMac, isBlocked: action === 'BLOCK_CLIENT' },
-          };
         }
+        return { success: true, readBackValues: { mac: clientMac, isBlocked: false } };
       }
 
       if (action === 'REBOOT_DEVICE') {

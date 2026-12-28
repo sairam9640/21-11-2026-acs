@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -24,9 +25,12 @@ import { Shell } from '../../components/layout/Shell.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
-import { LeafletFiberMap, MapDisplayOptions, MapToolMode } from '../../components/maps/LeafletFiberMap.js';
+import { LeafletFiberMap, MapDisplayOptions, MapToolMode, CABLE_COLOURS, MapView, ROUTER_STATES, timeSince } from '../../components/maps/LeafletFiberMap.js';
+import { BOX_KINDS, BoxForm, BoxInside, CableDraft, CableForm, FindCutForm, LinkCustomerForm, MissingList, SpliceForm, useText } from '../../components/maps/FiberPanels.js';
+import { FallingSignal, LightTree } from '../../components/maps/LightTree.js';
+import { SignalTrend } from '../../components/device/SignalTrend.js';
 import { confirmDialog, toast } from '../../components/ui/Feedback.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
 import { subscribeTenantRealtime } from '../../services/socketService.js';
 import { useAuth } from '../../context/AuthContext.js';
 
@@ -59,11 +63,13 @@ class MapErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 
 export const FiberGIS: React.FC = () => {
   const { tenant } = useAuth();
+  const tt = useText();
+  const navigate = useNavigate();
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'map' | 'topology' | 'unplaced'>('map');
-  const [viewMode, setViewMode] = useState<'street' | 'dark' | 'satellite'>('street');
+  const [activeTab, setActiveTab] = useState<'map' | 'topology' | 'light' | 'falling' | 'unplaced'>('map');
+  const [viewMode, setViewMode] = useState<MapView>('street');
   const [selectedOltId, setSelectedOltId] = useState<string>('all');
   const [selectedElement, setSelectedElement] = useState<{ type: string; data: any } | null>(null);
   const [lastSync, setLastSync] = useState<Date>(new Date());
@@ -87,16 +93,27 @@ export const FiberGIS: React.FC = () => {
     showOffline: true,
     showUnknown: true,
     showRxPower: true,
-    showOnuNames: true,
-    showJbNames: true,
+    showOnuNames: false,
+    showJbNames: false,
     traceFaults: false,
   });
 
   // One-time placement modals for physical splitters/JBs, cable routes, or missing OLT GPS
   const [isAddNodeOpen, setIsAddNodeOpen] = useState(false);
-  const [nodeForm, setNodeForm] = useState({ nodeCode: '', name: '', type: 'SPLITTER_1X8', totalCapacity: 8, lat: '', lng: '', address: '' });
-  const [isAddCableOpen, setIsAddCableOpen] = useState(false);
-  const [cableForm, setCableForm] = useState({ cableCode: '', name: '', lengthMeters: 100, coordinatesRaw: '' });
+  const [nodePlace, setNodePlace] = useState<{ lat: number; lng: number } | null>(null);
+  const [editBox, setEditBox] = useState<any>(null);
+  const [moveBox, setMoveBox] = useState<any>(null);
+  const [cableDraft, setCableDraft] = useState<CableDraft | null>(null);
+  const [editCable, setEditCable] = useState<any>(null);
+  const [linkTarget, setLinkTarget] = useState<{ boxId?: string; customer?: any } | null>(null);
+  const [spliceBox, setSpliceBox] = useState<any>(null);
+  const [isFindCutOpen, setIsFindCutOpen] = useState(false);
+  const [cableEnds, setCableEnds] = useState<{ from: string; to: string }>({ from: '', to: '' });
+  const [routeLine, setRouteLine] = useState<Array<{ lat: number; lng: number }>>([]);
+  const [route, setRoute] = useState<any>(null);
+  const [impact, setImpact] = useState<any>(null);
+  const [budget, setBudget] = useState<any>(null);
+  const [cutPlace, setCutPlace] = useState<{ lat: number; lng: number; radius: number } | null>(null);
   const [oltGpsTarget, setOltGpsTarget] = useState<any>(null);
   const [isLocationPickerOpen, setIsLocationPickerOpen] = useState(false);
   const [locationQuery, setLocationQuery] = useState('');
@@ -111,9 +128,21 @@ export const FiberGIS: React.FC = () => {
     try {
       const res = await api.getGisAutoTopology(performSync);
       if (res?.success) {
-        setData(res);
+        // Unchanged parts keep their identity, so the map is not drawn again for nothing
+        setData((old: any) => {
+          const next: any = { ...res };
+          for (const key of ['olts', 'nodes', 'segments', 'onts', 'pons']) {
+            if (old?.[key] && JSON.stringify(old[key]) === JSON.stringify(next[key])) next[key] = old[key];
+          }
+          return next;
+        });
+        setSelectedElement((el) => {
+          const list = el && ({ NODE: 'nodes', SEGMENT: 'segments', OLT: 'olts', ONT: 'onts' } as any)[el.type];
+          const fresh = list && res[list]?.find((x: any) => x.id === el!.data.id);
+          return el && fresh ? { ...el, data: fresh } : el;
+        });
         setLastSync(new Date());
-      }
+      } else if (!silent) setNotice(res?.error || 'The map could not be loaded.');
     } finally {
       if (!silent) setIsLoading(false);
     }
@@ -124,14 +153,17 @@ export const FiberGIS: React.FC = () => {
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       loadDiscovery(false, true);
-    }, 5000);
+    }, 30000);
+    let soon: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribeTenantRealtime(tenant?.slug, (evt) => {
       if (evt === 'cwmp:inform' || evt === 'fleet:liveness' || evt === 'snmp:alarm') {
-        loadDiscovery(false, true);
+        // Many routers report in the same moment; one refresh covers them all
+        soon ||= setTimeout(() => { soon = null; if (document.visibilityState !== 'hidden') loadDiscovery(false, true); }, 10000);
       }
     });
     return () => {
       clearInterval(timer);
+      if (soon) clearTimeout(soon);
       unsub();
     };
   }, [loadDiscovery, tenant?.slug]);
@@ -139,19 +171,21 @@ export const FiberGIS: React.FC = () => {
   const handleManualSync = async () => {
     setIsSyncing(true);
     try {
-      const res = await api.syncGisDiscovery();
+      const res = must(await api.syncGisDiscovery());
       if (res?.success) {
         setData(res);
         setLastSync(new Date());
-        setNotice('Read-only discovery synced from ACS & OLT SNMP');
+        setNotice('Read again from the OLTs and routers');
       }
+    } catch (err: any) {
+      toast.error(err.message);
     } finally {
       setIsSyncing(false);
     }
   };
 
   const computePathLengthMeters = (pts: Array<{ lat: number; lng: number }>): number => {
-    if (pts.length < 2) return 100;
+    if (pts.length < 2) return 0;
     const R = 6371000;
     let total = 0;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -164,7 +198,7 @@ export const FiberGIS: React.FC = () => {
         Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
       total += 2 * R * Math.atan2(Math.sqrt(c), Math.sqrt(1 - c));
     }
-    return Math.max(10, Math.round(total));
+    return Math.round(total);
   };
 
   const saveHomeCenter = (lat: number, lng: number, zoom = 15) => {
@@ -176,9 +210,16 @@ export const FiberGIS: React.FC = () => {
   const handleMapClick = async (lat: number, lng: number) => {
     try {
       if (mapTool === 'place_node') {
-        setNodeForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }));
         setMapTool('select');
-        setIsAddNodeOpen(true);
+        setNodePlace({ lat, lng });
+        if (moveBox) {
+          const res = await api.updateFiberNode(moveBox.id, { location: { lat, lng } });
+          setMoveBox(null);
+          setNodePlace(null);
+          if (!res?.success) throw new Error(res?.error || 'The box could not be moved');
+          setNotice('Box moved');
+          loadDiscovery(false, true);
+        } else setIsAddNodeOpen(true);
       } else if (mapTool === 'place_olt' && oltGpsTarget) {
         const res = await api.updateOlt(oltGpsTarget.id, { location: { lat, lng } });
         if (!res?.success) throw new Error(res?.error || 'Failed to save OLT location');
@@ -211,14 +252,92 @@ export const FiberGIS: React.FC = () => {
     }
   };
 
-  const captureMobileGps = async (target: 'node' | 'map') => {
+  /** A click on the map while drawing joins the cable to that box or OLT. */
+  const handleSelectElement = (el: { type: string; data: any }) => {
+    if (mapTool === 'draw_cable' && ['NODE', 'OLT'].includes(el.type)) {
+      const key = `${el.type === 'OLT' ? 'o' : 'n'}:${el.data.id}`;
+      setCableEnds((ends) => (draftCablePoints.length === 0 ? { from: key, to: '' } : { ...ends, to: el.type === 'NODE' ? el.data.id : ends.to }));
+      setDraftCablePoints((prev) => [...prev, { lat: Number(el.data.lat), lng: Number(el.data.lng) }]);
+      return;
+    }
+    if (mapTool !== 'select') return;
+    setSelectedElement(el);
+  };
+
+  // Results belong to the item they were asked for
+  useEffect(() => {
+    setRouteLine([]);
+    setRoute(null);
+    setImpact(null);
+    setBudget(null);
+  }, [selectedElement?.type, selectedElement?.data?.id]);
+
+  const saved = (message: string) => {
+    setIsAddNodeOpen(false);
+    setNodePlace(null);
+    setEditBox(null);
+    setCableDraft(null);
+    setEditCable(null);
+    setLinkTarget(null);
+    setSpliceBox(null);
+    setCableEnds({ from: '', to: '' });
+    toast.success(message);
+    loadDiscovery(false, true);
+  };
+
+  const openRouter = (routerId: string) => {
+    const router = (data?.onts || []).find((o: any) => o.id === routerId);
+    if (!router) return;
+    if (!router.hasGps) return navigate(router.customerId ? `/operator/customers/${router.customerId}` : `/operator/devices/${routerId}`);
+    setSelectedElement({ type: 'ONT', data: router });
+    setFocusTarget({ lat: router.lat, lng: router.lng, zoom: 18, ts: Date.now() });
+    setActiveTab('map');
+  };
+
+  const showRoute = async () => {
+    const el = selectedElement!;
+    const query = el.type === 'ONT' ? el.data.serialNumber : el.data.id;
+    const res: any = await api.universalTrace(query, el.type === 'ONT' ? 'ont' : 'fat');
+    if (!res?.success) return toast.error(res?.error || 'The route could not be read');
+    setRoute(res.trace);
+    setRouteLine(res.trace.polylineCoordinates || []);
+    if (el.data.customerId) {
+      const b: any = await api.getCustomerFiberBudget(el.data.customerId);
+      if (b?.success) setBudget(b.budget);
+    }
+  };
+
+  const showImpact = async () => {
+    const el = selectedElement!;
+    const kind = ({ NODE: 'FIBER_NODE', SEGMENT: 'FIBER_SEGMENT', OLT: 'OLT' } as any)[el.type];
+    const res: any = await api.calculateFaultImpact(kind, el.data.id);
+    if (!res?.success) return toast.error(res?.error || 'Could not be worked out');
+    setImpact(res.impact);
+  };
+
+  const setCondition = async (status: string) => {
+    const el = selectedElement!;
+    const res: any = await (el.type === 'NODE' ? api.updateFiberNode(el.data.id, { status }) : api.updateFiberSegment(el.data.id, { status }));
+    if (!res?.success) return toast.error(res?.error || 'Could not save');
+    saved(status === 'healthy' ? tt('Marked as working', 'పనిచేస్తోందని గుర్తించాం') : tt('Marked as broken', 'పాడైందని గుర్తించాం'));
+  };
+
+  const openMissing = (type: string, id: string) => {
+    if (type === 'NODE') setEditBox((data?.nodes || []).find((n: any) => n.id === id) || null);
+    else if (type === 'SEGMENT') setEditCable((data?.segments || []).find((x: any) => x.id === id) || null);
+    else {
+      const ont = (data?.onts || []).find((o: any) => o.customerId === id);
+      api.get(`/operator/customers/${id}`).then((res: any) => {
+        const c = res?.customer?.customer || res?.customer || {};
+        setLinkTarget({ customer: { id, name: ont?.customerName || c.fullName || c.name || 'Customer', fatBoxId: ont?.fatBoxId, fatPortNumber: ont?.fatPortNumber, dropCableLengthMeters: ont?.dropCableLengthMeters } });
+      });
+    }
+  };
+
+  const captureMobileGps = async (target: 'map') => {
     const applyCoords = (lat: number, lng: number, sourceLabel: string) => {
-      if (target === 'node') {
-        setNodeForm((p) => ({ ...p, lat: String(lat), lng: String(lng) }));
-      } else {
-        saveHomeCenter(lat, lng, sourceLabel === 'IP' ? 13 : 16);
-        setFocusTarget({ lat, lng, zoom: sourceLabel === 'IP' ? 13 : 16, ts: Date.now() });
-      }
+      saveHomeCenter(lat, lng, sourceLabel === 'IP' ? 13 : 16);
+      setFocusTarget({ lat, lng, zoom: sourceLabel === 'IP' ? 13 : 16, ts: Date.now() });
       setNotice(`Location centered (${sourceLabel}: ${lat}, ${lng})`);
     };
 
@@ -396,22 +515,25 @@ export const FiberGIS: React.FC = () => {
     try {
       if (selectedElement.type === 'NODE') {
         if (!(await confirmDialog({ title: 'Please confirm', message: `Delete ${selectedElement.data.name || selectedElement.data.code}?`, danger: true }))) return;
-        await api.deleteFiberNode(selectedElement.data.id);
+        const res = await api.deleteFiberNode(selectedElement.data.id);
+        if (!res?.success) throw new Error(res?.error || 'Could not delete');
         setNotice(`Deleted node ${selectedElement.data.code}`);
       } else if (selectedElement.type === 'SEGMENT') {
         if (!(await confirmDialog({ title: 'Please confirm', message: `Delete fiber cable ${selectedElement.data.name || selectedElement.data.code}?`, danger: true }))) return;
-        await api.deleteFiberSegment(selectedElement.data.id);
+        const res = await api.deleteFiberSegment(selectedElement.data.id);
+        if (!res?.success) throw new Error(res?.error || 'Could not delete');
         setNotice(`Deleted cable ${selectedElement.data.code}`);
       } else if (selectedElement.type === 'OLT') {
         if (!(await confirmDialog({ title: 'Please confirm', message: `Delete OLT ${selectedElement.data.name}?`, danger: true }))) return;
-        await api.deleteOlt(selectedElement.data.id);
+        const res = await api.deleteOlt(selectedElement.data.id);
+        if (!res?.success) throw new Error(res?.error || 'Could not delete');
         if (selectedOltId === String(selectedElement.data.id)) setSelectedOltId('all');
         setNotice(`Deleted OLT ${selectedElement.data.name}`);
       }
       setSelectedElement(null);
       await loadDiscovery(false, true);
     } catch (err: any) {
-      setNotice(err?.message || 'Delete failed');
+      toast.error(err?.message || 'Delete failed');
     } finally {
       setIsMutatingAsset(false);
     }
@@ -472,6 +594,8 @@ export const FiberGIS: React.FC = () => {
     try {
       const text = await file.text();
       let count = 0;
+      const refused: string[] = [];
+      const keep = (res: any) => (res?.success ? count++ : refused.push(res?.error || 'not saved'));
       if (file.name.toLowerCase().endsWith('.kml')) {
         const doc = new DOMParser().parseFromString(text, 'text/xml');
         for (const pm of Array.from(doc.querySelectorAll('Placemark'))) {
@@ -480,10 +604,10 @@ export const FiberGIS: React.FC = () => {
           const pt = pm.querySelector('Point coordinates')?.textContent?.trim();
           if (line) {
             const coords = line.split(/\s+/).map((p) => { const [lng, lat] = p.split(',').map(Number); return { lat, lng }; }).filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lng));
-            if (coords.length >= 2) { await api.createFiberSegment({ cableCode: `KML-${Math.random().toString(36).slice(2, 7).toUpperCase()}`, name, category: 'DISTRIBUTION', lengthMeters: computePathLengthMeters(coords), coordinates: coords }); count++; }
+            if (coords.length >= 2) { keep(await api.createFiberSegment({ cableCode: `KML-${Math.random().toString(36).slice(2, 7).toUpperCase()}`, name, category: 'DISTRIBUTION', lengthMeters: computePathLengthMeters(coords), coordinates: coords })); }
           } else if (pt) {
             const [lng, lat] = pt.split(',').map(Number);
-            if (Number.isFinite(lat) && Number.isFinite(lng)) { await api.createFiberNode({ nodeCode: `NOD-${Math.random().toString(36).slice(2, 7).toUpperCase()}`, name, type: 'JOINT_BOX', totalCapacity: 16, location: { lat, lng, address: 'Imported KML' } }); count++; }
+            if (Number.isFinite(lat) && Number.isFinite(lng)) { keep(await api.createFiberNode({ nodeCode: `NOD-${Math.random().toString(36).slice(2, 7).toUpperCase()}`, name, type: 'JOINT_BOX', totalCapacity: 16, location: { lat, lng, address: 'Imported KML' } })); }
           }
         }
       } else {
@@ -493,14 +617,16 @@ export const FiberGIS: React.FC = () => {
           const name = props.name || props.code || `Geo-${Date.now()}`;
           if (f.geometry?.type === 'Point') {
             const [lng, lat] = f.geometry.coordinates.map(Number);
-            if (Number.isFinite(lat) && Number.isFinite(lng)) { await api.createFiberNode({ nodeCode: props.code || `NOD-${Math.random().toString(36).slice(2, 7).toUpperCase()}`, name, type: 'JOINT_BOX', totalCapacity: 16, location: { lat, lng, address: 'Imported GeoJSON' } }); count++; }
+            // OLTs and routers in our own export already exist here
+            if (!['OLT', 'ONT'].includes(props.assetType) && Number.isFinite(lat) && Number.isFinite(lng)) { keep(await api.createFiberNode({ nodeCode: props.code || `NOD-${Math.random().toString(36).slice(2, 7).toUpperCase()}`, name, type: ['PRIMARY_SPLITTER', 'SECONDARY_SPLITTER', 'FAT_NAP_BOX', 'MANHOLE', 'POLE', 'CENTRAL_OFFICE'].includes(props.assetType) ? props.assetType : 'JOINT_BOX', totalCapacity: 16, location: { lat, lng, address: 'Imported GeoJSON' } })); }
           } else if (f.geometry?.type === 'LineString') {
             const coords = f.geometry.coordinates.map(([lng, lat]: number[]) => ({ lat, lng })).filter((c: any) => Number.isFinite(c.lat) && Number.isFinite(c.lng));
-            if (coords.length >= 2) { await api.createFiberSegment({ cableCode: props.code || `GEO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`, name, category: 'DISTRIBUTION', lengthMeters: props.lengthMeters || computePathLengthMeters(coords), coordinates: coords }); count++; }
+            if (coords.length >= 2) { keep(await api.createFiberSegment({ cableCode: props.code || `GEO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`, name, category: 'DISTRIBUTION', lengthMeters: props.lengthMeters || computePathLengthMeters(coords), coordinates: coords })); }
           }
         }
       }
-      setNotice(`Imported ${count} physical GIS feature(s)`);
+      if (refused.length) toast.error(`${refused.length} items were not saved: ${[...new Set(refused)].slice(0, 3).join(' ')}`);
+      setNotice(`${count} items added to the map`);
       loadDiscovery(false, true);
     } catch (err: any) {
       toast.error(err?.message || 'Invalid GeoJSON/KML file');
@@ -509,6 +635,7 @@ export const FiberGIS: React.FC = () => {
     }
   };
 
+  const affectedIds = useMemo<string[]>(() => (impact?.impactedCustomers || []).map((c: any) => c.customerId), [impact]);
   const summary = data?.summary || {};
   const faultAlerts: any[] = data?.faultAlerts || [];
   const topologyTree: any[] = data?.topologyTree || [];
@@ -530,10 +657,10 @@ export const FiberGIS: React.FC = () => {
       primaryAction={
         <div className="flex items-center gap-2">
           <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isSyncing} onClick={handleManualSync}>
-            Re-Sync Discovery
+            {tt('Read again', 'మళ్లీ చదువు')}
           </Button>
-          <Button size="sm" variant="primary" onClick={() => setIsAddNodeOpen(true)}>
-            + Add Splitter / JB
+          <Button size="sm" variant="primary" onClick={() => { setNodePlace(null); setIsAddNodeOpen(true); }}>
+            {tt('Add box or splitter', 'బాక్స్ / స్ప్లిటర్ పెట్టు')}
           </Button>
         </div>
       }
@@ -543,11 +670,11 @@ export const FiberGIS: React.FC = () => {
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
           <div className="bg-white border border-slate-200 rounded-xl p-3"><p className="text-xs text-slate-500">OLTs</p><p className="text-lg font-semibold text-slate-900">{summary.totalOlts ?? 0}</p></div>
           <div className="bg-white border border-slate-200 rounded-xl p-3"><p className="text-xs text-slate-500">PON Ports</p><p className="text-lg font-semibold text-slate-900">{summary.totalPonPorts ?? 0}</p></div>
-          <div className="bg-white border border-slate-200 rounded-xl p-3"><p className="text-xs text-slate-500">Discovered ONTs</p><p className="text-lg font-semibold text-slate-900">{summary.totalOnts ?? 0}</p></div>
-          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3"><p className="text-xs text-emerald-700">Online (Green)</p><p className="text-lg font-semibold text-emerald-700">{summary.onlineOnts ?? 0}</p></div>
-          <div className="bg-rose-50 border border-rose-200 rounded-xl p-3"><p className="text-xs text-rose-700">Offline / LOS (Red)</p><p className="text-lg font-semibold text-rose-700">{summary.offlineOnts ?? 0}</p></div>
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3"><p className="text-xs text-slate-600">Unknown (Grey)</p><p className="text-lg font-semibold text-slate-700">{summary.unknownOnts ?? 0}</p></div>
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3"><p className="text-xs text-amber-700">Probable Faults</p><p className="text-lg font-semibold text-amber-700">{summary.faultAlertsCount ?? 0}</p></div>
+          <div className="bg-white border border-slate-200 rounded-xl p-3"><p className="text-xs text-slate-500">Routers</p><p className="text-lg font-semibold text-slate-900">{summary.totalOnts ?? 0}</p></div>
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3"><p className="text-xs text-emerald-700">Online</p><p className="text-lg font-semibold text-emerald-700">{summary.onlineOnts ?? 0}</p></div>
+          <div className="bg-rose-50 border border-rose-200 rounded-xl p-3"><p className="text-xs text-rose-700">Offline</p><p className="text-lg font-semibold text-rose-700">{summary.offlineOnts ?? 0}</p></div>
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3"><p className="text-xs text-slate-600">Not known</p><p className="text-lg font-semibold text-slate-700">{summary.unknownOnts ?? 0}</p></div>
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3"><p className="text-xs text-amber-700">Suspected faults</p><p className="text-lg font-semibold text-amber-700">{summary.faultAlertsCount ?? 0}</p></div>
         </div>
 
         {/* Probable Fault Alerts Banner */}
@@ -555,29 +682,42 @@ export const FiberGIS: React.FC = () => {
           <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-rose-800">
               <AlertTriangle className="w-4 h-4 text-rose-600" />
-              <span className="font-semibold">Probable Faults Detected:</span>
-              <span>{faultAlerts.map((f) => f.message).join(' • ')}</span>
+              <span className="font-semibold">Check these places:</span>
+              <span className="flex flex-wrap gap-1.5">
+                {faultAlerts.map((f, i) => (
+                  <button key={i} type="button" disabled={!f.place} onClick={() => { setActiveTab('map'); setFocusTarget({ ...f.place, zoom: 17, ts: Date.now() }); const node = (data?.nodes || []).find((n: any) => n.id === f.nodeId); if (node) setSelectedElement({ type: 'NODE', data: node }); }} className="px-2 py-1 rounded-lg bg-white border border-rose-200 text-left">
+                    {f.message}
+                  </button>
+                ))}
+              </span>
             </div>
           </div>
         )}
 
         {/* View Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <div className="flex max-w-full items-center gap-1.5 overflow-x-auto whitespace-nowrap bg-slate-100 p-1 rounded-xl">
             <button onClick={() => setActiveTab('map')} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${activeTab === 'map' ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-600'}`}>
-              Live GIS Map
+              {tt('Map', 'మ్యాప్')}
             </button>
             <button onClick={() => setActiveTab('topology')} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${activeTab === 'topology' ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-600'}`}>
-              Auto OLT → PON → ONT Tree ({topologyTree.length})
+              {tt('OLTs and routers', 'OLTలు, రూటర్లు')} ({topologyTree.length})
+            </button>
+            <button onClick={() => setActiveTab('light')} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${activeTab === 'light' ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-600'}`}>
+              {tt('Light at every step', 'ప్రతి చోట సిగ్నల్')}
+            </button>
+            <button onClick={() => setActiveTab('falling')} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${activeTab === 'falling' ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-600'}`}>
+              {tt('Signal falling', 'తగ్గుతున్న సిగ్నల్')}
             </button>
             <button onClick={() => setActiveTab('unplaced')} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${activeTab === 'unplaced' ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-600'}`}>
-              Missing GPS ({unplacedOlts.length + unplacedOnts.length})
+              {tt('Not on the map', 'మ్యాప్‌లో లేనివి')} ({unplacedOlts.length + unplacedOnts.length})
             </button>
           </div>
 
           {activeTab === 'map' && (
             <div className="flex items-center gap-1 bg-white border border-slate-200 p-1 rounded-xl">
-              <button onClick={() => setViewMode('street')} className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${viewMode === 'street' ? 'bg-brand-600 text-white' : 'text-slate-600'}`}><Sun className="w-3 h-3" />OSM Street</button>
+              <button onClick={() => setViewMode('plain')} className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${viewMode === 'plain' ? 'bg-slate-600 text-white' : 'text-slate-600'}`}>Plain</button>
+              <button onClick={() => setViewMode('street')} className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${viewMode === 'street' ? 'bg-brand-600 text-white' : 'text-slate-600'}`}><Sun className="w-3 h-3" />Street</button>
               <button onClick={() => setViewMode('dark')} className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${viewMode === 'dark' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}><Moon className="w-3 h-3" />Dark</button>
               <button onClick={() => setViewMode('satellite')} className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${viewMode === 'satellite' ? 'bg-emerald-600 text-white' : 'text-slate-600'}`}><Globe className="w-3 h-3" />Satellite</button>
             </div>
@@ -603,12 +743,15 @@ export const FiberGIS: React.FC = () => {
                 clusterEnabled={clusterEnabled}
                 isFullscreen={isFullscreen}
                 onMapClick={handleMapClick}
-                onSelectElement={(el) => setSelectedElement(el)}
+                routeLine={routeLine}
+                cutPlace={cutPlace}
+                affectedCustomerIds={affectedIds}
+                onSelectElement={handleSelectElement}
               />
             </MapErrorBoundary>
 
             {/* Always-Visible Top-Left Location Search Box + GPS Button (works in Normal & Fullscreen) */}
-            <div className="absolute top-3 left-14 z-[600] w-80 max-w-[68vw] space-y-1.5">
+            <div className="absolute top-3 left-14 z-[600] w-80 max-w-[56vw] sm:max-w-[68vw] space-y-1.5">
               <div className="flex items-center gap-1 bg-white/95 border border-slate-200 rounded-xl p-1 shadow-card">
                 <input
                   type="text"
@@ -665,15 +808,16 @@ export const FiberGIS: React.FC = () => {
               onClick={() => setIsFullscreen((f) => !f)}
               className="absolute top-3 right-3 z-[600] bg-white/95 hover:bg-white text-slate-800 border border-slate-200 rounded-xl px-3 py-1.5 shadow-elevated flex items-center gap-1.5 text-xs font-semibold"
               title={isFullscreen ? 'Exit Fullscreen' : 'Open Fullscreen Map'}
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Open Fullscreen Map'}
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span>{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+              <span className="hidden sm:inline">{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
             </button>
 
             {/* Top-Center Live Status Pill */}
             <div className="hidden lg:flex absolute top-3 left-1/2 -translate-x-1/2 z-[500] bg-white/95 border border-slate-200 rounded-full px-3 py-1 shadow-elevated items-center gap-2 text-xs font-mono font-semibold text-slate-700">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-              <span>AUTO-DISCOVERY LIVE • {lastSync.toLocaleTimeString('en-GB', { hour12: false })}</span>
+              <span>Updated {lastSync.toLocaleTimeString('en-GB', { hour12: false })}</span>
             </div>
 
             {/* OLT-Wise Mapping & Quick ONT Tagging Drawer when an OLT is selected */}
@@ -681,10 +825,10 @@ export const FiberGIS: React.FC = () => {
               <div className="absolute top-16 left-3 z-[550] w-72 max-w-[85vw] max-h-[58vh] overflow-y-auto bg-white/95 border border-slate-200 rounded-xl p-3 shadow-elevated text-xs space-y-2">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
                   <div className="min-w-0">
-                    <p className="text-2xs font-semibold text-brand-600">OLT-Wise Mapping</p>
+                    <p className="text-2xs font-semibold text-brand-600">Routers on this OLT</p>
                     <p className="font-semibold text-slate-900 truncate">{activeSelectedOlt.name}</p>
                     <p className="text-2xs text-slate-500">
-                      {activeOltTaggedOnts.length} Tagged • {activeOltUnplacedOnts.length} Unplaced
+                      {activeOltTaggedOnts.length} on the map • {activeOltUnplacedOnts.length} not placed
                     </p>
                   </div>
                   <button type="button" onClick={() => setIsOltPanelOpen(false)} className="p-1 rounded-lg hover:bg-slate-100 text-slate-500">
@@ -717,7 +861,7 @@ export const FiberGIS: React.FC = () => {
 
                 {activeOltUnplacedOnts.length > 0 && (
                   <div className="space-y-1 pt-1 border-t border-slate-100">
-                    <p className="text-2xs font-semibold text-amber-700">Tag ONTs for this OLT ({activeOltUnplacedOnts.length})</p>
+                    <p className="text-2xs font-semibold text-amber-700">Place these on the map ({activeOltUnplacedOnts.length})</p>
                     <div className="space-y-1 max-h-36 overflow-y-auto">
                       {activeOltUnplacedOnts.map((ont: any) => (
                         <div key={ont.id} className="flex items-center justify-between gap-1.5 p-1.5 rounded-lg bg-amber-50/70 border border-amber-200">
@@ -744,7 +888,7 @@ export const FiberGIS: React.FC = () => {
 
                 {activeOltTaggedOnts.length > 0 && (
                   <div className="space-y-1 pt-1 border-t border-slate-100">
-                    <p className="text-2xs font-semibold text-emerald-700">Tagged ONTs ({activeOltTaggedOnts.length})</p>
+                    <p className="text-2xs font-semibold text-emerald-700">On the map ({activeOltTaggedOnts.length})</p>
                     <div className="space-y-1 max-h-36 overflow-y-auto">
                       {activeOltTaggedOnts.map((ont: any) => (
                         <div key={ont.id} className="flex items-center justify-between gap-1.5 p-1.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -783,7 +927,7 @@ export const FiberGIS: React.FC = () => {
                 <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
                   <div className="min-w-0">
                     <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-2xs font-semibold text-slate-700 mb-1">
-                      {selectedElement.type}
+                      {selectedElement.type === 'NODE' ? tt(...((BOX_KINDS.find(([k]) => k === selectedElement.data.type)?.slice(1) || ['Box', 'బాక్స్']) as [string, string])) : ({ SEGMENT: tt('Cable', 'కేబుల్'), ONT: tt('Router', 'రూటర్') } as any)[selectedElement.type] || 'OLT'}
                     </span>
                     <p className="font-semibold text-slate-900 truncate">
                       {selectedElement.data.customerName || selectedElement.data.name || selectedElement.data.serialNumber || selectedElement.data.code}
@@ -801,20 +945,38 @@ export const FiberGIS: React.FC = () => {
                   <div className="space-y-1.5 text-xs text-slate-600">
                     <div className="flex justify-between">
                       <span>Status:</span>
-                      <span className="font-semibold text-slate-900">{selectedElement.data.status}</span>
+                      <span className="font-semibold text-slate-900">
+                        {selectedElement.data.why === 'power' ? tt('Power off', 'కరెంట్ లేదు') : selectedElement.data.why === 'fibre' ? tt('Fibre cut (no light)', 'ఫైబర్ తెగింది (లైట్ లేదు)') : selectedElement.data.status === 'online' ? tt('Online', 'ఆన్‌లైన్') : selectedElement.data.status === 'offline' ? tt('Offline', 'ఆఫ్‌లైన్') : tt('Not known', 'తెలియదు')}
+                      </span>
                     </div>
+                    {selectedElement.data.since && (
+                      <div className="flex justify-between">
+                        <span>{tt('Since', 'ఎప్పటి నుంచి')}:</span>
+                        <span className="text-slate-800">{new Date(selectedElement.data.since).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} ({timeSince(selectedElement.data.since, tt('en', 'te') === 'te')})</span>
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <span>OLT / PON:</span>
-                      <span className="font-mono text-slate-800">{selectedElement.data.oltName || 'N/A'} / {selectedElement.data.ponPort || 'N/A'}</span>
+                      <span className="font-mono text-slate-800">{selectedElement.data.oltName || 'not known'} / {selectedElement.data.ponPort || 'not known'}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>RX / TX Power:</span>
-                      <span className="font-mono text-slate-800">{selectedElement.data.rxPowerDbm ?? 'N/A'} / {selectedElement.data.txPowerDbm ?? 'N/A'} dBm</span>
+                      <span>Signal received / sent:</span>
+                      <span className="font-mono text-slate-800">{selectedElement.data.rxPowerDbm ?? 'not known'} / {selectedElement.data.txPowerDbm ?? 'not known'} dBm</span>
                     </div>
                     {selectedElement.data.lat && selectedElement.data.lng && (
                       <div className="flex justify-between">
                         <span>GPS:</span>
-                        <span className="font-mono text-slate-800">{Number(selectedElement.data.lat).toFixed(5)}, {Number(selectedElement.data.lng).toFixed(5)}</span>
+                        <a className="font-semibold text-brand-700 hover:underline" href={`https://www.google.com/maps?q=${selectedElement.data.lat},${selectedElement.data.lng}`} target="_blank" rel="noreferrer">{tt('Open in Google Maps', 'Google Maps లో తెరువు')}</a>
+                      </div>
+                    )}
+                    {selectedElement.data.distanceMeters != null && <div className="flex justify-between"><span>{tt('Distance from OLT', 'OLT నుంచి దూరం')}:</span><span className="text-slate-800">{selectedElement.data.distanceMeters} m</span></div>}
+                    {!String(selectedElement.data.id).startsWith('olt_') && <div className="border-t border-slate-100 pt-2"><SignalTrend narrow deviceId={selectedElement.data.id} back={30} /></div>}
+                    {selectedElement.data.customerId && (
+                      <div className="pt-2 grid grid-cols-2 gap-1.5">
+                        <Button size="sm" variant="secondary" onClick={showRoute}>{tt('Show route', 'ఫైబర్ దారి')}</Button>
+                        <Button size="sm" variant="secondary" onClick={() => setLinkTarget({ customer: { id: selectedElement.data.customerId, name: selectedElement.data.customerName, fatBoxId: selectedElement.data.fatBoxId, fatPortNumber: selectedElement.data.fatPortNumber, dropCableLengthMeters: selectedElement.data.dropCableLengthMeters } })}>
+                          {selectedElement.data.fatBoxId ? tt('Change box', 'బాక్స్ మార్చు') : tt('Connect to box', 'బాక్స్‌కు కలుపు')}
+                        </Button>
                       </div>
                     )}
                     <div className="pt-2 flex flex-wrap gap-1.5">
@@ -830,7 +992,7 @@ export const FiberGIS: React.FC = () => {
                             }}
                             className="flex-1 px-2.5 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold flex items-center justify-center gap-1"
                           >
-                            <MapPin className="w-3.5 h-3.5" /> Re-Pin
+                            <MapPin className="w-3.5 h-3.5" /> Move
                           </button>
                           {selectedElement.data.hasGps && (
                             <button
@@ -839,7 +1001,7 @@ export const FiberGIS: React.FC = () => {
                               onClick={() => handleUntagOnt(selectedElement.data)}
                               className="flex-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold flex items-center justify-center gap-1"
                             >
-                              <Trash2 className="w-3.5 h-3.5" /> Remove Tag
+                              <Trash2 className="w-3.5 h-3.5" /> Remove from map
                             </button>
                           )}
                           <button
@@ -848,7 +1010,7 @@ export const FiberGIS: React.FC = () => {
                             onClick={() => handleDeleteOntDevice(selectedElement.data)}
                             className="w-full px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold flex items-center justify-center gap-1"
                           >
-                            <Trash2 className="w-3.5 h-3.5" /> Delete ONT Device
+                            <Trash2 className="w-3.5 h-3.5" /> Delete router
                           </button>
                         </>
                       )}
@@ -858,12 +1020,13 @@ export const FiberGIS: React.FC = () => {
 
                 {selectedElement.type === 'OLT' && (
                   <div className="space-y-1.5 text-xs text-slate-600">
-                    <div className="flex justify-between"><span>IP:</span><span className="font-mono text-slate-800">{selectedElement.data.ipAddress || 'N/A'}</span></div>
+                    <div className="flex justify-between"><span>IP:</span><span className="font-mono text-slate-800">{selectedElement.data.ipAddress || 'not known'}</span></div>
                     <div className="flex justify-between"><span>Status:</span><span className="font-semibold text-slate-900">{selectedElement.data.status}</span></div>
                     {selectedElement.data.hasGps && (
                       <div className="flex justify-between"><span>GPS:</span><span className="font-mono text-slate-800">{Number(selectedElement.data.lat).toFixed(5)}, {Number(selectedElement.data.lng).toFixed(5)}</span></div>
                     )}
                     <div className="pt-2 flex flex-wrap gap-1.5">
+                      <Button size="sm" variant="secondary" className="w-full" onClick={showImpact}>{tt('Who loses internet if this fails?', 'ఇది ఆగితే ఎవరికి నెట్ పోతుంది?')}</Button>
                       <button
                         type="button"
                         disabled={isMutatingAsset}
@@ -883,7 +1046,7 @@ export const FiberGIS: React.FC = () => {
                           onClick={() => handleClearOltGps(selectedElement.data)}
                           className="flex-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold flex items-center justify-center gap-1"
                         >
-                          <Trash2 className="w-3.5 h-3.5" /> Clear GPS
+                          <Trash2 className="w-3.5 h-3.5" /> Remove from map
                         </button>
                       )}
                     </div>
@@ -896,7 +1059,21 @@ export const FiberGIS: React.FC = () => {
                     {selectedElement.data.lengthMeters != null && (
                       <div className="flex justify-between"><span>Length:</span><span className="font-mono text-slate-800">{selectedElement.data.lengthMeters} m</span></div>
                     )}
-                    <div className="pt-2">
+                    {selectedElement.type === 'NODE' && <BoxInside boxId={selectedElement.data.id} stamp={lastSync} onLink={() => setLinkTarget({ boxId: selectedElement.data.id })} />}
+                    {selectedElement.type === 'SEGMENT' && <div className="flex justify-between"><span>{tt('Cores in use', 'వాడుతున్న కోర్లు')}:</span><span className="text-slate-800">{selectedElement.data.liveCores ?? 0} / {selectedElement.data.totalCores}</span></div>}
+                    <div className="pt-1 grid grid-cols-2 gap-1.5">
+                      <Button size="sm" variant="secondary" onClick={() => (selectedElement.type === 'NODE' ? setEditBox(selectedElement.data) : setEditCable(selectedElement.data))}>{tt('Edit', 'మార్చు')}</Button>
+                      {selectedElement.type === 'NODE' && <Button size="sm" variant="secondary" onClick={() => { setMoveBox(selectedElement.data); setMapTool('place_node'); }}>{tt('Move', 'జరుపు')}</Button>}
+                      {selectedElement.type === 'NODE' && <Button size="sm" variant="secondary" onClick={showRoute}>{tt('Show route', 'ఫైబర్ దారి')}</Button>}
+                      {selectedElement.type === 'NODE' && <Button size="sm" variant="secondary" onClick={() => setSpliceBox(selectedElement.data)}>{tt('Joined cores', 'కలిపిన కోర్లు')}</Button>}
+                      {['cut', 'fault'].includes(selectedElement.data.status) ? (
+                        <Button size="sm" variant="success" onClick={() => setCondition('healthy')}>{tt('Repaired', 'రిపేర్ అయింది')}</Button>
+                      ) : (
+                        <Button size="sm" variant="secondary" onClick={() => setCondition(selectedElement.type === 'NODE' ? 'fault' : 'cut')}>{selectedElement.type === 'NODE' ? tt('Mark as faulty', 'పాడైందని గుర్తించు') : tt('Mark as cut', 'కట్ అయిందని గుర్తించు')}</Button>
+                      )}
+                      <Button size="sm" variant="secondary" className="col-span-2" onClick={showImpact}>{tt('Who loses internet if this fails?', 'ఇది ఆగితే ఎవరికి నెట్ పోతుంది?')}</Button>
+                    </div>
+                    <div className="pt-1">
                       <button
                         type="button"
                         disabled={isMutatingAsset}
@@ -907,6 +1084,34 @@ export const FiberGIS: React.FC = () => {
                       </button>
                     </div>
                   </div>
+                )}
+              </div>
+            )}
+
+            {selectedElement && (route || impact) && (
+              <div className="absolute top-14 left-3 z-[590] w-80 max-w-[85vw] max-h-[60vh] overflow-y-auto bg-white border border-slate-200 rounded-xl p-3 shadow-elevated text-xs space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="font-semibold text-slate-900">{impact ? `${impact.totalImpactedCustomers} ${tt('customers lose internet', 'కస్టమర్లకు నెట్ పోతుంది')}` : tt('Fibre route', 'ఫైబర్ దారి')}</p>
+                  <button type="button" aria-label="Close" onClick={() => { setRoute(null); setRouteLine([]); setImpact(null); }} className="p-1 rounded-lg hover:bg-slate-100"><X className="w-4 h-4" /></button>
+                </div>
+                {impact && impact.impactedCustomers.map((c: any) => <p key={c.customerId} className="flex justify-between gap-2 border-b border-slate-100 py-1"><span>{c.name}</span><span className="text-slate-500">{c.phone}</span></p>)}
+                {!impact && route && (
+                  <>
+                    {!route.isFullyLinked && <p className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">{route.unlinkedReason}</p>}
+                    {route.pathNodes.map((n: any) => (
+                      <p key={n.step} className={`flex justify-between gap-2 border-b border-slate-100 py-1 ${n.isConfigured ? 'text-slate-800' : 'text-slate-400'}`}>
+                        <span>{n.name}{n.notes ? <span className="block text-slate-500">{n.notes}</span> : null}</span>
+                        <span className="text-right text-slate-500 whitespace-nowrap">{n.segmentLengthMeters ? `${n.segmentLengthMeters} m` : ''}{n.segmentLossDb ? <span className="block">{n.segmentLossDb} dB</span> : null}</span>
+                      </p>
+                    ))}
+                    {budget && (
+                      <div className={`p-2 rounded-lg border ${budget.verdict === 'EXTRA_LOSS' ? 'bg-rose-50 border-rose-200' : 'bg-slate-50 border-slate-200'}`}>
+                        {budget.expectedRxPowerDbm != null && <p>{tt('Signal should be', 'రావాల్సిన సిగ్నల్')}: {budget.expectedRxPowerDbm} dBm · {tt('now', 'ఇప్పుడు')}: {budget.observedRxPowerDbm != null ? `${budget.observedRxPowerDbm} dBm` : tt('not reported', 'రాలేదు')}</p>}
+                        <p className="font-semibold">{budget.advice}</p>
+                        {[...budget.missing, ...budget.assumed].map((m: string) => <p key={m} className="text-slate-500">{m}</p>)}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -969,7 +1174,7 @@ export const FiberGIS: React.FC = () => {
                     onClick={tryIpFallbackCenter}
                     className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
                   >
-                    Approx IP
+                    Guess my town
                   </button>
                 </div>
               </div>
@@ -1004,7 +1209,7 @@ export const FiberGIS: React.FC = () => {
                       onClick={() => setIsOltPanelOpen(true)}
                       className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold"
                     >
-                      OLT ONTs
+                      Routers
                     </button>
                   )}
                   <input type="text" placeholder="Search OLT, box or router" value={mapSearch} onChange={(e) => setMapSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSearchJump()} className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs w-44" />
@@ -1012,17 +1217,22 @@ export const FiberGIS: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1">
-                  <button onClick={() => { setMapTool('select'); setDraftCablePoints([]); }} className={`px-2 py-1 rounded-lg text-xs font-semibold ${mapTool === 'select' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>View</button>
-                  <button onClick={() => { setMapTool('place_node'); setDraftCablePoints([]); }} className={`px-2 py-1 rounded-lg text-xs font-semibold ${mapTool === 'place_node' ? 'bg-violet-600 text-white' : 'bg-slate-100 text-slate-700'}`}>+ Splitter/JB</button>
-                  <button onClick={() => setMapTool('draw_cable')} className={`px-2 py-1 rounded-lg text-xs font-semibold ${mapTool === 'draw_cable' ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-700'}`}>Draw Cable</button>
+                  <button onClick={() => { setMapTool('select'); setDraftCablePoints([]); setCableEnds({ from: '', to: '' }); setMoveBox(null); }} className={`px-2 py-1 rounded-lg text-xs font-semibold ${mapTool === 'select' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>View</button>
+                  <button onClick={() => { setMapTool('place_node'); setDraftCablePoints([]); setMoveBox(null); }} className={`px-2 py-1 rounded-lg text-xs font-semibold ${mapTool === 'place_node' ? 'bg-violet-600 text-white' : 'bg-slate-100 text-slate-700'}`}>+ Box</button>
+                  <button onClick={() => { setSelectedElement(null); setCableEnds({ from: '', to: '' }); setDraftCablePoints([]); setMapTool('draw_cable'); }} className={`px-2 py-1 rounded-lg text-xs font-semibold ${mapTool === 'draw_cable' ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-700'}`}>Draw Cable</button>
                   {mapTool === 'draw_cable' && draftCablePoints.length >= 2 && (
-                    <button onClick={() => { setCableForm((p) => ({ ...p, lengthMeters: computePathLengthMeters(draftCablePoints), coordinatesRaw: JSON.stringify(draftCablePoints) })); setDraftCablePoints([]); setMapTool('select'); setIsAddCableOpen(true); }} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Save ({computePathLengthMeters(draftCablePoints)}m)</button>
+                    <button onClick={() => { setCableDraft({ points: draftCablePoints, ...cableEnds, length: computePathLengthMeters(draftCablePoints) }); setDraftCablePoints([]); setMapTool('select'); }} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Save ({computePathLengthMeters(draftCablePoints)} m)</button>
                   )}
+                  {mapTool === 'draw_cable' && draftCablePoints.length > 0 && (
+                    <button onClick={() => setDraftCablePoints((p) => p.slice(0, -1))} className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">{tt('Undo', 'వెనక్కి')}</button>
+                  )}
+                  <button onClick={() => setIsFindCutOpen(true)} className="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">{tt('Find cut', 'కట్ కనుక్కో')}</button>
+                  {cutPlace && <button onClick={() => setCutPlace(null)} className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">{tt('Clear cut', 'కట్ గుర్తు తీసేయి')}</button>}
                   <button onClick={() => captureMobileGps('map')} className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">My GPS</button>
-                  <button onClick={() => setIsLocationPickerOpen((v) => !v)} className="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-semibold">Set Area</button>
+                  <button onClick={() => setIsLocationPickerOpen((v) => !v)} className="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-semibold">Town</button>
                   <button onClick={() => setFitBoundsTrigger((n) => n + 1)} className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">Fit</button>
-                  <button onClick={handleExportGeoJson} className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold">GeoJSON</button>
-                  <button onClick={handleExportKml} className="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-semibold">KML</button>
+                  <button onClick={handleExportGeoJson} className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold">Export GeoJSON</button>
+                  <button onClick={handleExportKml} className="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-semibold">Export KML</button>
                   <label className="px-2 py-1 rounded-lg bg-amber-50 text-amber-700 text-xs font-semibold cursor-pointer">Import<input type="file" accept=".geojson,.json,.kml" onChange={handleImportGis} className="hidden" /></label>
                 </div>
               </div>
@@ -1030,16 +1240,17 @@ export const FiberGIS: React.FC = () => {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-slate-100 text-xs text-slate-700">
                 <span className="font-semibold text-slate-500">Show:</span>
                 {[
-                  { key: 'showLandmarks', label: 'JB / Poles' },
+                  { key: 'showLandmarks', label: 'Boxes' },
                   { key: 'showSplitters', label: 'Splitters' },
                   { key: 'showPaths', label: 'Cables' },
-                  { key: 'showOnus', label: 'ONTs' },
-                  { key: 'showOnline', label: 'Online (Green)' },
-                  { key: 'showOffline', label: 'Offline (Red)' },
-                  { key: 'showUnknown', label: 'Unknown (Grey)' },
-                  { key: 'showRxPower', label: 'RX Pwr' },
-                  { key: 'showOnuNames', label: 'ONT Names' },
-                  { key: 'traceFaults', label: 'Trace Faults' },
+                  { key: 'showOnus', label: 'Routers' },
+                  { key: 'showOnline', label: 'Online' },
+                  { key: 'showOffline', label: 'Offline' },
+                  { key: 'showUnknown', label: 'Not known' },
+                  { key: 'showRxPower', label: 'Signal' },
+                  { key: 'showOnuNames', label: 'Customer names' },
+                  { key: 'showJbNames', label: 'Box names' },
+                  { key: 'traceFaults', label: 'Only faults in colour' },
                 ].map((opt) => (
                   <label key={opt.key} className="inline-flex items-center gap-1 cursor-pointer">
                     <input type="checkbox" checked={(displayOptions as any)[opt.key]} onChange={() => setDisplayOptions((p) => ({ ...p, [opt.key]: !(p as any)[opt.key] }))} className="w-3.5 h-3.5 rounded text-brand-600" />
@@ -1048,8 +1259,18 @@ export const FiberGIS: React.FC = () => {
                 ))}
                 <label className="inline-flex items-center gap-1 cursor-pointer">
                   <input type="checkbox" checked={clusterEnabled} onChange={() => setClusterEnabled((v) => !v)} className="w-3.5 h-3.5 rounded text-emerald-600" />
-                  <span>Cluster</span>
+                  <span>Group</span>
                 </label>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600">
+                  {([['Main cable', CABLE_COLOURS.FEEDER], ['Area cable', CABLE_COLOURS.DISTRIBUTION], ['House cable', CABLE_COLOURS.DROP], ['Cut or off', '#EF4444']] as const).map(([name, colour]) => (
+                    <span key={name} className="inline-flex items-center gap-1.5"><span className="h-1 w-5 rounded" style={{ background: colour }} />{name}</span>
+                  ))}
+                </span>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600">
+                  {([['online', tt('On', 'ఆన్')], ['power', tt('Power off', 'కరెంట్ లేదు')], ['fibre', tt('Fibre cut', 'ఫైబర్ తెగింది')], ['offline', tt('Off, reason not known', 'ఆఫ్, కారణం తెలియదు')]] as const).map(([key, name]) => (
+                    <span key={key} className="inline-flex items-center gap-1.5"><span className="inline-flex h-5 w-5 items-center justify-center rounded-full [&>svg]:h-3 [&>svg]:w-3" style={{ background: ROUTER_STATES[key].colour }} dangerouslySetInnerHTML={{ __html: ROUTER_STATES[key].icon }} />{name}</span>
+                  ))}
+                </span>
                 {notice && <span className="ml-auto text-emerald-700 font-semibold">{notice}</span>}
               </div>
             </div>
@@ -1060,9 +1281,9 @@ export const FiberGIS: React.FC = () => {
         {activeTab === 'topology' && (
           <div className="space-y-4">
             {isLoading && topologyTree.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">Discovering OLT → PON → ONT topology...</div>
+              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">Reading the OLTs…</div>
             ) : topologyTree.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">No OLTs or ONTs discovered yet for this tenant.</div>
+              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">No OLT or router found yet.</div>
             ) : (
               topologyTree.map((olt: any) => (
                 <div key={olt.oltId} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
@@ -1071,7 +1292,7 @@ export const FiberGIS: React.FC = () => {
                       <Server className="w-5 h-5 text-brand-600" />
                       <div>
                         <p className="text-sm font-semibold text-slate-900">{olt.oltName} {olt.ipAddress ? `(${olt.ipAddress})` : ''}</p>
-                        <p className="text-xs text-slate-500">{olt.pons.length} PON Port(s) • {olt.totalOnts} ONTs ({olt.onlineOnts} Online, {olt.offlineOnts} Offline)</p>
+                        <p className="text-xs text-slate-500">{olt.pons.length} PON ports • {olt.totalOnts} routers ({olt.onlineOnts} Online, {olt.offlineOnts} Offline)</p>
                       </div>
                     </div>
                     <Badge variant={olt.status === 'online' ? 'success' : 'danger'}>{olt.status}</Badge>
@@ -1085,7 +1306,7 @@ export const FiberGIS: React.FC = () => {
                             <Split className="w-3.5 h-3.5 text-violet-600" />
                             {pon.ponPort} ({pon.onlineOnts}/{pon.totalOnts} Online)
                           </span>
-                          {pon.probableFault && <Badge variant="danger">{pon.probableFault}</Badge>}
+                          {pon.probableFault && <Badge variant="danger">All off</Badge>}
                         </div>
                         <div className="space-y-1 max-h-48 overflow-y-auto">
                           {pon.onts.map((ont: any) => (
@@ -1111,25 +1332,29 @@ export const FiberGIS: React.FC = () => {
           </div>
         )}
 
+        {activeTab === 'light' && <LightTree ports={data?.lightTree || []} onOpen={openRouter} />}
+        {activeTab === 'falling' && <FallingSignal stamp={lastSync} onOpen={openRouter} />}
+
         {/* TAB 3: GPS PLACEMENT & TAGGED ONT MANAGEMENT */}
         {activeTab === 'unplaced' && (
           <div className="space-y-4">
+            <MissingList stamp={lastSync} onOpen={openMissing} />
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
-                <h3 className="text-xs font-semibold text-slate-500">Discovered OLTs Missing GPS ({unplacedOlts.length})</h3>
+                <h3 className="text-xs font-semibold text-slate-500">OLTs not on the map ({unplacedOlts.length})</h3>
                 {unplacedOlts.map((o: any) => (
                   <div key={o.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
                     <div><p className="font-semibold text-slate-900">{o.name}</p><p className="font-mono text-slate-500">{o.ipAddress}</p></div>
-                    <Button size="sm" variant="outline" onClick={() => { setOltGpsTarget(o); setMapTool('place_olt'); setActiveTab('map'); }}>Click Map to Place</Button>
+                    <Button size="sm" variant="outline" onClick={() => { setOltGpsTarget(o); setMapTool('place_olt'); setActiveTab('map'); }}>Place on map</Button>
                   </div>
                 ))}
               </div>
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2 max-h-[420px] overflow-y-auto">
-                <h3 className="text-xs font-semibold text-slate-500">Discovered ONTs Missing GPS ({unplacedOnts.length})</h3>
+                <h3 className="text-xs font-semibold text-slate-500">Routers not on the map ({unplacedOnts.length})</h3>
                 {unplacedOnts.map((o: any) => (
                   <div key={o.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
                     <div><p className="font-semibold text-slate-900">{o.customerName || o.serialNumber}</p><p className="font-mono text-slate-500">{o.serialNumber}</p></div>
-                    <Button size="sm" variant="outline" onClick={() => { setPinOntTarget(o); setMapTool('pin_ont'); setActiveTab('map'); }}>Click Map to Pin</Button>
+                    <Button size="sm" variant="outline" onClick={() => { setPinOntTarget(o); setMapTool('pin_ont'); setActiveTab('map'); }}>Place on map</Button>
                   </div>
                 ))}
               </div>
@@ -1137,7 +1362,7 @@ export const FiberGIS: React.FC = () => {
 
             {taggedOnts.length > 0 && (
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2 max-h-[360px] overflow-y-auto">
-                <h3 className="text-xs font-semibold text-slate-500">Tagged ONTs on Map ({taggedOnts.length})</h3>
+                <h3 className="text-xs font-semibold text-slate-500">Routers on the map ({taggedOnts.length})</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                   {taggedOnts.map((o: any) => (
                     <div key={o.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs gap-2">
@@ -1146,8 +1371,8 @@ export const FiberGIS: React.FC = () => {
                         <p className="font-mono text-xs text-slate-500 truncate">{o.serialNumber} • {Number(o.lat).toFixed(5)}, {Number(o.lng).toFixed(5)}</p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <Button size="sm" variant="outline" onClick={() => { setPinOntTarget(o); setMapTool('pin_ont'); setActiveTab('map'); setFocusTarget({ lat: Number(o.lat), lng: Number(o.lng), zoom: 17, ts: Date.now() }); }}>Re-Pin</Button>
-                        <Button size="sm" variant="danger" onClick={() => handleUntagOnt(o)}>Delete Tag</Button>
+                        <Button size="sm" variant="outline" onClick={() => { setPinOntTarget(o); setMapTool('pin_ont'); setActiveTab('map'); setFocusTarget({ lat: Number(o.lat), lng: Number(o.lng), zoom: 17, ts: Date.now() }); }}>Move</Button>
+                        <Button size="sm" variant="danger" onClick={() => handleUntagOnt(o)}>Remove</Button>
                       </div>
                     </div>
                   ))}
@@ -1157,51 +1382,22 @@ export const FiberGIS: React.FC = () => {
           </div>
         )}
 
-        {/* MODAL: ADD SPLITTER / JOINT BOX / POLE */}
-        <Modal isOpen={isAddNodeOpen} onClose={() => setIsAddNodeOpen(false)} title="Place Splitter / Joint Box / Pole">
-          <form onSubmit={async (e) => {
-            e.preventDefault();
-            await api.createFiberNode({ nodeCode: nodeForm.nodeCode, name: nodeForm.name, type: nodeForm.type, totalCapacity: Number(nodeForm.totalCapacity), location: { lat: parseFloat(nodeForm.lat) || 0, lng: parseFloat(nodeForm.lng) || 0, address: nodeForm.address || 'Not Configured' } });
-            setIsAddNodeOpen(false);
-            loadDiscovery(false, true);
-          }} className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <Input placeholder="Code (e.g. SPL-01)" value={nodeForm.nodeCode} onChange={(e) => setNodeForm({ ...nodeForm, nodeCode: e.target.value.toUpperCase() })} required />
-              <Input placeholder="Name" value={nodeForm.name} onChange={(e) => setNodeForm({ ...nodeForm, name: e.target.value })} required />
-            </div>
-            <select value={nodeForm.type} onChange={(e) => setNodeForm({ ...nodeForm, type: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg">
-              <option value="SPLITTER_1X8">1:8 Splitter</option>
-              <option value="SPLITTER_1X16">1:16 Splitter</option>
-              <option value="JOINT_BOX">Joint Box</option>
-              <option value="POLE">Pole</option>
-              <option value="FAT_NAP_BOX">FAT / NAP Box</option>
-            </select>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <button type="button" onClick={() => captureMobileGps('node')} className="text-xs font-semibold text-brand-600 mb-1">Use My Mobile GPS</button>
-                <Input placeholder="Latitude" value={nodeForm.lat} onChange={(e) => setNodeForm({ ...nodeForm, lat: e.target.value })} />
-              </div>
-              <div className="pt-5"><Input placeholder="Longitude" value={nodeForm.lng} onChange={(e) => setNodeForm({ ...nodeForm, lng: e.target.value })} /></div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2"><Button type="button" variant="outline" onClick={() => setIsAddNodeOpen(false)}>Cancel</Button><Button type="submit" variant="primary">Save</Button></div>
-          </form>
-        </Modal>
-
-        {/* MODAL: SAVE DRAWN CABLE */}
-        <Modal isOpen={isAddCableOpen} onClose={() => setIsAddCableOpen(false)} title="Save Fiber Cable Route">
-          <form onSubmit={async (e) => {
-            e.preventDefault();
-            const coords = JSON.parse(cableForm.coordinatesRaw || '[]');
-            await api.createFiberSegment({ cableCode: cableForm.cableCode, name: cableForm.name, category: 'DISTRIBUTION', lengthMeters: Number(cableForm.lengthMeters), coordinates: coords });
-            setIsAddCableOpen(false);
-            loadDiscovery(false, true);
-          }} className="space-y-3">
-            <Input placeholder="Cable Code (e.g. CAB-01)" value={cableForm.cableCode} onChange={(e) => setCableForm({ ...cableForm, cableCode: e.target.value.toUpperCase() })} required />
-            <Input placeholder="Route Name" value={cableForm.name} onChange={(e) => setCableForm({ ...cableForm, name: e.target.value })} required />
-            <Input type="number" placeholder="Length (m)" value={cableForm.lengthMeters} onChange={(e) => setCableForm({ ...cableForm, lengthMeters: Number(e.target.value) })} />
-            <div className="flex justify-end gap-2 pt-2"><Button type="button" variant="outline" onClick={() => setIsAddCableOpen(false)}>Cancel</Button><Button type="submit" variant="primary">Save Cable</Button></div>
-          </form>
-        </Modal>
+        {(isAddNodeOpen || editBox) && <BoxForm key={editBox?.id || 'new'} box={editBox} place={editBox ? null : nodePlace} data={data} onClose={() => { setIsAddNodeOpen(false); setEditBox(null); setNodePlace(null); }} onSaved={saved} />}
+        {(cableDraft || editCable) && <CableForm cable={editCable} draft={cableDraft || undefined} data={data} onClose={() => { setCableDraft(null); setEditCable(null); setCableEnds({ from: '', to: '' }); }} onSaved={saved} />}
+        {linkTarget && <LinkCustomerForm {...linkTarget} data={data} onClose={() => setLinkTarget(null)} onSaved={saved} />}
+        {spliceBox && <SpliceForm box={spliceBox} data={data} onClose={() => setSpliceBox(null)} onSaved={saved} />}
+        {isFindCutOpen && (
+          <FindCutForm
+            data={data}
+            onClose={() => setIsFindCutOpen(false)}
+            onFound={(cut) => {
+              setIsFindCutOpen(false);
+              setActiveTab('map');
+              setCutPlace({ ...cut.projectedCoordinates, radius: cut.uncertaintyRadiusMeters });
+              setFocusTarget({ ...cut.projectedCoordinates, zoom: 17, ts: Date.now() });
+            }}
+          />
+        )}
       </div>
     </Shell>
   );

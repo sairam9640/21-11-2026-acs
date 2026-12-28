@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Cpu, Database, HardDrive, Radio, RefreshCw, Server } from 'lucide-react';
+import { Archive, Cpu, Database, HardDrive, Radio, RefreshCw, Server } from 'lucide-react';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
@@ -33,12 +33,20 @@ export const SystemHealth: React.FC = () => {
 
   const h = data?.platformHealth || {};
   const s = data?.systemMetrics || {};
+  const b = h.backup || {};
+  const backupNote: Record<string, string> = {
+    ok: `Made ${b.lastAt ? new Date(b.lastAt).toLocaleString() : ''}, ${b.copies} copies kept`,
+    late: `Last one was ${b.lastAt ? new Date(b.lastAt).toLocaleString() : ''}. A new one is due every day.`,
+    none: 'No copy of the database has been made yet',
+    unknown: 'The backup folder is not connected to this server',
+  };
   const cards = [
     { icon: Server, name: 'API server', value: duration(h.api?.uptimeSeconds), note: 'Running since last restart', ok: Boolean(h.api) },
     { icon: Database, name: 'Database', value: h.database?.latencyMs != null ? `${h.database.latencyMs} ms` : 'No reply', note: 'Time to answer a check', ok: h.database?.status === 'healthy' },
     { icon: Radio, name: 'ACS (TR-069)', value: h.acs?.activeSessions ?? 0, note: `Open router sessions, ${h.acs?.queueDepth ?? 0} commands waiting`, ok: Boolean(h.acs) },
     { icon: Cpu, name: 'Memory', value: s.memoryPercent != null ? `${s.memoryPercent}%` : 'Unknown', note: `${s.memoryUsedGb ?? '?'} of ${s.memoryTotalGb ?? '?'} GB used`, ok: (s.memoryPercent ?? 0) < 90 },
     { icon: HardDrive, name: 'Disk', value: s.diskPercent != null ? `${s.diskPercent}%` : 'Unknown', note: s.diskTotalGb ? `${s.diskFreeGb} GB free of ${s.diskTotalGb} GB` : 'Not reported by this server', ok: (s.diskPercent ?? 0) < 90 },
+    { icon: Archive, name: 'Backup', value: b.sizeBytes ? `${(b.sizeBytes / 1048576).toFixed(1)} MB` : 'None', note: backupNote[b.state] || backupNote.unknown, ok: b.state === 'ok' },
   ];
 
   return (

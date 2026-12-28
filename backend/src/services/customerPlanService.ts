@@ -1,3 +1,5 @@
+import { IInvoice, Invoice } from '../models/Invoice.js';
+import { InvoiceService, openBill } from './invoiceService.js';
 import { Types } from 'mongoose';
 import { Customer, ICustomer } from '../models/Customer.js';
 import { CustomerPlan, ICustomerPlan } from '../models/CustomerPlan.js';
@@ -160,6 +162,8 @@ export class CustomerPlanService {
     downloadSpeedMbps?: number;
     uploadSpeedMbps?: number;
     dataLimitGb?: number;
+    /** The plan starts now and the customer gets a bill to pay */
+    payLater?: boolean;
     actor?: { id: string; email: string; role: string };
   }) {
     const tId = new Types.ObjectId(params.tenantId);
@@ -188,31 +192,49 @@ export class CustomerPlanService {
       }
     }
 
+    if (!planName || !(Number(price) >= 0)) throw new Error('Choose a plan with a price.');
+    const unpaid = Boolean(params.payLater) && Number(price) > 0;
     const startDate = new Date();
     const endDate = new Date(startDate.getTime() + cycleDays * 24 * 60 * 60 * 1000);
 
+    const reference = `ACT_${Date.now()}`;
     customer.servicePlan = {
       planId: params.planId?.toString(),
-      name: planName || 'GigaFiber 100 Mbps',
-      price: price ?? 699,
-      monthlyFee: price ?? 699,
+      name: planName,
+      price: Number(price),
+      monthlyFee: Number(price),
       downloadSpeedMbps: downSpeed ?? 100,
       uploadSpeedMbps: upSpeed ?? 100,
       dataLimitGb: quota ?? 0,
       currentCycleUsageGb: 0,
-      billingStatus: 'paid',
+      billingStatus: unpaid ? 'pending' : 'paid',
       startDate,
       endDate,
       renewalDate: endDate,
       status: 'active',
-      lastPaymentDate: new Date(),
-      lastPaymentAmount: price ?? 699,
-      paymentReference: `ACT_${Date.now()}`,
+      ...(unpaid ? {} : { lastPaymentDate: new Date(), lastPaymentAmount: Number(price), paymentReference: reference }),
       notificationHistory: customer.servicePlan?.notificationHistory || [],
     };
     customer.status = 'active';
 
     await customer.save();
+
+    // A bill for the old plan makes no sense any more
+    const old = await openBill(tId, cId);
+    if (old) await InvoiceService.cancel(tId, old.invoiceId, `Plan changed to ${planName}`).catch(() => undefined);
+    if (Number(price) > 0) {
+      const invoice = await InvoiceService.create({
+        tenantId: tId,
+        customerId: cId,
+        ...(unpaid ? {} : { received: Number(price), payment: { paymentMethod: 'CASH', transactionReference: reference } }),
+        periodStart: startDate,
+        periodEnd: endDate,
+        ...(unpaid ? { dueDate: new Date(Date.now() + 3 * 24 * 3600_000) } : {}),
+        validityDays: cycleDays,
+        renewsPlan: false,
+      });
+      await InvoiceService.sendIfWanted(invoice);
+    }
 
     const remainingDays = this.calculateRemainingDays(endDate);
     const expiryDateStr = endDate.toISOString().split('T')[0];
@@ -225,7 +247,7 @@ export class CustomerPlanService {
       customerName: customer.fullName,
       mobileNumber: customer.phone,
       planName: customer.servicePlan.name,
-      price: customer.servicePlan.price || 699,
+      price: customer.servicePlan.price || 0,
       expiryDate: expiryDateStr,
       remainingDays,
       eventType: 'PLAN_ACTIVATED',
@@ -261,6 +283,8 @@ export class CustomerPlanService {
     paymentAmount?: number;
     paymentReference?: string;
     paymentMode?: string;
+    /** Pay exactly this bill; otherwise the oldest unpaid plan bill is used */
+    invoiceId?: string;
     actor?: { id: string; email: string; role: string };
   }) {
     const tId = new Types.ObjectId(params.tenantId);
@@ -270,16 +294,40 @@ export class CustomerPlanService {
     if (!customer) throw new Error('Customer not found');
 
     let cycleDays = params.billingCycleDays || 30;
-    let price = params.paymentAmount ?? customer.servicePlan?.price ?? 699;
+    const open = params.invoiceId ? await Invoice.findOne({ tenantId: tId, customerId: cId, invoiceId: params.invoiceId }) : await openBill(tId, cId);
+    let planPrice = Number(customer.servicePlan?.price || customer.servicePlan?.monthlyFee || 0);
+    let price = params.paymentAmount ?? open?.totalPayable ?? planPrice;
     let planName = customer.servicePlan?.name || 'Broadband Plan';
 
     if (params.planId) {
       const catalogPlan = await CustomerPlan.findOne({ _id: new Types.ObjectId(params.planId), tenantId: tId });
       if (catalogPlan) {
         planName = catalogPlan.name;
+        planPrice = catalogPlan.price;
         price = params.paymentAmount ?? catalogPlan.price;
+        Object.assign(customer.servicePlan, {
+          planId: String(catalogPlan._id),
+          downloadSpeedMbps: catalogPlan.downloadSpeedMbps,
+          uploadSpeedMbps: catalogPlan.uploadSpeedMbps || catalogPlan.downloadSpeedMbps,
+          dataLimitGb: catalogPlan.dataLimitGb ?? 0,
+        });
         cycleDays = params.billingCycleDays || catalogPlan.billingCycleDays || 30;
       }
+    }
+
+    if (!customer.servicePlan?.name || !(Number(price) >= 0) || (price === 0 && !(planPrice === 0 && params.paymentAmount === 0))) {
+      throw new Error('Choose a plan with a price for this customer first.');
+    }
+
+    const reference = params.paymentReference || `REN_${Date.now()}`;
+    const payment = { paymentMethod: params.paymentMode || 'CASH', transactionReference: reference, amountPaid: price };
+    let claimed: IInvoice | null = null;
+    if (open && price + 1 >= open.totalPayable) {
+      claimed = await InvoiceService.markPaid(open, payment);
+      // Somebody else recorded this payment a moment ago: one payment gives one period
+      if (!claimed && params.invoiceId) return { success: true, customer, message: 'This bill is already paid.' };
+    } else if (open) {
+      await InvoiceService.cancel(tId, open.invoiceId, `Renewed with a different amount (${price})`).catch(() => undefined);
     }
 
     const currentEnd = customer.servicePlan?.endDate ? new Date(customer.servicePlan.endDate).getTime() : Date.now();
@@ -287,56 +335,43 @@ export class CustomerPlanService {
     const newEndDate = new Date(baseTime + cycleDays * 24 * 60 * 60 * 1000);
 
     customer.servicePlan.name = planName;
-    customer.servicePlan.price = price;
-    customer.servicePlan.monthlyFee = price;
+    // What was paid can hold GST or a discount; the plan price stays what it is
+    customer.servicePlan.price = planPrice || price;
+    customer.servicePlan.monthlyFee = planPrice || price;
     customer.servicePlan.endDate = newEndDate;
     customer.servicePlan.renewalDate = newEndDate;
     customer.servicePlan.status = 'active';
+    customer.servicePlan.currentCycleUsageGb = 0;
     customer.servicePlan.billingStatus = 'paid';
     customer.servicePlan.lastPaymentDate = new Date();
     customer.servicePlan.lastPaymentAmount = price;
-    customer.servicePlan.paymentReference = params.paymentReference || `REN_${Date.now()}`;
+    customer.servicePlan.paymentReference = reference;
     customer.status = 'active';
 
-    await customer.save();
-
-    // Persist a downloadable Invoice record for this renewal
     try {
-      const { Invoice } = await import('../models/Invoice.js');
-      const refId = customer.servicePlan.paymentReference || `REN_${Date.now()}`;
-      await Invoice.create({
-        invoiceId: refId,
-        invoiceNumber: refId,
+      await customer.save();
+    } catch (error) {
+      if (claimed) await Invoice.updateOne({ _id: claimed._id }, { $set: { status: 'ISSUED' }, $unset: { paidAt: 1, paymentDetails: 1 } });
+      throw error;
+    }
+
+    // The bill for this period is paid now; without one, a paid bill is written
+    let invoice: IInvoice | null = claimed;
+    if (!invoice && price > 0) {
+      invoice = await InvoiceService.create({
         tenantId: tId,
         customerId: cId,
-        accountNumber: customer.accountNumber,
-        billingPeriod: { start: new Date(), end: newEndDate },
-        lineItems: [
-          {
-            description: `Plan Renewal: ${customer.servicePlan.name}`,
-            quantity: 1,
-            unitPrice: price,
-            total: price,
-          },
-        ],
-        subtotal: price,
-        discountAmount: 0,
-        taxRatePercent: 0,
-        taxAmount: 0,
-        totalPayable: price,
-        status: 'PAID',
-        issuedAt: new Date(),
-        dueDate: new Date(),
-        paidAt: new Date(),
-        paymentDetails: {
-          paymentMethod: params.paymentMode || 'CASH',
-          transactionReference: refId,
-          amountPaid: price,
-        },
+        received: price,
+        periodStart: new Date(baseTime),
+        periodEnd: newEndDate,
+        validityDays: cycleDays,
+        payment: { paymentMethod: payment.paymentMethod, transactionReference: reference },
+      }).catch((error) => {
+        console.error(`[CustomerPlanService] ${customer.accountNumber} is renewed but has no invoice:`, error.message);
+        return null;
       });
-    } catch (invErr: any) {
-      console.warn(`[CustomerPlanService] Failed to persist renewal invoice: ${invErr.message}`);
     }
+    const receiptSent = invoice ? await InvoiceService.sendIfWanted(invoice) : false;
 
     const remainingDays = this.calculateRemainingDays(newEndDate);
     const expiryDateStr = newEndDate.toISOString().split('T')[0];
@@ -358,8 +393,8 @@ export class CustomerPlanService {
       actorRole: params.actor?.role,
     });
 
-    // Emit PAYMENT_RECEIVED event
-    await PlanNotificationService.emitPlanNotificationEvent({
+    // The receipt already says it; without one the customer gets this text
+    if (!receiptSent) await PlanNotificationService.emitPlanNotificationEvent({
       tenantId: tId,
       customerId: cId,
       accountNumber: customer.accountNumber,
@@ -418,7 +453,7 @@ export class CustomerPlanService {
         customerName: customer.fullName,
         mobileNumber: customer.phone,
         planName: customer.servicePlan?.name || 'Broadband Plan',
-        price: customer.servicePlan?.price ?? customer.servicePlan?.monthlyFee ?? 699,
+        price: customer.servicePlan?.price ?? customer.servicePlan?.monthlyFee ?? 0,
         expiryDate: expiryDateStr,
         remainingDays,
         eventType: params.eventType,
@@ -449,68 +484,89 @@ export class CustomerPlanService {
    * Automated cron scanner: Inspects customer expiration windows (7d, 3d, 1d, expired) and emits notifications
    */
   static async runAutomatedExpiryScanner(tenantIdFilter?: string | Types.ObjectId) {
-    const query: any = {};
+    const query: any = { status: { $ne: 'disconnected' } };
     if (tenantIdFilter) query.tenantId = new Types.ObjectId(tenantIdFilter);
-
-    const customers = await Customer.find(query);
 
     let scannedCount = 0;
     let emittedCount = 0;
     let skippedDuplicates = 0;
     let expiredCount = 0;
+    let failedCount = 0;
 
-    for (const c of customers) {
+    const daysOf = new Map<string, number>();
+    for await (const c of Customer.find(query).cursor()) {
       scannedCount++;
+      const tenantKey = String(c.tenantId);
+      if (!daysOf.has(tenantKey)) {
+        const tenant = await Tenant.findById(c.tenantId).select('planReminders').lean();
+        daysOf.set(tenantKey, tenant?.planReminders?.daysBefore ?? 4);
+      }
+      const daysBefore = daysOf.get(tenantKey)!;
       const effectiveEndDate = c.servicePlan?.endDate || c.servicePlan?.renewalDate;
       if (!effectiveEndDate) continue;
 
       const remainingDays = this.calculateRemainingDays(effectiveEndDate);
-      const expiryDateStr = new Date(effectiveEndDate).toISOString().split('T')[0];
-
       let targetEvent: PlanNotificationEventType | null = null;
 
-      if (remainingDays === 7) {
-        targetEvent = 'PLAN_EXPIRING_7D';
-      } else if (remainingDays === 3) {
-        targetEvent = 'PLAN_EXPIRING_3D';
-      } else if (remainingDays === 1) {
-        targetEvent = 'PLAN_EXPIRING_1D';
-      } else if (remainingDays <= 0 && c.servicePlan?.status !== 'expired') {
-        targetEvent = 'PLAN_EXPIRED';
-        expiredCount++;
-        await Customer.updateOne(
-          { _id: c._id },
-          { $set: { 'servicePlan.status': 'expired', 'servicePlan.billingStatus': 'overdue' } }
-        );
-      }
-
-      if (targetEvent) {
-        const emitRes = await PlanNotificationService.emitPlanNotificationEvent({
-          tenantId: c.tenantId,
-          customerId: c._id,
-          accountNumber: c.accountNumber,
-          customerName: c.fullName,
-          mobileNumber: c.phone,
-          planName: c.servicePlan?.name || 'Broadband Plan',
-          price: c.servicePlan?.price ?? c.servicePlan?.monthlyFee ?? 699,
-          expiryDate: expiryDateStr,
-          remainingDays,
-          eventType: targetEvent,
-        });
-
-        if (emitRes.duplicatePrevented) {
-          skippedDuplicates++;
-        } else if (emitRes.success) {
-          emittedCount++;
+      // Ranges, not exact days: a day the server was switched off must not lose a reminder
+      if (remainingDays <= 0) {
+        if (c.servicePlan?.status !== 'expired') {
+          expiredCount++;
+          await Customer.updateOne(
+            { _id: c._id },
+            { $set: { 'servicePlan.status': 'expired', 'servicePlan.billingStatus': 'overdue' } }
+          );
         }
-      }
+        // Someone whose plan ended long ago gets no message now
+        if (remainingDays > -3) targetEvent = 'PLAN_EXPIRED';
+      } else if (remainingDays === 1) targetEvent = 'PLAN_EXPIRING_1D';
+      else if (remainingDays <= daysBefore) targetEvent = remainingDays <= 4 ? 'PLAN_EXPIRING_3D' : 'PLAN_EXPIRING_7D';
+      if (!targetEvent) continue;
+      // The bill that just went out says the same
+      if (await Invoice.exists({ tenantId: c.tenantId, customerId: c._id, renewsPlan: true, status: 'ISSUED', sentAt: { $gte: new Date(Date.now() - 20 * 3600_000) } })) continue;
+
+      const emitRes = await PlanNotificationService.emitPlanNotificationEvent({
+        tenantId: c.tenantId,
+        customerId: c._id,
+        accountNumber: c.accountNumber,
+        customerName: c.fullName,
+        mobileNumber: c.phone,
+        planName: c.servicePlan?.name || 'Broadband Plan',
+        price: c.servicePlan?.price ?? c.servicePlan?.monthlyFee ?? 0,
+        expiryDate: new Date(effectiveEndDate).toISOString().split('T')[0],
+        remainingDays,
+        eventType: targetEvent,
+      }, { daily: targetEvent !== 'PLAN_EXPIRED' });
+      if (emitRes.duplicatePrevented) skippedDuplicates++;
+      else if (emitRes.success) emittedCount++;
+      else failedCount++;
     }
 
-    return {
-      scannedCount,
-      emittedCount,
-      skippedDuplicates,
-      expiredCount,
-    };
+    return { scannedCount, emittedCount, skippedDuplicates, expiredCount, failedCount };
+  }
+
+  private static reminding = false;
+
+  /** Once a day, in the morning (India time), for every ISP that switched reminders on. */
+  static async runDailyReminders(now = new Date()): Promise<void> {
+    const india = new Date(now.getTime() + 5.5 * 3600_000);
+    if (this.reminding || india.getUTCHours() < 9 || india.getUTCHours() >= 20) return;
+    this.reminding = true;
+    try {
+      const day = india.toISOString().slice(0, 10);
+      const tenants = await Tenant.find({
+        status: { $in: ['active', 'trial'] },
+        'planReminders.enabled': true,
+        'planReminders.lastDay': { $ne: day },
+      }).select('_id').lean();
+      for (const tenant of tenants) {
+        await Tenant.updateOne({ _id: tenant._id }, { $set: { 'planReminders.lastDay': day } });
+        await this.runAutomatedExpiryScanner(tenant._id as any).catch((error) =>
+          console.error(`[Plan reminders] ${tenant._id}:`, error.message)
+        );
+      }
+    } finally {
+      this.reminding = false;
+    }
   }
 }

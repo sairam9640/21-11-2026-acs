@@ -41,7 +41,7 @@ export const LandingPage: React.FC = () => {
           <nav className="hidden items-center gap-7 text-sm text-slate-600 md:flex">
             <a href="#portals" className="hover:text-slate-900">{t('navPortals')}</a>
             <a href="#features" className="hover:text-slate-900">{t('navFeatures')}</a>
-            <a href="#devices" className="hover:text-slate-900">{te ? 'రౌటర్లు' : 'Devices'}</a>
+            <a href="#devices" className="hover:text-slate-900">{te ? 'రూటర్లు' : 'Devices'}</a>
             <a href="#speedtest" className="hover:text-slate-900">{t('navSpeedtest')}</a>
           </nav>
           <div className="flex items-center gap-2 sm:gap-3">
@@ -66,7 +66,7 @@ export const LandingPage: React.FC = () => {
           </h1>
           <p className="mt-6 max-w-2xl text-lg leading-relaxed text-slate-600">
             {te
-              ? 'కస్టమర్ల రౌటర్లు, OLTలు, ఫైబర్ మ్యాప్, బిల్లింగ్, టెక్నీషియన్ల పనులు అన్నీ ఒకే సిస్టమ్‌లో. TR-069, USP, SNMP తో పనిచేస్తుంది.'
+              ? 'కస్టమర్ల రూటర్లు, OLTలు, ఫైబర్ మ్యాప్, బిల్లింగ్, టెక్నీషియన్ల పనులు అన్నీ ఒకే సిస్టమ్‌లో. TR-069, USP, SNMP తో పనిచేస్తుంది.'
               : 'Customer routers, OLTs, fibre maps, billing and field jobs in a single system. Works over TR-069, USP and SNMP.'}
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
@@ -114,12 +114,12 @@ export const LandingPage: React.FC = () => {
         </section>
 
         <section id="devices" className="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
-          <h2 className="text-2xl font-semibold">{te ? 'సపోర్ట్ చేసే రౌటర్లు' : 'Supported routers'}</h2>
+          <h2 className="text-2xl font-semibold">{te ? 'సపోర్ట్ చేసే రూటర్లు' : 'Supported routers'}</h2>
           <div className="mt-6 overflow-x-auto">
             <table className="w-full min-w-[560px] text-left text-sm">
               <thead className="border-b border-slate-300 text-slate-500">
                 <tr>
-                  <th className="py-3 pr-6 font-medium">{te ? 'రౌటర్' : 'Router'}</th>
+                  <th className="py-3 pr-6 font-medium">{te ? 'రూటర్' : 'Router'}</th>
                   <th className="py-3 pr-6 font-medium">{te ? 'డేటా మోడల్' : 'Data model'}</th>
                   <th className="py-3 font-medium">{te ? 'వివరాలు' : 'What works'}</th>
                 </tr>

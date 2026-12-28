@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export type CommandActionType =
   | 'GET_PARAMETERS'
@@ -234,3 +235,4 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
 DeviceCommandSchema.index({ tenantId: 1, status: 1, queuedAt: -1 });
 
 export const DeviceCommand = model<IDeviceCommand>('DeviceCommand', DeviceCommandSchema);
+protectSecrets(DeviceCommand);

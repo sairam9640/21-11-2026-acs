@@ -87,11 +87,12 @@ export class WarehouseInventoryService {
     const serials = params.serialNumbers && params.serialNumbers.length > 0
       ? params.serialNumbers
       : Array.from({ length: params.quantity || 1 }).map(
-          (_, i) => `${params.category.slice(0, 3)}-${Date.now().toString().slice(-6)}-${i + 1}`
+          (_, i) => `${params.category.slice(0, 3)}-${Date.now()}-${i + 1}`
         );
 
-    for (const sn of serials) {
-      const itemCode = `STK-${params.category.slice(0, 3)}-${Date.now().toString().slice(-5)}-${Math.floor(Math.random() * 900 + 100)}`;
+    const batch = Date.now();
+    for (const [index, sn] of serials.entries()) {
+      const itemCode = `STK-${params.category.slice(0, 3)}-${batch}-${index + 1}`;
 
       const stockItem = await WarehouseStockItem.create({
         tenantId: tId,

@@ -1,9 +1,11 @@
+import { FiberNetwork, boxOfCustomer } from '../services/fiberNetwork.js';
 import crypto from 'crypto';
 import { Router, Response, NextFunction } from 'express';
 import { Types } from 'mongoose';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireTenant, AuthenticatedRequest } from '../middleware/tenantIsolation.js';
-import { requireRole } from '../middleware/rbac.js';
+import { requireRole, STAFF_ROLES } from '../middleware/rbac.js';
+import { UserRole } from '../models/User.js';
 import { SnmpTarget, SnmpTrapLog } from '../models/SnmpTarget.js';
 import { SnmpService, classifyOltPort, summarizeTargetPorts } from '../services/snmpService.js';
 import { OLT } from '../models/FiberTopology.js';
@@ -60,6 +62,7 @@ snmpRouter.post('/agent-ingest', async (req: AuthenticatedRequest, res: Response
 
 // All remaining SNMP NMS routes require single-login JWT + strict multi-tenant context
 snmpRouter.use(authenticateToken);
+snmpRouter.use(requireRole(STAFF_ROLES));
 snmpRouter.use(requireTenant);
 
 // Enforce Subscription Plan Entitlement (default true unless explicitly disabled on plan)
@@ -73,7 +76,8 @@ snmpRouter.use((req: AuthenticatedRequest, res: Response, next: NextFunction) =>
   next();
 });
 
-const WRITE_ROLES = ['operator_admin', 'noc_operator'] as any[];
+const WRITE_ROLES: UserRole[] = ['operator_admin', 'noc_operator'];
+const DESK_ROLES: UserRole[] = [...WRITE_ROLES, 'support_agent'];
 
 /**
  * GET /api/v1/snmp/olts
@@ -287,7 +291,15 @@ snmpRouter.put(
       if (b.name !== undefined) target.name = String(b.name).trim();
       if (b.deviceRole !== undefined) target.deviceRole = b.deviceRole;
       if (b.vendor !== undefined) target.vendor = b.vendor;
-      if (b.ipAddress !== undefined) target.ipAddress = String(b.ipAddress).trim();
+      if (b.ipAddress !== undefined && String(b.ipAddress).trim() !== target.ipAddress) {
+        if (target.sshPassword) {
+          return res.status(400).json({
+            success: false,
+            error: 'This OLT has a saved SSH password. Change its IP address on the OLTs page, where you enter the password again.',
+          });
+        }
+        target.ipAddress = String(b.ipAddress).trim();
+      }
       if (b.snmpPort !== undefined) target.snmpPort = Number(b.snmpPort) || 161;
       if (b.collectionMode !== undefined) {
         target.collectionMode = b.collectionMode === 'LOCAL_AGENT' ? 'LOCAL_AGENT' : 'DIRECT_POLL';
@@ -397,7 +409,7 @@ snmpRouter.delete(
  * POST /api/v1/snmp/targets/:id/poll
  * Trigger an immediate Read-Only SNMP GET/SUBTREE poll.
  */
-snmpRouter.post('/targets/:id/poll', async (req: AuthenticatedRequest, res: Response) => {
+snmpRouter.post('/targets/:id/poll', requireRole(DESK_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
@@ -432,7 +444,7 @@ snmpRouter.post('/targets/:id/poll', async (req: AuthenticatedRequest, res: Resp
  * POST /api/v1/snmp/targets/:id/live-traffic
  * High-frequency Read-Only interface byte counter poll (~250ms) for real-time dynamic UI streaming.
  */
-snmpRouter.post('/targets/:id/live-traffic', async (req: AuthenticatedRequest, res: Response) => {
+snmpRouter.post('/targets/:id/live-traffic', requireRole(DESK_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
@@ -457,7 +469,7 @@ snmpRouter.post('/targets/:id/live-traffic', async (req: AuthenticatedRequest, r
  * GET /api/v1/snmp/targets/:id/oid-walk?oid=1.3.6.1.4.1.37950
  * Strictly Read-Only live MIB/OID subtree probe for inspecting OLT vendor tables.
  */
-snmpRouter.get('/targets/:id/oid-walk', async (req: AuthenticatedRequest, res: Response) => {
+snmpRouter.get('/targets/:id/oid-walk', requireRole(WRITE_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
@@ -480,7 +492,7 @@ snmpRouter.get('/targets/:id/oid-walk', async (req: AuthenticatedRequest, res: R
  * GET /api/v1/snmp/targets/:id/discover
  * Phase-2 Complete OLT SNMP Discovery Dump (sysDescr, sysObjectID, Enterprise MIBs, MAC & EPON tables).
  */
-snmpRouter.get('/targets/:id/discover', async (req: AuthenticatedRequest, res: Response) => {
+snmpRouter.get('/targets/:id/discover', requireRole(WRITE_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
@@ -518,11 +530,18 @@ snmpRouter.get('/targets/:id/onu-fleet', async (req: AuthenticatedRequest, res: 
         .select('_id serialNumber macAddress status opticalStatus currentRxPowerDbm currentTxPowerDbm ponPort oltName customerId')
         .lean(),
       Customer.find({ tenantId })
-        .select('_id fullName phone accountNumber address fiberTermination gpsCoordinates')
+        .select('_id fullName phone accountNumber address fiberDropInfo gpsCoordinates')
         .lean(),
     ]);
 
     const custById = new Map<string, any>(customers.map((c: any) => [String(c._id), c]));
+    const network = await FiberNetwork.load(tenantId);
+    const placeOnMap = (customer: any) => {
+      const box = customer && network.nodes.get(boxOfCustomer(customer));
+      if (!box) return null;
+      const splitter = network.pathUp(String(box._id)).steps.map((step) => step.node).find((n: any) => /SPLITTER/.test(n.nodeType));
+      return { box: box.name || box.nodeCode, splitter: splitter?.name || splitter?.nodeCode || null, colour: null };
+    };
     const normMac = (v?: string) => String(v || '').replace(/[^a-fA-F0-9]/g, '').toUpperCase();
 
     const devBySerial = new Map<string, any>();
@@ -614,9 +633,9 @@ snmpRouter.get('/targets/:id/onu-fleet', async (req: AuthenticatedRequest, res: 
           customerName: matchedCust?.fullName || null,
           customerPhone: matchedCust?.phone || null,
           accountNumber: matchedCust?.accountNumber || null,
-          fatBoxName: matchedCust?.fiberTermination?.fatBoxName || null,
-          splitterName: matchedCust?.fiberTermination?.splitterName || null,
-          fiberCoreColor: matchedCust?.fiberTermination?.coreColor || null,
+          fatBoxName: placeOnMap(matchedCust)?.box || null,
+          splitterName: placeOnMap(matchedCust)?.splitter || null,
+          fiberCoreColor: placeOnMap(matchedCust)?.colour || null,
           gpsLat: matchedCust?.gpsCoordinates?.lat ?? null,
           gpsLng: matchedCust?.gpsCoordinates?.lng ?? null,
         };
@@ -668,7 +687,7 @@ snmpRouter.get('/targets/:id/onu-fleet', async (req: AuthenticatedRequest, res: 
  * GET /api/v1/snmp/targets/:id/agent-script
  * Generates a customized Read-Only Local Network Collector script (.js) for Private-IP OLTs behind NAT.
  */
-snmpRouter.get('/targets/:id/agent-script', async (req: AuthenticatedRequest, res: Response) => {
+snmpRouter.get('/targets/:id/agent-script', requireRole(WRITE_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
@@ -725,7 +744,7 @@ snmpRouter.get('/alarms', async (req: AuthenticatedRequest, res: Response) => {
 /**
  * POST /api/v1/snmp/alarms/:alarmId/acknowledge
  */
-snmpRouter.post('/alarms/:alarmId/acknowledge', async (req: AuthenticatedRequest, res: Response) => {
+snmpRouter.post('/alarms/:alarmId/acknowledge', requireRole(DESK_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const alarm = await SnmpTrapLog.findOneAndUpdate(

@@ -67,10 +67,12 @@ import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
-import { api } from '../../services/api.js';
+import { toast } from '../../components/ui/Feedback.js';
+import { api, must } from '../../services/api.js';
 import { isVlanInputValid, vlanFields, vlanInput, vlanLabel } from '../../utils/vlan.js';
 import { WanManagementSuite } from '../../components/device/WanManagementSuite.js';
 import { WlanSignalMap3D } from '../../components/device/WlanSignalMap3D.js';
+import { SignalTrend } from '../../components/device/SignalTrend.js';
 import { GponOpticalChartPanel } from '../../components/device/GponOpticalChartPanel.js';
 import { WifiPassword, wifiSecurityName } from '../../components/device/WifiPassword.js';
 import { BrandLogo } from '../../components/device/BrandLogo.js';
@@ -252,11 +254,13 @@ export const DeviceDetail: React.FC = () => {
     if (!id) return;
     setIsRefreshingClients(true);
     try {
-      await api.post(`/operator/devices/${id}/connected-clients/refresh`);
+      must(await api.post(`/operator/devices/${id}/connected-clients/refresh`));
       // Allow 2.5 seconds for CPE connection request roundtrip & live GPV parameter response
       await new Promise((r) => setTimeout(r, 2500));
       await fetchWorkspace(id);
-    } catch (_) {}
+    } catch (err: any) {
+      toast.error(err.message);
+    }
     setIsRefreshingClients(false);
   };
 
@@ -472,15 +476,15 @@ export const DeviceDetail: React.FC = () => {
     setConfigForm({
       wifi24Ssid: workspace.wifi?.band24?.ssid && workspace.wifi?.band24?.ssid !== 'Not configured' ? workspace.wifi.band24.ssid : '',
       wifi24Password: '',
-      wifi24Channel: workspace.wifi?.band24?.channel ?? 6,
+      wifi24Channel: workspace.wifi?.band24?.channel || 0,
       wifi24Enabled: workspace.wifi?.band24?.status === 'Active',
-      wifi24BandwidthMhz: workspace.wifi?.band24?.bandwidthMhz || 20,
+      wifi24BandwidthMhz: workspace.wifi?.band24?.bandwidthMhz || 0,
       wifi24SecurityMode: wifiSecurityName(workspace.wifi?.band24?.security),
       wifi5gSsid: workspace.wifi?.band5g?.ssid && workspace.wifi?.band5g?.ssid !== 'Not configured' ? workspace.wifi.band5g.ssid : '',
       wifi5gPassword: '',
-      wifi5gChannel: workspace.wifi?.band5g?.channel ?? 44,
+      wifi5gChannel: workspace.wifi?.band5g?.channel || 0,
       wifi5gEnabled: workspace.wifi?.band5g?.status === 'Active',
-      wifi5gBandwidthMhz: workspace.wifi?.band5g?.bandwidthMhz || 80,
+      wifi5gBandwidthMhz: workspace.wifi?.band5g?.bandwidthMhz || 0,
       wifi5gSecurityMode: wifiSecurityName(workspace.wifi?.band5g?.security),
       pppoeUsername: workspace.wan?.pppoeUsername && workspace.wan?.pppoeUsername !== 'N/A' ? workspace.wan.pppoeUsername : '',
       pppoePassword: '',
@@ -506,9 +510,9 @@ export const DeviceDetail: React.FC = () => {
       const payload: any = {
         wifi24: {
           ssid: configForm.wifi24Ssid,
-          channel: Number(configForm.wifi24Channel),
+          channel: Number(configForm.wifi24Channel) || undefined,
           enabled: Boolean(configForm.wifi24Enabled),
-          bandwidthMhz: Number(configForm.wifi24BandwidthMhz) || 20,
+          bandwidthMhz: Number(configForm.wifi24BandwidthMhz) || undefined,
           ...(configForm.wifi24SecurityMode && configForm.wifi24SecurityMode !== wifiSecurityName(workspace?.wifi?.band24?.security)
             ? { securityMode: configForm.wifi24SecurityMode }
             : {}),
@@ -516,9 +520,9 @@ export const DeviceDetail: React.FC = () => {
         ...(supports5g ? {
           wifi5g: {
             ssid: configForm.wifi5gSsid,
-            channel: Number(configForm.wifi5gChannel),
+            channel: Number(configForm.wifi5gChannel) || undefined,
             enabled: Boolean(configForm.wifi5gEnabled),
-            bandwidthMhz: Number(configForm.wifi5gBandwidthMhz) || 80,
+            bandwidthMhz: Number(configForm.wifi5gBandwidthMhz) || undefined,
             ...(configForm.wifi5gSecurityMode && configForm.wifi5gSecurityMode !== wifiSecurityName(workspace?.wifi?.band5g?.security)
             ? { securityMode: configForm.wifi5gSecurityMode }
             : {}),
@@ -584,23 +588,33 @@ export const DeviceDetail: React.FC = () => {
     }
   };
 
+  const [rpcValue, setRpcValue] = useState('');
   const handleRunRpc = async () => {
     if (!id) return;
     setRpcRunning(true);
-    setRpcOutput(null);
-    try {
-      const res = await api.post(`/operator/devices/${id}/rpc`, {
-        rpcName: rpcSelected,
-        params: { path: rpcParam },
-      });
-      if (res.success) {
-        setRpcOutput(JSON.stringify(res.result, null, 2));
+    setRpcOutput('Waiting for the router...');
+    const res: any = await api.post(`/operator/devices/${id}/rpc`, {
+      rpcName: rpcSelected,
+      params: { path: rpcParam.trim(), ...(rpcSelected === 'SetParameterValues' ? { value: rpcValue } : {}) },
+    });
+    let text = res.success ? 'The router has not answered yet. It gets the command at its next check-in; see Tasks.' : res.error || 'The command was not sent.';
+    // The router answers when it calls back, not in this request
+    for (let i = 0; res.success && i < 30; i++) {
+      await new Promise((done) => setTimeout(done, 2000));
+      const now: any = await api.get(`/operator/devices/${id}/commands/${res.commandId}`);
+      const cmd = now.command;
+      if (!now.success || !cmd) continue;
+      if (['success', 'verified'].includes(cmd.status)) {
+        text = cmd.answer && Object.keys(cmd.answer).length ? JSON.stringify(cmd.answer, null, 2) : 'Done. The router sent no values back.';
+        break;
       }
-    } catch (err: any) {
-      setRpcOutput(`RPC Error: ${err.message}`);
-    } finally {
-      setRpcRunning(false);
+      if (['failed', 'rejected', 'timed_out', 'canceled', 'verification_failed', 'expired'].includes(cmd.status)) {
+        text = `The router refused it: ${cmd.faultString || cmd.errorMessage || cmd.status}${cmd.faultCode ? ` (${cmd.faultCode})` : ''}`;
+        break;
+      }
     }
+    setRpcOutput(text);
+    setRpcRunning(false);
   };
 
   // Site Survey Scan State
@@ -661,7 +675,7 @@ export const DeviceDetail: React.FC = () => {
     setWlanPassword('');
     setShowWlanModalPassword(false);
     setWlanChannel(String(iface.channel != null ? iface.channel : '0'));
-    setWlanWidth(iface.band === '5GHz' ? '80' : '20');
+    setWlanWidth(String(iface.bandwidthMhz || 0));
     setWlanEnabled(iface.status !== 'Disabled');
     setWlanModalError(null);
     setWlanModalSuccess(null);
@@ -677,7 +691,7 @@ export const DeviceDetail: React.FC = () => {
     setWlanPassword('');
     setShowWlanModalPassword(false);
     setWlanChannel(String(iface.channel != null ? iface.channel : '0'));
-    setWlanWidth(iface.band === '5GHz' ? '80' : '20');
+    setWlanWidth(String(iface.bandwidthMhz || 0));
     setWlanEnabled(true);
     setWlanModalError(null);
     setWlanModalSuccess(null);
@@ -699,9 +713,9 @@ export const DeviceDetail: React.FC = () => {
           ssid: wlanSsid,
           band: wlanBand,
           password: wlanPassword || undefined,
-          channel: Number(wlanChannel) || (wlanBand === '5GHz' ? 44 : 6),
+          channel: Number(wlanChannel) || undefined,
           enabled: wlanEnabled,
-          bandwidthMhz: Number(wlanWidth) || (wlanBand === '5GHz' ? 80 : 20),
+          bandwidthMhz: Number(wlanWidth) || undefined,
           securityMode: wlanSecurity,
         });
       } else {
@@ -711,9 +725,9 @@ export const DeviceDetail: React.FC = () => {
           payload.ssidInstance = wlanInstance;
           payload.wifi24 = {
             ssid: wlanSsid,
-            channel: Number(wlanChannel) || 6,
+            channel: Number(wlanChannel) || undefined,
             enabled: wlanEnabled,
-            bandwidthMhz: Number(wlanWidth) || 20,
+            bandwidthMhz: Number(wlanWidth) || undefined,
             securityMode: wlanSecurity,
           };
           if (wlanPassword) payload.wifi24.password = wlanPassword;
@@ -721,9 +735,9 @@ export const DeviceDetail: React.FC = () => {
           payload.ssidInstance = wlanInstance;
           payload.wifi5g = {
             ssid: wlanSsid,
-            channel: Number(wlanChannel) || 44,
+            channel: Number(wlanChannel) || undefined,
             enabled: wlanEnabled,
-            bandwidthMhz: Number(wlanWidth) || 80,
+            bandwidthMhz: Number(wlanWidth) || undefined,
             securityMode: wlanSecurity,
           };
           if (wlanPassword) payload.wifi5g.password = wlanPassword;
@@ -731,9 +745,9 @@ export const DeviceDetail: React.FC = () => {
           payload.ssidInstance = wlanInstance;
           payload.customSsid = {
             ssid: wlanSsid,
-            channel: Number(wlanChannel) || (wlanBand === '5GHz' ? 44 : 6),
+            channel: Number(wlanChannel) || undefined,
             enabled: wlanEnabled,
-            bandwidthMhz: Number(wlanWidth) || (wlanBand === '5GHz' ? 80 : 20),
+            bandwidthMhz: Number(wlanWidth) || undefined,
             securityMode: wlanSecurity,
           };
           if (wlanPassword) payload.customSsid.password = wlanPassword;
@@ -766,13 +780,15 @@ export const DeviceDetail: React.FC = () => {
         const payload: any = (inst === 2 || inst === 5)
           ? { wifi5g: { enabled: false } }
           : { wifi24: { enabled: false } };
-        await api.put(`/operator/devices/${id}/configuration`, payload);
+        must(await api.put(`/operator/devices/${id}/configuration`, payload));
       } else {
-        await api.delete(`/operator/devices/${id}/wifi/ssid/${inst}`);
+        must(await api.delete(`/operator/devices/${id}/wifi/ssid/${inst}`));
       }
       setDeleteSsidConfirm(null);
       await fetchWorkspace();
-    } catch (_) {}
+    } catch (err: any) {
+      toast.error(err.message);
+    }
     setIsDeletingSsid(false);
   };
 
@@ -1161,11 +1177,13 @@ export const DeviceDetail: React.FC = () => {
     if (!id) return;
     setIsDeleting(true);
     try {
-      const res = await api.deleteDevice(id);
+      const res = must(await api.deleteDevice(id));
       if (res.success) {
         navigate('/operator/devices');
       }
-    } catch (_) {}
+    } catch (err: any) {
+      toast.error(err.message);
+    }
     setIsDeleting(false);
   };
 
@@ -1829,6 +1847,7 @@ export const DeviceDetail: React.FC = () => {
                   historyFilter={historyFilter}
                   onChangeFilter={setHistoryFilter}
                 />
+                <div className="rounded-xl border border-slate-200 bg-white p-6"><SignalTrend deviceId={String(id)} back={180} /></div>
 
                 {/* 4. Internet connections (Slide-Over Edit Drawer Enabled) */}
                 <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-card space-y-4">
@@ -2362,7 +2381,7 @@ export const DeviceDetail: React.FC = () => {
                               onChange={(e) => setWlanChannel(e.target.value)}
                               className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-brand-600 focus:bg-white transition"
                             >
-                              <option value="0">0 (Auto Channel)</option>
+                              <option value="0">Automatic (no change)</option>
                               {wlanBand === '2.4GHz' ? (
                                 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((c) => (
                                   <option key={c} value={c}>Channel {c}</option>
@@ -2382,6 +2401,7 @@ export const DeviceDetail: React.FC = () => {
                               onChange={(e) => setWlanWidth(e.target.value)}
                               className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-brand-600 focus:bg-white transition"
                             >
+                              <option value="0">Not reported (no change)</option>
                               <option value="20">20 MHz (Standard)</option>
                               <option value="40">40 MHz (Wide)</option>
                               {wlanBand === '5GHz' && <option value="80">80 MHz (High Throughput)</option>}
@@ -3456,11 +3476,11 @@ export const DeviceDetail: React.FC = () => {
             {/* TAB CONTENT 12: CUSTOM RPCS */}
             {(activeTab === 'rpc' || (activeTab === 'logs' && logsSubView === 'rpc')) && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                <h3 className="text-sm font-semibold text-slate-900">Custom ACS / USP Remote Procedure Calls (RPCs)</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Send a command to the router</h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="text-xs text-slate-500 block mb-1">Select RPC Method</label>
+                    <label className="text-xs text-slate-500 block mb-1">Command</label>
                     <select
                       value={rpcSelected}
                       onChange={(e) => setRpcSelected(e.target.value)}
@@ -3472,13 +3492,23 @@ export const DeviceDetail: React.FC = () => {
                     </select>
                   </div>
                   <div>
-                    <label className="text-xs text-slate-500 block mb-1">Parameter Path / Argument</label>
+                    <label className="text-xs text-slate-500 block mb-1">Setting name</label>
                     <input
                       type="text"
                       value={rpcParam}
                       onChange={(e) => setRpcParam(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 font-mono"
                     />
+                    {rpcSelected === 'SetParameterValues' && (
+                      <input
+                        type="text"
+                        aria-label="New value"
+                        placeholder="New value"
+                        value={rpcValue}
+                        onChange={(e) => setRpcValue(e.target.value)}
+                        className="mt-2 w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 font-mono"
+                      />
+                    )}
                   </div>
                   <div className="flex items-end">
                     <Button
@@ -3488,14 +3518,14 @@ export const DeviceDetail: React.FC = () => {
                       isLoading={rpcRunning}
                     >
                       <Play className="w-3.5 h-3.5 mr-1.5" />
-                      <span>Execute RPC</span>
+                      <span>Send</span>
                     </Button>
                   </div>
                 </div>
 
                 {rpcOutput && (
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
-                    <span className="text-xs font-semibold text-brand-600 ">RPC Execution Response:</span>
+                    <span className="text-xs font-semibold text-brand-600 ">Answer:</span>
                     <pre className="text-xs font-mono text-emerald-700 bg-white p-3 rounded-lg overflow-x-auto whitespace-pre-wrap">
                       {rpcOutput}
                     </pre>
@@ -3992,7 +4022,7 @@ export const DeviceDetail: React.FC = () => {
                   onChange={(e) => setConfigForm({ ...configForm, wifi24Channel: Number(e.target.value) })}
                   className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900"
                 >
-                  <option value={0}>Auto (0)</option>
+                  <option value={0}>Automatic (no change)</option>
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((ch) => (
                     <option key={ch} value={ch}>Channel {ch}</option>
                   ))}
@@ -4005,6 +4035,7 @@ export const DeviceDetail: React.FC = () => {
                   onChange={(e) => setConfigForm({ ...configForm, wifi24BandwidthMhz: Number(e.target.value) })}
                   className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900"
                 >
+                  <option value={0}>Not reported (no change)</option>
                   <option value={20}>20 MHz</option>
                   <option value={40}>40 MHz</option>
                 </select>
@@ -4061,7 +4092,7 @@ export const DeviceDetail: React.FC = () => {
                     onChange={(e) => setConfigForm({ ...configForm, wifi5gChannel: Number(e.target.value) })}
                     className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900"
                   >
-                    <option value={0}>Auto (0)</option>
+                    <option value={0}>Automatic (no change)</option>
                     {[36, 40, 44, 48, 149, 153, 157, 161].map((ch) => (
                       <option key={ch} value={ch}>Channel {ch}</option>
                     ))}
@@ -4074,6 +4105,7 @@ export const DeviceDetail: React.FC = () => {
                     onChange={(e) => setConfigForm({ ...configForm, wifi5gBandwidthMhz: Number(e.target.value) })}
                     className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900"
                   >
+                    <option value={0}>Not reported (no change)</option>
                     <option value={20}>20 MHz</option>
                     <option value={40}>40 MHz</option>
                     <option value={80}>80 MHz</option>

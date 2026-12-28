@@ -6,7 +6,8 @@ import { AuthLayout } from '../../components/layout/AuthLayout.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { Button, Input } from '../../components/ui/Button.js';
 
-export const SuperAdminLogin: React.FC = () => {
+/** One sign-in for the platform owner and for company admins; each goes to their own pages. */
+export const SuperAdminLogin: React.FC<{ company?: boolean }> = ({ company = false }) => {
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [step, setStep] = useState<'email' | 'otp' | 'setup'>('email');
@@ -28,6 +29,7 @@ export const SuperAdminLogin: React.FC = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
+    if (company) return;
     // Check if any Super Admin exists in the database
     api.checkSuperAdminSetup().then((res) => {
       if (res && res.success && res.setupRequired) {
@@ -96,7 +98,7 @@ export const SuperAdminLogin: React.FC = () => {
 
     if (res.success && res.token) {
       login(res.token, res.user);
-      navigate('/superadmin/dashboard');
+      navigate(res.user?.role === 'company_admin' ? '/company/dashboard' : '/superadmin/dashboard');
     } else {
       setError(res.error || 'Invalid OTP code or password.');
     }
@@ -104,8 +106,8 @@ export const SuperAdminLogin: React.FC = () => {
 
   return (
     <AuthLayout
-      portal="/superadmin/login"
-      title={step === 'setup' ? 'Create the first super admin' : 'Super admin sign in'}
+      portal={company ? '/company/login' : '/superadmin/login'}
+      title={step === 'setup' ? 'Create the first super admin' : company ? 'Company sign in' : 'Super admin sign in'}
       error={error}
       notice={successMsg}
     >

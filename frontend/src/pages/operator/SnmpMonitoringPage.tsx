@@ -29,7 +29,7 @@ import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { Tabs } from '../../components/ui/Tabs.js';
 import { confirmDialog } from '../../components/ui/Feedback.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
 
 interface SnmpInterface {
   ifIndex: number;
@@ -458,7 +458,7 @@ export const SnmpMonitoringPage: React.FC = () => {
     if (!selectedTarget) return;
     const nextRole = currentRole === 'uplink' ? 'downlink' : 'uplink';
     try {
-      await api.updateSnmpPortRoles(selectedTarget._id, { [portName]: nextRole });
+      must(await api.updateSnmpPortRoles(selectedTarget._id, { [portName]: nextRole }));
       showToast(`Port ${portName} classified as ${nextRole.toUpperCase()} in ACS view (Read-Only SNMP).`);
       await loadAll(true);
     } catch (err: any) {
@@ -521,12 +521,12 @@ export const SnmpMonitoringPage: React.FC = () => {
     e.preventDefault();
     setIsSaving(true);
     try {
-      const res = await api.createSnmpTarget({
+      const res = must(await api.createSnmpTarget({
         ...form,
         snmpPort: Number(form.snmpPort) || 161,
         pollIntervalSeconds: Number(form.pollIntervalSeconds) || 60,
         oltId: form.oltId || undefined,
-      });
+      }));
       setIsAddOpen(false);
       setForm({
         ...form,
@@ -548,7 +548,7 @@ export const SnmpMonitoringPage: React.FC = () => {
   const handleDeleteTarget = async (target: SnmpTargetItem) => {
     if (!(await confirmDialog({ title: 'Please confirm', message: `Remove SNMP monitor target "${target.name}" (${target.ipAddress})?`, danger: true }))) return;
     try {
-      await api.deleteSnmpTarget(target._id);
+      must(await api.deleteSnmpTarget(target._id));
       showToast(`Removed ${target.name}.`);
       await loadAll(true);
     } catch (err: any) {
@@ -568,7 +568,7 @@ export const SnmpMonitoringPage: React.FC = () => {
         ...form,
         snmpPort: Number(form.snmpPort) || 161,
       });
-      setTestResult(res);
+      setTestResult(res.success || res.diagnosis ? res : { ...res, diagnosis: 'REQUEST_FAILED', hint: res.error });
     } catch (err: any) {
       setTestResult({
         success: false,
@@ -585,7 +585,7 @@ export const SnmpMonitoringPage: React.FC = () => {
     const oidToWalk = customOid || oidModal.oid || '1.3.6.1.4.1.37950.1.1.5.12';
     setOidModal((prev) => ({ ...prev, open: true, oid: oidToWalk, loading: true, error: undefined, discoveryJson: undefined }));
     try {
-      const res = await api.probeSnmpOid(selectedTarget._id, oidToWalk, 120);
+      const res = must(await api.probeSnmpOid(selectedTarget._id, oidToWalk, 120));
       setOidModal((prev) => ({
         ...prev,
         open: true,
@@ -615,7 +615,7 @@ export const SnmpMonitoringPage: React.FC = () => {
       rows: [],
     }));
     try {
-      const res = await api.discoverSnmpOlt(selectedTarget._id);
+      const res = must(await api.discoverSnmpOlt(selectedTarget._id));
       const flatRows: Array<{ oid: string; text: string; num: number }> = [];
       for (const list of Object.values(res?.enterpriseWalks || {})) {
         for (const r of list as any[]) flatRows.push(r);
@@ -639,7 +639,7 @@ export const SnmpMonitoringPage: React.FC = () => {
 
   const handleAcknowledgeAlarm = async (alarmId: string) => {
     try {
-      await api.acknowledgeSnmpAlarm(alarmId);
+      must(await api.acknowledgeSnmpAlarm(alarmId));
       await loadAll(true);
     } catch (err: any) {
       showToast(err?.message || 'Failed to acknowledge alarm');

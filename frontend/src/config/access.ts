@@ -32,6 +32,8 @@ const PAGE_ROLES: Record<string, string[]> = {
   '/operator/settings': ['operator_admin'],
   '/operator/payments/gateways': ['operator_admin'],
   '/operator/payments/reconciliation': MONEY,
+  '/operator/billing/invoices': [...DESK, 'accountant'],
+  '/operator/radius': DESK,
   '/operator/inventory/warehouse': [...NOC, 'accountant'],
   '/operator/analytics': [...NOC, 'accountant'],
   '/operator/whatsapp': DESK,

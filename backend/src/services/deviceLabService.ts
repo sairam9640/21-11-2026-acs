@@ -1,112 +1,47 @@
-import { Types } from 'mongoose';
-import { Device, IDevice } from '../models/Device.js';
 import { VendorAdapterService } from './vendorAdapterService.js';
-import { EventBusService } from './eventBusService.js';
 
-export interface CpeSimulationResult {
-  serialNumber: string;
-  manufacturer: string;
-  modelName: string;
-  informStatus: 'INFORM_SENT' | 'RPC_ACKNOWLEDGED' | 'COMPLETED';
-  parametersReported: Record<string, any>;
-  sessionDurationMs: number;
-}
-
+/**
+ * Shows which settings the server reads and writes for a make of router. Nothing here is a real
+ * router, so nothing is saved and no result claims that a model was tested.
+ */
 export class DeviceLabService {
-  /**
-   * Simulates a full TR-069 Inform session lifecycle for a virtual CPE
-   */
-  static async simulateCpeInform({
-    tenantId,
+  /** What a report from such a router would look like. Not saved and not shown among the routers. */
+  static simulateCpeInform({
     manufacturer = 'Huawei',
     modelName = 'HG8145V5',
     serialNumber,
     rxPowerDbm = -21.4,
   }: {
-    tenantId: Types.ObjectId | string;
     manufacturer?: string;
     modelName?: string;
     serialNumber: string;
     rxPowerDbm?: number;
-  }): Promise<CpeSimulationResult> {
-    const tId = new Types.ObjectId(tenantId);
-    const start = Date.now();
-
-    // 1. Locate or provision virtual device in lab
-    let device = await Device.findOne({ tenantId: tId, serialNumber });
-    if (!device) {
-      device = await Device.create({
-        tenantId: tId,
-        deviceIdStr: `LAB-${serialNumber}`,
-        serialNumber,
-        macAddress: `00:11:22:33:${Math.floor(Math.random() * 89 + 10)}:${Math.floor(Math.random() * 89 + 10)}`,
-        manufacturer,
-        modelName,
-        status: 'online',
-        currentRxPowerDbm: rxPowerDbm,
-        currentTxPowerDbm: 2.3,
-        temperatureC: 42,
-        cpuUsagePercent: 15,
-        memoryUsagePercent: 38,
-        uptimeSeconds: 86400,
-        protocol: 'TR-069',
-      });
-    } else {
-      device.status = 'online';
-      device.currentRxPowerDbm = rxPowerDbm;
-      device.uptimeSeconds = (device.uptimeSeconds || 0) + 300;
-      await device.save();
-    }
-
-    // 2. Publish CPEInformed event across the event bus
-    await EventBusService.publish({
-      eventType: 'CPEInformed',
-      tenantId: tId.toString(),
-      correlationId: `cpe_sim_${serialNumber}_${Date.now()}`,
-      payload: {
-        deviceId: device._id.toString(),
-        serialNumber,
-        manufacturer,
-        currentRxPowerDbm: rxPowerDbm,
-        uptimeSeconds: device.uptimeSeconds,
-      },
-    });
-
-    const paramMap = VendorAdapterService.getParameterMap(manufacturer);
-
+  }) {
+    const names = VendorAdapterService.getParameterMap(manufacturer);
     return {
+      simulated: true,
+      saved: false,
       serialNumber,
       manufacturer,
       modelName,
-      informStatus: 'COMPLETED',
       parametersReported: {
-        [paramMap.opticalRxPower]: rxPowerDbm,
-        [paramMap.wifi24Ssid]: device.wifi24?.ssid || 'ApexFiber_Lab_2.4G',
-        [paramMap.wifi5gSsid]: device.wifi5g?.ssid || 'ApexFiber_Lab_5G',
-        'Device.DeviceInfo.UpTime': device.uptimeSeconds,
-      },
-      sessionDurationMs: Date.now() - start,
+        [names.opticalRxPower]: rxPowerDbm,
+        [names.wifi24Ssid]: 'Example_2.4G',
+        [names.wifi5gSsid]: 'Example_5G',
+        'Device.DeviceInfo.UpTime': 86400,
+      } as Record<string, any>,
     };
   }
 
-  /**
-   * Runs certification matrix tests for a hardware profile
-   */
-  static async certifyVendorProfile(manufacturer: string) {
-    const paramMap = VendorAdapterService.getParameterMap(manufacturer);
+  /** The settings known for a make. Whether a model really accepts them shows only on a real router. */
+  static vendorProfile(manufacturer: string) {
+    const names = VendorAdapterService.getParameterMap(manufacturer);
     return {
       manufacturer,
-      certificationStatus: 'CERTIFIED_COMPATIBLE',
-      certifiedAt: new Date(),
-      capabilitiesTested: {
-        tr069PeriodicInform: true,
-        connectionRequestAuth: true,
-        dualBandWifiManagement: true,
-        wanProfileVlanProvisioning: true,
-        opticalPowerTelemetryIngest: true,
-        remoteRebootCycle: true,
-      },
-      parameterPathsMapped: Object.keys(paramMap).length,
+      status: 'MAPPED_NOT_TESTED',
+      settings: names,
+      settingsMapped: Object.keys(names).length,
+      note: 'These are the setting names the server uses for this make. Test on a real router before a large roll-out.',
     };
   }
 }

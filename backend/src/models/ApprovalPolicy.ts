@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export type HighRiskActionType =
   | 'REBOOT_DEVICE'
@@ -29,7 +30,7 @@ const ApprovalPolicySchema = new Schema<IApprovalPolicy>(
     requireApprovalForFirmware: { type: Boolean, default: true },
     requireApprovalForReset: { type: Boolean, default: true },
     requireApprovalForBulk: { type: Boolean, default: true },
-    approverRoles: [{ type: String, default: ['operator_admin', 'super_admin'] }],
+    approverRoles: { type: [String], default: ['operator_admin'] },
     autoExpireHours: { type: Number, default: 24 },
   },
   { timestamps: true }
@@ -64,6 +65,7 @@ export interface IApprovalRequest extends Document {
   decisionNotes?: string;
   decisionAt?: Date;
   executedCommandId?: Types.ObjectId;
+  executionError?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -95,7 +97,7 @@ const ApprovalRequestSchema = new Schema<IApprovalRequest>(
       },
     },
     requestedBy: {
-      userId: { type: Schema.Types.Mixed, default: () => new Types.ObjectId() },
+      userId: { type: Schema.Types.Mixed },
       fullName: { type: String, default: function(this: any) { return this.name || 'Operator'; } },
       email: { type: String, default: 'operator@ai-ispos.com' },
       role: { type: String, default: 'noc_operator' },
@@ -118,6 +120,7 @@ const ApprovalRequestSchema = new Schema<IApprovalRequest>(
     decisionNotes: { type: String },
     decisionAt: { type: Date },
     executedCommandId: { type: Schema.Types.ObjectId, ref: 'DeviceCommand' },
+    executionError: { type: String },
   },
   { timestamps: true }
 );
@@ -125,3 +128,4 @@ const ApprovalRequestSchema = new Schema<IApprovalRequest>(
 ApprovalRequestSchema.index({ tenantId: 1, status: 1, createdAt: -1 });
 
 export const ApprovalRequest = model<IApprovalRequest>('ApprovalRequest', ApprovalRequestSchema);
+protectSecrets(ApprovalRequest);

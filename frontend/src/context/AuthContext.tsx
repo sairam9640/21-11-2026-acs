@@ -7,6 +7,7 @@ export interface UserContext {
   fullName: string;
   role: string;
   permissions: string[];
+  companyName?: string;
 }
 
 export interface TenantContext {
@@ -66,7 +67,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           res = await api.getMe();
         }
         if (res.success && res.user) {
-          setUser(res.user);
+          setUser({ ...res.user, companyName: res.company?.name });
           if (res.tenant) setTenant(res.tenant);
         } else if (res.status === 401 || res.status === 403 || res.status === 404) {
           api.setToken(null);
@@ -89,6 +90,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (newTenant) {
       setTenant(newTenant);
       api.setTenantSlug(newTenant.slug);
+    } else {
+      // The operator of an earlier sign-in must not stay selected
+      setTenant(null);
+      api.setTenantSlug(null);
     }
   };
 

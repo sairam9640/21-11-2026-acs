@@ -29,6 +29,8 @@ export interface IAutomationRule extends Document {
   action: AutomationAction;
   actionPayload: Record<string, any>;
   cooldownMinutes: number; // e.g. 30 mins to prevent notification storm
+  startedAt?: Date; // set when someone switches the rule on
+  lastCheckedAt?: Date;
   lastTriggeredAt?: Date;
   executionCount: number;
   isActive: boolean;
@@ -72,6 +74,8 @@ const AutomationRuleSchema = new Schema<IAutomationRule>(
     },
     actionPayload: { type: Schema.Types.Mixed, default: {} },
     cooldownMinutes: { type: Number, default: 30 },
+    startedAt: { type: Date },
+    lastCheckedAt: { type: Date },
     lastTriggeredAt: { type: Date },
     executionCount: { type: Number, default: 0 },
     isActive: { type: Boolean, default: true, index: true },
@@ -86,6 +90,7 @@ export interface IAutomationLog extends Document {
   ruleId: Types.ObjectId;
   ruleName: string;
   trigger: string;
+  targetKey?: string;
   contextData: Record<string, any>;
   actionExecuted: string;
   result: 'SUCCESS' | 'FAILED' | 'SKIPPED_COOLDOWN';
@@ -99,6 +104,7 @@ const AutomationLogSchema = new Schema<IAutomationLog>(
     ruleId: { type: Schema.Types.ObjectId, ref: 'AutomationRule', required: true, index: true },
     ruleName: { type: String, required: true },
     trigger: { type: String, required: true },
+    targetKey: { type: String },
     contextData: { type: Schema.Types.Mixed },
     actionExecuted: { type: String, required: true },
     result: { type: String, enum: ['SUCCESS', 'FAILED', 'SKIPPED_COOLDOWN'], default: 'SUCCESS' },
@@ -107,5 +113,7 @@ const AutomationLogSchema = new Schema<IAutomationLog>(
   },
   { timestamps: true }
 );
+
+AutomationLogSchema.index({ ruleId: 1, targetKey: 1, timestamp: -1 });
 
 export const AutomationLog = model<IAutomationLog>('AutomationLog', AutomationLogSchema);

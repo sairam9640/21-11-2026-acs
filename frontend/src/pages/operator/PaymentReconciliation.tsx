@@ -248,6 +248,7 @@ export const PaymentReconciliation: React.FC = () => {
                           <Badge variant={t.status === 'SUCCESS' || t.status === 'SETTLED' ? 'success' : t.status === 'FAILED' ? 'danger' : 'warning'}>
                             {t.status}
                           </Badge>
+                          {t.metadata?.problem && <p className="mt-1 max-w-xs whitespace-normal text-xs text-rose-700">{t.metadata.problem}</p>}
                         </td>
                         <td className="py-3 px-4 font-mono text-xs">
                           <span className={`px-2 py-0.5 rounded-full text-2xs font-semibold ${t.settlementStatus === 'SETTLED' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>

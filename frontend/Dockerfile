@@ -8,6 +8,7 @@ ENV NODE_OPTIONS="--max-old-space-size=768"
 COPY package*.json tsconfig.json vite.config.ts tailwind.config.js postcss.config.js index.html ./
 RUN npm ci --no-audit --no-fund && npm cache clean --force
 
+COPY i18n ./i18n
 COPY src ./src
 RUN npm run build
 

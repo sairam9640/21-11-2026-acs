@@ -55,3 +55,6 @@ Thumbs.db
 *.bak
 *.swp
 *.tmp
+
+# Database copies
+backups/

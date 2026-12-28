@@ -34,6 +34,22 @@ function takeStream(req: Request, res: Response): boolean {
   return true;
 }
 
+/**
+ * More places to measure to, nearer to the customers than the ACS server: "Hyderabad=https://speed.example.in, Office=https://..."
+ * Each one runs this same code (npm run speedtest:server). The browser picks the one that answers fastest.
+ */
+export const extraSpeedServers = (text = process.env.SPEEDTEST_SERVERS || ''): Array<{ name: string; url: string }> =>
+  text.split(',').map((part) => part.trim()).flatMap((part) => {
+    const at = part.indexOf('=');
+    if (at < 1) return [];
+    try {
+      const url = new URL(part.slice(at + 1).trim());
+      return ['https:', 'http:'].includes(url.protocol) ? [{ name: part.slice(0, at).trim(), url: url.origin }] : [];
+    } catch {
+      return [];
+    }
+  });
+
 speedtestRouter.use((req: Request, res: Response, next: NextFunction) => {
   // Used by the website and by the mobile app, which runs on another origin. No cookies or accounts are involved.
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -52,6 +68,7 @@ speedtestRouter.get('/config', (req: Request, res: Response) => {
   res.json({
     success: true,
     server: { host: req.get('host') || req.hostname },
+    servers: extraSpeedServers(),
     client: { ip: String(req.ip || '').replace(/^::ffff:/i, '') },
   });
 });

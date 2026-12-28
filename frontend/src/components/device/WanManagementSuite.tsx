@@ -32,7 +32,7 @@ import {
 import { Badge } from '../ui/Badge.js';
 import { Button } from '../ui/Button.js';
 import { Modal } from '../ui/Modal.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
 import { vlanFields, vlanLabel } from '../../utils/vlan.js';
 import { useAuth } from '../../context/AuthContext.js';
 
@@ -437,7 +437,7 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
     if (!prof._id) return;
     try {
       setIsSaving(true);
-      const res = await api.duplicateWanProfile(deviceId, prof._id);
+      const res = must(await api.duplicateWanProfile(deviceId, prof._id));
       if (res.success) {
         setSuccessMsg(`Cloned WAN Profile "${prof.name}" successfully.`);
         await fetchProfiles();

@@ -7,6 +7,7 @@ const PORTALS = [
   { to: '/login', en: 'Operator', te: 'ఆపరేటర్' },
   { to: '/customer/login', en: 'Customer', te: 'కస్టమర్' },
   { to: '/tech/login', en: 'Technician', te: 'టెక్నీషియన్' },
+  { to: '/company/login', en: 'Company', te: 'కంపెనీ' },
   { to: '/superadmin/login', en: 'Super admin', te: 'సూపర్ అడ్మిన్' },
 ];
 

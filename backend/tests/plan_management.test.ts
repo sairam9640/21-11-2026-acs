@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { WhatsAppService } from '../src/services/whatsAppService.js';
 import mongoose, { Types } from 'mongoose';
 import { Customer } from '../src/models/Customer.js';
 import { Tenant } from '../src/models/Tenant.js';
@@ -245,6 +246,10 @@ describe('AI ACS OS — Plan Management & Expiry Notification Engine Tests', () 
       eventType: 'PLAN_EXPIRING_3D' as const,
     };
 
+    // Nothing sent: it must not count as done, so the next run tries again
+    expect((await PlanNotificationService.emitPlanNotificationEvent(eventPayload)).success).toBe(false);
+    const sending = vi.spyOn(WhatsAppService, 'sendFromOperator').mockResolvedValue({ success: true, messageId: 'm1' });
+
     // First emission -> SUCCESS
     const firstEmit = await PlanNotificationService.emitPlanNotificationEvent(eventPayload);
     expect(firstEmit.success).toBe(true);
@@ -259,6 +264,7 @@ describe('AI ACS OS — Plan Management & Expiry Notification Engine Tests', () 
     const forcedEmit = await PlanNotificationService.emitPlanNotificationEvent(eventPayload, { forceRetrigger: true });
     expect(forcedEmit.success).toBe(true);
     expect(forcedEmit.duplicatePrevented).toBe(false);
+    sending.mockRestore();
   });
 
   it('5. Customizable Templates: should allow editing template text and interpolating tokens correctly', async () => {

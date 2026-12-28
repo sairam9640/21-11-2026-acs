@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Play, RotateCcw, Activity, ArrowDown, ArrowUp, Wifi, CheckCircle2, Server } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext.js';
-import { runSpeedTest, SpeedTestStopped, type SpeedResult } from '../utils/speedtest.js';
+import { runSpeedTest, SpeedTestStopped, type SpeedResult, type SpeedServer } from '../utils/speedtest.js';
 
 function getSpeedtestApiOrigin(): string {
   const envUrl =
@@ -14,7 +14,7 @@ function getSpeedtestApiOrigin(): string {
 }
 
 /**
- * Maps Mbps smoothly onto a Speedtest-by-Ookla-style non-linear radial scale (-120deg to +120deg)
+ * Maps Mbps onto a radial scale that gives low speeds more room (-120deg to +120deg)
  * Stops: 0, 5, 10, 25, 50, 100, 250, 500, 1000 Mbps
  */
 function mbpsToGaugeProgress(mbps: number): number {
@@ -42,6 +42,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
   const [result, setResult] = useState<SpeedResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [serverHost, setServerHost] = useState('');
+  const [extra, setExtra] = useState<SpeedServer[]>([]);
   const [clientIp, setClientIp] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   const apiOrigin = getSpeedtestApiOrigin();
@@ -52,6 +53,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => {
         setServerHost(cfg?.server?.host || '');
+        setExtra(cfg?.servers || []);
         setClientIp(cfg?.client?.ip || '');
       })
       .catch(() => {});
@@ -74,7 +76,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
     setSamples([]);
     let lastStage = '';
     try {
-      const done = await runSpeedTest(apiOrigin, ctrl.signal, (p) => {
+      const done = await runSpeedTest([{ name: serverHost, url: apiOrigin }, ...extra], ctrl.signal, (p) => {
         if (p.stage !== lastStage) {
           lastStage = p.stage;
           setStage(p.stage);
@@ -147,7 +149,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center space-x-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-mono text-slate-600">
               <Server className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-              <span className="truncate max-w-[200px]">{serverHost || '—'}</span>
+              <span className="truncate max-w-[200px]">{result?.serverName || serverHost || '—'}</span>
             </div>
           </div>
         </div>
@@ -377,8 +379,8 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
 
       <p className="mt-4 text-xs text-slate-500">
         {lang === 'te'
-          ? 'ఇది ఈ పరికరం నుంచి మా సర్వర్ వరకు ఉన్న స్పీడ్. వైఫైలో దూరంగా ఉంటే తక్కువ వస్తుంది. సరైన రీడింగ్ కోసం రౌటర్ దగ్గర లేదా కేబుల్‌తో, మిగతా డౌన్‌లోడ్‌లు ఆపి టెస్ట్ చేయండి. ఒక టెస్ట్‌కు 100 Mbps లైన్‌లో సుమారు 250 MB డేటా వాడుతుంది.'
-          : 'This is the speed from this device to our server. Weak Wi-Fi lowers it. For a true reading, test near the router or with a cable and pause other downloads. One test uses about 250 MB on a 100 Mbps line.'}
+          ? 'ఇది ఈ పరికరం నుంచి దగ్గరి మా టెస్ట్ సర్వర్ వరకు ఉన్న స్పీడ్. వైఫైలో దూరంగా ఉంటే తక్కువ వస్తుంది. సరైన రీడింగ్ కోసం రూటర్ దగ్గర లేదా కేబుల్‌తో, మిగతా డౌన్‌లోడ్‌లు ఆపి టెస్ట్ చేయండి. ఒక టెస్ట్‌కు 100 Mbps లైన్‌లో సుమారు 250 MB డేటా వాడుతుంది.'
+          : 'This is the speed from this device to our nearest test server. Weak Wi-Fi lowers it. For a true reading, test near the router or with a cable and pause other downloads. One test uses about 250 MB on a 100 Mbps line.'}
       </p>
 
       {/* Summary Footer on Done */}

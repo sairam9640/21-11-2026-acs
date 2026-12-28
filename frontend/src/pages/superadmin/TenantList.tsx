@@ -22,7 +22,7 @@ import { DataTable, Column } from '../../components/ui/DataTable.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { StatCard } from '../../components/ui/StatCard.js';
-import { toast } from '../../components/ui/Feedback.js';
+import { confirmDialog, toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 
@@ -55,8 +55,12 @@ interface Tenant {
     name: string;
     maxCustomers: number;
     maxDevices: number;
+    maxTechnicians?: number;
+    monthlyFee?: number;
   };
   createdAt: string;
+  gstin?: string;
+  companyId?: { _id: string; name: string } | null;
 }
 
 export const TenantList: React.FC = () => {
@@ -77,6 +81,7 @@ export const TenantList: React.FC = () => {
   // Delete Modal State
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingTenant, setDeletingTenant] = useState<Tenant | null>(null);
+  const [typedName, setTypedName] = useState('');
 
   const [formData, setFormData] = useState({
     name: '',
@@ -91,7 +96,7 @@ export const TenantList: React.FC = () => {
     door: '',
     street: '',
     city: '',
-    state: 'Telangana',
+    state: '',
     pincode: '',
     planTier: 'Growth ISP Plan',
     status: 'active' as 'active' | 'trial' | 'suspended',
@@ -138,6 +143,7 @@ export const TenantList: React.FC = () => {
 
     const res = await api.createTenant({
       name: formData.name,
+      gstin: formData.gstin.trim(),
       displayName: formData.displayName || formData.name,
       slug: computedSlug,
       owner: {
@@ -172,7 +178,9 @@ export const TenantList: React.FC = () => {
     if (res.success) {
       setIsCreateModalOpen(false);
       resetForm();
-      fetchTenants(true);
+      // The page of the new operator shows the ACS address and password for its routers
+      if (res.tenant?._id) navigate(`/superadmin/tenants/${res.tenant._id}`);
+      else fetchTenants(true);
     } else {
       toast.error(res.error || 'Failed to provision ISP Tenant');
     }
@@ -184,7 +192,7 @@ export const TenantList: React.FC = () => {
       name: t.name || '',
       displayName: t.displayName || t.name || '',
       slug: t.slug || '',
-      gstin: '',
+      gstin: t.gstin || '',
       ownerName: t.owner?.name || '',
       ownerEmail: t.owner?.email || '',
       ownerPhone: t.owner?.phone || '',
@@ -193,9 +201,9 @@ export const TenantList: React.FC = () => {
       door: t.address?.door || '',
       street: t.address?.street || '',
       city: t.address?.city || '',
-      state: t.address?.state || 'Telangana',
+      state: t.address?.state || '',
       pincode: t.address?.pincode || '',
-      planTier: t.plan?.name || 'Growth ISP Plan',
+      planTier: t.plan?.name || '',
       status: t.status || 'active',
     });
     setIsEditModalOpen(true);
@@ -206,8 +214,10 @@ export const TenantList: React.FC = () => {
     if (!editingTenantId) return;
     setIsSubmitting(true);
 
-    const res = await api.updateTenant(editingTenantId, {
+    const before = tenants.find((t) => t._id === editingTenantId);
+    const changes = {
       name: formData.name,
+      gstin: formData.gstin.trim(),
       displayName: formData.displayName || formData.name,
       slug: formData.slug.toLowerCase().trim(),
       status: formData.status,
@@ -228,13 +238,33 @@ export const TenantList: React.FC = () => {
         supportPhone: formData.supportPhone || formData.ownerPhone,
         supportEmail: formData.supportEmail || formData.ownerEmail,
       },
-      plan: {
-        name: formData.planTier,
-        maxCustomers: formData.planTier.includes('Enterprise') ? 25000 : formData.planTier.includes('Starter') ? 1000 : 5000,
-        maxDevices: formData.planTier.includes('Enterprise') ? 25000 : formData.planTier.includes('Starter') ? 1000 : 5000,
-        monthlyFee: formData.planTier.includes('Enterprise') ? 14999 : formData.planTier.includes('Starter') ? 1999 : 4999,
-      },
-    });
+      // Limits set by hand on the operator's page stay, unless another plan is chosen here
+      ...(formData.planTier && formData.planTier !== before?.plan?.name
+        ? {
+            plan: {
+              ...before?.plan,
+              name: formData.planTier,
+              maxCustomers: formData.planTier.includes('Enterprise') ? 25000 : formData.planTier.includes('Starter') ? 1000 : 5000,
+              maxDevices: formData.planTier.includes('Enterprise') ? 25000 : formData.planTier.includes('Starter') ? 1000 : 5000,
+              monthlyFee: formData.planTier.includes('Enterprise') ? 14999 : formData.planTier.includes('Starter') ? 1999 : 4999,
+            },
+          }
+        : {}),
+    };
+    let res: any = await api.updateTenant(editingTenantId, changes);
+    if (res.code === 'SLUG_USED_BY_ROUTERS') {
+      const sure = await confirmDialog({
+        title: 'Change the web name?',
+        message: `${res.error} You will have to enter the new address in each router.`,
+        confirmLabel: 'Change it anyway',
+        danger: true,
+      });
+      if (!sure) {
+        setIsSubmitting(false);
+        return;
+      }
+      res = await api.updateTenant(editingTenantId, { ...changes, confirmSlugChange: true } as any);
+    }
 
     setIsSubmitting(false);
 
@@ -250,6 +280,7 @@ export const TenantList: React.FC = () => {
 
   const openDeleteModal = (t: Tenant) => {
     setDeletingTenant(t);
+    setTypedName('');
     setIsDeleteModalOpen(true);
   };
 
@@ -257,7 +288,7 @@ export const TenantList: React.FC = () => {
     if (!deletingTenant) return;
     setIsSubmitting(true);
 
-    const res = await api.deleteTenant(deletingTenant._id);
+    const res = await api.deleteTenant(deletingTenant._id, typedName.trim().toLowerCase());
     setIsSubmitting(false);
 
     if (res.success) {
@@ -283,7 +314,7 @@ export const TenantList: React.FC = () => {
       door: '',
       street: '',
       city: '',
-      state: 'Telangana',
+      state: '',
       pincode: '',
       planTier: 'Growth ISP Plan',
       status: 'active',
@@ -295,6 +326,7 @@ export const TenantList: React.FC = () => {
   const previewCwmpPathUrl = `http://${currentHost}:7547/tr069/${currentSlug}`;
 
   const columns: Column<Tenant>[] = [
+    { header: 'Company', accessor: (t) => t.companyId?.name || <span className="text-slate-500">Direct</span>, sortValue: (t) => t.companyId?.name || '' },
     {
       header: 'Operator',
       accessor: (t) => {
@@ -589,7 +621,7 @@ export const TenantList: React.FC = () => {
                 onChange={(e) =>
                   setFormData({
                     ...formData,
-                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''),
                   })
                 }
                 helperText="Used for isolated tenant routing and TR-069 ACS URLs."
@@ -607,9 +639,9 @@ export const TenantList: React.FC = () => {
               <div className="flex items-center justify-between text-xs font-semibold text-brand-700">
                 <span className="flex items-center space-x-1.5">
                   <Zap className="w-4 h-4 text-amber-700" />
-                  <span>Deterministic Operator Routing & CWMP Endpoints</span>
+                  <span>What goes into this operator's routers</span>
                 </span>
-                <Badge variant="success">Slug Mandatory for All</Badge>
+                
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono pt-1">
@@ -618,8 +650,9 @@ export const TenantList: React.FC = () => {
                   <span className="text-emerald-700 font-semibold select-all">{previewCwmpPathUrl}</span>
                 </div>
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                  <span className="text-slate-500 text-2xs block font-sans font-semibold">ACS Username / Password (Auto-Set to Slug):</span>
-                  <span className="text-brand-600 font-semibold select-all">{currentSlug} / {currentSlug}</span>
+                  <span className="text-slate-500 text-2xs block font-sans font-semibold">ACS username and password for the routers:</span>
+                  <span className="text-brand-600 font-semibold select-all">{currentSlug}</span>
+                  <span className="block font-sans text-slate-600">A strong password is made for you and shown after you create the operator.</span>
                 </div>
               </div>
             </div>
@@ -790,7 +823,7 @@ export const TenantList: React.FC = () => {
                 onChange={(e) =>
                   setFormData({
                     ...formData,
-                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''),
                   })
                 }
               />
@@ -938,7 +971,7 @@ export const TenantList: React.FC = () => {
           setDeletingTenant(null);
         }}
         title="Delete operator"
-        subtitle="This action will permanently delete this operator and all associated subscriber and device records."
+        subtitle="Everything this operator has is removed. It cannot be undone."
         maxWidth="md"
       >
         <div className="space-y-4">
@@ -948,8 +981,9 @@ export const TenantList: React.FC = () => {
             <code className="text-rose-700">{deletingTenant?.slug}</code>)?
           </p>
           <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">
-            ⚠️ Warning: All customer accounts, hardware devices, and operator logins for this tenant will be purged.
+            {(deletingTenant as any)?.stats?.subscribers ?? 0} customers, {(deletingTenant as any)?.stats?.devices ?? 0} routers, all bills, complaints, OLTs and logins will be deleted.
           </div>
+          <Input label={`Type ${deletingTenant?.slug || ''} to confirm`} value={typedName} onChange={(e) => setTypedName(e.target.value)} autoComplete="off" />
 
           <div className="flex justify-end space-x-3 pt-4 border-t border-slate-200">
             <Button
@@ -962,7 +996,7 @@ export const TenantList: React.FC = () => {
             >
               Cancel
             </Button>
-            <Button type="button" variant="danger" isLoading={isSubmitting} onClick={handleDeleteTenant}>
+            <Button type="button" variant="danger" isLoading={isSubmitting} disabled={typedName.trim().toLowerCase() !== deletingTenant?.slug} onClick={handleDeleteTenant}>
               Delete operator
             </Button>
           </div>

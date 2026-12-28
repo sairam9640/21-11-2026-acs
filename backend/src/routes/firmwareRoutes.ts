@@ -1,3 +1,4 @@
+import { approvalGate } from '../middleware/approvalGate.js';
 import { Router, Request, Response } from 'express';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
@@ -195,6 +196,7 @@ firmwareRouter.post(
   '/api/v1/operator/firmware/deploy',
   authenticateToken as any,
   requireRole(['operator_admin', 'noc_operator']) as any,
+  approvalGate as any,
   async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
@@ -247,6 +249,7 @@ firmwareRouter.post(
   '/api/v1/operator/firmware/batch-deploy',
   authenticateToken as any,
   requireRole(['operator_admin', 'noc_operator']) as any,
+  approvalGate as any,
   async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;

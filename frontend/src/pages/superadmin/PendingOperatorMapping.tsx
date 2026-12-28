@@ -41,6 +41,7 @@ import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button } from '../../components/ui/Button.js';
 import { confirmDialog } from '../../components/ui/Feedback.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 
 interface PendingDeviceItem {
@@ -224,6 +225,8 @@ export const PendingOperatorMapping: React.FC = () => {
     setAssigning(false);
     if (res.success) {
       fetchPendingMappings();
+    } else {
+      toast.error(res.error || 'The server did not accept it.');
     }
   };
 
@@ -235,6 +238,8 @@ export const PendingOperatorMapping: React.FC = () => {
     if (res.success) {
       fetchPendingMappings();
       setSelectedIds([]);
+    } else {
+      toast.error(res.error || 'The server did not accept it.');
     }
   };
 
@@ -335,6 +340,8 @@ export const PendingOperatorMapping: React.FC = () => {
     const res = await api.ignorePendingMapping(id);
     if (res.success) {
       fetchPendingMappings();
+    } else {
+      toast.error(res.error || 'The server did not accept it.');
     }
   };
 
@@ -343,6 +350,8 @@ export const PendingOperatorMapping: React.FC = () => {
     const res = await api.deletePendingMapping(id);
     if (res.success) {
       fetchPendingMappings();
+    } else {
+      toast.error(res.error || 'The server did not accept it.');
     }
   };
 
@@ -880,12 +889,12 @@ export const PendingOperatorMapping: React.FC = () => {
                         <div>
                           <span className="text-slate-400 block text-2xs font-semibold">Channel / Width</span>
                           <span className="text-slate-700 font-mono">
-                            Ch {viewDeviceItem.wifi24?.channel || 6} · {viewDeviceItem.wifi24?.bandwidthMhz || 20} MHz
+                            {viewDeviceItem.wifi24?.channel ? `Ch ${viewDeviceItem.wifi24.channel}` : 'Channel not reported'} · {viewDeviceItem.wifi24?.bandwidthMhz ? `${viewDeviceItem.wifi24.bandwidthMhz} MHz` : 'not reported'}
                           </span>
                         </div>
                         <div>
                           <span className="text-slate-400 block text-2xs font-semibold">Security Mode</span>
-                          <span className="text-slate-700">{viewDeviceItem.wifi24?.securityMode || 'WPA2-PSK'}</span>
+                          <span className="text-slate-700">{viewDeviceItem.wifi24?.securityMode || 'not reported'}</span>
                         </div>
                       </div>
                     </div>
@@ -932,12 +941,12 @@ export const PendingOperatorMapping: React.FC = () => {
                         <div>
                           <span className="text-slate-400 block text-2xs font-semibold">Channel / Width</span>
                           <span className="text-slate-700 font-mono">
-                            Ch {viewDeviceItem.wifi5g?.channel || 44} · {viewDeviceItem.wifi5g?.bandwidthMhz || 80} MHz
+                            {viewDeviceItem.wifi5g?.channel ? `Ch ${viewDeviceItem.wifi5g.channel}` : 'Channel not reported'} · {viewDeviceItem.wifi5g?.bandwidthMhz ? `${viewDeviceItem.wifi5g.bandwidthMhz} MHz` : 'not reported'}
                           </span>
                         </div>
                         <div>
                           <span className="text-slate-400 block text-2xs font-semibold">Security Mode</span>
-                          <span className="text-slate-700">{viewDeviceItem.wifi5g?.securityMode || 'WPA2-PSK'}</span>
+                          <span className="text-slate-700">{viewDeviceItem.wifi5g?.securityMode || 'not reported'}</span>
                         </div>
                       </div>
                     </div>

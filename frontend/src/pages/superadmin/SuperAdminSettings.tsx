@@ -21,7 +21,8 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import { api } from '../../services/api.js';
+import { toast } from '../../components/ui/Feedback.js';
+import { api, must } from '../../services/api.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { Button, Input } from '../../components/ui/Button.js';
 
@@ -206,7 +207,7 @@ export const SuperAdminSettings: React.FC = () => {
     setWaLoading(true);
     setWaMsg('Connecting to WhatsApp Multi-Device servers... Generating authentic QR Code...');
     try {
-      const res = await api.generateWhatsAppQr(forceFresh);
+      const res = must(await api.generateWhatsAppQr(forceFresh));
       const qrUrl = res.qrDataUrl || res.whatsapp?.qrCodeDataUrl || (res.data && res.data.qrDataUrl);
       if (res.success && qrUrl) {
         setWaQrDataUrl(qrUrl);
@@ -240,6 +241,8 @@ export const SuperAdminSettings: React.FC = () => {
       setWaQrDataUrl(null);
       setPairingCode(null);
       setWaMsg('WhatsApp session disconnected.');
+    } else {
+      toast.error(res.error || 'The server did not accept it.');
     }
   };
 

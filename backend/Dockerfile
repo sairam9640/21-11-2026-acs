@@ -15,7 +15,8 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 
 # Install real network diagnostic utilities (iputils ping, traceroute, bind-tools dig/nslookup)
-RUN apk add --no-cache iputils traceroute bind-tools && \
+# and the fonts for Telugu and Hindi names on invoices
+RUN apk add --no-cache iputils traceroute bind-tools fontconfig font-noto-telugu font-noto-devanagari && \
     chmod u+s /bin/ping /usr/bin/traceroute 2>/dev/null || true
 
 # Create runtime directories and npm cache with node ownership BEFORE installing node_modules

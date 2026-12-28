@@ -51,7 +51,7 @@ export const FeedbackHost: React.FC = () => {
 
   return (
     <>
-      <div className="fixed top-4 right-4 z-[70] w-[calc(100vw-2rem)] max-w-sm space-y-2" aria-live="polite">
+      <div className="fixed top-4 right-4 z-[10001] w-[calc(100vw-2rem)] max-w-sm space-y-2" aria-live="polite">
         {toasts.map((t) => (
           <div
             key={t.id}

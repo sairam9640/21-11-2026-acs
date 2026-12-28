@@ -33,7 +33,7 @@ export const Technicians: React.FC = () => {
       <StateWrapper isLoading={!jobs && !error} hasData={Boolean(jobs)} error={error} onRetry={load}>
         <div className="space-y-5">
           {people.length === 0 ? (
-            <p className="rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm text-slate-700">No technicians yet. The platform admin can add them under Users.</p>
+            <p className="rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm text-slate-700">No technicians yet. Add them under Settings, in the Staff section.</p>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {people.map((p) => {

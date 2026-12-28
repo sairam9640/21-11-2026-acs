@@ -60,6 +60,9 @@ export const CustomerSupport: React.FC = () => {
         ...prev,
         { sender: 'ai', text: res.reply, action: res.suggestedAction },
       ]);
+    } else {
+      setChatMessage(userMsg);
+      toast.error(res.error || 'Your message was not sent');
     }
   };
 

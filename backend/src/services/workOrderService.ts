@@ -1,3 +1,4 @@
+import { nextNumber } from '../utils/sequence.js';
 import { Types } from 'mongoose';
 import { Customer } from '../models/Customer.js';
 import { EventBusService } from './eventBusService.js';
@@ -79,7 +80,7 @@ export class WorkOrderService {
     }
 
     const workOrderId = `wo_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-    const orderNumber = `WO-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const orderNumber = await nextNumber(tId, 'WO', (value) => WorkOrder.exists({ tenantId: tId.toString(), orderNumber: value }));
 
     const workOrder: WorkOrderRecord = {
       workOrderId,

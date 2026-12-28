@@ -56,6 +56,8 @@ export const TechnicianJobDetail: React.FC = () => {
     const res = await api.updateChecklist(id, stepId, !currentCompleted);
     if (res.success) {
       fetchJob();
+    } else {
+      toast.error(res.error || 'The server did not accept it.');
     }
   };
 

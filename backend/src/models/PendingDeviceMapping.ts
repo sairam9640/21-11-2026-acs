@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export type PendingMappingReason =
   | 'MISSING_SLUG_AND_SUBDOMAIN'
@@ -88,19 +89,19 @@ const PendingDeviceMappingSchema = new Schema<IPendingDeviceMapping>(
       ssid: { type: String, default: '' },
       password: { type: String, default: '' },
       enabled: { type: Boolean, default: true },
-      channel: { type: Number, default: 6 },
-      bandwidthMhz: { type: Number, default: 20 },
-      securityMode: { type: String, default: 'WPA2-PSK' },
-      txPowerPercent: { type: Number, default: 100 },
+      channel: { type: Number },
+      bandwidthMhz: { type: Number },
+      securityMode: { type: String },
+      txPowerPercent: { type: Number },
     },
     wifi5g: {
       ssid: { type: String, default: '' },
       password: { type: String, default: '' },
       enabled: { type: Boolean, default: true },
-      channel: { type: Number, default: 44 },
-      bandwidthMhz: { type: Number, default: 80 },
-      securityMode: { type: String, default: 'WPA2-PSK' },
-      txPowerPercent: { type: Number, default: 100 },
+      channel: { type: Number },
+      bandwidthMhz: { type: Number },
+      securityMode: { type: String },
+      txPowerPercent: { type: Number },
     },
     wan: {
       pppoeUsername: { type: String },
@@ -166,3 +167,4 @@ export const PendingDeviceMapping = model<IPendingDeviceMapping>(
   'PendingDeviceMapping',
   PendingDeviceMappingSchema
 );
+protectSecrets(PendingDeviceMapping);

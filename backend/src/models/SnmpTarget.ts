@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export const SNMP_VENDORS = [
   'SYROTECH',
@@ -304,6 +305,7 @@ const SnmpTargetSchema = new Schema<ISnmpTarget>(
         ret.communityConfigured = Boolean(ret.readOnlyCommunity);
         ret.sshPasswordConfigured = Boolean(ret.sshPassword);
         delete ret.readOnlyCommunity;
+        delete ret.agentToken;
         delete ret.v3AuthKey;
         delete ret.v3PrivKey;
         delete ret.sshPassword;
@@ -415,3 +417,4 @@ const SnmpTrapLogSchema = new Schema<ISnmpTrapLog>(
 
 SnmpTrapLogSchema.index({ tenantId: 1, createdAt: -1 });
 export const SnmpTrapLog = model<ISnmpTrapLog>('SnmpTrapLog', SnmpTrapLogSchema);
+protectSecrets(SnmpTarget);

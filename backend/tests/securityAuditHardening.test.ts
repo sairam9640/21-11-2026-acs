@@ -378,20 +378,21 @@ describe('Security Audit Hardening & Regression Suite', () => {
     });
 
     try {
-      const blockRes = await DeviceManagementService.queueAndExecuteCommand({
-        tenantId: tenantA._id,
-        deviceId: dev._id,
-        action: 'BLOCK_CLIENT',
-        parameters: { mac: 'AA:BB:CC:DD:EE:11' },
-        user: { id: techWithPass._id.toString(), role: 'operator_admin', email: 'alpha@sec.local' },
-        correlationId: 'blk_test_1',
-      });
-      expect(blockRes.status).toBe('verified');
-
+      // One device cannot be shut out over TR-069; saying so is better than a mark that does nothing
+      await expect(
+        DeviceManagementService.queueAndExecuteCommand({
+          tenantId: tenantA._id,
+          deviceId: dev._id,
+          action: 'BLOCK_CLIENT',
+          parameters: { mac: 'AA:BB:CC:DD:EE:11' },
+          user: { id: techWithPass._id.toString(), role: 'operator_admin', email: 'alpha@sec.local' },
+          correlationId: 'blk_test_1',
+        })
+      ).rejects.toThrow('change the Wi-Fi password');
       const afterBlock = await Device.findById(dev._id);
-      expect(afterBlock?.connectedClients?.[0]?.isBlocked).toBe(true);
-      const blockCmd = await DeviceCommand.findById(blockRes.commandId);
-      expect(blockCmd?.status).toBe('verified');
+      expect(afterBlock?.connectedClients?.[0]?.isBlocked).toBe(false);
+      expect(await DeviceCommand.countDocuments({ deviceId: dev._id })).toBe(0);
+      await Device.updateOne({ _id: dev._id }, { $set: { 'connectedClients.0.isBlocked': true } });
 
       const unblockRes = await DeviceManagementService.queueAndExecuteCommand({
         tenantId: tenantA._id,
@@ -557,7 +558,7 @@ describe('Security Audit Hardening & Regression Suite', () => {
         .get(`/api/v1/operator/billing/invoices/${invId}/download`)
         .set('Authorization', `Bearer ${opToken}`);
       expect(authDl.status).toBe(200);
-      expect(authDl.text).toContain('AI ACS OS — ISP BROADBAND INVOICE');
+      expect(authDl.text).toContain('INVOICE');
       expect(authDl.text).toContain('Invoice Subscriber');
     } finally {
       await Invoice.deleteMany({ customerId: cust._id });

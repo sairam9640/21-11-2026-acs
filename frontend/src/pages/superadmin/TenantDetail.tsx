@@ -6,7 +6,7 @@ import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
-import { toast } from '../../components/ui/Feedback.js';
+import { confirmDialog, toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 
@@ -100,6 +100,44 @@ export const TenantDetail: React.FC = () => {
       setIsSavingPlan(false);
       toast.error(err.message || 'Error updating plan');
     }
+  };
+
+  const acs = data?.acsPassword || {};
+  const [acsBusy, setAcsBusy] = useState<string | null>(null);
+
+  const acsStep = async (step: 'change' | 'send' | 'retire') => {
+    if (!id) return;
+    const ask = {
+      change: {
+        title: 'Make a new ACS password?',
+        message: 'Routers keep working: the old password is accepted until you stop it yourself.',
+        confirmLabel: 'Make new password',
+      },
+      send: {
+        title: 'Send the new password to the routers?',
+        message: 'Every router of this operator gets it at its next check-in. Try it on one router by hand first if you can.',
+        confirmLabel: 'Send to routers',
+      },
+      retire: {
+        title: 'Stop the old password?',
+        message: acs.oldLastUsedAt
+          ? `A router used the old password on ${new Date(acs.oldLastUsedAt).toLocaleString()}. Any router still using it stops reporting.`
+          : 'No router has used the old password since the change. Routers that are switched off now may still have it.',
+        confirmLabel: 'Stop old password',
+        danger: true,
+      },
+    }[step];
+    if (!(await confirmDialog(ask))) return;
+    setAcsBusy(step);
+    const res: any = await api.changeAcsPassword(id, step);
+    setAcsBusy(null);
+    if (!res.success) return toast.error(res.error || 'Could not change the ACS password');
+    toast.success({
+      change: 'New password made. The old one still works.',
+      send: `Waiting to go to ${res.routers} routers.`,
+      retire: 'The old password no longer works.',
+    }[step]);
+    fetchDetail();
   };
 
   const tenant = data?.tenant;
@@ -277,19 +315,38 @@ export const TenantDetail: React.FC = () => {
                   <span className="text-emerald-700 font-semibold select-all text-sm">{data?.cwmpPathUrl || `http://${window.location.hostname || 'yourdomain.com'}:7547/tr069/${tenant.slug || 'operator'}`}</span>
                 </div>
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                  <span className="text-slate-400 block text-xs mb-1 font-sans font-semibold">ACS Username / ACS Password (Slug)</span>
-                  <span className="text-brand-600 font-semibold select-all text-sm">{data?.acsCredentials?.acsUsername || tenant.slug} / {data?.acsCredentials?.acsPassword || tenant.slug}</span>
+                  <span className="text-slate-400 block text-xs mb-1 font-sans font-semibold">ACS username / ACS password</span>
+                  <span className="text-brand-600 font-semibold select-all text-sm">{data?.acsCredentials?.acsUsername} / {data?.acsCredentials?.acsPassword}</span>
                 </div>
                 <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl">
                   <span className="text-emerald-700 block text-xs mb-1 font-sans font-semibold">Login used to call the routers</span>
                   <span className="text-emerald-800 font-semibold select-all text-sm">
-                    {data?.acsCredentials?.connectionRequestUsername || `cpe_${tenant.slug}`} / {data?.acsCredentials?.connectionRequestPassword || `${tenant.slug}_cpe`} (300s Inform)
+                    {data?.acsCredentials?.connectionRequestUsername} / {data?.acsCredentials?.connectionRequestPassword}
                   </span>
                 </div>
-                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                  <span className="text-slate-400 block text-xs mb-1 font-sans font-semibold">Operator Key (Auth Token)</span>
-                  <span className="text-brand-600 font-semibold select-all text-sm">{tenant.operatorKey}</span>
-                </div>
+              </div>
+
+              {acs.guessable && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  The ACS password is the same as the web name, so anyone can guess it. Make a new one.
+                </p>
+              )}
+              {acs.oldStillAccepted && (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                  The old password is still accepted.{' '}
+                  {acs.oldLastUsedAt
+                    ? `A router last used it on ${new Date(acs.oldLastUsedAt).toLocaleString()}.`
+                    : 'No router has used it since the change.'}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" isLoading={acsBusy === 'change'} onClick={() => acsStep('change')}>New ACS password</Button>
+                {acs.oldStillAccepted && (
+                  <>
+                    <Button size="sm" variant="secondary" isLoading={acsBusy === 'send'} onClick={() => acsStep('send')}>Send it to the routers</Button>
+                    <Button size="sm" variant="danger" isLoading={acsBusy === 'retire'} onClick={() => acsStep('retire')}>Stop the old password</Button>
+                  </>
+                )}
               </div>
             </div>
 

@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export interface IRxPowerRecord {
   valueDbm: number;
@@ -57,11 +58,11 @@ export interface IDeviceWifiBand {
   ssid: string;
   password?: string;
   enabled: boolean;
-  channel: number;
-  channelAuto: boolean;
-  bandwidthMhz: number; // 20, 40, 80, 160
-  securityMode: 'WPA2-PSK' | 'WPA3-SAE' | 'WPA/WPA2-PSK' | 'Open';
-  txPowerPercent: number;
+  channel?: number;
+  channelAuto?: boolean;
+  bandwidthMhz?: number; // 20, 40, 80, 160
+  securityMode?: 'WPA2-PSK' | 'WPA3-SAE' | 'WPA/WPA2-PSK' | 'Open';
+  txPowerPercent?: number;
 }
 
 export interface IDeviceWanProfile {
@@ -122,7 +123,7 @@ export interface IDevice extends Document {
   tenantId: Types.ObjectId;
   deviceIdStr: string; // Internal ACS device ID
   serialNumber: string;
-  macAddress: string;
+  macAddress?: string;
   manufacturer: string;
   modelName: string;
   hardwareVersion: string;
@@ -165,7 +166,7 @@ export interface IDevice extends Document {
   opticalHealthTrend?: 'improving' | 'degrading' | 'stable';
   biasCurrentMa?: number;
   opticalVoltageV?: number;
-  opticalStatus: 'normal' | 'warning' | 'critical' | 'loss_of_signal';
+  opticalStatus?: 'normal' | 'warning' | 'critical' | 'loss_of_signal';
   rxPowerHistory: IRxPowerRecord[];
 
   // Hardware metrics — authoritative TR-069 sourced only
@@ -323,22 +324,22 @@ const DeviceSchema = new Schema<IDevice>(
       ssid: { type: String },
       password: { type: String },
       enabled: { type: Boolean, default: true },
-      channel: { type: Number, default: 6 },
-      channelAuto: { type: Boolean, default: true },
-      bandwidthMhz: { type: Number, default: 20 },
-      securityMode: { type: String, default: 'WPA2-PSK' },
-      txPowerPercent: { type: Number, default: 100 },
+      channel: { type: Number },
+      channelAuto: { type: Boolean },
+      bandwidthMhz: { type: Number },
+      securityMode: { type: String },
+      txPowerPercent: { type: Number },
     },
 
     wifi5g: {
       ssid: { type: String },
       password: { type: String },
       enabled: { type: Boolean, default: true },
-      channel: { type: Number, default: 36 },
-      channelAuto: { type: Boolean, default: true },
-      bandwidthMhz: { type: Number, default: 80 },
-      securityMode: { type: String, default: 'WPA2-PSK' },
-      txPowerPercent: { type: Number, default: 100 },
+      channel: { type: Number },
+      channelAuto: { type: Boolean },
+      bandwidthMhz: { type: Number },
+      securityMode: { type: String },
+      txPowerPercent: { type: Number },
     },
 
     additionalSsids: [
@@ -350,7 +351,7 @@ const DeviceSchema = new Schema<IDevice>(
         enabled: { type: Boolean, default: true },
         channel: { type: Number },
         bandwidthMhz: { type: Number },
-        securityMode: { type: String, default: 'WPA2-PSK' },
+        securityMode: { type: String },
       },
     ],
 
@@ -422,7 +423,6 @@ const DeviceSchema = new Schema<IDevice>(
     opticalStatus: {
       type: String,
       enum: ['normal', 'warning', 'critical', 'loss_of_signal'],
-      default: 'normal',
       index: true,
     },
     rxPowerHistory: [
@@ -522,3 +522,4 @@ DeviceSchema.index({ tenantId: 1, macAddress: 1 });
 DeviceSchema.index({ tenantId: 1, status: 1, opticalStatus: 1 });
 
 export const Device = model<IDevice>('Device', DeviceSchema);
+protectSecrets(Device);

@@ -3,7 +3,7 @@ import { Router, Response, NextFunction } from 'express';
 import { Types } from 'mongoose';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireTenant, AuthenticatedRequest } from '../middleware/tenantIsolation.js';
-import { requireRole } from '../middleware/rbac.js';
+import { requireRole, STAFF_ROLES } from '../middleware/rbac.js';
 import { UserRole } from '../models/User.js';
 import { SnmpTarget, SnmpTrapLog } from '../models/SnmpTarget.js';
 import { Customer } from '../models/Customer.js';
@@ -24,9 +24,11 @@ import {
 
 export const nocRouter = Router();
 
-const WRITE_ROLES: UserRole[] = ['super_admin', 'operator_admin', 'noc_operator'];
+const WRITE_ROLES: UserRole[] = ['operator_admin', 'noc_operator'];
+const DESK_ROLES: UserRole[] = [...WRITE_ROLES, 'support_agent'];
 
 nocRouter.use(authenticateToken);
+nocRouter.use(requireRole(STAFF_ROLES));
 nocRouter.use(requireTenant);
 nocRouter.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   if (req.tenant?.featureEntitlements?.snmpNms === false) {
@@ -61,9 +63,10 @@ nocRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Response) => 
         scope: 'OLT',
         timestamp: { $gte: new Date(Date.now() - 24 * 3600 * 1000) },
       })
-        .sort({ timestamp: 1 })
+        .sort({ timestamp: -1 })
         .limit(120)
-        .lean(),
+        .lean()
+        .then((rows) => rows.reverse()),
     ]);
 
     let totalPonPorts = 0;
@@ -250,7 +253,12 @@ nocRouter.put('/olts/:id', requireRole(WRITE_ROLES), async (req: AuthenticatedRe
     if (b.name !== undefined) target.name = String(b.name).trim();
     if (b.vendor !== undefined) target.vendor = b.vendor;
     if (b.oltType !== undefined) target.oltType = b.oltType;
-    if (b.ipAddress !== undefined) target.ipAddress = String(b.ipAddress).trim();
+    if (b.ipAddress !== undefined && String(b.ipAddress).trim() !== target.ipAddress) {
+      if (target.sshPassword && !b.sshPassword) {
+        return res.status(400).json({ success: false, error: 'Enter the SSH password again when you change the IP address.' });
+      }
+      target.ipAddress = String(b.ipAddress).trim();
+    }
     if (b.snmpPort !== undefined) target.snmpPort = Number(b.snmpPort) || 161;
     if (b.snmpVersion !== undefined && ['v1', 'v2c', 'v3'].includes(b.snmpVersion)) target.snmpVersion = b.snmpVersion;
     if (b.readOnlyCommunity || b.community) target.readOnlyCommunity = String(b.readOnlyCommunity || b.community).trim();
@@ -307,6 +315,10 @@ nocRouter.post('/olts/:id/test-ssh', requireRole(WRITE_ROLES), async (req: Authe
     const host = b.ipAddress || target.ipAddress;
     const port = Number(b.sshPort || target.sshPort || 22);
     const user = b.sshUsername || target.sshUsername || '';
+    // The saved password belongs to the saved address. Sending it elsewhere would hand it to that machine.
+    if (String(host).trim() !== target.ipAddress && !b.sshPassword) {
+      return res.status(400).json({ success: false, error: 'Enter the SSH password again to test a different IP address.' });
+    }
     const pass = b.sshPassword || target.sshPassword || '';
     if (!user || !pass) {
       return res.status(400).json({ success: false, error: 'SSH username and password are required to test read-only CLI.' });
@@ -335,7 +347,7 @@ nocRouter.post('/olts/:id/test-ssh', requireRole(WRITE_ROLES), async (req: Authe
   }
 });
 
-nocRouter.post('/olts/:id/test-snmp', async (req: AuthenticatedRequest, res: Response) => {
+nocRouter.post('/olts/:id/test-snmp', requireRole(WRITE_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
@@ -357,7 +369,7 @@ nocRouter.post('/olts/:id/test-snmp', async (req: AuthenticatedRequest, res: Res
   }
 });
 
-nocRouter.post('/olts/:id/poll', async (req: AuthenticatedRequest, res: Response) => {
+nocRouter.post('/olts/:id/poll', requireRole(DESK_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
@@ -369,7 +381,7 @@ nocRouter.post('/olts/:id/poll', async (req: AuthenticatedRequest, res: Response
   }
 });
 
-nocRouter.get('/olts/:id/discover', async (req: AuthenticatedRequest, res: Response) => {
+nocRouter.get('/olts/:id/discover', requireRole(WRITE_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const target = await SnmpTarget.findOne({ _id: req.params.id, tenantId });
@@ -644,10 +656,11 @@ nocRouter.get('/broadband-lookup', async (req: AuthenticatedRequest, res: Respon
     ) || sortedWans.find((w: any) => w?.connectionType === 'PPPoE' || w?.linkMode === 'PPP') || null;
 
     const vlanId =
-      (customer?.wanConfig?.vlanId && customer.wanConfig.vlanId > 0 ? customer.wanConfig.vlanId : null) ??
       (bestPppProfile?.vlanId && Number(bestPppProfile.vlanId) > 0 ? Number(bestPppProfile.vlanId) : null) ??
       (activeWan?.vlanId && Number(activeWan.vlanId) > 0 ? Number(activeWan.vlanId) : null) ??
-      (device?.wanVlan && Number(device.wanVlan) > 0 ? Number(device.wanVlan) : null);
+      (device?.wanVlan && Number(device.wanVlan) > 0 ? Number(device.wanVlan) : null) ??
+      // Only when the router has not told us
+      (customer?.wanConfig?.vlanId && customer.wanConfig.vlanId > 0 ? customer.wanConfig.vlanId : null);
 
     const clientsList = Array.isArray(device?.connectedClients)
       ? device.connectedClients.filter((c: any) => c.connected !== false)
@@ -806,9 +819,10 @@ nocRouter.get('/onts/:targetId/:ponPort/:onuIndex', async (req: AuthenticatedReq
         onuIndex: String(onuIndex),
         timestamp: { $gte: since },
       })
-        .sort({ timestamp: 1 })
+        .sort({ timestamp: -1 })
         .limit(500)
-        .lean(),
+        .lean()
+        .then((rows) => rows.reverse()),
       NocOntEventLog.find({
         tenantId,
         targetId: new Types.ObjectId(targetId),
@@ -885,7 +899,7 @@ nocRouter.get('/alerts', async (req: AuthenticatedRequest, res: Response) => {
   }
 });
 
-nocRouter.post('/alerts/:alarmId/acknowledge', async (req: AuthenticatedRequest, res: Response) => {
+nocRouter.post('/alerts/:alarmId/acknowledge', requireRole(DESK_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const alarm = await SnmpTrapLog.findOneAndUpdate(
@@ -1037,9 +1051,10 @@ nocRouter.get('/history', async (req: AuthenticatedRequest, res: Response) => {
 
     const [healthHistory, opticalHistory, events] = await Promise.all([
       NocHealthHistory.find({ tenantId, timestamp: { $gte: since }, ...(req.query.targetId ? { targetId: req.query.targetId } : {}) })
-        .sort({ timestamp: 1 })
+        .sort({ timestamp: -1 })
         .limit(300)
-        .lean(),
+        .lean()
+        .then((rows) => rows.reverse()),
       NocOpticalReading.find(baseFilter).sort({ timestamp: -1 }).limit(300).lean(),
       NocOntEventLog.find(baseFilter).sort({ timestamp: -1 }).limit(200).lean(),
     ]);

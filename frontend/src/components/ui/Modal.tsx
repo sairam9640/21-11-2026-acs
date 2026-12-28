@@ -37,7 +37,7 @@ export const Modal: React.FC<ModalProps> = ({
   }[maxWidth];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-950/45 animate-fadeIn">
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-ink-950/45 animate-fadeIn">
       <div
         role="dialog"
         aria-modal="true"
@@ -82,7 +82,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-ink-950/45 ">
+    <div className="fixed inset-0 z-[10000] flex justify-end bg-ink-950/45 ">
       <div className="w-full max-w-lg h-full bg-white border-l border-slate-200 shadow-elevated flex flex-col animate-slideLeft">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <div>

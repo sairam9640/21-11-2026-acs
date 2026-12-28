@@ -310,7 +310,9 @@ describe('AI ISP OS â€” Master E2E System Integration Test Suite (Documents 01â€
       variables: { customerName: customer.fullName },
     });
 
-    expect(notif.status).toBe('delivered');
+    // No WhatsApp number is linked in tests, and the log must say so
+    expect(notif.status).toBe('failed');
+    expect(notif.errorMessage).toContain('not connected');
     expect(notif.contentRenderedSanitized).toContain('Vikramaditya');
 
     // Verify Prometheus Metrics

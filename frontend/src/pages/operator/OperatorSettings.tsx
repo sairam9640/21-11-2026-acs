@@ -6,16 +6,13 @@ import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { toast } from '../../components/ui/Feedback.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
+import { OperationsSettings } from '../../components/settings/OperationsSettings.js';
+import { StaffSettings } from '../../components/settings/StaffSettings.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
 
 export const OperatorSettings: React.FC = () => {
   const { tenant } = useAuth();
-  const [warningThreshold, setWarningThreshold] = useState('-27.0');
-  const [criticalThreshold, setCriticalThreshold] = useState('-30.0');
-  const [autoDispatchEnabled, setAutoDispatchEnabled] = useState(true);
-  const [whatsappAlerts, setWhatsappAlerts] = useState(true);
-  const [savedSuccess, setSavedSuccess] = useState(false);
 
   // WhatsApp Web State
   const [waData, setWaData] = useState<any>(null);
@@ -71,7 +68,7 @@ export const OperatorSettings: React.FC = () => {
     setIsQrModalOpen(true);
     setQrLoading(true);
     try {
-      const res = await api.generateOperatorWhatsAppQR();
+      const res = must(await api.generateOperatorWhatsAppQR());
       if (res.success) {
         setWaData((prev: any) => ({
           ...prev,
@@ -79,7 +76,9 @@ export const OperatorSettings: React.FC = () => {
           qrCodeDataUrl: res.qrDataUrl,
         }));
       }
-    } catch (_) {}
+    } catch (err: any) {
+      toast.error(err.message);
+    }
     setQrLoading(false);
   };
 
@@ -88,7 +87,7 @@ export const OperatorSettings: React.FC = () => {
     setPairingCodeLoading(true);
     setPairingCode(null);
     try {
-      const res = await api.requestOperatorWhatsAppPairingCode(customPhone);
+      const res = must(await api.requestOperatorWhatsAppPairingCode(customPhone));
       if (res.success && res.pairingCode) {
         setPairingCode(res.pairingCode);
       } else {
@@ -102,19 +101,15 @@ export const OperatorSettings: React.FC = () => {
 
   const handleDisconnectWa = async () => {
     try {
-      const res = await api.disconnectOperatorWhatsApp();
+      const res = must(await api.disconnectOperatorWhatsApp());
       if (res.success) {
         setWaActionSuccess('WhatsApp session disconnected successfully.');
         fetchWaStatus();
         setTimeout(() => setWaActionSuccess(null), 4000);
       }
-    } catch (_) {}
-  };
-
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3000);
+    } catch (err: any) {
+      toast.error(err.message);
+    }
   };
 
   return (
@@ -124,13 +119,6 @@ export const OperatorSettings: React.FC = () => {
       breadcrumbs={[{ label: 'Operator Settings' }]}
     >
       <div className="max-w-4xl space-y-6">
-        {savedSuccess && (
-          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold flex items-center space-x-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>Settings saved successfully and synced across telemetry listeners.</span>
-          </div>
-        )}
-
         {waActionSuccess && (
           <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold flex items-center space-x-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -138,14 +126,16 @@ export const OperatorSettings: React.FC = () => {
           </div>
         )}
 
-        <form onSubmit={handleSave} className="space-y-6">
+        <OperationsSettings />
+        <StaffSettings />
+        <div className="space-y-6">
           {/* Tenant Profile Information */}
           <div className="bg-white border border-slate-300 rounded-xl p-6 space-y-4 shadow-xs">
             <div className="flex items-center space-x-3 pb-3 border-b border-slate-200">
               <Server className="w-5 h-5 text-brand-600" />
               <div>
                 <h3 className="text-base font-semibold text-slate-900">Company and web address</h3>
-                <p className="text-xs text-slate-500">Operator organization boundaries and CWMP URL binding</p>
+                <p className="text-xs text-slate-500">Only the platform admin can change these</p>
               </div>
             </div>
 
@@ -185,7 +175,7 @@ export const OperatorSettings: React.FC = () => {
               </div>
               <div>
                 <h3 className="text-base font-semibold text-slate-900">Router server address and login</h3>
-                <p className="text-xs text-slate-500">Use these exact parameters in your ONT / Router TR-069 configuration page</p>
+                <p className="text-xs text-slate-500">Type these into the TR-069 page of the router</p>
               </div>
             </div>
 
@@ -194,8 +184,8 @@ export const OperatorSettings: React.FC = () => {
               <div className="space-y-2.5">
                 <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5 shadow-sm">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-emerald-800">Primary TR-069 CWMP ACS URL (Port 9090 — Dedicated Listener)</span>
-                    <span className="text-2xs bg-emerald-200 text-emerald-900 font-semibold px-2 py-0.5 rounded-full">PORT 9090 LISTENING</span>
+                    <span className="text-xs font-semibold text-emerald-800">Server address (ACS URL)</span>
+                    <span className="text-2xs bg-emerald-200 text-emerald-900 font-semibold px-2 py-0.5 rounded-full">USE THIS</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-semibold text-sm text-emerald-950 select-all break-all">{cwmpStats?.port9090CwmpUrl || acsUrl}</span>
@@ -316,36 +306,8 @@ export const OperatorSettings: React.FC = () => {
                 </div>
               </div>
               <p className="text-xs text-emerald-700 font-medium bg-emerald-50/70 border border-emerald-200 rounded-lg px-3 py-2">
-                Only ACS URL, Username (<span className="font-mono font-semibold">{acsUsername}</span>), and Password (<span className="font-mono font-semibold">{acsPassword}</span>) need to be entered on a new ONT. On first Inform, the ACS automatically pushes Connection Request User/Password and {informIntervalSeconds}s Periodic Inform to the router.
+                Type only the address, user name and password above into a new router. After its first check-in the server sets the rest by itself.
               </p>
-            </div>
-          </div>
-
-          {/* Optical Telemetry Thresholds */}
-          <div className="bg-white border border-slate-300 rounded-xl p-6 space-y-4 shadow-xs">
-            <div className="flex items-center space-x-3 pb-3 border-b border-slate-200">
-              <Sliders className="w-5 h-5 text-amber-700" />
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">Optical Alarm Thresholds</h3>
-                <p className="text-xs text-slate-500">Define automatic alert triggers based on Rx optical power</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Input
-                label="Warning Threshold (dBm)"
-                type="text"
-                value={warningThreshold}
-                onChange={(e) => setWarningThreshold(e.target.value)}
-                helperText="Signals minor degradation (-24.0 to -27.0 dBm)"
-              />
-              <Input
-                label="Critical Fault Threshold (dBm)"
-                type="text"
-                value={criticalThreshold}
-                onChange={(e) => setCriticalThreshold(e.target.value)}
-                helperText="Triggers immediate outage incident (< -27.0 dBm)"
-              />
             </div>
           </div>
 
@@ -357,12 +319,12 @@ export const OperatorSettings: React.FC = () => {
                   <Smartphone className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-semibold text-slate-900">Operator Dedicated WhatsApp Business Web Session</h3>
-                  <p className="text-xs text-slate-500">Link your own WhatsApp Business number to send bills, OTPs, and alerts to your subscribers</p>
+                  <h3 className="text-base font-semibold text-slate-900">WhatsApp number of your company</h3>
+                  <p className="text-xs text-slate-500">Bills, reminders, codes and alarms are sent from this number</p>
                 </div>
               </div>
               <Badge variant={waData?.status === 'CONNECTED' ? 'success' : 'warning'} dot>
-                {waData?.status === 'CONNECTED' ? 'CONNECTED / ACTIVE' : 'NOT LINKED'}
+                {waData?.status === 'CONNECTED' ? 'Connected' : 'Not linked'}
               </Badge>
             </div>
 
@@ -397,19 +359,14 @@ export const OperatorSettings: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex justify-end">
-            <Button type="submit" variant="primary" size="lg" className="font-semibold">
-              <Save className="w-4 h-4 mr-1.5" />
-              <span>Save & Apply Settings</span>
-            </Button>
-          </div>
-        </form>
+
+        </div>
 
         {/* WhatsApp QR Pairing Modal */}
         <Modal
           isOpen={isQrModalOpen}
           onClose={() => setIsQrModalOpen(false)}
-          title="Pair Operator WhatsApp Business"
+          title="Link WhatsApp"
           subtitle="Scan this QR code with WhatsApp on your phone (Settings > Linked Devices > Link a Device)"
           maxWidth="md"
         >
@@ -433,7 +390,7 @@ export const OperatorSettings: React.FC = () => {
               <label className="text-xs font-semibold text-slate-900 block">Operator WhatsApp Phone Number (with Country Code)</label>
               <div className="flex gap-2">
                 <Input
-                  placeholder="+919949666907"
+                  placeholder="+91 and the 10-digit number"
                   value={customPhone}
                   onChange={(e) => setCustomPhone(e.target.value)}
                 />

@@ -167,6 +167,7 @@ export async function cwmpDigestAuthMiddleware(
 
   const expectedPassword = (process.env.CWMP_DEFAULT_PASSWORD || '').trim();
   const configuredSecrets: string[] = [];
+  let oldPassword: { tenantId: any; value: string; lastUsedAt?: Date } | null = null;
 
   try {
     let scopedTenant: any = null;
@@ -174,7 +175,7 @@ export async function cwmpDigestAuthMiddleware(
       scopedTenant = await Tenant.findOne({
         $or: candidateSlugs.flatMap((s) => [{ slug: s }, { subdomain: hostHeader }]),
       })
-        .select('slug cwmpPassword')
+        .select('slug cwmpPassword previousCwmpPassword previousCwmpPasswordLastUsedAt')
         .lean();
     }
 
@@ -196,13 +197,22 @@ export async function cwmpDigestAuthMiddleware(
     }
 
     if (!scopedTenant && dev?.tenantId) {
-      scopedTenant = await Tenant.findById(dev.tenantId).select('slug cwmpPassword').lean();
+      scopedTenant = await Tenant.findById(dev.tenantId).select('slug cwmpPassword previousCwmpPassword previousCwmpPasswordLastUsedAt').lean();
     }
 
     if (scopedTenant?.cwmpPassword) {
       configuredSecrets.push(String(scopedTenant.cwmpPassword));
     } else if (scopedTenant?.slug && !expectedPassword) {
       configuredSecrets.push(deriveTenantCwmpPassword(String(scopedTenant.slug).toLowerCase()));
+    }
+
+    if (scopedTenant?.previousCwmpPassword) {
+      oldPassword = {
+        tenantId: scopedTenant._id,
+        value: String(scopedTenant.previousCwmpPassword),
+        lastUsedAt: scopedTenant.previousCwmpPasswordLastUsedAt,
+      };
+      configuredSecrets.push(oldPassword.value);
     }
   } catch (err: any) {
     console.warn('[CWMP Auth] Database credential lookup error:', err.message);
@@ -235,11 +245,15 @@ export async function cwmpDigestAuthMiddleware(
     ].filter(Boolean))
   );
 
-  const isValidAuth = candidatePasswords.some((pwd) =>
+  const matchedPassword = candidatePasswords.find((pwd) =>
     uriCandidates.some((uri) => computeDigestResponse(pwd, uri) === digest.response)
   );
 
-  if (isValidAuth) {
+  if (matchedPassword) {
+    // Tells the administrator when no router needs the old password any more
+    if (oldPassword?.value === matchedPassword && Date.now() - Number(oldPassword.lastUsedAt || 0) > 10 * 60_000) {
+      Tenant.updateOne({ _id: oldPassword.tenantId }, { $set: { previousCwmpPasswordLastUsedAt: new Date() } }).catch(() => undefined);
+    }
     (req as any).cwmpUser = digest.username;
     (req as any).cwmpAuthenticated = true;
     return next();

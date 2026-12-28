@@ -5,12 +5,13 @@ import { useAuth } from '../../context/AuthContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
 import { api } from '../../services/api.js';
 import { canOpenOperatorPage } from '../../config/access.js';
-import { CUSTOMER_AREAS, OPERATOR_AREAS, SUPERADMIN_AREAS, pageMatch, type NavArea } from '../../config/navigation.js';
+import { COMPANY_AREAS, CUSTOMER_AREAS, OPERATOR_AREAS, SUPERADMIN_AREAS, pageMatch, type NavArea } from '../../config/navigation.js';
+import { AlarmBanner } from './AlarmBanner.js';
 import { QuickSearch } from './QuickSearch.js';
 
 export interface ShellProps {
   children: React.ReactNode;
-  portalType: 'superadmin' | 'operator' | 'customer' | 'technician';
+  portalType: 'superadmin' | 'company' | 'operator' | 'customer' | 'technician';
   title: string;
   subtitle?: string;
   breadcrumbs?: Array<{ label: string; href?: string }>;
@@ -19,10 +20,10 @@ export interface ShellProps {
   cwmpOnline?: boolean | null;
 }
 
-const HOME = { superadmin: '/superadmin/dashboard', operator: '/operator/dashboard', customer: '/customer/home', technician: '/tech/jobs' };
-const LOGIN = { superadmin: '/superadmin/login', operator: '/operator/login', customer: '/customer/login', technician: '/tech/login' };
+const HOME = { company: '/company/dashboard', superadmin: '/superadmin/dashboard', operator: '/operator/dashboard', customer: '/customer/home', technician: '/tech/jobs' };
+const LOGIN = { company: '/company/login', superadmin: '/superadmin/login', operator: '/operator/login', customer: '/customer/login', technician: '/tech/login' };
 const ROLE_TE: Record<string, string> = {
-  super_admin: 'సూపర్ అడ్మిన్', operator_admin: 'ఆపరేటర్ అడ్మిన్', noc_operator: 'నెట్‌వర్క్ సిబ్బంది', support_agent: 'సపోర్ట్ సిబ్బంది',
+  super_admin: 'సూపర్ అడ్మిన్', company_admin: 'కంపెనీ అడ్మిన్', operator_admin: 'ఆపరేటర్ అడ్మిన్', noc_operator: 'నెట్‌వర్క్ సిబ్బంది', support_agent: 'సపోర్ట్ సిబ్బంది',
   fiber_planner: 'ఫైబర్ ప్లానర్', accountant: 'అకౌంటెంట్', technician: 'టెక్నీషియన్', customer: 'కస్టమర్',
 };
 
@@ -69,6 +70,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
   // Only what this person's role may open
   const areas = useMemo<NavArea[]>(() => {
     if (portalType === 'superadmin') return SUPERADMIN_AREAS;
+    if (portalType === 'company') return COMPANY_AREAS;
     if (portalType === 'customer') return CUSTOMER_AREAS;
     const may = (path: string) => isImpersonating || canOpenOperatorPage(user?.role, path);
     return OPERATOR_AREAS.map((area) => ({
@@ -89,9 +91,9 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
     logout();
     navigate(LOGIN[portalType]);
   };
-  const company = portalType === 'superadmin' ? 'AI ISP OS' : tenant?.displayName || tenant?.name || 'AI ISP OS';
+  const company = portalType === 'superadmin' ? 'AI ISP OS' : portalType === 'company' ? user?.companyName || 'AI ISP OS' : tenant?.displayName || tenant?.name || 'AI ISP OS';
   const initials = (user?.fullName || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-  const roleKey = isImpersonating ? 'super_admin' : user?.role || '';
+  const roleKey = user?.role || '';
   const roleName = te && ROLE_TE[roleKey] ? ROLE_TE[roleKey] : roleKey.replace(/_/g, ' ');
   const updated = lastUpdated
     ? new Date(lastUpdated).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -135,7 +137,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
           <span className="flex min-w-0 items-center gap-2">
             <Eye className="h-4 w-4 shrink-0" />
             <span className="truncate">
-              {te ? 'సూపర్ అడ్మిన్‌గా మీరు చూస్తున్న సంస్థ: ' : 'You are viewing this company as super admin: '}
+              {te ? 'మీరు ఇప్పుడు చూస్తున్న ఆపరేటర్: ' : 'You are working inside this operator: '}
               <strong>{tenant?.displayName || tenant?.slug}</strong>
             </span>
           </span>
@@ -143,7 +145,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
             type="button"
             onClick={() => {
               exitImpersonation();
-              navigate('/superadmin/tenants');
+              navigate(user?.role === 'company_admin' ? '/company/operators' : '/superadmin/tenants');
             }}
             className="flex shrink-0 items-center gap-1.5 rounded-md bg-slate-950 px-2.5 py-1 font-medium text-white"
           >
@@ -318,6 +320,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
                 </div>
                 {primaryAction && <div className="flex flex-wrap items-center gap-2">{primaryAction}</div>}
               </div>
+              {portalType === 'operator' && <AlarmBanner />}
               <div className="space-y-5">{children}</div>
             </div>
           </main>

@@ -36,7 +36,7 @@ import { Button } from '../../components/ui/Button.js';
 import { Card } from '../../components/ui/Card.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { confirmDialog } from '../../components/ui/Feedback.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
 
 interface IExpiringItem {
   customerId: string;
@@ -151,7 +151,7 @@ export const PlanManagement: React.FC = () => {
   const [renewForm, setRenewForm] = useState({
     planId: '',
     billingCycleDays: 30,
-    paymentAmount: 699,
+    paymentAmount: 0,
     paymentReference: '',
     paymentMode: 'Cash / UPI',
   });
@@ -336,13 +336,13 @@ export const PlanManagement: React.FC = () => {
       };
 
       if (editingPlan) {
-        await api.updatePlanCatalog(editingPlan._id, payload);
+        must(await api.updatePlanCatalog(editingPlan._id, payload));
         setFeedback({
           type: 'success',
           message: `Plan "${payload.name}" updated successfully.`,
         });
       } else {
-        await api.createPlanCatalog(payload);
+        must(await api.createPlanCatalog(payload));
         setFeedback({
           type: 'success',
           message: `New plan "${payload.name}" created and added to catalog successfully.`,
@@ -364,10 +364,10 @@ export const PlanManagement: React.FC = () => {
     if (!deactivateConfirmModal.plan) return;
     try {
       setActionLoading(true);
-      const res: any = await api.togglePlanStatus(
+      const res: any = must(await api.togglePlanStatus(
         deactivateConfirmModal.plan._id,
         deactivateConfirmModal.targetStatus
-      );
+      ));
       if (res.success) {
         setFeedback({
           type: 'success',
@@ -388,7 +388,7 @@ export const PlanManagement: React.FC = () => {
   const handleDeletePlan = async (id: string, name: string) => {
     if (!(await confirmDialog({ title: 'Please confirm', message: `Are you sure you want to permanently delete plan "${name}"?`, danger: true }))) return;
     try {
-      await api.deletePlanCatalog(id);
+      must(await api.deletePlanCatalog(id));
       setFeedback({ type: 'success', message: `Plan "${name}" removed from catalog.` });
       fetchCatalog();
     } catch (err: any) {
@@ -401,7 +401,7 @@ export const PlanManagement: React.FC = () => {
     setRenewForm({
       planId: '',
       billingCycleDays: 30,
-      paymentAmount: cust.price || 699,
+      paymentAmount: cust.price || 0,
       paymentReference: `PAY_${Date.now().toString().slice(-6)}`,
       paymentMode: 'Cash / UPI',
     });
@@ -413,7 +413,7 @@ export const PlanManagement: React.FC = () => {
     if (!selectedCustomerForRenew) return;
     try {
       setActionLoading(true);
-      const res: any = await api.renewCustomerPlan(selectedCustomerForRenew.customerId, renewForm);
+      const res: any = must(await api.renewCustomerPlan(selectedCustomerForRenew.customerId, renewForm));
       if (res.success) {
         setFeedback({
           type: 'success',
@@ -444,10 +444,10 @@ export const PlanManagement: React.FC = () => {
     if (!selectedCustomerForRetrigger) return;
     try {
       setActionLoading(true);
-      const res: any = await api.retriggerPlanNotification(
+      const res: any = must(await api.retriggerPlanNotification(
         selectedCustomerForRetrigger.customerId,
         retriggerEventType
-      );
+      ));
       if (res.success) {
         setFeedback({
           type: 'success',
@@ -466,11 +466,11 @@ export const PlanManagement: React.FC = () => {
   const handleSaveTemplate = async (template: ITemplateItem) => {
     try {
       setActionLoading(true);
-      await api.updatePlanNotificationTemplate(template.eventType, {
+      must(await api.updatePlanNotificationTemplate(template.eventType, {
         title: template.title,
         templateText: template.templateText,
         isEnabled: template.isEnabled,
-      });
+      }));
       setFeedback({ type: 'success', message: `Template for [${template.eventType}] updated successfully.` });
       setEditingTemplate(null);
       fetchTemplates();
@@ -1067,7 +1067,7 @@ export const PlanManagement: React.FC = () => {
                       '{expiry_date}',
                       '{remaining_days}',
                       '{operator_name}',
-                      '{tenant_id}',
+                      '{payment_link}',
                     ].map((t) => (
                       <span key={t} className="px-2 py-0.5 bg-white border border-brand-200 text-brand-800 rounded font-semibold">
                         {t}

@@ -1,6 +1,9 @@
+import { CheckoutService } from '../services/checkoutService.js';
+import { InvoiceService, sendInvoiceFile } from '../services/invoiceService.js';
+import { opticalLevels, opticalStatusOf } from '../services/opticalLevels.js';
+import { nextNumber } from '../utils/sequence.js';
 import { isValidVlanId, readRouterVlan } from '../services/wanVlan.js';
 import crypto from 'crypto';
-import QRCode from 'qrcode';
 import { Router, Response } from 'express';
 import { Types } from 'mongoose';
 import bcrypt from 'bcryptjs';
@@ -212,18 +215,18 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
           return {
             ssid: String(sVal),
             password: storedPass || rawPass || pendingPass || addEntry?.password || '',
-            channel: !isNaN(chanNum) ? chanNum : (stored?.channel ?? (band === '5GHz' ? 44 : 6)),
+            channel: !isNaN(chanNum) ? chanNum : (stored?.channel ?? null),
             enabled: enKey ? !(rawParams[enKey] === '0' || rawParams[enKey] === false || rawParams[enKey] === 'false') : (stored?.enabled ?? true),
-            securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : (stored?.securityMode || 'WPA2-PSK'),
+            securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : (stored?.securityMode || null),
           };
         }
       }
       return {
         ssid: stored?.ssid || addEntry?.ssid || '',
         password: storedPass || pendingPass || addEntry?.password || '',
-        channel: stored?.channel ?? addEntry?.channel ?? (band === '5GHz' ? 44 : 6),
+        channel: stored?.channel ?? addEntry?.channel ?? null,
         enabled: stored?.enabled ?? (addEntry?.enabled ?? true),
-        securityMode: stored?.securityMode || addEntry?.securityMode || 'WPA2-PSK',
+        securityMode: stored?.securityMode || addEntry?.securityMode || null,
       };
     };
 
@@ -253,9 +256,9 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         ssid: sVal,
         password: pass,
         passwordConfigured: Boolean(pass || addMatch?.passwordConfigured),
-        channel: !isNaN(chanNum) ? chanNum : (band === '5GHz' ? 44 : 6),
+        channel: !isNaN(chanNum) ? chanNum : null,
         enabled,
-        securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : 'WPA2-PSK',
+        securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : null,
       });
     }
     if (wifi24Data.ssid && !allSsidsMap.has(`2.4GHz:${wifi24Data.ssid}`)) {
@@ -285,9 +288,9 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
             ssid: extra.ssid,
             password: extra.password || '',
             passwordConfigured: Boolean(extra.password || extra.passwordConfigured),
-            channel: extra.channel || (b === '5GHz' ? 44 : 6),
+            channel: extra.channel ?? null,
             enabled: extra.enabled !== false,
-            securityMode: extra.securityMode || 'WPA2-PSK',
+            securityMode: extra.securityMode || null,
           });
         }
       }
@@ -375,7 +378,7 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         uptimeHours: Math.round((devAny?.uptimeSeconds || devAny?.systemUptime || 0) / 3600),
         opticalPowerDbm: rx,
         opticalTxPowerDbm: tx,
-        opticalStatus: devAny?.opticalStatus || (rx && rx < -27 ? 'critical' : rx && rx < -24.5 ? 'warning' : 'normal'),
+        opticalStatus: rx == null ? (devAny?.opticalStatus === 'loss_of_signal' ? 'loss_of_signal' : null) : opticalStatusOf(rx, await opticalLevels(customer.tenantId)),
         lastReported: devAny?.lastInform,
         periodicInformIntervalSeconds: periodicIntervalSec,
       },
@@ -537,11 +540,6 @@ customerRouter.post('/devices/block', async (req: AuthenticatedRequest, res: Res
     }
     if (!device) return res.status(400).json({ success: false, error: 'No router assigned' });
 
-    await Device.updateOne(
-      { _id: device._id, 'connectedClients.mac': mac },
-      { $set: { 'connectedClients.$.isBlocked': Boolean(block) } }
-    ).catch(() => {});
-
     const result = await DeviceManagementService.queueAndExecuteCommand({
       tenantId: req.tenantId!,
       deviceId: device._id,
@@ -600,7 +598,9 @@ customerRouter.post('/tickets', async (req: AuthenticatedRequest, res: Response)
       return res.status(409).json({ success: false, error: 'You already have 5 open complaints. We are working on them.' });
     }
 
-    const ticketNumber = `TICK-${Math.floor(100000 + Math.random() * 900000)}`;
+    const ticketNumber = await nextNumber(customer.tenantId, 'TICK', (value) =>
+      Ticket.exists({ tenantId: customer.tenantId, ticketNumber: value })
+    );
     const ticket = await Ticket.create({
       tenantId: customer.tenantId,
       ticketNumber,
@@ -839,12 +839,9 @@ customerRouter.get('/device/parameters', async (req: AuthenticatedRequest, res: 
  */
 customerRouter.get('/gateways', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { PaymentGatewayService, ONLINE_CHECKOUT_GATEWAYS } = await import('../services/paymentGatewayService.js');
-    const all = await PaymentGatewayService.getTenantGateways(req.tenantId!);
-    const gateways: any[] = all.filter((g) => g.isEnabled && ONLINE_CHECKOUT_GATEWAYS.includes(g.gateway));
-    const tenant = await Tenant.findById(req.tenantId).select('upiId').lean();
-    if (tenant?.upiId) gateways.push({ gateway: 'UPI_DIRECT', displayName: 'UPI (GPay, PhonePe, Paytm, BHIM)', isEnabled: true });
-    return res.json({ success: true, gateways });
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    return res.json({ success: true, gateways: await CheckoutService.methods(customer.tenantId), ...(await CheckoutService.toPay(customer)) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -852,74 +849,9 @@ customerRouter.get('/gateways', async (req: AuthenticatedRequest, res: Response)
 
 customerRouter.post('/pay/initiate', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const gateway = String(req.body?.gateway || '').toUpperCase();
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
-
-    // Price and validity always come from the operator's records, never from the request.
-    const amount = Number(customer.servicePlan?.monthlyFee || customer.servicePlan?.price || 0);
-    const planName = customer.servicePlan?.name || 'Broadband plan';
-    if (!(amount > 0)) {
-      return res.status(400).json({ success: false, error: 'No payable plan is set on your account. Please contact your ISP.' });
-    }
-    const catalogPlan = await CustomerPlan.findOne({ tenantId: customer.tenantId, name: customer.servicePlan?.name })
-      .select('billingCycleDays')
-      .lean();
-    const validityDays = catalogPlan?.billingCycleDays || 30;
-
-    if (gateway === 'UPI_DIRECT') {
-      const tenant = await Tenant.findById(customer.tenantId).select('upiId displayName name').lean();
-      if (!tenant?.upiId) {
-        return res.status(400).json({ success: false, error: 'UPI payment is not set up by your ISP yet.' });
-      }
-      const transactionId = `TXN-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-      await PaymentTransaction.create({
-        tenantId: customer.tenantId,
-        customerId: customer._id,
-        accountNumber: customer.accountNumber,
-        customerName: customer.fullName,
-        customerPhone: customer.phone,
-        transactionId,
-        gateway: 'UPI_DIRECT',
-        amount,
-        netAmount: amount,
-        paymentMode: 'UPI',
-        status: 'PENDING',
-        description: `Broadband Subscription: ${planName}`,
-        metadata: { planName, validityDays },
-        idempotencyKey: transactionId,
-      });
-      const upiLink = `upi://pay?${new URLSearchParams({
-        pa: tenant.upiId,
-        pn: tenant.displayName || tenant.name,
-        am: amount.toFixed(2),
-        cu: 'INR',
-        tn: transactionId,
-      })
-        .toString()
-        .replace(/\+/g, '%20')}`;
-      return res.json({
-        success: true,
-        gateway,
-        transactionId,
-        amount,
-        currency: 'INR',
-        upiId: tenant.upiId,
-        upiLink,
-        qrCodeDataUrl: await QRCode.toDataURL(upiLink, { margin: 1, width: 240 }),
-      });
-    }
-
-    const { PaymentGatewayService } = await import('../services/paymentGatewayService.js');
-    const order = await PaymentGatewayService.createPaymentOrder({
-      tenantId: req.tenantId!,
-      customerId: customer._id.toString(),
-      gateway: gateway as any,
-      amount,
-      planName,
-      validityDays,
-    });
-    return res.json(order);
+    return res.json(await CheckoutService.start(customer, req.body?.gateway, req.body?.invoiceId));
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
   }
@@ -931,25 +863,22 @@ customerRouter.post('/pay/initiate', async (req: AuthenticatedRequest, res: Resp
  */
 customerRouter.post('/pay/submit-reference', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const transactionId = String(req.body?.transactionId || '').trim();
-    const reference = String(req.body?.reference || '').trim();
-    if (!/^[A-Za-z0-9]{8,35}$/.test(reference)) {
-      return res.status(400).json({ success: false, error: 'Enter the UPI reference (UTR) number shown in your UPI app.' });
-    }
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
-    const updated = await PaymentTransaction.findOneAndUpdate(
-      { tenantId: customer.tenantId, customerId: customer._id, transactionId, gateway: 'UPI_DIRECT', status: 'PENDING' },
-      { $set: { gatewayTransactionId: reference } },
-      { new: true }
-    );
-    if (!updated) return res.status(404).json({ success: false, error: 'Pending UPI payment not found.' });
-    return res.json({
-      success: true,
-      message: 'Thank you. Your plan will be renewed as soon as your ISP confirms the payment.',
-    });
+    return res.json(await CheckoutService.reference(customer, req.body?.transactionId, req.body?.reference));
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
+  }
+});
+
+/** Asks the gateway whether the payment arrived, so the customer does not wait for its message. */
+customerRouter.post('/pay/check', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    return res.json(await CheckoutService.check(customer, req.body?.transactionId));
+  } catch (error: any) {
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
   }
 });
 
@@ -987,12 +916,15 @@ customerRouter.get('/invoices', async (req: AuthenticatedRequest, res: Response)
         amount: inv.totalPayable,
         paymentMode: inv.paymentDetails?.paymentMethod || 'INVOICE',
         status: inv.status,
+        dueDate: inv.dueDate,
         receiptUrl: `/api/v1/customer/invoices/${inv.invoiceId}/download`,
       });
     }
 
     for (const t of transactions) {
       if (seenRefs.has(t.transactionId)) continue;
+      // A payment that was started and never finished is not a receipt
+      if (!['SUCCESS', 'SETTLED', 'REFUNDED'].includes(t.status)) continue;
       invoices.push({
         invoiceId: `INV-${t.transactionId}`,
         transactionId: t.transactionId,
@@ -1015,88 +947,12 @@ customerRouter.get('/invoices', async (req: AuthenticatedRequest, res: Response)
 
 customerRouter.get('/invoices/:id/download', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { id } = req.params;
-    const { PaymentTransaction } = await import('../models/PaymentTransaction.js');
-    const { Invoice } = await import('../models/Invoice.js');
-    const { BillingEngineService } = await import('../services/billingEngineService.js');
-
-    const authCustomer = await getAuthenticatedCustomer(req);
-    const isOperatorViewer = ['operator_admin', 'noc_operator', 'super_admin'].includes(req.user?.role || '');
-
-    let txn = await PaymentTransaction.findOne({
-      tenantId: new Types.ObjectId(req.tenantId),
-      $or: [{ transactionId: id }, { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined }],
-    });
-
-    let invDoc = null;
-    if (!txn) {
-      invDoc = await Invoice.findOne({
-        tenantId: new Types.ObjectId(req.tenantId),
-        $or: [
-          { invoiceId: id },
-          { invoiceNumber: id },
-          { 'paymentDetails.transactionReference': id },
-          { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined },
-        ],
-      });
-    }
-
-    if (!txn && !invDoc) {
-      const custMatch = authCustomer &&
-        (authCustomer.servicePlan?.paymentReference === id ||
-          id === `REC-${authCustomer.accountNumber}-01` ||
-          id === `ACT-${authCustomer.accountNumber}`);
-      if (!custMatch || !authCustomer) {
-        return res.status(404).json({ success: false, error: 'Invoice not found' });
-      }
-      const html = BillingEngineService.renderInvoiceHtml({
-        invoiceId: id,
-        invoiceDate: new Date(authCustomer.servicePlan?.lastPaymentDate || authCustomer.createdAt || Date.now()).toLocaleDateString(),
-        status: (authCustomer.servicePlan?.billingStatus || 'PAID').toUpperCase(),
-        customerName: authCustomer.fullName,
-        accountNumber: authCustomer.accountNumber,
-        phone: authCustomer.phone || 'N/A',
-        address: [authCustomer.address?.street, authCustomer.address?.city].filter(Boolean).join(', '),
-        gateway: 'ACS Billing Engine',
-        paymentMode: authCustomer.servicePlan?.paymentReference ? 'ONLINE' : 'CASH / UPI',
-        planName: authCustomer.servicePlan?.name || 'Fiber Broadband Service',
-        amount: Number(authCustomer.servicePlan?.lastPaymentAmount || authCustomer.servicePlan?.monthlyFee || authCustomer.servicePlan?.price || 0),
-      });
-      res.setHeader('Content-Type', 'text/html');
-      return res.send(html);
-    }
-
-    const ownerCustomerId = (txn ? txn.customerId : invDoc?.customerId)?.toString();
-    if (!isOperatorViewer && (!authCustomer || authCustomer._id.toString() !== ownerCustomerId)) {
-      return res.status(403).json({ success: false, error: 'Forbidden: Invoice belongs to another subscriber.' });
-    }
-
-    const customer = ownerCustomerId ? await Customer.findById(ownerCustomerId) : null;
-    const invoiceHtml = BillingEngineService.renderInvoiceHtml({
-      invoiceId: txn ? txn.transactionId : (invDoc?.invoiceNumber || invDoc?.invoiceId || id),
-      invoiceDate: txn
-        ? new Date(txn.createdAt).toLocaleDateString()
-        : invDoc?.issuedAt
-        ? new Date(invDoc.issuedAt).toLocaleDateString()
-        : new Date().toLocaleDateString(),
-      status: txn ? txn.status : invDoc?.status || 'PAID',
-      customerName: customer?.fullName || txn?.customerName || 'Subscriber',
-      accountNumber: customer?.accountNumber || txn?.accountNumber || invDoc?.accountNumber || 'N/A',
-      phone: customer?.phone || txn?.customerPhone || 'N/A',
-      address: [customer?.address?.street, customer?.address?.city].filter(Boolean).join(', '),
-      gateway: txn ? txn.gateway : 'ACS Billing Engine',
-      paymentMode: txn ? txn.paymentMode || 'ONLINE' : invDoc?.paymentDetails?.paymentMethod || 'ONLINE / UPI',
-      planName: txn?.metadata?.planName || invDoc?.lineItems?.[0]?.description || customer?.servicePlan?.name || 'Fiber Broadband Service',
-      subtotal: invDoc?.subtotal,
-      taxAmount: invDoc?.taxAmount,
-      taxRatePercent: invDoc?.taxRatePercent,
-      amount: txn ? txn.amount : invDoc?.totalPayable ?? 0,
-    });
-
-    res.setHeader('Content-Type', 'text/html');
-    return res.send(invoiceHtml);
+    const operator = ['operator_admin', 'noc_operator', 'super_admin'].includes(req.user?.role || '');
+    const customer = operator ? null : await getAuthenticatedCustomer(req);
+    if (!operator && !customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    return await sendInvoiceFile(res, await InvoiceService.find(req.tenantId, req.params.id, customer?._id), req.query.format);
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: 'Error generating invoice' });
+    return res.status(error.statusCode || 500).json({ success: false, error: error.statusCode ? error.message : 'The invoice could not be opened.' });
   }
 });
 

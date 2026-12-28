@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { SignalTrend } from '../../components/device/SignalTrend.js';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   PhoneCall,
@@ -49,6 +50,7 @@ import {
   Play,
 } from 'lucide-react';
 import { ticketState } from '../../utils/names.js';
+import { BillsAndPayments } from '../../components/billing/BillsAndPayments.js';
 import { BrandLogo } from '../../components/device/BrandLogo.js';
 import { ProblemCheck } from '../../components/device/ProblemCheck.js';
 import { Tabs } from '../../components/ui/Tabs.js';
@@ -59,7 +61,7 @@ import { Button } from '../../components/ui/Button.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { confirmDialog, toast } from '../../components/ui/Feedback.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
 import { knownVlan, vlanFields, vlanInput, vlanLabel } from '../../utils/vlan.js';
 import { formatDbm } from '../../utils/format.js';
 
@@ -87,17 +89,16 @@ export const Customer360: React.FC = () => {
   const [ticketForm, setTicketForm] = useState({ title: '', category: 'NO_INTERNET', priority: 'high', description: '' });
 
   const [isRenewModalOpen, setIsRenewModalOpen] = useState(false);
-  const [renewForm, setRenewForm] = useState({ validityDays: 30, paymentAmount: 699, paymentMode: 'CASH', paymentReference: '' });
-  const [isGeneratingInvoice, setIsGeneratingInvoice] = useState(false);
+  const [renewForm, setRenewForm] = useState({ validityDays: 30, paymentAmount: 0, paymentMode: 'CASH', paymentReference: '' });
 
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
   const [whatsAppForm, setWhatsAppForm] = useState({ eventType: 'PAYMENT_RECEIVED', message: '' });
 
   const [isDocModalOpen, setIsDocModalOpen] = useState(false);
   const [docForm, setDocForm] = useState({
-    name: 'Customer Premise ONT Installation',
+    name: '',
     category: 'INSTALLATION_PHOTO',
-    url: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&auto=format&fit=crop&q=60',
+    url: '',
   });
 
   const [isAssetModalOpen, setIsAssetModalOpen] = useState(false);
@@ -227,14 +228,14 @@ export const Customer360: React.FC = () => {
     if (!data?.device?._id) return;
     setIsRefreshingOnt(true);
     try {
-      await api.post(`/operator/devices/${data.device._id}/poll-live`);
+      must(await api.post(`/operator/devices/${data.device._id}/poll-live`));
       setFeedback({ type: 'success', message: 'Requested real-time telemetry and connected devices from ONT via TR-069.' });
       setTimeout(async () => {
         await fetch360Data();
         setIsRefreshingOnt(false);
       }, 2500);
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err.response?.data?.error || 'Failed to dispatch live ONT poll' });
+      setFeedback({ type: 'error', message: err.message || 'Failed to dispatch live ONT poll' });
       setIsRefreshingOnt(false);
     }
   };
@@ -285,7 +286,7 @@ export const Customer360: React.FC = () => {
     if (!data?.device?._id) return toast.error('No ONT bound to this customer.');
     setActionLoading(true);
     try {
-      await api.summonDevice(data.device._id);
+      must(await api.summonDevice(data.device._id));
       setFeedback({ type: 'success', message: 'TR-069 Connection Request dispatched to ONT successfully!' });
       fetch360Data();
     } catch (err: any) {
@@ -300,7 +301,7 @@ export const Customer360: React.FC = () => {
     if (!(await confirmDialog({ title: 'Please confirm', message: `Are you sure you want to reboot ONT ${data.device.serialNumber}?`, danger: true }))) return;
     setActionLoading(true);
     try {
-      await api.rebootDevice(data.device._id);
+      must(await api.rebootDevice(data.device._id));
       setFeedback({ type: 'success', message: `Reboot command sent to ONT ${data.device.serialNumber}` });
       fetch360Data();
     } catch (err: any) {
@@ -314,7 +315,7 @@ export const Customer360: React.FC = () => {
     e.preventDefault();
     if (!id) return;
     try {
-      await api.createOperatorCustomerTicket(id, ticketForm);
+      must(await api.createOperatorCustomerTicket(id, ticketForm));
       setIsTicketModalOpen(false);
       setFeedback({ type: 'success', message: 'Support ticket logged and assigned successfully!' });
       fetch360Data();
@@ -327,33 +328,20 @@ export const Customer360: React.FC = () => {
     e.preventDefault();
     if (!id) return;
     try {
-      await api.renewCustomerPlan(id, renewForm);
+      if (renewForm.paymentMode === 'LATER') {
+        must(await api.activateCustomerPlan(id, { planId: plan?.planId || undefined, planName: plan?.name, price: renewForm.paymentAmount, billingCycleDays: renewForm.validityDays, downloadSpeedMbps: plan?.downloadSpeedMbps, uploadSpeedMbps: plan?.uploadSpeedMbps, dataLimitGb: plan?.dataLimitGb, payLater: true }));
+        setIsRenewModalOpen(false);
+        setFeedback({ type: 'success', message: 'The plan runs from today and the bill waits for payment. You see it under Bills.' });
+        return void fetch360Data();
+      }
+      const res: any = await api.renewCustomerPlan(id, { ...renewForm, paymentReference: renewForm.paymentReference.trim() || undefined });
+      if (!res.success) throw new Error(res.error || 'The payment was not saved.');
       setIsRenewModalOpen(false);
-      setFeedback({ type: 'success', message: 'Plan renewed and payment recorded successfully!' });
+      setRenewForm((prev) => ({ ...prev, paymentReference: '' }));
+      setFeedback({ type: 'success', message: res.message || 'Payment saved and plan renewed.' });
       fetch360Data();
     } catch (err: any) {
-      toast.error('Error renewing plan: ' + err.message);
-    }
-  };
-
-  const handleGenerateInvoice = async () => {
-    if (!id) return;
-    setIsGeneratingInvoice(true);
-    try {
-      const res: any = await api.generateInvoice({ customerId: id });
-      if (res?.success) {
-        setFeedback({
-          type: 'success',
-          message: `Tax invoice ${res.invoice?.invoiceNumber || ''} generated successfully!`,
-        });
-        fetch360Data();
-      } else {
-        setFeedback({ type: 'error', message: res?.error || 'Failed to generate invoice' });
-      }
-    } catch (err: any) {
-      setFeedback({ type: 'error', message: err?.message || 'Error generating invoice' });
-    } finally {
-      setIsGeneratingInvoice(false);
+      toast.error(err.message);
     }
   };
 
@@ -361,7 +349,7 @@ export const Customer360: React.FC = () => {
     e.preventDefault();
     if (!id) return;
     try {
-      await api.retriggerPlanNotification(id, whatsAppForm.eventType);
+      must(await api.retriggerPlanNotification(id, whatsAppForm.eventType));
       setIsWhatsAppModalOpen(false);
       setFeedback({ type: 'success', message: `WhatsApp alert (${whatsAppForm.eventType}) dispatched!` });
       fetch360Data();
@@ -374,7 +362,7 @@ export const Customer360: React.FC = () => {
     e.preventDefault();
     if (!id) return;
     try {
-      await api.uploadCustomerDocument(id, docForm);
+      must(await api.uploadCustomerDocument(id, docForm));
       setIsDocModalOpen(false);
       setFeedback({ type: 'success', message: 'Document uploaded to subscriber vault successfully!' });
       fetch360Data();
@@ -386,7 +374,7 @@ export const Customer360: React.FC = () => {
   const handleDeleteDocument = async (docId: string) => {
     if (!id || !(await confirmDialog({ title: 'Please confirm', message: 'Are you sure you want to delete this document?', danger: true }))) return;
     try {
-      await api.deleteCustomerDocument(id, docId);
+      must(await api.deleteCustomerDocument(id, docId));
       setFeedback({ type: 'success', message: 'Document deleted successfully.' });
       fetch360Data();
     } catch (err: any) {
@@ -398,7 +386,7 @@ export const Customer360: React.FC = () => {
     e.preventDefault();
     if (!id) return;
     try {
-      await api.assignCustomerAsset(id, assetForm);
+      must(await api.assignCustomerAsset(id, assetForm));
       setIsAssetModalOpen(false);
       setFeedback({ type: 'success', message: 'Hardware asset assigned to subscriber successfully!' });
       fetch360Data();
@@ -1037,6 +1025,8 @@ export const Customer360: React.FC = () => {
                       <p className="text-lg font-semibold text-slate-800">{device?.temperatureC != null ? `${device.temperatureC} °C` : 'N/A'}</p>
                     </div>
                   </div>
+
+                  {device?._id && <div className="border-t border-slate-100 pt-3 font-sans"><SignalTrend deviceId={String(device._id)} back={180} /></div>}
 
                   {/* Optical Power History (12-Hour Format with Date) */}
                   {(device?.rxPowerHistory || []).length > 0 && (
@@ -1753,108 +1743,14 @@ export const Customer360: React.FC = () => {
           )}
 
           {/* TAB 9: BILLING & INVOICES */}
-          {activeTab === 'billing' && (
-            <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
-              <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-semibold text-slate-900 text-sm">Bills and payments</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Official GST receipts and subscription payments</p>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    isLoading={isGeneratingInvoice}
-                    onClick={handleGenerateInvoice}
-                    className="text-xs font-semibold"
-                  >
-                    Generate Invoice
-                  </Button>
-                  <Button size="sm" onClick={() => setIsRenewModalOpen(true)} className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
-                    <CreditCard className="w-3.5 h-3.5 mr-1" />
-                    Record Payment
-                  </Button>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold ">
-                      <th className="py-3 px-4">Reference #</th>
-                      <th className="py-3 px-4">Description</th>
-                      <th className="py-3 px-4">Amount</th>
-                      <th className="py-3 px-4">Payment Mode</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Date</th>
-                      <th className="py-3 px-4 text-right">Receipt</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-sans">
-                    {(data?.billingHistory || []).length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-6 text-center text-slate-400 ">No payment invoices recorded.</td>
-                      </tr>
-                    ) : (
-                      data.billingHistory.map((b: any, idx: number) => {
-                        const isPaid = /paid|success|settled/i.test(String(b.status || ''));
-                        const invoiceTarget = b.invoiceId || b.referenceNumber;
-                        return (
-                          <tr key={idx} className="hover:bg-slate-50">
-                            <td className="py-3 px-4 font-semibold text-slate-900">{b.invoiceNumber || b.referenceNumber}</td>
-                            <td className="py-3 px-4 font-semibold text-slate-800">{b.description}</td>
-                            <td className="py-3 px-4 font-semibold text-emerald-700">₹{b.amount}</td>
-                            <td className="py-3 px-4 text-slate-600">{b.paymentMode}</td>
-                            <td className="py-3 px-4">
-                              <Badge variant={isPaid ? 'success' : 'warning'}>{b.invoiceStatus || b.status || 'Unknown'}</Badge>
-                            </td>
-                            <td className="py-3 px-4 text-slate-500 text-xs">
-                              {new Date(b.date).toLocaleDateString()}
-                            </td>
-                            <td className="py-3 px-4 text-right space-x-2">
-                              {!isPaid && b.invoiceId && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await api.settleInvoice(b.invoiceId, { paymentMethod: 'CASH', amountPaid: b.amount });
-                                      setFeedback({ type: 'success', message: `Invoice ${b.invoiceNumber || b.invoiceId} marked PAID.` });
-                                      fetch360Data();
-                                    } catch (err: any) {
-                                      toast.error(err?.message || 'Failed to mark invoice paid');
-                                    }
-                                  }}
-                                  className="inline-flex items-center text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
-                                >
-                                  Mark Paid
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    await api.openInvoiceReceipt(
-                                      `/api/v1/operator/billing/invoices/${encodeURIComponent(invoiceTarget)}/download`,
-                                      b.invoiceNumber || b.referenceNumber
-                                    );
-                                  } catch (err: any) {
-                                    toast.error(err?.message || 'Unable to download invoice');
-                                  }
-                                }}
-                                className="inline-flex items-center text-xs font-semibold text-brand-700 hover:underline cursor-pointer"
-                              >
-                                <Download className="w-3 h-3 mr-1" />
-                                Print / Download
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
+          {activeTab === 'billing' && id && (
+            <BillsAndPayments
+              customerId={id}
+              history={data?.billingHistory || []}
+              summary={data?.billingSummary}
+              onRecordPayment={() => setIsRenewModalOpen(true)}
+              onChanged={fetch360Data}
+            />
           )}
 
           {/* TAB 10: SUBSCRIBER REPORTS & AUDIT */}
@@ -1911,8 +1807,8 @@ export const Customer360: React.FC = () => {
       <Modal
         isOpen={isRenewModalOpen}
         onClose={() => setIsRenewModalOpen(false)}
-        title={`Renew Plan for ${customer?.fullName}`}
-        subtitle="Extends validity by 30 days and logs formal payment receipt."
+        title={`Payment from ${customer?.fullName}`}
+        subtitle="The plan is extended and the customer gets a receipt on WhatsApp."
       >
         <form onSubmit={handleRenewPlan} className="space-y-4">
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
@@ -1936,10 +1832,11 @@ export const Customer360: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Collected Amount (₹)</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Amount (₹)</label>
               <input
                 type="number"
                 required
+                min={0}
                 value={renewForm.paymentAmount}
                 onChange={(e) => setRenewForm({ ...renewForm, paymentAmount: Number(e.target.value) })}
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-semibold"
@@ -1955,11 +1852,12 @@ export const Customer360: React.FC = () => {
                 onChange={(e) => setRenewForm({ ...renewForm, paymentMode: e.target.value })}
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white font-semibold"
               >
-                <option value="CASH">Cash In Hand</option>
-                <option value="UPI_DIRECT">Direct UPI (GPay / PhonePe)</option>
-                <option value="RAZORPAY">Razorpay</option>
-                <option value="CASHFREE">Cashfree</option>
-                <option value="PHONEPE">PhonePe PG</option>
+                <option value="CASH">Cash</option>
+                <option value="LATER">Not paid yet: start now, send a bill</option>
+                <option value="UPI">UPI (GPay, PhonePe, Paytm)</option>
+                <option value="BANK_TRANSFER">Bank transfer</option>
+                <option value="CARD">Card</option>
+                <option value="CHEQUE">Cheque</option>
               </select>
             </div>
 
@@ -1980,7 +1878,7 @@ export const Customer360: React.FC = () => {
               Cancel
             </Button>
             <Button type="submit" className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
-              Confirm Plan Renewal
+              Save
             </Button>
           </div>
         </form>

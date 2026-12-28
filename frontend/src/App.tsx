@@ -74,6 +74,13 @@ const CustomerDevices = lazy(() => import('./pages/customer/CustomerDevices.js')
 const CustomerSupport = lazy(() => import('./pages/customer/CustomerSupport.js').then((m) => ({ default: m.CustomerSupport })));
 const CustomerBilling = lazy(() => import('./pages/customer/CustomerBilling.js').then((m) => ({ default: m.CustomerBilling })));
 
+const Radius = lazy(() => import('./pages/operator/Radius.js').then((m) => ({ default: m.Radius })));
+const PayPage = lazy(() => import('./pages/PayPage.js').then((m) => ({ default: m.PayPage })));
+const Invoices = lazy(() => import('./pages/operator/Invoices.js').then((m) => ({ default: m.Invoices })));
+
+const CompanyPages = lazy(() => import('./pages/company/CompanyPages.js').then((m) => ({ default: m.CompanyPages })));
+const Companies = lazy(() => import('./pages/superadmin/Companies.js').then((m) => ({ default: m.Companies })));
+
 const PageLoader: React.FC = () => (
   <div className="min-h-screen bg-slate-50 flex items-center justify-center" role="status" aria-label="Loading">
     <div className="w-8 h-8 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
@@ -99,7 +106,7 @@ interface ProtectedRouteProps {
   children: React.ReactNode;
   /** Not used for operator pages: those follow config/access.ts. */
   allowedRoles?: string[];
-  portalType: 'superadmin' | 'operator' | 'technician' | 'customer';
+  portalType: 'superadmin' | 'company' | 'operator' | 'technician' | 'customer';
 }
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles = [], portalType }) => {
@@ -111,6 +118,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
   if (!isAuthenticated) {
     const loginPaths: Record<string, string> = {
       superadmin: '/superadmin/login',
+      company: '/company/login',
       operator: '/operator/login',
       technician: '/tech/login',
       customer: '/customer/login',
@@ -118,8 +126,8 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
     return <Navigate to={loginPaths[portalType] || '/operator/login'} state={{ from: location }} replace />;
   }
 
-  // Super Admin impersonating a tenant gets verified operator access
-  if (isImpersonating && user?.role === 'super_admin' && portalType === 'operator') {
+  // The platform owner, or a company inside one of its own operators; the server checks which
+  if (isImpersonating && ['super_admin', 'company_admin'].includes(user?.role || '') && portalType === 'operator') {
     return <>{children}</>;
   }
 
@@ -138,6 +146,8 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
   // If role does not match, route to the user's authoritative home portal
   if (userRole === 'super_admin') {
     return <Navigate to="/superadmin/dashboard" replace />;
+  } else if (userRole === 'company_admin') {
+    return <Navigate to="/company/dashboard" replace />;
   } else if (userRole === 'technician') {
     return <Navigate to="/tech/jobs" replace />;
   } else if (userRole === 'customer') {
@@ -162,6 +172,8 @@ const RootRedirect: React.FC = () => {
   const role = user?.role;
   if (role === 'super_admin') {
     return <Navigate to="/superadmin/dashboard" replace />;
+  } else if (role === 'company_admin') {
+    return <Navigate to="/company/dashboard" replace />;
   } else if (role === 'technician') {
     return <Navigate to="/tech/jobs" replace />;
   } else if (role === 'customer') {
@@ -184,6 +196,23 @@ export function App() {
 
           {/* Super Admin Console Logins & Protected Routes */}
           <Route path="/superadmin/login" element={<SuperAdminLogin />} />
+          <Route path="/company/login" element={<SuperAdminLogin key="company" company />} />
+          <Route
+            path="/company/:page"
+            element={
+              <ProtectedRoute allowedRoles={['company_admin']} portalType="company">
+                <CompanyPages />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/superadmin/companies"
+            element={
+              <ProtectedRoute allowedRoles={['super_admin']} portalType="superadmin">
+                <Companies />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/superadmin/dashboard"
             element={
@@ -629,6 +658,23 @@ export function App() {
             element={
               <ProtectedRoute portalType="operator">
                 <OperatorSettings />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/pay/:token" element={<PayPage />} />
+          <Route
+            path="/operator/radius"
+            element={
+              <ProtectedRoute portalType="operator">
+                <Radius />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/billing/invoices"
+            element={
+              <ProtectedRoute portalType="operator">
+                <Invoices />
               </ProtectedRoute>
             }
           />

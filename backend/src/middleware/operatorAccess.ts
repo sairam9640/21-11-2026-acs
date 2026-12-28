@@ -24,10 +24,17 @@ const RULES: Rule[] = [
   { methods: ['PUT'], path: /^\/payments\/gateways/, roles: ADMIN },
   { methods: ALL, path: /^\/payments(\/|$)/, roles: MONEY },
   { methods: ['GET'], path: /^\/billing\/invoices/, roles: [...DESK, 'accountant'] },
+  { methods: ['POST'], path: /^\/billing\/invoices\/[^/]+\/send$/, roles: [...DESK, 'accountant'] },
+  { methods: ['POST'], path: /^\/billing\/customers\/[^/]+\/pay-link$/, roles: [...DESK, 'accountant'] },
   { methods: WRITE, path: /^\/billing(\/|$)/, roles: MONEY },
   { methods: ['GET'], path: /^\/analytics\/revenue/, roles: MONEY },
   { methods: WRITE, path: /^\/customers\/[^/]+\/plan(\/|$)/, roles: [...DESK, 'accountant'] },
   { methods: WRITE, path: /^\/plans(\/|$)/, roles: MONEY },
+
+  // PPPoE sign-in and cutting
+  { methods: ['GET'], path: /^\/radius(\/|$)/, roles: DESK },
+  { methods: ['POST'], path: /^\/radius\/sessions\/[^/]+\/disconnect$/, roles: DESK },
+  { methods: WRITE, path: /^\/radius(\/|$)/, roles: ADMIN },
 
   // Subscribers
   { methods: ['DELETE'], path: /^\/customers\/[^/]+$/, roles: ADMIN },
@@ -50,6 +57,8 @@ const RULES: Rule[] = [
   { methods: WRITE, path: /^\/(network|gis|fiber)(\/|$)/, roles: PLANT },
 
   // Day-to-day operations
+  { methods: ['POST'], path: /^\/network-alarms\/test$/, roles: ADMIN },
+  { methods: WRITE, path: /^\/network-alarms(\/|$)/, roles: [...PLANT, 'support_agent'] },
   { methods: WRITE, path: /^\/(alerts|incidents)(\/|$)/, roles: DESK },
   { methods: WRITE, path: /^\/work-orders(\/|$)/, roles: FIELD },
   { methods: WRITE, path: /^\/inventory(\/|$)/, roles: [...NOC, 'accountant'] },

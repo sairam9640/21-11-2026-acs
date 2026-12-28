@@ -33,9 +33,34 @@ export interface IInvoice extends Document {
     transactionReference: string;
     amountPaid: number;
   };
+  /** Paying this bill extends the plan */
+  renewsPlan?: boolean;
+  validityDays?: number;
+  /** Names and addresses as they were on the day of the bill */
+  seller?: IInvoiceParty;
+  buyer?: IInvoiceParty;
+  cancelledAt?: Date;
+  cancelReason?: string;
+  sentAt?: Date;
+  receiptSentAt?: Date;
+  sendTries?: number;
+  sendProblem?: string;
+  /** How many unpaid-bill reminders went out */
+  remindersSent?: number;
   createdAt: Date;
   updatedAt: Date;
 }
+
+export interface IInvoiceParty {
+  name: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  gstin?: string;
+  state?: string;
+}
+
+const PartySchema = new Schema<IInvoiceParty>({ name: String, address: String, phone: String, email: String, gstin: String, state: String }, { _id: false });
 
 const InvoiceSchema = new Schema<IInvoice>(
   {
@@ -75,10 +100,22 @@ const InvoiceSchema = new Schema<IInvoice>(
       transactionReference: { type: String },
       amountPaid: { type: Number },
     },
+    renewsPlan: { type: Boolean, default: false },
+    validityDays: { type: Number },
+    seller: { type: PartySchema },
+    buyer: { type: PartySchema },
+    cancelledAt: { type: Date },
+    cancelReason: { type: String },
+    sentAt: { type: Date },
+    receiptSentAt: { type: Date },
+    sendTries: { type: Number, default: 0 },
+    sendProblem: { type: String },
+    remindersSent: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
 
 InvoiceSchema.index({ tenantId: 1, customerId: 1, createdAt: -1 });
+InvoiceSchema.index({ tenantId: 1, status: 1, issuedAt: -1 });
 
 export const Invoice = model<IInvoice>('Invoice', InvoiceSchema);

@@ -1,5 +1,6 @@
+import { NotificationChannel, INotificationLog, NotificationLog } from '../models/NotificationLog.js';
+import { WhatsAppService } from './whatsAppService.js';
 import { Types } from 'mongoose';
-import { NotificationLog, NotificationChannel, INotificationLog } from '../models/NotificationLog.js';
 
 export interface DispatchNotificationArgs {
   tenantId: string;
@@ -13,21 +14,18 @@ export interface DispatchNotificationArgs {
   variables: Record<string, string>;
 }
 
-export class MessagingService {
-  private static templates: Record<string, string> = {
-    OUTAGE_NOTIFICATION:
-      'Dear {{customerName}}, your Apex Fiber connection is currently affected by {{reason}}. Our field technicians have been dispatched. Estimated resolution: 2 hours.',
-    JOB_DISPATCHED:
-      'Hello {{techName}}, priority work order {{jobNumber}} assigned for {{address}}. Please proceed with OTDR meter.',
-    WIFI_CHANGED:
-      'Dear {{customerName}}, your home Wi-Fi settings were updated successfully. If you did not request this, please contact support.',
-    OPTICAL_ALERT:
-      'NOC Alert: Optical power on {{ontSerial}} dropped to {{powerDbm}} dBm.',
-  };
+const TEMPLATES: Record<string, string> = {
+  OUTAGE_NOTIFICATION:
+    'Dear {{customerName}}, your internet connection is affected by {{reason}}. Our team is working on it.',
+  JOB_DISPATCHED: 'Hello {{techName}}, job {{jobNumber}} at {{address}} is assigned to you.',
+  WIFI_CHANGED:
+    'Dear {{customerName}}, your home Wi-Fi settings were changed. If you did not ask for this, please contact support.',
+  OPTICAL_ALERT: 'The fibre signal of router {{ontSerial}} is now {{powerDbm}} dBm.',
+  CUSTOM: '{{message}}',
+};
 
-  /**
-   * Dispatches a notification through the configured channel gateway
-   */
+export class MessagingService {
+  /** Sends one message and records what really happened to it. */
   static async dispatchNotification({
     tenantId,
     recipient,
@@ -35,29 +33,29 @@ export class MessagingService {
     templateCode,
     variables,
   }: DispatchNotificationArgs): Promise<INotificationLog> {
-    const rawTemplate = this.templates[templateCode] || 'Alert: Notification from your Internet Service Provider.';
-    let rendered = rawTemplate;
+    const template = TEMPLATES[templateCode];
+    if (!template) throw new Error(`There is no message called ${templateCode}.`);
+    const digits = String(recipient?.identifier || '').replace(/\D/g, '');
+    if (digits.length < 10) throw new Error('Enter a mobile number with at least 10 digits.');
 
-    for (const [key, val] of Object.entries(variables)) {
-      rendered = rendered.replace(new RegExp(`{{${key}}}`, 'g'), val);
-    }
-
-    // Mask secrets if any accidentally slipped into variables
-    const sanitized = rendered.replace(/(password\s*[:=]\s*)(\S+)/gi, '$1********');
-    const correlationId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-
-    // In a live environment this connects to WhatsApp Cloud API / Twilio / SendGrid
-    const log = await NotificationLog.create({
+    const text = template.replace(/{{(\w+)}}/g, (_all, key) => String(variables?.[key] ?? ''));
+    const entry = {
       tenantId: new Types.ObjectId(tenantId),
-      recipient,
+      recipient: { identifier: recipient.identifier, name: recipient.name || recipient.identifier, type: recipient.type || 'CUSTOMER' },
       channel,
       templateCode,
-      contentRenderedSanitized: sanitized,
-      status: 'delivered',
-      externalMessageId: `wamid_${Date.now()}`,
-      correlationId,
+      contentRenderedSanitized: text.replace(/(password\s*[:=]\s*)(\S+)/gi, '$1********'),
+      correlationId: `msg_${Date.now()}_${new Types.ObjectId()}`,
+    };
+    if (channel !== 'WHATSAPP') {
+      return NotificationLog.create({ ...entry, status: 'failed', errorMessage: `Sending by ${channel} is not set up on this server.` });
+    }
+    const sent = await WhatsAppService.sendFromOperator(tenantId, recipient.identifier, text);
+    return NotificationLog.create({
+      ...entry,
+      status: sent.success ? 'sent' : 'failed',
+      errorMessage: sent.error,
+      externalMessageId: sent.messageId,
     });
-
-    return log;
   }
 }

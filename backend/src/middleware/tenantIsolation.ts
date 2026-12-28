@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { companyStopped } from '../models/Company.js';
 import { Tenant, ITenant } from '../models/Tenant.js';
 
 export interface AuthenticatedRequest extends Request {
@@ -9,6 +10,8 @@ export interface AuthenticatedRequest extends Request {
     email: string;
     role: string;
     tenantId?: string;
+    /** Set for a company admin, also while they work inside one of their operators */
+    companyId?: string;
     permissions: string[];
   };
   correlationId?: string;
@@ -43,7 +46,7 @@ export const resolveTenantContext = async (
     if (slug) {
       const tenant = await Tenant.findOne({ slug: slug.toLowerCase() });
       if (tenant) {
-        if (tenant.status === 'suspended') {
+        if (tenant.status === 'suspended' || tenant.status === 'archived' || (await companyStopped(tenant.companyId))) {
           return res.status(403).json({
             success: false,
             error: 'Tenant account is currently suspended. Please contact administrator.',

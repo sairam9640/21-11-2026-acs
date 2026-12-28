@@ -30,7 +30,7 @@ const TEXT: Record<string, Text> = {
   'router.no_power': t('The router lost power', 'రూటర్‌కు కరెంట్ పోయింది', 'Ask the customer to check the adapter and the power.', 'అడాప్టర్, కరెంట్ చూడమని కస్టమర్‌కు చెప్పండి.'),
   'router.no_light': t('No light on the fibre (LOS)', 'ఫైబర్‌లో లైట్ రావట్లేదు (LOS)', 'The fibre is cut, bent or unplugged. Send a technician.', 'ఫైబర్ కట్ అయి ఉండొచ్చు లేదా ఊడిపోయి ఉండొచ్చు. టెక్నీషియన్‌ను పంపండి.'),
   'router.never_seen': t('The router has never connected to the server', 'రూటర్ ఒక్కసారి కూడా సర్వర్‌కు కనెక్ట్ కాలేదు', 'Check the ACS address and login in the router.', 'రూటర్‌లో ACS అడ్రస్, లాగిన్ చూడండి.'),
-  'router.silent': t('The router stopped answering {minutes} minutes ago', 'రూటర్ {minutes} నిమిషాల నుంచి సమాధానం ఇవ్వట్లేదు', 'Ask if the power is on and if the LOS light is red.', 'కరెంట్ ఉందా, LOS లైట్ ఎర్రగా ఉందా అని అడగండి.'),
+  'router.silent': t('The router stopped answering {ago} ago', 'రూటర్ {ago} నుంచి సమాధానం ఇవ్వట్లేదు', 'Ask if the power is on and if the LOS light is red.', 'కరెంట్ ఉందా, LOS లైట్ ఎర్రగా ఉందా అని అడగండి.'),
   'signal.good': t('Good: {rx} dBm', 'బాగుంది: {rx} dBm'),
   'signal.low': t('A little low: {rx} dBm', 'కొంచెం తక్కువ: {rx} dBm', 'Clean the connector before it gets worse.', 'ఇంకా తగ్గకముందే కనెక్టర్ క్లీన్ చేయండి.'),
   'signal.weak': t('Too weak: {rx} dBm', 'చాలా బలహీనం: {rx} dBm', 'Check the connector, joints and splitter.', 'కనెక్టర్, జాయింట్, స్ప్లిటర్ చూడండి.'),
@@ -63,7 +63,11 @@ const TEXT: Record<string, Text> = {
 const fill = (s: string, values?: Record<string, any>) => s.replace(/\{(\w+)\}/g, (_, k) => String(values?.[k] ?? '')).trim();
 
 export const checkName = (c: Check, lang: 'en' | 'te') => NAMES[c.id]?.[lang] || c.id;
-export const checkText = (c: Check, lang: 'en' | 'te') => fill(TEXT[`${c.id}.${c.code}`]?.[lang] || c.code, c.values);
+const span = (minutes: number, lang: 'en' | 'te') => {
+  const [count, en, te] = minutes < 120 ? [minutes, 'minutes', 'నిమిషాల'] : minutes < 2880 ? [Math.round(minutes / 60), 'hours', 'గంటల'] : [Math.round(minutes / 1440), 'days', 'రోజుల'];
+  return `${count} ${lang === 'te' ? te : en}`;
+};
+export const checkText = (c: Check, lang: 'en' | 'te') => fill(TEXT[`${c.id}.${c.code}`]?.[lang] || c.code, c.values?.minutes != null ? { ...c.values, ago: span(Number(c.values.minutes), lang) } : c.values);
 export const checkFix = (c: Check, lang: 'en' | 'te') => TEXT[`${c.id}.${c.code}`]?.fix?.[lang] || '';
 
 export const StateIcon: React.FC<{ state: Check['state']; className?: string }> = ({ state, className = 'h-4 w-4' }) =>

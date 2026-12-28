@@ -87,6 +87,7 @@ export const OPERATOR_AREAS: NavArea[] = [
           p('/operator/noc/pon', 'PON ports', 'PON పోర్టులు'),
           p('/operator/noc/onts', 'ONTs', 'ONT లు', { also: ['/operator/noc/ont'] }),
           p('/operator/noc/optical', 'Fibre signal', 'ఫైబర్ సిగ్నల్'),
+          p('/operator/radius', 'PPPoE sign-in (RADIUS)', 'PPPoE లాగిన్ (RADIUS)'),
           p('/operator/onu-fleet', 'ONUs by PON port', 'PON వారీగా ONU లు'),
         ],
       },
@@ -127,6 +128,7 @@ export const OPERATOR_AREAS: NavArea[] = [
       {
         pages: [
           p('/operator/plans', 'Plans and renewals', 'ప్లాన్లు, గడువులు'),
+          p('/operator/billing/invoices', 'Invoices', 'ఇన్వాయిస్‌లు'),
           p('/operator/payments/reconciliation', 'Payments received', 'వచ్చిన చెల్లింపులు'),
           p('/operator/payments/gateways', 'Payment setup', 'చెల్లింపు సెటప్'),
         ],
@@ -182,7 +184,12 @@ const single = (id: string, icon: NavArea['icon'], page: NavPage, short: Text): 
 
 export const SUPERADMIN_AREAS: NavArea[] = [
   single('sa-dash', Home, p('/superadmin/dashboard', 'Platform dashboard', 'ప్లాట్‌ఫారమ్ డ్యాష్‌బోర్డ్'), { en: 'Home', te: 'హోమ్' }),
-  single('sa-tenants', Building2, p('/superadmin/tenants', 'ISP companies', 'ISP సంస్థలు'), { en: 'ISPs', te: 'ISP లు' }),
+  {
+    id: 'sa-tenants',
+    label: { en: 'Companies', te: 'కంపెనీలు' },
+    icon: Building2,
+    groups: [{ pages: [p('/superadmin/companies', 'Companies', 'కంపెనీలు'), p('/superadmin/tenants', 'Operators', 'ఆపరేటర్లు')] }],
+  },
   single('sa-map', Router, p('/superadmin/pending-mappings', 'Routers without an ISP', 'ISP లేని రూటర్లు'), { en: 'Routers', te: 'రూటర్లు' }),
   single('sa-users', Users, p('/superadmin/users', 'Users and roles', 'యూజర్లు, రోల్స్'), { en: 'Users', te: 'యూజర్లు' }),
   single('sa-plans', CreditCard, p('/superadmin/plans', 'Plans and revenue', 'ప్లాన్లు, రాబడి'), { en: 'Plans', te: 'ప్లాన్లు' }),
@@ -194,6 +201,12 @@ export const SUPERADMIN_AREAS: NavArea[] = [
   },
   single('sa-audit', Shield, p('/superadmin/audit', 'Audit log', 'ఆడిట్ లాగ్'), { en: 'Audit', te: 'ఆడిట్' }),
   single('sa-set', Settings, p('/superadmin/settings', 'Platform settings', 'ప్లాట్‌ఫారమ్ సెట్టింగ్స్'), { en: 'Settings', te: 'సెట్టింగ్స్' }),
+];
+
+export const COMPANY_AREAS: NavArea[] = [
+  single('co-home', Home, p('/company/dashboard', 'Company', 'కంపెనీ'), { en: 'Home', te: 'హోమ్' }),
+  single('co-ops', Building2, p('/company/operators', 'Operators', 'ఆపరేటర్లు'), { en: 'Operators', te: 'ఆపరేటర్లు' }),
+  single('co-admins', Users, p('/company/admins', 'Company admins', 'కంపెనీ అడ్మిన్లు'), { en: 'Admins', te: 'అడ్మిన్లు' }),
 ];
 
 export const CUSTOMER_AREAS: NavArea[] = [

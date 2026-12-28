@@ -45,21 +45,24 @@ describe('AI ISP OS Part 3.1 — Master Production Vertical Slice E2E Test Suite
     });
 
     // 3. Topology Setup
+    const officeOlt = await OLT.create({ tenantId: tenant._id, name: 'Office OLT', code: `OLT-${rand}`, vendor: 'ZTE', modelName: 'C320', ipAddress: '10.9.9.9' });
     centralOfficeNode = await FiberNode.create({
       tenantId: tenant._id,
+      oltId: officeOlt._id,
       nodeCode: `CO-PROD-${rand}`,
       name: 'Apex Central OLT Site',
-      nodeType: 'CENTRAL_OFFICE',
-      coordinates: { lat: 12.9352, lng: 77.6245 },
+      type: 'CENTRAL_OFFICE',
+      location: { lat: 12.9352, lng: 77.6245 },
     });
 
     fatNode = await FiberNode.create({
       tenantId: tenant._id,
       nodeCode: `FAT-PROD-${rand}`,
       name: 'Koramangala FAT 01',
-      nodeType: 'FAT_NAP_BOX',
+      type: 'FAT_NAP_BOX',
+      splitterRatio: 8,
       upstreamNodeId: centralOfficeNode._id,
-      coordinates: { lat: 12.9365, lng: 77.6258 },
+      location: { lat: 12.9365, lng: 77.6258 },
     });
 
     // 4. Device Binding
@@ -106,7 +109,7 @@ describe('AI ISP OS Part 3.1 — Master Production Vertical Slice E2E Test Suite
     expect(budget.splitterLossDb).toBe(10.5);
     expect(budget.expectedRxPowerDbm).toBeLessThan(0);
     expect(budget.observedRxPowerDbm).toBe(-21.2);
-    expect(['OPTIMAL', 'DEGRADED']).toContain(budget.opticalHealthStatus);
+    expect(budget.verdict).toBe('EXTRA_LOSS');
   });
 
   it('Step 4: AI Troubleshooting engine evaluates customer state and issues structured diagnosis', async () => {

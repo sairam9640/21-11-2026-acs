@@ -43,7 +43,7 @@ import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { StatCard } from '../../components/ui/StatCard.js';
 import { toast } from '../../components/ui/Feedback.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
 import { vlanFields, vlanInput, vlanLabel } from '../../utils/vlan.js';
 import { AnimatedCounter } from '../../components/ui/AnimatedCounter.js';
 import { formatDbm } from '../../utils/format.js';
@@ -160,7 +160,7 @@ export const ONTList: React.FC = () => {
     setIsSummoningAll(true);
     const start = performance.now();
     try {
-      const res = await api.summonAllDevices();
+      const res = must(await api.summonAllDevices());
       const elapsedMs = Math.round(performance.now() - start);
       const elapsedSec = (elapsedMs / 1000).toFixed(2);
       if (res.success) {
@@ -183,7 +183,7 @@ export const ONTList: React.FC = () => {
   const handleSyncFleet = async () => {
     setIsSyncingFleet(true);
     try {
-      const res = await api.syncFleetDiscovery();
+      const res = must(await api.syncFleetDiscovery());
       if (res.success) {
         setSummonSuccessToast(res.message || 'Fleet Discovery Reconciliation Completed!');
         fetchDevices(true);
@@ -225,11 +225,13 @@ export const ONTList: React.FC = () => {
     if (!deviceToDelete) return;
     setDeleteSubmitting(true);
     try {
-      await api.deleteDevice(deviceToDelete._id);
+      must(await api.deleteDevice(deviceToDelete._id));
       setSelectedDeviceIds((prev) => prev.filter((id) => id !== deviceToDelete._id));
       setDeviceToDelete(null);
       fetchDevices(true);
-    } catch (_) {}
+    } catch (err: any) {
+      toast.error(err.message);
+    }
     setDeleteSubmitting(false);
   };
 
@@ -242,7 +244,7 @@ export const ONTList: React.FC = () => {
     setRebootSubmitting(true);
     setRebootingDeviceId(deviceToReboot._id);
     try {
-      await api.rebootDevice(deviceToReboot._id);
+      must(await api.rebootDevice(deviceToReboot._id));
       setRebootSuccessToast(`Reboot RPC queued for ONT ${deviceToReboot.serialNumber}. Device will restart shortly.`);
       setTimeout(() => setRebootSuccessToast(null), 6000);
       setDeviceToReboot(null);
@@ -269,10 +271,12 @@ export const ONTList: React.FC = () => {
     if (!inspectDevice) return;
     setIsRefreshing(true);
     try {
-      await api.post(`/operator/devices/${inspectDevice._id}/refresh-telemetry`);
+      must(await api.post(`/operator/devices/${inspectDevice._id}/refresh-telemetry`));
       const res = await api.get(`/operator/devices/${inspectDevice._id}/inspect`);
       if (res.success) setInspectData(res.inspect);
-    } catch (_) {}
+    } catch (err: any) {
+      toast.error(err.message);
+    }
     setIsRefreshing(false);
   };
 
@@ -283,11 +287,11 @@ export const ONTList: React.FC = () => {
     setConfigForm({
       wifi24Ssid: inspectData.wifi?.band24?.ssid || '',
       wifi24Password: '',
-      wifi24Channel: inspectData.wifi?.band24?.channel || 6,
+      wifi24Channel: inspectData.wifi?.band24?.channel || 0,
       wifi24Enabled: inspectData.wifi?.band24?.enabled ?? true,
       wifi5gSsid: inspectData.wifi?.band5g?.ssid || '',
       wifi5gPassword: '',
-      wifi5gChannel: inspectData.wifi?.band5g?.channel || 44,
+      wifi5gChannel: inspectData.wifi?.band5g?.channel || 0,
       wifi5gEnabled: inspectData.wifi?.band5g?.enabled ?? true,
       pppoeUsername: inspectData.wan?.pppoeUsername || '',
       pppoePassword: '',
@@ -307,12 +311,12 @@ export const ONTList: React.FC = () => {
       const payload: any = {
         wifi24: {
           ssid: configForm.wifi24Ssid,
-          channel: Number(configForm.wifi24Channel),
+          channel: Number(configForm.wifi24Channel) || undefined,
           enabled: Boolean(configForm.wifi24Enabled),
         },
         wifi5g: {
           ssid: configForm.wifi5gSsid,
-          channel: Number(configForm.wifi5gChannel),
+          channel: Number(configForm.wifi5gChannel) || undefined,
           enabled: Boolean(configForm.wifi5gEnabled),
         },
         wan: {
@@ -1087,11 +1091,11 @@ export const ONTList: React.FC = () => {
                           <span className="text-2xs text-slate-500 block font-semibold">2.4 GHz SSID:</span>
                           <span className="font-mono text-slate-800 font-semibold">{inspectData.wifi?.band24?.ssid || <span className="text-slate-400 ">Not configured</span>}</span>
                         </div>
-                        <Badge variant="info">Ch {inspectData.wifi?.band24?.channel || 6}</Badge>
+                        <Badge variant="info">{inspectData.wifi?.band24?.channel ? `Ch ${inspectData.wifi?.band24.channel}` : 'Channel not reported'}</Badge>
                       </div>
                       <div className="p-2 bg-white rounded text-xs text-slate-500 flex justify-between">
-                        <span>Security: {inspectData.wifi?.band24?.securityMode || 'WPA2-PSK'}</span>
-                        <span>Width: {inspectData.wifi?.band24?.bandwidthMhz || 20} MHz</span>
+                        <span>Security: {inspectData.wifi?.band24?.securityMode || 'not reported'}</span>
+                        <span>Width: {inspectData.wifi?.band24?.bandwidthMhz ? `${inspectData.wifi?.band24.bandwidthMhz} MHz` : 'not reported'}</span>
                       </div>
                     </div>
                   </div>
@@ -1118,11 +1122,11 @@ export const ONTList: React.FC = () => {
                           <span className="text-2xs text-slate-500 block font-semibold">5.0 GHz SSID:</span>
                           <span className="font-mono text-slate-800 font-semibold">{inspectData.wifi?.band5g?.ssid || <span className="text-slate-400 ">Not configured</span>}</span>
                         </div>
-                        <Badge variant="purple">Ch {inspectData.wifi?.band5g?.channel || 44}</Badge>
+                        <Badge variant="purple">{inspectData.wifi?.band5g?.channel ? `Ch ${inspectData.wifi?.band5g.channel}` : 'Channel not reported'}</Badge>
                       </div>
                       <div className="p-2 bg-white rounded text-xs text-slate-500 flex justify-between">
-                        <span>Security: {inspectData.wifi?.band5g?.securityMode || 'WPA2-PSK'}</span>
-                        <span>Width: {inspectData.wifi?.band5g?.bandwidthMhz || 80} MHz</span>
+                        <span>Security: {inspectData.wifi?.band5g?.securityMode || 'not reported'}</span>
+                        <span>Width: {inspectData.wifi?.band5g?.bandwidthMhz ? `${inspectData.wifi?.band5g.bandwidthMhz} MHz` : 'not reported'}</span>
                       </div>
                     </div>
                   </div>
@@ -1321,6 +1325,7 @@ export const ONTList: React.FC = () => {
                   onChange={(e) => setConfigForm({ ...configForm, wifi24Channel: Number(e.target.value) })}
                   className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900"
                 >
+                  <option value={0}>Automatic (no change)</option>
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((ch) => (
                     <option key={ch} value={ch}>Channel {ch}</option>
                   ))}
@@ -1366,6 +1371,7 @@ export const ONTList: React.FC = () => {
                   onChange={(e) => setConfigForm({ ...configForm, wifi5gChannel: Number(e.target.value) })}
                   className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900"
                 >
+                  <option value={0}>Automatic (no change)</option>
                   {[36, 40, 44, 48, 149, 153, 157, 161].map((ch) => (
                     <option key={ch} value={ch}>Channel {ch}</option>
                   ))}

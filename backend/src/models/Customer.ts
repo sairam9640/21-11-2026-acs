@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export interface ICustomerServicePlan {
   planId?: string;
@@ -9,7 +10,7 @@ export interface ICustomerServicePlan {
   monthlyFee: number;
   dataLimitGb: number; // 0 = unlimited
   currentCycleUsageGb: number;
-  billingStatus: 'paid' | 'overdue' | 'grace_period';
+  billingStatus: 'paid' | 'overdue' | 'grace_period' | 'pending';
   startDate?: Date;
   endDate?: Date;
   renewalDate: Date;
@@ -72,6 +73,8 @@ export interface ICustomer extends Document {
   fullName: string;
   phone: string;
   email: string;
+  gstin?: string; // only business customers have one
+  connectedOn?: Date; // the day the connection started, when it is older than this record
   address: {
     door?: string;
     building?: string;
@@ -112,6 +115,8 @@ const CustomerSchema = new Schema<ICustomer>(
     fullName: { type: String, required: true, trim: true, index: true },
     phone: { type: String, required: true, trim: true, index: true },
     email: { type: String, lowercase: true, trim: true, index: true },
+    gstin: { type: String, uppercase: true, trim: true },
+    connectedOn: { type: Date },
     address: {
       door: { type: String, default: '' },
       building: { type: String, default: '' },
@@ -132,8 +137,8 @@ const CustomerSchema = new Schema<ICustomer>(
       idProofBackUrl: { type: String, default: '' },
       addressProofUrl: { type: String, default: '' },
       customerPhotoUrl: { type: String, default: '' },
-      status: { type: String, enum: ['verified', 'pending', 'rejected'], default: 'verified' },
-      verifiedAt: { type: Date, default: Date.now },
+      status: { type: String, enum: ['verified', 'pending', 'rejected'], default: 'pending' },
+      verifiedAt: { type: Date },
     },
     documents: [
       {
@@ -166,7 +171,7 @@ const CustomerSchema = new Schema<ICustomer>(
       fatBoxNodeId: { type: Schema.Types.ObjectId, ref: 'FiberNode' },
       fatPortNumber: { type: Number },
       portNumber: { type: Number },
-      dropCableLengthMeters: { type: Number, default: 45 },
+      dropCableLengthMeters: { type: Number },
       splitterId: { type: Schema.Types.ObjectId, ref: 'FiberNode' },
       ponPortId: { type: Schema.Types.ObjectId, ref: 'PONPort' },
       oltId: { type: Schema.Types.ObjectId, ref: 'OLT' },
@@ -179,11 +184,11 @@ const CustomerSchema = new Schema<ICustomer>(
       uploadSpeedMbps: { type: Number, default: 100 },
       monthlyFee: { type: Number, default: 699 },
       dataLimitGb: { type: Number, default: 0 },
-      currentCycleUsageGb: { type: Number, default: 142.5 },
+      currentCycleUsageGb: { type: Number, default: 0 },
       billingStatus: {
         type: String,
-        enum: ['paid', 'overdue', 'grace_period'],
-        default: 'paid',
+        enum: ['paid', 'overdue', 'grace_period', 'pending'],
+        default: 'pending',
       },
       startDate: { type: Date, default: () => new Date() },
       endDate: { type: Date, default: () => new Date(Date.now() + 30 * 86400000) },
@@ -240,8 +245,10 @@ const CustomerSchema = new Schema<ICustomer>(
   }
 );
 
+CustomerSchema.index({ tenantId: 1, 'wanConfig.pppoeUsername': 1 });
 CustomerSchema.index({ tenantId: 1, accountNumber: 1 }, { unique: true });
 CustomerSchema.index({ tenantId: 1, serviceId: 1 }, { unique: true });
 CustomerSchema.index({ tenantId: 1, phone: 1 });
 
 export const Customer = model<ICustomer>('Customer', CustomerSchema);
+protectSecrets(Customer);

@@ -96,6 +96,7 @@ export interface ICustomer360View {
   auditHistory: any[];
   messageHistory: any[];
   billingHistory: any[];
+  billingSummary?: any;
   operationalReports: ICustomerOperationalReports;
   snmpOltContext?: any;
   aiDiagnosticBrief: {
@@ -450,70 +451,82 @@ export class CustomerService {
     const { Invoice } = await import('../models/Invoice.js');
     const invoiceDocs = await Invoice.find({ tenantId: customer.tenantId, customerId: customer._id }).sort({ createdAt: -1 }).lean();
 
-    const billingHistory: any[] = [];
-    if (transactions.length > 0) {
-      for (const txn of transactions) {
-        billingHistory.push({
-          date: txn.createdAt,
-          description: txn.description || txn.metadata?.planName || 'Broadband Subscription Payment',
-          amount: txn.amount,
-          status: txn.status === 'SUCCESS' || txn.status === 'SETTLED' ? 'paid' : txn.status.toLowerCase(),
-          paymentMode: `${txn.gateway} (${txn.paymentMode || 'Online'})`,
-          referenceNumber: txn.transactionId,
-          receiptUrl: `/api/v1/operator/billing/invoices/${txn.transactionId}/download`,
-        });
-      }
+    const DAY_MS = 24 * 3600_000;
+    const billingHistory: any[] = invoiceDocs.map((inv) => {
+      const paid = inv.status === 'PAID';
+      const open = inv.status === 'ISSUED' || inv.status === 'PENDING';
+      const until = paid ? inv.paidAt : open ? new Date() : null;
+      return {
+        date: inv.issuedAt || inv.createdAt,
+        description: inv.lineItems?.[0]?.description || `Invoice ${inv.invoiceNumber}`,
+        amount: inv.totalPayable,
+        status: paid ? 'paid' : open && new Date(inv.dueDate) < new Date() ? 'overdue' : open ? 'due' : 'cancelled',
+        invoiceStatus: inv.status,
+        invoiceId: inv.invoiceId,
+        invoiceNumber: inv.invoiceNumber,
+        periodStart: inv.billingPeriod?.start,
+        periodEnd: inv.billingPeriod?.end,
+        dueDate: inv.dueDate,
+        paidAt: inv.paidAt,
+        daysLate: until ? Math.max(0, Math.floor((new Date(until).getTime() - new Date(inv.dueDate).getTime()) / DAY_MS)) : 0,
+        sentAt: inv.sentAt,
+        receiptSentAt: inv.receiptSentAt,
+        sendProblem: inv.sendProblem,
+        remindersSent: inv.remindersSent || 0,
+        cancelReason: inv.cancelReason,
+        paymentMode: inv.paymentDetails?.paymentMethod || '',
+        paymentReference: inv.paymentDetails?.transactionReference || '',
+        referenceNumber: inv.invoiceNumber,
+        receiptUrl: `/api/v1/operator/billing/invoices/${inv.invoiceId}/download`,
+      };
+    });
+    // Payments that have no bill: from older versions, or still on the way
+    const billed = new Set(invoiceDocs.flatMap((inv) => [inv.paymentDetails?.transactionReference, inv.invoiceId]).filter(Boolean));
+    for (const txn of transactions) {
+      if (billed.has(txn.transactionId)) continue;
+      const paid = txn.status === 'SUCCESS' || txn.status === 'SETTLED';
+      // An opened payment page that nobody finished is not a payment
+      if (!paid && !(txn.status === 'PENDING' && txn.gatewayTransactionId) && txn.status !== 'REFUNDED') continue;
+      billed.add(txn.transactionId);
+      billingHistory.push({
+        date: txn.createdAt,
+        description: txn.description || txn.metadata?.planName || 'Payment',
+        amount: txn.amount,
+        status: paid ? 'paid' : txn.status === 'REFUNDED' ? 'refunded' : 'checking',
+        paidAt: paid ? txn.updatedAt || txn.createdAt : undefined,
+        paymentMode: txn.gateway,
+        paymentReference: txn.gatewayTransactionId || txn.transactionId,
+        referenceNumber: txn.transactionId,
+        ...(paid ? { receiptUrl: `/api/v1/operator/billing/invoices/${txn.transactionId}/download` } : {}),
+      });
     }
-
-    for (const inv of invoiceDocs) {
-      const ref = inv.paymentDetails?.transactionReference;
-      const alreadyListed = billingHistory.some(
-        (b) => b.referenceNumber === inv.invoiceId || b.referenceNumber === inv.invoiceNumber || (ref && b.referenceNumber === ref)
-      );
-      if (!alreadyListed) {
-        billingHistory.push({
-          date: inv.issuedAt || inv.createdAt,
-          description: inv.lineItems?.[0]?.description || `Invoice ${inv.invoiceNumber}`,
-          amount: inv.totalPayable,
-          status: inv.status === 'PAID' ? 'paid' : String(inv.status || 'ISSUED').toLowerCase(),
-          invoiceStatus: inv.status,
-          invoiceId: inv.invoiceId,
-          invoiceNumber: inv.invoiceNumber,
-          paymentMode: inv.paymentDetails?.paymentMethod || 'INVOICE',
-          referenceNumber: inv.invoiceId || inv.invoiceNumber,
-          receiptUrl: `/api/v1/operator/billing/invoices/${inv.invoiceId}/download`,
-        });
-      }
+    const last = customer.servicePlan;
+    if (last?.lastPaymentDate && Number(last.lastPaymentAmount) > 0 && !(last.paymentReference && billed.has(last.paymentReference)) && !billingHistory.some((b) => b.paidAt)) {
+      const reference = last.paymentReference || `REC-${customer.accountNumber}-01`;
+      billingHistory.push({
+        date: last.lastPaymentDate, paidAt: last.lastPaymentDate, description: `Internet plan: ${last.name}`, amount: last.lastPaymentAmount, status: 'paid',
+        paymentMode: '', paymentReference: last.paymentReference || '', referenceNumber: reference,
+        receiptUrl: `/api/v1/operator/billing/invoices/${reference}/download`,
+      });
     }
+    billingHistory.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-    if (customer.servicePlan) {
-      if (customer.servicePlan.lastPaymentDate || customer.servicePlan.lastPaymentAmount) {
-        const existing = billingHistory.find((b) => b.referenceNumber === customer.servicePlan.paymentReference);
-        if (!existing) {
-          billingHistory.push({
-            date: customer.servicePlan.lastPaymentDate || customer.servicePlan.startDate || customer.createdAt,
-            description: `Plan Renewal: ${customer.servicePlan.name}`,
-            amount: customer.servicePlan.lastPaymentAmount || customer.servicePlan.price || customer.servicePlan.monthlyFee,
-            status: customer.servicePlan.billingStatus || 'paid',
-            paymentMode: customer.servicePlan.paymentReference ? 'Online Gateway' : 'Cash / UPI Direct',
-            referenceNumber: customer.servicePlan.paymentReference || `REC-${customer.accountNumber}-01`,
-            receiptUrl: `/api/v1/customer/invoices/REC-${customer.accountNumber}-01/download`,
-          });
-        }
-      }
-
-      if (customer.servicePlan.startDate && billingHistory.length === 0) {
-        billingHistory.push({
-          date: customer.servicePlan.startDate,
-          description: `Initial Activation: ${customer.servicePlan.name}`,
-          amount: customer.servicePlan.price || customer.servicePlan.monthlyFee,
-          status: 'paid',
-          paymentMode: 'Activation Cash / UPI',
-          referenceNumber: `ACT-${customer.accountNumber}`,
-          receiptUrl: `/api/v1/customer/invoices/ACT-${customer.accountNumber}/download`,
-        });
-      }
-    }
+    const paidOnes = billingHistory.filter((b) => b.status === 'paid').sort((a, b) => new Date(a.paidAt).getTime() - new Date(b.paidAt).getTime());
+    const openOnes = billingHistory.filter((b) => b.status === 'due' || b.status === 'overdue');
+    const total = (list: any[]) => Math.round(list.reduce((sum, b) => sum + Number(b.amount || 0), 0) * 100) / 100;
+    const billingSummary = {
+      connectedOn: customer.connectedOn || customer.createdAt,
+      connectedOnKnown: Boolean(customer.connectedOn),
+      planEnds: last?.endDate || last?.renewalDate || null,
+      firstPayment: paidOnes[0]?.paidAt || null,
+      lastPayment: paidOnes[paidOnes.length - 1]?.paidAt || null,
+      paidCount: paidOnes.length,
+      paidTotal: total(paidOnes),
+      unpaidCount: openOnes.length,
+      unpaidTotal: total(openOnes),
+      paidLate: paidOnes.filter((b) => b.daysLate > 0).length,
+      paidOnTime: paidOnes.filter((b) => b.invoiceId && !(b.daysLate > 0)).length,
+    };
 
     // 4. Build Unified 360 Customer Timeline
     const timeline: ICustomerTimelineEvent[] = [];
@@ -525,7 +538,7 @@ export class CustomerService {
         timestamp: new Date(b.date),
         type: 'BILLING',
         title: b.description,
-        subtitle: `Amount: ₹${b.amount} • Mode: ${b.paymentMode} (Ref: ${b.referenceNumber})`,
+        subtitle: `₹${b.amount}${b.paymentMode ? ` • ${String(b.paymentMode).replace(/_/g, ' ')}` : ''} • ${b.referenceNumber}`,
         status: b.status,
         severity: b.status === 'paid' ? 'success' : 'warning',
         actor: 'Billing System',
@@ -748,6 +761,7 @@ export class CustomerService {
       auditHistory: auditLogs,
       messageHistory: messageLogs,
       billingHistory,
+      billingSummary,
       operationalReports,
       snmpOltContext: (() => {
         const snmpList = (Array.isArray(snmpTargetsForTenant) ? snmpTargetsForTenant : []) as any[];

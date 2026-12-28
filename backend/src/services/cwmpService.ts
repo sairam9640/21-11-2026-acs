@@ -1,3 +1,5 @@
+import { BLOCK_NOT_POSSIBLE } from './deviceManagementService.js';
+import { opticalLevels, opticalStatusOf } from './opticalLevels.js';
 import { Device, IDevice, IRxPowerRecord, IConnectedClient } from '../models/Device.js';
 import { Customer } from '../models/Customer.js';
 import { Tenant, ITenant } from '../models/Tenant.js';
@@ -1493,12 +1495,13 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
       if (sourcePath) device.opticalTelemetrySourcePath = sourcePath;
 
       const previousStatus = device.opticalStatus;
-      const newStatus = currentRx < -27.0 ? 'critical' : currentRx < -24.5 ? 'warning' : 'normal';
+      const levels = await opticalLevels(device.tenantId);
+      const newStatus = opticalStatusOf(currentRx, levels);
       device.opticalStatus = newStatus;
 
       // 3. 0.5 or 1.0 dB Change Detection & Critical/Warning Alert Generation
-      if (lastHist && (Math.abs(deltaRx) >= 0.5 || currentRx < -27.0)) {
-        const severity = (Math.abs(deltaRx) >= 1.0 || currentRx < -27.0) ? 'critical' : 'warning';
+      if (lastHist && (Math.abs(deltaRx) >= 0.5 || currentRx < levels.criticalDbm)) {
+        const severity = (Math.abs(deltaRx) >= 1.0 || currentRx < levels.criticalDbm) ? 'critical' : 'warning';
         
         // Find associated customer
         let customer = null;
@@ -1519,7 +1522,7 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
           sourceName: customerName,
           message: `Optical power shift of ${deltaRx > 0 ? '+' : ''}${deltaRx} dB detected on ${device.serialNumber} (${customerName}). Old Rx: ${lastHist.valueDbm.toFixed(2)} dBm, New Rx: ${currentRx.toFixed(2)} dBm${currentTx !== undefined ? ` (Tx: ${currentTx.toFixed(2)} dBm)` : ''}.`,
           valueRecorded: currentRx,
-          thresholdDbm: -27.0,
+          thresholdDbm: levels.criticalDbm,
           acknowledged: false,
           firstSeenAt: new Date(),
           lastSeenAt: new Date(),
@@ -1582,8 +1585,8 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
       }
 
       // 4. AUTOMATIC RECOVERY ALERT: When optical power returns to normal range (-10 dBm to -24.5 dBm)
-      const wasDegraded = previousStatus === 'critical' || previousStatus === 'warning' || (lastHist && lastHist.valueDbm < -27.0);
-      const isNowNormal = currentRx >= -24.5 && currentRx <= -10.0;
+      const wasDegraded = previousStatus === 'critical' || previousStatus === 'warning' || (lastHist && lastHist.valueDbm < levels.criticalDbm);
+      const isNowNormal = currentRx >= levels.warningDbm && currentRx <= -8.0;
 
       if (wasDegraded && isNowNormal) {
         // Auto-acknowledge previous open optical alerts for this device
@@ -1812,8 +1815,8 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
       vendor: detectedVendor,
       manufacturer: vendorName,
       modelName: model,
-      firmwareVersion: informData.softwareVersion || 'V1.0.0',
-      hardwareVersion: informData.hardwareVersion || 'V1.0',
+      firmwareVersion: informData.softwareVersion || '',
+      hardwareVersion: informData.hardwareVersion || '',
       clientIp,
       tenantId: isTenantMismatch ? '' : (tenant ? tenant._id.toString() : ''),
       tenantSlug: isTenantMismatch ? 'quarantine_mismatch' : tenantSlug,
@@ -1830,8 +1833,8 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
     const rxPower = informData.opticalRxPower;
     const txPower = informData.opticalTxPower;
     const opticalStatus = rxPower !== undefined
-      ? (rxPower < -27.0 ? 'critical' : rxPower < -24.5 ? 'warning' : 'normal')
-      : 'normal';
+      ? opticalStatusOf(rxPower, await opticalLevels(tenant?._id))
+      : undefined;
 
     let hitStatus: 'PROVISIONED' | 'DISCOVERED' | 'HEARTBEAT' = 'DISCOVERED';
 
@@ -1864,7 +1867,7 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
         // Clear stale loss_of_signal on live Inform when Inform itself didn't report Rx power;
         // the follow-up OPTICAL_SENT GPV will re-evaluate actual optical Rx power.
         if (rxPower === undefined && device.opticalStatus === 'loss_of_signal') {
-          device.opticalStatus = 'normal';
+          device.opticalStatus = undefined;
         }
         if (prevStatus !== 'online' || !device.lastStatusChangeAt) {
           device.lastStatusChangeAt = new Date();
@@ -1954,11 +1957,6 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
             ssid: informData.wifiSsid24 || '',
             password: informData.wifiPass24 || '',
             enabled: true,
-            channel: 6,
-            channelAuto: true,
-            bandwidthMhz: 20,
-            securityMode: 'WPA2-PSK',
-            txPowerPercent: 100,
           };
         } else {
           if (informData.wifiSsid24) device.wifi24.ssid = informData.wifiSsid24;
@@ -1971,11 +1969,6 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
               ssid: informData.wifiSsid5g || '',
               password: informData.wifiPass5g || '',
               enabled: true,
-              channel: 44,
-              channelAuto: true,
-              bandwidthMhz: 80,
-              securityMode: 'WPA2-PSK',
-              txPowerPercent: 100,
             };
           } else {
             if (informData.wifiSsid5g) device.wifi5g.ssid = informData.wifiSsid5g;
@@ -2121,11 +2114,11 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
           tenantId: tenant._id,
           deviceIdStr: `dev_${Date.now()}_${rawSerial.slice(-4)}`,
           serialNumber: rawSerial,
-          macAddress: informData.macAddress || `00:E0:${clientIp.split('.').map((p: string) => parseInt(p).toString(16).padStart(2, '0')).slice(-4).join(':')}`,
+          ...(informData.macAddress ? { macAddress: informData.macAddress } : {}),
           manufacturer: vendorName,
           modelName: model,
-          hardwareVersion: informData.hardwareVersion || 'V1.0',
-          softwareVersion: informData.softwareVersion || 'V1.0.0',
+          hardwareVersion: informData.hardwareVersion || '',
+          softwareVersion: informData.softwareVersion || '',
           protocol: 'TR-069',
           status: 'online',
           lastInform: new Date(),
@@ -2157,11 +2150,6 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
             ssid: informData.wifiSsid24 || '',
             password: informData.wifiPass24 || '',
             enabled: true,
-            channel: 6,
-            channelAuto: true,
-            bandwidthMhz: 20,
-            securityMode: 'WPA2-PSK',
-            txPowerPercent: 100,
           },
           ...(initialDualBand || informData.wifiSsid5g
             ? {
@@ -2169,11 +2157,6 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
                   ssid: informData.wifiSsid5g || '',
                   password: informData.wifiPass5g || '',
                   enabled: true,
-                  channel: 44,
-                  channelAuto: true,
-                  bandwidthMhz: 80,
-                  securityMode: 'WPA2-PSK',
-                  txPowerPercent: 100,
                 },
               }
             : {}),
@@ -2245,19 +2228,11 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
               ssid: informData.wifiSsid24 || '',
               password: informData.wifiPass24 || '',
               enabled: true,
-              channel: 6,
-              bandwidthMhz: 20,
-              securityMode: 'WPA2-PSK',
-              txPowerPercent: 100,
             },
             wifi5g: {
               ssid: informData.wifiSsid5g || '',
               password: informData.wifiPass5g || '',
               enabled: true,
-              channel: 44,
-              bandwidthMhz: 80,
-              securityMode: 'WPA2-PSK',
-              txPowerPercent: 100,
             },
             wan: {
               pppoeUsername: informData.pppoeUsername,
@@ -2854,15 +2829,23 @@ ${stringElements}
             return Tr069Spec.buildSetVouchers(vouchers, '16', sessionNs);
           }
 
-          // Handle BLOCK_CLIENT / UNBLOCK_CLIENT commands safely if CPE has no writable TR-069 MAC ACL params
-          if (cmdAction === 'BLOCK_CLIENT' || cmdAction === 'UNBLOCK_CLIENT') {
+          // Left in the queue by an older version: sending it would shut out every device in the house
+          if (cmdAction === 'BLOCK_CLIENT') {
+            pendingCmd.status = 'failed';
+            pendingCmd.completedAt = new Date();
+            pendingCmd.errorMessage = BLOCK_NOT_POSSIBLE;
+            await pendingCmd.save();
+            pendingCmd = null;
+          }
+
+          if (pendingCmd && cmdAction === 'UNBLOCK_CLIENT') {
             const clientMac = String((pendingCmd as any).parameters?.mac || '').trim();
             const existingParamWrites = (pendingCmd as any).parameters?.tr069ParamValues;
             if (!Array.isArray(existingParamWrites) || existingParamWrites.length === 0) {
               if (clientMac && Array.isArray(dev.connectedClients)) {
                 const targetClient = dev.connectedClients.find((c: any) => (c.mac || '').toLowerCase() === clientMac.toLowerCase());
                 if (targetClient) {
-                  targetClient.isBlocked = cmdAction === 'BLOCK_CLIENT';
+                  targetClient.isBlocked = false;
                   dev.markModified('connectedClients');
                   await this.saveDeviceResilient(dev).catch(() => {});
                 }
@@ -3818,7 +3801,7 @@ ${stringElements}
               $set: {
                 status: 'success',
                 completedAt: new Date(),
-                result: `Discovered ${names.length} parameter paths from CPE.`,
+                diagnosticResult: { names: names.slice(0, 500), total: names.length },
               },
             }
           );
@@ -4751,6 +4734,18 @@ Timestamp: ${new Date().toISOString()}
         return null;
       }
 
+      // The router does not have a setting someone asked for by name: tell them, and do not ask again
+      const askedCmd = await DeviceCommand.findOne({ deviceId: device._id, action: 'GetParameterValues', status: { $in: ['sent', 'sending'] } }).sort({ sentAt: -1 });
+      const askedNames: string[] = (askedCmd?.parameters as any)?.parameterNames || [];
+      if (askedCmd && askedNames.length && askedNames.join() === (session?.lastQueriedPaths || []).join()) {
+        askedCmd.status = 'failed';
+        askedCmd.completedAt = new Date();
+        askedCmd.faultCode = Number(fault.faultCode) || undefined;
+        askedCmd.errorMessage = 'This router does not have that setting.';
+        await askedCmd.save();
+        return null;
+      }
+
       // If AddObject was rejected with Fault 9003 (firmware doesn't support dynamic WAN object creation)
       // → Flag device as addObjectNotSupported and transition to Poll-Then-Provision mode
       if (session?.stage === 'ADD_OBJECT_SENT') {
@@ -5415,11 +5410,8 @@ ${hostsOnlyElements}
         ssid: ssid24 || '',
         password: pass24 || '',
         enabled: true,
-        channel: chan24 ? parseInt(chan24, 10) || 6 : 6,
-        channelAuto: true,
-        bandwidthMhz: 20,
-        securityMode: (beacon24 as any) || 'WPA2-PSK',
-        txPowerPercent: 100,
+        ...(Number(chan24) > 0 ? { channel: Number(chan24) } : {}),
+        ...(beacon24 ? { securityMode: beacon24 as any } : {}),
       };
     } else {
       if (ssid24) device.wifi24.ssid = ssid24;
@@ -5440,11 +5432,8 @@ ${hostsOnlyElements}
           ssid: ssid5g || '',
           password: (pass5g && pass5g.trim() && !/^\*+$/.test(pass5g.trim())) ? pass5g.trim() : '',
           enabled: true,
-          channel: chan5g ? parseInt(chan5g, 10) || 44 : 44,
-          channelAuto: true,
-          bandwidthMhz: 80,
-          securityMode: (beacon5g as any) || 'WPA2-PSK',
-          txPowerPercent: 100,
+          ...(Number(chan5g) > 0 ? { channel: Number(chan5g) } : {}),
+          ...(beacon5g ? { securityMode: beacon5g as any } : {}),
         };
       } else {
         if (ssid5g) device.wifi5g.ssid = ssid5g;
@@ -5796,8 +5785,7 @@ ${hostsOnlyElements}
           pMap.get(`Device.WiFi.Radio.${rIdx}.Channel`);
         const sBeacon =
           pMap.get(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${wIdx}.BeaconType`) ||
-          pMap.get(`Device.WiFi.AccessPoint.${apIdx}.Security.ModeEnabled`) ||
-          'WPA2-PSK';
+          pMap.get(`Device.WiFi.AccessPoint.${apIdx}.Security.ModeEnabled`);
         const sEnable =
           (pMap.get(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${wIdx}.Enable`) ?? pMap.get(`Device.WiFi.SSID.${wIdx}.Enable`)) !== '0';
         const detectedSsidBand = CwmpVendorProfiles.determineWifiBand(mergedRawForBand, wIdx, sName);
@@ -5927,11 +5915,11 @@ ${hostsOnlyElements}
         const ssid = String(mergedRawForBand[`${pfx}SSID`] || '').trim();
         const bssid = String(mergedRawForBand[`${pfx}BSSID`] || '').trim();
         const chan = Number(mergedRawForBand[`${pfx}Channel`] || 0);
-        const rssi = Number(mergedRawForBand[`${pfx}SignalStrength`] || -75);
+        const rssi = Number(mergedRawForBand[`${pfx}SignalStrength`] ?? NaN);
         const band = String(mergedRawForBand[`${pfx}OperatingFrequencyBand`] || (chan >= 36 ? '5.0 GHz' : '2.4 GHz'));
         const bw = Number(String(mergedRawForBand[`${pfx}OperatingChannelBandwidth`] || '20').replace(/[^\d]/g, '')) || 20;
-        const sec = String(mergedRawForBand[`${pfx}SecurityModeEnabled`] || 'WPA2-Personal');
-        return ssid ? { channel: chan, ssid, bssid, band, widthMhz: bw, rssiDbm: rssi, security: sec, isOwnNetwork: false } : null;
+        const sec = String(mergedRawForBand[`${pfx}SecurityModeEnabled`] || '');
+        return ssid ? { channel: chan, ssid, bssid, band, widthMhz: bw, rssiDbm: Number.isFinite(rssi) ? rssi : null, security: sec || null, isOwnNetwork: false } : null;
       }).filter(Boolean);
       if (realNeighbors.length > 0) {
         (device as any).neighborWiFiSurvey = realNeighbors;
@@ -6062,8 +6050,7 @@ ${hostsOnlyElements}
       device.currentRxPowerDbm = normalizedRx.normalizedValue;
       device.opticalTelemetrySourcePath = activeCandidate;
       device.opticalStatus =
-        normalizedRx.normalizedValue < -27.0 ? 'critical' :
-        normalizedRx.normalizedValue < -24.5 ? 'warning' : 'normal';
+        opticalStatusOf(normalizedRx.normalizedValue, await opticalLevels(device.tenantId));
 
       // Process Continuous Optical Telemetry, Deduplication, History (20 Limit), and Critical/Recovery Alerts
       await CwmpService.processOpticalTelemetryChange(
@@ -6176,6 +6163,16 @@ ${hostsOnlyElements}
         continue;
       }
       await this.finishChange(vCmd, device, outcome);
+    }
+
+    // A setting someone asked for by name is answered once exactly those names came back
+    for (const asked of await DeviceCommand.find({ deviceId: device._id, action: 'GetParameterValues', status: { $in: ['sent', 'sending'] } })) {
+      const names: string[] = (asked.parameters as any)?.parameterNames || [];
+      const got = Object.keys(rawMap);
+      if (!names.length || !names.every((n) => got.some((g) => (n.endsWith('.') ? g.startsWith(n) : g === n)))) continue;
+      asked.status = 'success';
+      asked.completedAt = new Date();
+      await asked.save();
     }
 
     // Mark SUMMON_LIVE_POLL and any telemetry polling commands as success

@@ -3,6 +3,7 @@ import { Customer } from '../models/Customer.js';
 import { Device } from '../models/Device.js';
 import { FiberGisService } from './fiberGisService.js';
 import { Incident } from '../models/Incident.js';
+import { opticalLevels } from './opticalLevels.js';
 
 export interface DiagnosisOutputContract {
   summary: string;
@@ -17,9 +18,6 @@ export interface DiagnosisOutputContract {
 }
 
 export class AiTroubleshootingService {
-  private static tokenUsageTotal = 0;
-  private static estimatedCostUsd = 0.0;
-
   /**
    * Performs an evidence-driven diagnostic investigation for a customer
    */
@@ -29,6 +27,7 @@ export class AiTroubleshootingService {
     untrustedUserComplaint = 'Slow Internet connection'
   ): Promise<DiagnosisOutputContract> {
     const tId = new Types.ObjectId(tenantId);
+    const levels = await opticalLevels(tId);
     const cId = new Types.ObjectId(customerId);
 
     // 1. Sanitize user complaint (Prompt Injection Barrier)
@@ -54,15 +53,15 @@ export class AiTroubleshootingService {
       if (device) {
         observations.push({
           source: 'DEVICE_INVENTORY',
-          fact: `Assigned ONT ${device.serialNumber} (${device.modelName || 'Standard'}) status is ${device.status} (Uptime: ${device.uptimeSeconds || 0}s).`,
-          timestamp: device.lastSeenAt || new Date(),
+          fact: `Assigned ONT ${device.serialNumber} (${device.modelName || 'model not reported'}) is ${device.status}${device.uptimeSeconds ? `, running for ${Math.round(device.uptimeSeconds / 3600)} hours` : ''}.`,
+          timestamp: device.lastInform || new Date(),
         });
 
-        if (device.currentRxPowerDbm !== undefined) {
+        if (device.currentRxPowerDbm != null) {
           observations.push({
             source: 'OPTICAL_TELEMETRY',
             fact: `Optical RX Power is ${device.currentRxPowerDbm} dBm (Optimal: -14 to -24 dBm).`,
-            timestamp: new Date(),
+            timestamp: device.lastInform || new Date(),
           });
         }
       }
@@ -73,7 +72,7 @@ export class AiTroubleshootingService {
       const trace: any = await FiberGisService.traceCustomerRoute(cId.toString());
       observations.push({
         source: 'FIBER_GIS',
-        fact: `Customer connected to ${trace?.fatBox?.name || 'Local FAT'} over ${trace?.totalDistanceMeters || 1200}m fiber route.`,
+        fact: `Customer connected to ${trace?.fatBox?.name || 'the fiber network'} ${trace?.totalDistanceMeters ? `over ${Math.round(trace.totalDistanceMeters)} m of fiber` : '(cable length not recorded)'}.`,
         timestamp: new Date(),
       });
     } catch {
@@ -101,7 +100,15 @@ export class AiTroubleshootingService {
     let required_approval = false;
     let verification_plan = 'Verify optical power normalization and subscriber speedtest.';
 
-    if (device && device.status === 'offline') {
+    if (!device) {
+      hypotheses.push({
+        cause: 'No router is linked to this customer',
+        confidence: 'HIGH',
+        rationale: 'Without a router nothing can be measured.',
+      });
+      recommended_actions.push('Link the router on the customer page, then check again.');
+      verification_plan = 'The router shows up on the customer page.';
+    } else if (device.status === 'offline') {
       hypotheses.push({
         cause: 'Customer ONT Loss of Power or Cable Disconnection',
         confidence: 'HIGH',
@@ -109,11 +116,11 @@ export class AiTroubleshootingService {
       });
       recommended_actions.push('Check physical subscriber drop wire and power supply.');
       verification_plan = 'Wait for ONT inform session and verify uptime.';
-    } else if (device && device.currentRxPowerDbm && device.currentRxPowerDbm < -27.0) {
+    } else if (device && device.currentRxPowerDbm && device.currentRxPowerDbm < levels.criticalDbm) {
       hypotheses.push({
         cause: 'High Optical Attenuation (Dirty Splice or Micro-bending)',
         confidence: 'HIGH',
-        rationale: `Measured RX Power of ${device.currentRxPowerDbm} dBm exceeds acceptable threshold of -27 dBm.`,
+        rationale: `Measured RX Power of ${device.currentRxPowerDbm} dBm is weaker than the limit of ${levels.criticalDbm} dBm.`,
       });
       recommended_actions.push('Dispatch field technician to inspect drop cable connector.');
       tool_plan.push({
@@ -125,7 +132,10 @@ export class AiTroubleshootingService {
       hypotheses.push({
         cause: 'Local Wi-Fi Congestion or Minor Interface Glitch',
         confidence: 'MEDIUM',
-        rationale: 'Optical levels and WAN are healthy; subscriber reports latency.',
+        rationale:
+          device.currentRxPowerDbm != null
+            ? 'The router is connected and its signal is good, so the cause is probably inside the home.'
+            : 'The router is connected. It has not reported its signal, so a fiber problem is still possible.',
       });
       recommended_actions.push('Run Ping diagnostic and perform soft device reboot if unresolved.');
       tool_plan.push({
@@ -141,10 +151,6 @@ export class AiTroubleshootingService {
       required_approval = true; // High-risk reboot tool planned
     }
 
-    // Update Token Metrics
-    this.tokenUsageTotal += 450;
-    this.estimatedCostUsd += 0.0009;
-
     return {
       summary: `AI Diagnosis for ${customer.fullName}: ${hypotheses[0]?.cause || 'Normal Operation'}`,
       observations,
@@ -154,7 +160,10 @@ export class AiTroubleshootingService {
       required_approval,
       tool_plan,
       verification_plan,
-      limitations: ['Wi-Fi 5G channel interference data pending background scan.'],
+      limitations: [
+        ...(device && device.currentRxPowerDbm == null ? ['The router has not reported its signal.'] : []),
+        'Worked out from saved measurements by fixed rules; Wi-Fi interference is not measured here.',
+      ],
     };
   }
 
@@ -163,9 +172,9 @@ export class AiTroubleshootingService {
    */
   static getCostUsageMetrics() {
     return {
-      totalTokensConsumed: this.tokenUsageTotal,
-      estimatedCostUsd: Number(this.estimatedCostUsd.toFixed(4)),
-      costPerThousandTokensUsd: 0.002,
+      totalTokensConsumed: 0,
+      estimatedCostUsd: 0,
+      note: 'The checks run on this server by fixed rules. No paid AI service is used.',
     };
   }
 }

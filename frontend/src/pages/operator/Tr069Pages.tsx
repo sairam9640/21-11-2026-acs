@@ -29,7 +29,7 @@ import { Badge } from '../../components/ui/Badge.js';
 import { Button } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { Card } from '../../components/ui/Card.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
 import { formatDbm } from '../../utils/format.js';
@@ -606,8 +606,10 @@ export const Tr069ParameterExplorer: React.FC = () => {
     if (!selectedId) return;
     setIsResyncing(true);
     try {
-      await api.post(`/operator/devices/${encodeURIComponent(selectedId)}/refresh-telemetry`);
+      must(await api.post(`/operator/devices/${encodeURIComponent(selectedId)}/refresh-telemetry`));
       await loadWorkspaceParams(selectedId);
+    } catch (err: any) {
+      toast.error(err.message);
     } finally {
       setIsResyncing(false);
     }

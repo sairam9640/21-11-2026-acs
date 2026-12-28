@@ -140,3 +140,5 @@ html {
   animation: fiberCutPulse 1.2s ease-in-out infinite;
 }
 
+
+.gis-plain .leaflet-container { background: #dfe1e3; }

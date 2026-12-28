@@ -1,3 +1,4 @@
+import { opticalLevels, opticalStatusOf } from './opticalLevels.js';
 import { Types } from 'mongoose';
 import { Device, IDevice } from '../models/Device.js';
 import { IncidentService } from './incidentService.js';
@@ -23,6 +24,7 @@ export class OpticalMonitoringService {
     const device = await Device.findById(deviceId);
     if (!device) throw new Error('Device not found');
 
+    const limits = await opticalLevels(device.tenantId);
     const history = device.rxPowerHistory || [];
     const baseline =
       history.length > 0
@@ -42,10 +44,10 @@ export class OpticalMonitoringService {
       trajectory = 'SUDDEN_DROP';
       alertTriggered = true;
       device.opticalStatus = 'critical';
-    } else if (newRxPowerDbm <= -27.0) {
+    } else if (newRxPowerDbm < limits.warningDbm) {
       trajectory = 'GRADUAL_DEGRADATION';
       alertTriggered = true;
-      device.opticalStatus = 'warning';
+      device.opticalStatus = opticalStatusOf(newRxPowerDbm, limits);
     } else {
       device.opticalStatus = 'normal';
     }
@@ -67,7 +69,7 @@ export class OpticalMonitoringService {
         sourceName: `${device.manufacturer} ONT (${device.serialNumber})`,
         message: `Optical ${trajectory}: Current RX Power is ${newRxPowerDbm} dBm (Baseline: ${baseline.toFixed(1)} dBm)`,
         valueRecorded: newRxPowerDbm,
-        thresholdDbm: -27.0,
+        thresholdDbm: limits.warningDbm,
       });
     }
 

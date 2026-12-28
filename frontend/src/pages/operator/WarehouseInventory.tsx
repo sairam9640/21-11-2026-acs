@@ -22,7 +22,7 @@ import { Button } from '../../components/ui/Button.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { toast } from '../../components/ui/Feedback.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
 
 export const WarehouseInventory: React.FC = () => {
   const [items, setItems] = useState<any[]>([]);
@@ -86,7 +86,7 @@ export const WarehouseInventory: React.FC = () => {
   const handleStockIn = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api.stockInWarehouse(stockInForm);
+      must(await api.stockInWarehouse(stockInForm));
       setIsStockInModalOpen(false);
       fetchWarehouseData();
     } catch (err: any) {
@@ -98,7 +98,7 @@ export const WarehouseInventory: React.FC = () => {
     e.preventDefault();
     if (!selectedItemForOut) return;
     try {
-      await api.stockOutWarehouse(selectedItemForOut._id, stockOutForm);
+      must(await api.stockOutWarehouse(selectedItemForOut._id, stockOutForm));
       setIsStockOutModalOpen(false);
       setSelectedItemForOut(null);
       fetchWarehouseData();

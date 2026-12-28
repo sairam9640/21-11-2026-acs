@@ -1,115 +1,130 @@
 import { Types } from 'mongoose';
-import { FiberNode, FiberSegment } from '../models/FiberTopology.js';
+import { Customer } from '../models/Customer.js';
+import { boxOfCustomer, FiberNetwork, metersBetween, Place, placeOf } from './fiberNetwork.js';
 
 export interface OtdrBreakProjection {
-  otdrTestId: string;
   measuredDistanceMeters: number;
-  estimatedLossDb: number;
-  projectedCoordinates: { lat: number; lng: number };
+  projectedCoordinates: Place;
+  /** The break is somewhere within this distance along the cable */
   uncertaintyRadiusMeters: number;
-  nearestAccessPoint: {
-    nodeId: string;
-    nodeCode: string;
-    name: string;
-    nodeType: string;
-    distanceFromBreakMeters: number;
-  };
+  cable: { id: string; code: string; name: string };
+  between: { from: string; to: string };
+  nearestAccessPoint: { nodeId: string; nodeCode: string; name: string; nodeType: string; distanceFromBreakMeters?: number };
+  notes: string[];
 }
+
+/** An OTDR reads to about 1–2 %, and cable is never pulled perfectly straight along the drawn line. */
+const RELATIVE_ERROR = 0.02;
+
+const pointAlong = (line: Place[], share: number): Place => {
+  const lengths = line.slice(1).map((p, i) => metersBetween(line[i], p));
+  let left = lengths.reduce((a, b) => a + b, 0) * Math.min(1, Math.max(0, share));
+  for (let i = 0; i < lengths.length; i++) {
+    if (left <= lengths[i] || i === lengths.length - 1) {
+      const r = lengths[i] ? Math.min(1, left / lengths[i]) : 0;
+      return { lat: line[i].lat + (line[i + 1].lat - line[i].lat) * r, lng: line[i].lng + (line[i + 1].lng - line[i].lng) * r };
+    }
+    left -= lengths[i];
+  }
+  return line[line.length - 1];
+};
 
 export class OtdrLocalizationService {
   /**
-   * Projects an OTDR measured break distance along a modeled fiber route
+   * Puts the distance an OTDR shows on the map. It walks along the cables from the start towards the end
+   * box, because fibre length, coils and bends make the straight distance on a map useless.
    */
   static async localizeFiberBreak({
     tenantId,
     startNodeId,
+    endNodeId,
+    customerId,
     measuredDistanceMeters,
-    estimatedLossDb = 18.5,
   }: {
     tenantId: Types.ObjectId | string;
+    /** A box, or the OLT when the test is made at the office */
     startNodeId: Types.ObjectId | string;
+    endNodeId?: Types.ObjectId | string;
+    customerId?: Types.ObjectId | string;
     measuredDistanceMeters: number;
-    estimatedLossDb?: number;
   }): Promise<OtdrBreakProjection> {
-    const tId = new Types.ObjectId(tenantId);
-    const sId = new Types.ObjectId(startNodeId);
-    const otdrTestId = `otdr_${Date.now()}`;
+    const tId = new Types.ObjectId(String(tenantId));
+    const measured = Number(measuredDistanceMeters);
+    if (!(measured > 0)) throw new Error('Enter the distance shown by the OTDR, in metres.');
+    const network = await FiberNetwork.load(tId);
+    const start = String(startNodeId);
+    if (!network.nodes.has(start) && !network.olts.has(start)) throw new Error('Choose where the OTDR was connected.');
 
-    const startNode = await FiberNode.findOne({ _id: sId, tenantId: tId });
-    if (!startNode) {
-      throw new Error('Start OLT / Fiber node not found within tenant context');
+    let end = endNodeId ? String(endNodeId) : '';
+    if (!end && customerId) {
+      const customer = await Customer.findOne({ _id: customerId, tenantId: tId }).lean();
+      end = boxOfCustomer(customer);
+      if (!end) throw new Error('This customer is not linked to a FAT box yet.');
+    }
+    if (!end) {
+      // Without an end point there must be only one way to go
+      let at = start;
+      const first = [...network.nodes.values()].filter((n) => !n.upstreamNodeId && [String(n.oltId), String(network.pons.get(String(n.ponPortId))?.oltId)].includes(start));
+      let next = network.olts.has(start) ? first.map((n) => String(n._id)) : network.children.get(start) || [];
+      while (next.length === 1) {
+        at = next[0];
+        next = network.children.get(at) || [];
+      }
+      if (next.length > 1) throw new Error('The fibre divides here. Also choose the box the line goes to.');
+      end = at;
     }
 
-    // Find nearest modeled downstream node for access point reference
-    const downstreamNodes = await FiberNode.find({ tenantId: tId, upstreamNodeId: sId });
-    const refNode: any = downstreamNodes[0] || startNode;
-    const start: any = startNode;
+    const steps = network.pathUp(end).steps;
+    const from = steps.findIndex((s) => String(s.node._id) === start);
+    if (from < 0 && !network.olts.has(start)) throw new Error('That box is not on the line below the starting point.');
+    const line = steps.slice(0, from < 0 ? undefined : from).reverse();
+    if (!line.length) throw new Error('No cable is recorded below this point.');
 
-    // Interpolate along real FiberSegment polyline coordinates when available
-    const segments = await FiberSegment.find({ tenantId: tId, fromNodeId: sId }).lean();
-    const primarySeg: any = segments[0];
-    const poly: Array<{ lat: number; lng: number }> = Array.isArray(primarySeg?.coordinates) ? primarySeg.coordinates : [];
-
-    let projectedCoordinates: { lat: number; lng: number };
-    let uncertaintyRadiusMeters = 25.0;
-
-    if (poly.length >= 2) {
-      const haversineMeters = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
-        const R = 6371000;
-        const dLat = ((b.lat - a.lat) * Math.PI) / 180;
-        const dLng = ((b.lng - a.lng) * Math.PI) / 180;
-        const s1 = Math.sin(dLat / 2);
-        const s2 = Math.sin(dLng / 2);
-        const c = s1 * s1 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * s2 * s2;
-        return 2 * R * Math.atan2(Math.sqrt(c), Math.sqrt(1 - c));
-      };
-
-      let remaining = Math.max(0, measuredDistanceMeters);
-      let chosen = poly[poly.length - 1];
-      for (let i = 0; i < poly.length - 1; i++) {
-        const segLen = haversineMeters(poly[i], poly[i + 1]);
-        if (segLen > 0 && remaining <= segLen) {
-          const ratio = remaining / segLen;
-          chosen = {
-            lat: poly[i].lat + (poly[i + 1].lat - poly[i].lat) * ratio,
-            lng: poly[i].lng + (poly[i + 1].lng - poly[i].lng) * ratio,
-          };
-          uncertaintyRadiusMeters = 10.0;
-          break;
+    const notes: string[] = [];
+    let left = measured;
+    let above: any = network.nodes.get(start) || network.olts.get(start);
+    for (let i = 0; i < line.length; i++) {
+      const { node, cable } = line[i];
+      if (!cable) throw new Error(`Draw the cable between ${above.name} and ${node.name} first.`);
+      const ends = [placeOf(above), placeOf(node)];
+      let shape: Place[] = (cable.coordinates || []).map((p: any) => ({ lat: Number(p.lat), lng: Number(p.lng) }));
+      if (shape.length < 2) {
+        if (!ends[0] || !ends[1]) throw new Error(`Draw cable ${cable.cableCode} on the map first.`);
+        shape = [ends[0], ends[1]];
+        notes.push(`Cable ${cable.cableCode} is not drawn, so a straight line is used.`);
+      } else if (ends[0] && metersBetween(shape[0], ends[0]) > metersBetween(shape[shape.length - 1], ends[0])) {
+        shape = [...shape].reverse();
+      }
+      const drawn = shape.slice(1).reduce((sum, p, k) => sum + metersBetween(shape[k], p), 0);
+      const length = Number(cable.lengthMeters) || drawn;
+      const slack = Number(node.slackMeters) || 0;
+      if (left <= length + slack || i === line.length - 1) {
+        const beyond = left - length - slack;
+        if (beyond > Math.max(50, measured * 0.05)) {
+          throw new Error(`The recorded cables end ${Math.round(beyond)} m before this distance. Check the cable lengths.`);
         }
-        remaining -= segLen;
+        const at = pointAlong(shape, length ? left / length : 0);
+        const near = left < length / 2 && placeOf(above) ? above : node;
+        const nearPlace = placeOf(near);
+        return {
+          measuredDistanceMeters: measured,
+          projectedCoordinates: { lat: Number(at.lat.toFixed(6)), lng: Number(at.lng.toFixed(6)) },
+          uncertaintyRadiusMeters: Math.round(Math.max(10, measured * RELATIVE_ERROR + Math.abs(length - drawn) / 2)),
+          cable: { id: String(cable._id), code: cable.cableCode, name: cable.name },
+          between: { from: above.name, to: node.name },
+          nearestAccessPoint: {
+            nodeId: String(near._id),
+            nodeCode: near.nodeCode || near.code,
+            name: near.name,
+            nodeType: near.type || 'OLT',
+            distanceFromBreakMeters: nearPlace ? Math.round(metersBetween(nearPlace, at)) : undefined,
+          },
+          notes,
+        };
       }
-      projectedCoordinates = {
-        lat: Number(chosen.lat.toFixed(6)),
-        lng: Number(chosen.lng.toFixed(6)),
-      };
-    } else {
-      const startLat = start.location?.lat || start.coordinates?.lat;
-      const startLng = start.location?.lng || start.coordinates?.lng;
-      if (!startLat || !startLng) {
-        throw new Error('Set the map location of this fiber node, or draw its cable route, before locating a break');
-      }
-      const latOffset = (measuredDistanceMeters / 111000) * 0.707;
-      const lngOffset = (measuredDistanceMeters / (111000 * Math.cos(startLat * (Math.PI / 180)))) * 0.707;
-      projectedCoordinates = {
-        lat: Number((startLat + latOffset).toFixed(6)),
-        lng: Number((startLng + lngOffset).toFixed(6)),
-      };
+      left -= length + slack;
+      above = node;
     }
-
-    return {
-      otdrTestId,
-      measuredDistanceMeters,
-      estimatedLossDb,
-      projectedCoordinates,
-      uncertaintyRadiusMeters,
-      nearestAccessPoint: {
-        nodeId: refNode._id.toString(),
-        nodeCode: refNode.nodeCode || 'NODE-01',
-        name: refNode.name || 'Fiber Node',
-        nodeType: refNode.nodeType || 'FAT_NAP_BOX',
-        distanceFromBreakMeters: 45.0,
-      },
-    };
+    throw new Error('The break could not be placed.');
   }
 }

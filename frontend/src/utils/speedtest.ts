@@ -21,6 +21,7 @@ export interface SpeedResult {
   downloadMbps: number;
   uploadMbps: number;
   uploadIncomplete: boolean;
+  serverName: string;
 }
 
 const WARM_UP_MS = 2000;
@@ -127,12 +128,43 @@ function randomBlob(size: number): Blob {
   return new Blob(Array(Math.max(1, Math.round(size / MB))).fill(part), { type: 'application/octet-stream' });
 }
 
-export async function runSpeedTest(origin: string, signal: AbortSignal, onProgress: (p: SpeedProgress) => void): Promise<SpeedResult> {
+export interface SpeedServer {
+  name: string;
+  /** Empty for the server this page came from */
+  url: string;
+}
+
+/** The server that answers fastest. One that does not answer is left out. */
+export async function nearestServer(servers: SpeedServer[], signal: AbortSignal): Promise<SpeedServer> {
+  if (servers.length < 2) return servers[0];
+  const times = await Promise.all(
+    servers.map(async (server) => {
+      const limit = new AbortController();
+      const stop = () => limit.abort();
+      const timer = setTimeout(stop, 4000);
+      signal.addEventListener('abort', stop, { once: true });
+      const answers: number[] = [];
+      // The first answer includes opening the connection
+      for (let i = 0; i < 4; i++) {
+        const ms = await pingOnce(server.url, limit.signal);
+        if (ms !== null && i) answers.push(ms);
+      }
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      return answers.length ? Math.min(...answers) : Infinity;
+    })
+  );
+  const best = Math.min(...times);
+  return best === Infinity ? servers[0] : servers[times.indexOf(best)];
+}
+
+export async function runSpeedTest(servers: SpeedServer[], signal: AbortSignal, onProgress: (p: SpeedProgress) => void): Promise<SpeedResult> {
   performance.setResourceTimingBufferSize?.(1000);
   performance.clearResourceTimings?.();
 
   // Delay
   onProgress({ stage: 'ping', progress: 0 });
+  const { url: origin, name: serverName } = await nearestServer(servers, signal);
   await pingOnce(origin, signal); // opens the connection
   const pings: number[] = [];
   for (let i = 0; i < 15; i++) {
@@ -237,6 +269,7 @@ export async function runSpeedTest(origin: string, signal: AbortSignal, onProgre
   );
 
   return {
+    serverName,
     pingMs: Math.round(median(pings)),
     jitterMs: Math.round(jitter(pings) * 10) / 10,
     busyPingMs: busy.length ? Math.round(median(busy)) : null,

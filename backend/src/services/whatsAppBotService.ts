@@ -2,13 +2,14 @@ import { Types } from 'mongoose';
 import { Customer } from '../models/Customer.js';
 import { Device, IConnectedClient } from '../models/Device.js';
 import { Tenant } from '../models/Tenant.js';
-import { DeviceCommand, CommandActionType } from '../models/DeviceCommand.js';
+import { CommandActionType } from '../models/DeviceCommand.js';
 import { CustomerLead } from '../models/CustomerLead.js';
 import { WhatsAppChatMessage } from '../models/WhatsAppChatMessage.js';
 import { WhatsAppBotSession, BotStep } from '../models/WhatsAppBotSession.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { WhatsAppService } from './whatsAppService.js';
 import { DeviceManagementService } from './deviceManagementService.js';
+import { nextNumber } from '../utils/sequence.js';
 
 export interface InboundMessagePayload {
   tenantId: string;
@@ -17,6 +18,9 @@ export interface InboundMessagePayload {
   messageId?: string;
   senderName?: string;
 }
+
+/** Matches the same number with or without +91, but never a number that only contains these digits. */
+const phoneEnding = (digits: string) => (digits.length >= 10 ? new RegExp(`${digits.slice(-10)}$`) : digits);
 
 export class WhatsAppBotService {
   /**
@@ -53,7 +57,7 @@ export class WhatsAppBotService {
     // 1. Look up existing Customer by phone
     const customer = await Customer.findOne({
       tenantId: tenant._id,
-      phone: { $regex: cleanPhone },
+      phone: phoneEnding(cleanPhone),
     }).populate('assignedDeviceId');
 
     // 2. Get or create Bot Session
@@ -86,7 +90,8 @@ export class WhatsAppBotService {
       customerId: customer?._id,
       direction: 'INBOUND',
       senderType: 'CUSTOMER',
-      messageText: text,
+      // The chat list is read by the office; a Wi-Fi password does not belong there
+      messageText: session.currentStep === 'AWAITING_NEW_PASSWORD' && text.length >= 8 ? '•••••••• (new Wi-Fi password)' : text,
       status: 'DELIVERED',
       sessionState: session.currentStep,
       rawPayload: { messageId, rawPhone: fromPhone },
@@ -127,7 +132,7 @@ export class WhatsAppBotService {
 
         replyText =
           `Great! Almost done. 📮\n\n` +
-          `Please provide your *6-digit Area Pincode* to verify fiber feasibility and FAT box port availability:`;
+          `Please provide your *6-digit Area Pincode* so we can check whether fiber reaches you:`;
 
         nextStep = 'LEAD_CAPTURE_PINCODE';
       } else if (session.currentStep === 'LEAD_CAPTURE_PINCODE') {
@@ -140,7 +145,7 @@ export class WhatsAppBotService {
           const pincode = pinMatch[0];
           session.tempData.pincode = pincode;
 
-          const leadNumber = `LEAD-${Date.now().toString().slice(-6)}`;
+          const leadNumber = await nextNumber(tenant._id, 'LEAD', (value) => CustomerLead.exists({ leadNumber: value }));
           const lead = await CustomerLead.create({
             tenantId: tenant._id,
             leadNumber,
@@ -173,7 +178,7 @@ export class WhatsAppBotService {
             `📋 *Lead Reference:* \`${lead.leadNumber}\`\n` +
             `📍 *Address:* ${lead.address} (${lead.pincode})\n` +
             `📞 *Contact Phone:* ${cleanPhone}\n\n` +
-            `Our local fiber technician will survey your premise and contact you within 2 hours.\n` +
+            `Our team will check whether fiber reaches your address and contact you.\n` +
             `📞 Support: ${supportPhone}\n\n` +
             `_Reply 'Hi' anytime if you have questions._`;
 
@@ -230,14 +235,14 @@ export class WhatsAppBotService {
         `👋 *Welcome back, ${customer.fullName}!* 🌐\n` +
         `*${tenantName} Self-Service Bot*\n\n` +
         `📱 *Account #:* \`${customer.accountNumber}\`\n` +
-        `📦 *Active Plan:* ${customer.servicePlan?.name || 'Broadband Plan'} (₹${customer.servicePlan?.price || 699}/mo)\n` +
+        `📦 *Active Plan:* ${customer.servicePlan?.name || 'Not set'}${customer.servicePlan?.price ? ` (₹${customer.servicePlan.price}/mo)` : ''}\n` +
         `📡 *ONT Device:* ${device?.vendor || device?.manufacturer || 'ONT'} (${devStatus}, ${rxPower})\n\n` +
         `Please choose an option by replying with the number:\n\n` +
         `1️⃣ *View Wi-Fi Name (SSID) & Password*\n` +
         `2️⃣ *Change Wi-Fi Name (SSID)*\n` +
         `3️⃣ *Change Wi-Fi Password*\n` +
         `4️⃣ *View Connected Devices*\n` +
-        `5️⃣ *Block / Unblock Device*\n` +
+        `5️⃣ *Remove a Device from Wi-Fi*\n` +
         `6️⃣ *Reboot ONT Terminal*\n\n` +
         `_Reply with 1, 2, 3, 4, 5, or 6._`;
 
@@ -246,20 +251,20 @@ export class WhatsAppBotService {
     } else if (session.currentStep === 'MAIN_MENU') {
       if (text === '1') {
         // 1. View Wi-Fi Details
-        const wifi24 = device?.wifi24 || device?.wifi24g || { ssid: 'Not Configured', password: '••••••••' };
-        const wifi5g = device?.wifi5g || { ssid: 'Not Configured', password: '••••••••' };
+        const wifi24 = device?.wifi24 || device?.wifi24g || {};
+        const wifi5g = device?.wifi5g || {};
         const pass = (wifi24.password && !/^\*+$/.test(wifi24.password.trim()))
           ? wifi24.password
           : (wifi5g.password && !/^\*+$/.test(wifi5g.password.trim()))
           ? wifi5g.password
-          : 'Protected by CPE (Masked)';
+          : 'The router does not show it';
 
         replyText =
           `📶 *Your Current Wi-Fi Configuration:*\n\n` +
           `• *2.4GHz SSID:* \`${wifi24.ssid || 'Not Configured'}\`\n` +
           `• *5GHz SSID:* \`${wifi5g.ssid || 'Not Configured'}\`\n` +
           `• *Wi-Fi Password:* \`${pass}\`\n` +
-          `• *Security Mode:* WPA2-PSK\n` +
+          (wifi24.securityMode ? `• *Security:* ${wifi24.securityMode}\n` : '') +
           `• *Optical Signal:* ${device?.currentRxPowerDbm != null ? `${device.currentRxPowerDbm} dBm` : 'Not Reported'}\n\n` +
           `👉 _Reply *2* to change Wi-Fi Name, *3* to change Password, or *Menu* for options._`;
 
@@ -276,7 +281,7 @@ export class WhatsAppBotService {
         // 3. Change Wi-Fi Password (Prompt)
         replyText =
           `🔑 *Change Wi-Fi Password*\n\n` +
-          `Please reply with your *New Wi-Fi Password* (minimum 8 characters):\n\n` +
+          `Please reply with your *New Wi-Fi Password* (8 to 63 characters):\n\n` +
           `_Example: SecretPass@2026_`;
 
         nextStep = 'AWAITING_NEW_PASSWORD';
@@ -292,84 +297,40 @@ export class WhatsAppBotService {
         } else {
           let clientListStr = '';
           clients.forEach((c, idx) => {
-            const statusIcon = c.isBlocked ? '🚫 (Blocked)' : '🟢 (Active)';
+            const statusIcon = c.connected === false ? '⚪ (Not connected now)' : '🟢 (Connected)';
             clientListStr += `${idx + 1}. *${c.hostname}* (${c.ip || 'DHCP'})\n   └ Band: ${c.interfaceType} • MAC: \`${c.mac}\` ${statusIcon}\n`;
           });
 
           replyText =
             `📱 *Connected Devices (${clients.length} Devices Found):*\n\n` +
             `${clientListStr}\n` +
-            `👉 _Reply *5* to Block or Unblock a device, or *Menu* for options._`;
+            `👉 _Reply *5* to remove a device, or *Menu* for options._`;
         }
 
         nextStep = 'MAIN_MENU';
       } else if (text === '5') {
-        // 5. Block / Unblock Device Prompt
-        const clients: IConnectedClient[] = device?.connectedClients || [];
+        // 5. A router cannot shut out one device from here; a new password removes everyone who should not have it
+        replyText =
+          `🔑 *Remove a Device from Your Wi-Fi*\n\n` +
+          `To remove a device, change your Wi-Fi password. Every device then needs the new password, so give it only to people you trust.\n\n` +
+          `Please reply with your *New Wi-Fi Password* (8 to 63 characters), or *Menu* to go back.`;
 
-        if (clients.length === 0) {
-          replyText =
-            `🚫 *Block / Unblock Device:*\n\n` +
-            `No registered client devices found on your router.\n` +
-            `You can reply with the exact *MAC Address* (e.g. \`CC:F7:35:91:19:9D\`) to block it directly.\n\n` +
-            `_Reply *Menu* to return._`;
-        } else {
-          let optionsStr = '';
-          clients.forEach((c, idx) => {
-            const action = c.isBlocked ? 'Unblock' : 'Block';
-            optionsStr += `• Reply *${idx + 1}* to ${action} *${c.hostname}* (\`${c.mac}\`)\n`;
-          });
-
-          replyText =
-            `🚫 *Block / Unblock Client Device:*\n\n` +
-            `${optionsStr}\n` +
-            `Or reply with the exact *MAC Address* (e.g. \`CC:F7:35:91:19:9D\`).\n` +
-            `_Reply *Menu* to cancel._`;
-        }
-
-        session.tempData.clientList = clients.map((c) => ({ mac: c.mac, hostname: c.hostname, isBlocked: c.isBlocked }));
-        nextStep = 'AWAITING_BLOCK_DEVICE';
+        nextStep = 'AWAITING_NEW_PASSWORD';
       } else if (text === '6') {
         // 6. Reboot ONT Terminal
         if (!device) {
           replyText = `⚠️ No ONT hardware bound to your account. Please contact ${supportPhone}.`;
           nextStep = 'MAIN_MENU';
         } else {
-          // Dispatch TR-069 Reboot Command
-          await DeviceCommand.create({
-            tenantId: tenant._id,
-            deviceId: device._id,
-            customerId: customer._id,
-            action: 'REBOOT_DEVICE',
-            parameters: { reason: 'Customer WhatsApp Self-Service Reboot' },
-            status: 'queued',
-            requestedBy: {
-              userId: new Types.ObjectId(),
-              role: 'customer_self_service',
-              email: cleanPhone,
-            },
-          });
-
-          await AuditLog.create({
-            tenantId: tenant._id,
-            actorId: new Types.ObjectId(),
-            actorEmail: `${cleanPhone}@whatsapp.customer`,
-            actorRole: 'customer',
-            action: 'CUSTOMER_WHATSAPP_ONT_REBOOT',
-            targetResource: 'Device',
-            targetId: device._id.toString(),
-            targetIdentifier: device.serialNumber,
-            correlationId: `reboot_wa_${Date.now()}`,
-            result: 'SUCCESS',
-            timestamp: new Date(),
-          }).catch(() => {});
-
-          replyText =
-            `🔄 *Remote ONT Reboot Command Dispatched!* ⚡\n\n` +
-            `Device Serial: \`${device.serialNumber}\`\n` +
-            `Protocol: TR-069 CWMP RPC\n\n` +
-            `Your Optical Network Terminal is now rebooting and will reconnect in approximately *60 to 90 seconds*.\n\n` +
-            `_Reply *Menu* anytime for self-service options._`;
+          const problem = await this.sendToRouter(tenant, customer, device, cleanPhone, 'REBOOT_DEVICE', { reason: 'Asked by the customer on WhatsApp' });
+          replyText = problem
+            ? `⚠️ The restart could not be sent: ${problem}\n\nPlease call ${supportPhone}.`
+            : `🔄 *Restart sent to your router* ⚡\n\n` +
+              `Router: \`${device.serialNumber}\`\n\n` +
+              (device.status === 'online'
+                ? `Your internet will stop for about two minutes while it restarts.\n\n`
+                : `Your router is not connected to us right now. It will restart when it connects again.\n\n`) +
+              `_Reply *Menu* anytime for options._`;
 
           nextStep = 'MAIN_MENU';
         }
@@ -380,7 +341,7 @@ export class WhatsAppBotService {
           `2️⃣ *Change Wi-Fi Name*\n` +
           `3️⃣ *Change Wi-Fi Password*\n` +
           `4️⃣ *View Connected Devices*\n` +
-          `5️⃣ *Block / Unblock Device*\n` +
+          `5️⃣ *Remove a Device from Wi-Fi*\n` +
           `6️⃣ *Reboot ONT*\n\n` +
           `_Reply with 1, 2, 3, 4, 5, or 6._`;
         nextStep = 'MAIN_MENU';
@@ -388,150 +349,41 @@ export class WhatsAppBotService {
     } else if (session.currentStep === 'AWAITING_NEW_SSID') {
       const newSsid = text;
       if (newSsid.length < 3 || newSsid.length > 32) {
-        replyText = `⚠️ Wi-Fi Name must be between 3 and 32 characters. Please enter a valid SSID:`;
+        replyText = `⚠️ Wi-Fi Name must be between 3 and 32 characters. Please enter a valid name:`;
         nextStep = 'AWAITING_NEW_SSID';
       } else {
-        if (device) {
-          await DeviceManagementService.queueAndExecuteCommand({
-            tenantId: tenant._id.toString(),
-            deviceId: device._id,
-            action: 'SET_WIFI_CONFIG',
-            parameters: {
-              ssid: newSsid,
-              ssid5g: `${newSsid}_5G`,
-              wifi24: { ssid: newSsid },
-              wifi5g: { ssid: `${newSsid}_5G` },
-            },
-            user: {
-              id: customer._id.toString(),
-              role: 'customer_self_service',
-              email: `${cleanPhone}@whatsapp.customer`,
-            },
-            correlationId: `wa_ssid_${Date.now()}`,
-          });
-        }
-
-        await AuditLog.create({
-          tenantId: tenant._id,
-          actorId: new Types.ObjectId(),
-          actorEmail: `${cleanPhone}@whatsapp.customer`,
-          actorRole: 'customer',
-          action: 'CUSTOMER_WHATSAPP_WIFI_NAME_CHANGED',
-          targetResource: 'Customer',
-          targetId: customer._id.toString(),
-          targetIdentifier: customer.accountNumber,
-          correlationId: `wifi_name_wa_${Date.now()}`,
-          result: 'SUCCESS',
-          timestamp: new Date(),
-        }).catch(() => {});
-
-        replyText =
-          `✅ *Wi-Fi Name Successfully Updated!* 🎉\n\n` +
-          `• *2.4GHz SSID:* \`${newSsid}\`\n` +
-          `• *5GHz SSID:* \`${newSsid}_5G\`\n\n` +
-          `TR-069 configuration push dispatched to your ONT. Your devices can now connect to *${newSsid}*.\n\n` +
-          `_Reply *Menu* for other options._`;
-
+        // Keep the customer's own habit: the same name on both, or 5G with an ending. No 5G, no 5G name.
+        const old24 = String(device?.wifi24?.ssid || '');
+        const old5 = String(device?.wifi5g?.ssid || '');
+        const new5 = !old5 ? '' : old5 === old24 ? newSsid : `${newSsid.slice(0, 29)}_5G`;
+        const problem = await this.sendToRouter(tenant, customer, device, cleanPhone, 'SET_WIFI_CONFIG', {
+          wifi24: { ssid: newSsid },
+          ...(new5 ? { wifi5g: { ssid: new5 } } : {}),
+        });
+        replyText = problem
+          ? `⚠️ The Wi-Fi name was not changed: ${problem}\n\nPlease call ${supportPhone}.`
+          : `📤 *New Wi-Fi name sent to your router*\n\n` +
+            `• *2.4GHz:* \`${newSsid}\`\n` +
+            (new5 ? `• *5GHz:* \`${new5}\`\n` : '') +
+            `\nIt usually changes within a few minutes. Your devices will then need to connect to the new name.\n\n` +
+            `_Reply *Menu* for other options._`;
         nextStep = 'MAIN_MENU';
       }
     } else if (session.currentStep === 'AWAITING_NEW_PASSWORD') {
       const newPass = text;
-      if (newPass.length < 8) {
-        replyText = `⚠️ Wi-Fi Password must be at least 8 characters long. Please enter a stronger password:`;
+      if (newPass.length < 8 || newPass.length > 63) {
+        replyText = `⚠️ Wi-Fi Password must be 8 to 63 characters long. Please enter another password:`;
         nextStep = 'AWAITING_NEW_PASSWORD';
       } else {
-        if (device) {
-          await DeviceManagementService.queueAndExecuteCommand({
-            tenantId: tenant._id.toString(),
-            deviceId: device._id,
-            action: 'SET_WIFI_CONFIG',
-            parameters: {
-              password: newPass,
-              wifi24: { password: newPass },
-              wifi5g: { password: newPass },
-            },
-            user: {
-              id: customer._id.toString(),
-              role: 'customer_self_service',
-              email: `${cleanPhone}@whatsapp.customer`,
-            },
-            correlationId: `wa_pwd_${Date.now()}`,
-          });
-        }
-
-        await AuditLog.create({
-          tenantId: tenant._id,
-          actorId: new Types.ObjectId(),
-          actorEmail: `${cleanPhone}@whatsapp.customer`,
-          actorRole: 'customer',
-          action: 'CUSTOMER_WHATSAPP_WIFI_PASS_CHANGED',
-          targetResource: 'Customer',
-          targetId: customer._id.toString(),
-          targetIdentifier: customer.accountNumber,
-          correlationId: `wifi_pass_wa_${Date.now()}`,
-          result: 'SUCCESS',
-          timestamp: new Date(),
-        }).catch(() => {});
-
-        replyText =
-          `✅ *Wi-Fi Password Successfully Updated!* 🔐\n\n` +
-          `New Password: \`${newPass}\`\n\n` +
-          `Your ONT is applying the security configuration via TR-069. Please reconnect your devices with this new password.\n\n` +
-          `_Reply *Menu* for other options._`;
-
-        nextStep = 'MAIN_MENU';
-      }
-    } else if (session.currentStep === 'AWAITING_BLOCK_DEVICE') {
-      const clientList: any[] = session.tempData.clientList || [];
-      const num = parseInt(text, 10);
-      let targetClient: any = null;
-
-      if (!isNaN(num) && num >= 1 && num <= clientList.length) {
-        targetClient = clientList[num - 1];
-      } else {
-        targetClient = clientList.find((c) => c.mac.toLowerCase() === text.toLowerCase());
-      }
-
-      if (!targetClient) {
-        replyText = `⚠️ Device not found. Please reply with a valid number from the list (1 to ${clientList.length}) or exact MAC address, or reply *Menu* to return:`;
-        nextStep = 'AWAITING_BLOCK_DEVICE';
-      } else {
-        const newBlockedState = !targetClient.isBlocked;
-        targetClient.isBlocked = newBlockedState;
-
-        if (device) {
-          await Device.updateOne(
-            { _id: device._id, 'connectedClients.mac': targetClient.mac },
-            { $set: { 'connectedClients.$.isBlocked': newBlockedState } }
-          );
-        }
-
-        // Dispatch TR-069 Command
-        if (device) {
-          await DeviceCommand.create({
-            tenantId: tenant._id,
-            deviceId: device._id,
-            customerId: customer._id,
-            action: newBlockedState ? 'BLOCK_CLIENT' : 'UNBLOCK_CLIENT',
-            parameters: { macAddress: targetClient.mac, hostname: targetClient.hostname },
-            status: 'queued',
-            requestedBy: {
-              userId: new Types.ObjectId(),
-              role: 'customer_self_service',
-              email: cleanPhone,
-            },
-          });
-        }
-
-        const actionWord = newBlockedState ? 'Blocked 🚫' : 'Unblocked 🟢';
-        replyText =
-          `✅ *Device ${actionWord}!* \n\n` +
-          `• Device: *${targetClient.hostname}*\n` +
-          `• MAC: \`${targetClient.mac}\`\n` +
-          `• Status: ${newBlockedState ? 'Blocked from accessing Wi-Fi' : 'Allowed to connect'}\n\n` +
-          `TR-069 access rule applied to your ONT.\n\n` +
-          `_Reply *Menu* for other options._`;
-
+        const problem = await this.sendToRouter(tenant, customer, device, cleanPhone, 'SET_WIFI_CONFIG', {
+          wifi24: { password: newPass },
+          ...(device?.wifi5g?.ssid ? { wifi5g: { password: newPass } } : {}),
+        });
+        replyText = problem
+          ? `⚠️ The Wi-Fi password was not changed: ${problem}\n\nPlease call ${supportPhone}.`
+          : `📤 *New Wi-Fi password sent to your router* 🔐\n\n` +
+            `It usually changes within a few minutes. Then connect your devices again with the new password.\n\n` +
+            `_Reply *Menu* for other options._`;
         nextStep = 'MAIN_MENU';
       }
     } else {
@@ -556,6 +408,31 @@ export class WhatsAppBotService {
     };
   }
 
+  /** Sends one change to the customer's router. Returns why it was not possible, or null. */
+  private static async sendToRouter(
+    tenant: any,
+    customer: any,
+    device: any,
+    phone: string,
+    action: CommandActionType,
+    parameters: Record<string, any>
+  ): Promise<string | null> {
+    if (!device) return 'no router is linked to your account.';
+    try {
+      await DeviceManagementService.queueAndExecuteCommand({
+        tenantId: tenant._id.toString(),
+        deviceId: device._id,
+        action,
+        parameters,
+        user: { id: customer._id.toString(), role: 'customer_self_service', email: `${phone}@whatsapp.customer` },
+        correlationId: `wa_${Date.now()}`,
+      });
+      return null;
+    } catch (err: any) {
+      return err.message;
+    }
+  }
+
   /**
    * Helper to send & log outbound message
    */
@@ -567,6 +444,7 @@ export class WhatsAppBotService {
     sessionState?: string
   ) {
     try {
+      const sent = await WhatsAppService.sendTenantCustomerNotification(tenantId.toString(), phone, messageText).catch(() => null);
       await WhatsAppChatMessage.create({
         tenantId,
         phone,
@@ -574,14 +452,11 @@ export class WhatsAppBotService {
         customerId,
         direction: 'OUTBOUND',
         senderType: 'BOT',
-        messageText,
-        status: 'DELIVERED',
+        messageText: messageText.replace(/(Password:\* `)[^`]+/g, '$1••••••••'),
+        status: sent?.success ? 'SENT' : 'FAILED',
         sessionState,
         timestamp: new Date(),
       });
-
-      // Dispatch via WhatsApp socket if available
-      await WhatsAppService.sendTenantCustomerNotification(tenantId.toString(), phone, messageText).catch(() => {});
     } catch (err: any) {
       console.error('[WhatsAppBotService] Error logging bot reply:', err.message);
     }
@@ -602,7 +477,7 @@ export class WhatsAppBotService {
 
     const customer = await Customer.findOne({
       tenantId: tenant._id,
-      phone: { $regex: cleanPhone },
+      phone: phoneEnding(cleanPhone),
     });
 
     const lead = !customer ? await CustomerLead.findOne({ tenantId: tenant._id, phone: cleanPhone }) : null;
@@ -616,7 +491,7 @@ export class WhatsAppBotService {
       direction: 'OUTBOUND',
       senderType: 'OPERATOR',
       messageText,
-      status: 'SENT',
+      status: 'FAILED',
       timestamp: new Date(),
     });
 
@@ -626,7 +501,7 @@ export class WhatsAppBotService {
     });
 
     if (sendRes?.success) {
-      chatMsg.status = 'DELIVERED';
+      chatMsg.status = 'SENT';
       await chatMsg.save().catch(() => {});
     }
 
@@ -676,7 +551,7 @@ export class WhatsAppBotService {
     const enriched = await Promise.all(
       threads.map(async (th) => {
         const phone = th._id;
-        const customer = await Customer.findOne({ tenantId: tId, phone: { $regex: phone } }).populate('assignedDeviceId');
+        const customer = await Customer.findOne({ tenantId: tId, phone: phoneEnding(phone) }).populate('assignedDeviceId');
         const lead = !customer ? await CustomerLead.findOne({ tenantId: tId, phone }) : null;
 
         return {
@@ -728,7 +603,7 @@ export class WhatsAppBotService {
 
     const customer = await Customer.findOne({
       tenantId: new Types.ObjectId(tenantId),
-      phone: { $regex: cleanPhone },
+      phone: phoneEnding(cleanPhone),
     }).populate('assignedDeviceId');
 
     const lead = !customer ? await CustomerLead.findOne({ tenantId: new Types.ObjectId(tenantId), phone: cleanPhone }) : null;
@@ -756,39 +631,44 @@ export class WhatsAppBotService {
   static async convertLeadToCustomer(
     tenantId: string,
     leadId: string,
-    payload: { planName: string; planPrice: number; actor: { id: string; email: string } }
+    payload: { planName: string; planPrice: number; plan?: any; actor: { id: string; email: string } }
   ) {
-    const lead = await CustomerLead.findById(leadId);
+    const lead = await CustomerLead.findOne({ _id: leadId, tenantId: new Types.ObjectId(tenantId) });
     if (!lead) throw new Error('Lead not found');
+    if (lead.status === 'CONVERTED') throw new Error('This lead is already a customer');
 
+    const accountNumber = await nextNumber(lead.tenantId, 'CUST', (value) => Customer.exists({ tenantId: lead.tenantId, accountNumber: value }));
+    const { plan } = payload;
+    const speed = Number(plan?.downloadSpeedMbps) || 0;
+    const endDate = new Date(Date.now() + (Number(plan?.billingCycleDays) || 30) * 86400000);
     const newCustomer = await Customer.create({
       tenantId: lead.tenantId,
-      accountNumber: `ACC-${Date.now().toString().slice(-6)}`,
-      serviceId: `SRV-${Date.now().toString().slice(-5)}`,
+      accountNumber,
+      serviceId: accountNumber.replace('CUST', 'SRV'),
       fullName: lead.fullName,
       phone: lead.phone,
-      email: lead.email || `${lead.phone}@isp.customer`,
+      email: lead.email || undefined,
       address: {
-        door: 'Premise',
-        building: 'Residential',
         street: lead.address,
-        area: lead.address,
-        city: 'Local City',
         pincode: lead.pincode,
-        state: 'State',
       },
       servicePlan: {
         name: payload.planName,
+        ...(plan?._id ? { planId: String(plan._id) } : {}),
         price: payload.planPrice,
+        monthlyFee: payload.planPrice,
+        downloadSpeedMbps: speed,
+        uploadSpeedMbps: Number(plan?.uploadSpeedMbps) || speed,
+        dataLimitGb: Number(plan?.dataLimitGb) || 0,
         startDate: new Date(),
-        endDate: new Date(Date.now() + 30 * 86400000),
+        endDate,
+        renewalDate: endDate,
         status: 'active',
-        billingStatus: 'paid',
+        billingStatus: 'pending',
       },
       status: 'active',
       kyc: {
-        documentType: 'aadhaar',
-        status: 'verified',
+        status: 'pending',
       },
     });
 

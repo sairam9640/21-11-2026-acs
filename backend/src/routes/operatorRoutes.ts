@@ -1,3 +1,7 @@
+import { radiusRouter } from './radiusRoutes.js';
+import { billingSettings, InvoiceService, sendInvoiceFile } from '../services/invoiceService.js';
+import { Invoice } from '../models/Invoice.js';
+import { giveRouterToIsp } from '../services/routerIntake.js';
 import http from 'http';
 import { runServerCheck } from '../services/serverCheck.js';
 import { RouterDiagnostics, normalizeRouterTest, cleanHost } from '../services/routerDiagnostics.js';
@@ -38,24 +42,34 @@ import { summarizeTargetPorts } from '../services/snmpService.js';
 import { CustomerService } from '../services/customerService.js';
 import { DeviceManagementService } from '../services/deviceManagementService.js';
 import { FiberGisService } from '../services/fiberGisService.js';
+import { assertOltFree, assertPonFree, boxDetails, linkCustomerToBox, removeFiberCable, removeFiberNode, saveFiberCable, saveFiberNode } from '../services/fiberPlant.js';
 import { GisAutoDiscoveryService } from '../services/gisAutoDiscoveryService.js';
 import { IncidentService } from '../services/incidentService.js';
 import { AICommandService } from '../services/aiCommandService.js';
 import { ReportService } from '../services/reportService.js';
-import { ApprovalPolicy, ApprovalRequest } from '../models/ApprovalPolicy.js';
+import { ApprovalRequest } from '../models/ApprovalPolicy.js';
 import { AutomationRule, AutomationLog } from '../models/AutomationRule.js';
 import { InventoryItem } from '../models/InventoryItem.js';
 import { ApprovalPolicyService } from '../services/approvalPolicyService.js';
+import { SignalHistory } from '../services/signalHistory.js';
 import { OpticalMonitoringService } from '../services/opticalMonitoringService.js';
-import { AutomationEngineService } from '../services/automationEngineService.js';
+import { cleanRule } from '../services/automationEngineService.js';
 import { MessagingService } from '../services/messagingService.js';
 import { recordAuditLog } from '../middleware/audit.js';
+import { planProblem } from '../services/tenantLifecycle.js';
+import { STAFF_ROLES } from '../middleware/rbac.js';
+import { approvalGate } from '../middleware/approvalGate.js';
+import { nextNumber } from '../utils/sequence.js';
+import { DEFAULT_LEVELS, forgetOpticalLevels, opticalLevels } from '../services/opticalLevels.js';
+import { ApprovalPolicy as ApprovalPolicyModel } from '../models/ApprovalPolicy.js';
 import { readSystemMetrics } from '../utils/systemMetrics.js';
 import { DataMigrationService } from '../services/dataMigrationService.js';
 import { DeviceLabService } from '../services/deviceLabService.js';
 import { RunbookService } from '../services/runbookService.js';
 import { ReconciliationEngineService } from '../services/reconciliationEngineService.js';
 import { NetworkHealthService } from '../services/networkHealthService.js';
+import { NetworkAlarm } from '../models/NetworkAlarm.js';
+import { NetworkAlarms } from '../services/networkAlarms.js';
 import { OpticalBudgetService } from '../services/opticalBudgetService.js';
 import { OtdrLocalizationService } from '../services/otdrLocalizationService.js';
 import { TopologyValidationService } from '../services/topologyValidationService.js';
@@ -80,6 +94,7 @@ import { findProblems } from '../services/problemFinder.js';
 import { connectionBase, toRouterValues, voiceRoot, voiceSettings, wanSettings, withoutSecrets } from '../services/routerSettings.js';
 
 export const operatorRouter = Router();
+const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 // Apply Operator Security Boundary & Tenant Enforcement
 operatorRouter.use(authenticateToken);
@@ -87,6 +102,8 @@ operatorRouter.use(requireTenant);
 operatorRouter.use(requireRole(['operator_admin', 'noc_operator', 'fiber_planner', 'accountant', 'support_agent', 'technician']));
 operatorRouter.use(enforceOperatorAccess);
 operatorRouter.use(enforceTenantOwnership);
+operatorRouter.use(approvalGate);
+operatorRouter.use('/radius', radiusRouter);
 
 /**
  * Evaluates live TR-069 ONT liveness respecting the router's actual PeriodicInformInterval
@@ -123,37 +140,13 @@ async function claimPendingDevice(pending: any, tenant: any, req: AuthenticatedR
   const takenError = 'This device belongs to another operator. Ask the platform administrator to move it.';
   if (pending.mappedTenantId && String(pending.mappedTenantId) !== tenantId) return { error: takenError };
 
-  let device: any = await Device.findOne({ serialNumber: pending.serialNumber });
-  if (device && String(device.tenantId) !== tenantId) return { error: takenError };
-
-  if (!device) {
-    device = await Device.create({
-      tenantId: tenant._id,
-      deviceIdStr: `dev_${Date.now()}_${pending.serialNumber.slice(-6)}`,
-      serialNumber: pending.serialNumber,
-      macAddress: pending.macAddress || `UNKNOWN-${pending.serialNumber}`,
-      manufacturer: pending.manufacturer || 'Unknown',
-      modelName: pending.productClass || 'Unknown',
-      hardwareVersion: pending.hardwareVersion || '',
-      softwareVersion: pending.softwareVersion || '',
-      protocol: 'TR-069',
-      status: 'online',
-      lastInform: pending.lastSeenAt || new Date(),
-      ipAddress: pending.clientIp,
-      externalIpAddress: pending.clientIp,
-      assigned: false,
-      rawParameters: {},
-      ...(pending.wifi24?.ssid ? { wifi24: pending.toObject().wifi24 } : {}),
-      ...(pending.wifi5g?.ssid ? { wifi5g: pending.toObject().wifi5g } : {}),
-    } as any);
+  const known: any = await Device.findOne({ serialNumber: pending.serialNumber }).select('tenantId').lean();
+  if (known && String(known.tenantId) !== tenantId) return { error: takenError };
+  if (!known) {
+    const full = await planProblem(tenant._id, 'devices');
+    if (full) return { error: full };
   }
-
-  pending.status = 'MAPPED';
-  pending.mappedTenantId = tenant._id;
-  pending.mappedTenantSlug = tenant.slug;
-  pending.mappedBy = req.user?.id;
-  pending.mappedAt = new Date();
-  await pending.save();
+  const { device } = await giveRouterToIsp(pending, tenant, req.user!.id);
 
   await recordAuditLog({
     tenantId,
@@ -391,10 +384,10 @@ function extractLiveWifiSummary(device: any, band: '2.4GHz' | '5GHz'): {
     candidates.push({
       instance: idx,
       ssid: ssidStr || storedBand?.ssid || '',
-      channel: !isNaN(chanParsed) ? chanParsed : (storedBand?.channel ?? (band === '5GHz' ? 44 : 6)),
+      channel: !isNaN(chanParsed) ? chanParsed : (storedBand?.channel ?? null),
       enabled,
       password: pwd || storedBand?.password || null,
-      securityMode: (secKey && rawParams[secKey]) || storedBand?.securityMode || 'WPA2-PSK',
+      securityMode: (secKey && rawParams[secKey]) || storedBand?.securityMode || null,
       score,
     });
   }
@@ -419,19 +412,19 @@ function extractLiveWifiSummary(device: any, band: '2.4GHz' | '5GHz'): {
     return {
       instance: addMatch.instance,
       ssid: addMatch.ssid,
-      channel: addMatch.channel ?? storedBand?.channel ?? (band === '5GHz' ? 44 : 6),
+      channel: addMatch.channel ?? storedBand?.channel ?? null,
       enabled: addMatch.enabled !== false,
       password: addMatch.password || storedBand?.password || null,
-      securityMode: addMatch.securityMode || storedBand?.securityMode || 'WPA2-PSK',
+      securityMode: addMatch.securityMode || storedBand?.securityMode || null,
     };
   }
 
   return {
     ssid: storedBand?.ssid || null,
-    channel: storedBand?.channel ?? (band === '5GHz' ? 44 : 6),
+    channel: storedBand?.channel ?? null,
     enabled: storedBand?.enabled ?? true,
     password: storedBand?.password || null,
-    securityMode: storedBand?.securityMode || 'WPA2-PSK',
+    securityMode: storedBand?.securityMode || null,
   };
 }
 
@@ -453,6 +446,7 @@ function resolveWifiInstanceForBand(device: any, band: '2.4GHz' | '5GHz', explic
 operatorRouter.get('/dashboard/summary', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
+    const limits = await opticalLevels(tenantId);
 
     // Reconcile liveness in both directions respecting PeriodicInformInterval
     await reconcileFleetLiveness(tenantId);
@@ -495,35 +489,35 @@ operatorRouter.get('/dashboard/summary', async (req: AuthenticatedRequest, res: 
       Device.countDocuments({
         tenantId,
         $or: [
-          { currentRxPowerDbm: { $lt: -27 } },
-          { opticalRxPower: { $lt: -27 } },
-          { opticalPowerDbm: { $lt: -27 } },
+          { currentRxPowerDbm: { $lt: limits.criticalDbm } },
+          { opticalRxPower: { $lt: limits.criticalDbm } },
+          { opticalPowerDbm: { $lt: limits.criticalDbm } },
           { opticalStatus: { $in: ['critical', 'warning', 'loss_of_signal'] } },
         ],
       }),
       Device.countDocuments({
         tenantId,
         $or: [
-          { currentRxPowerDbm: { $gte: -27, $lte: -8 } },
-          { opticalRxPower: { $gte: -27, $lte: -8 } },
-          { opticalPowerDbm: { $gte: -27, $lte: -8 } },
-          { opticalStatus: 'normal' },
+          { currentRxPowerDbm: { $gte: limits.criticalDbm, $lte: -8 } },
+          { opticalRxPower: { $gte: limits.criticalDbm, $lte: -8 } },
+          { opticalPowerDbm: { $gte: limits.criticalDbm, $lte: -8 } },
+          { opticalStatus: 'normal', currentRxPowerDbm: { $type: 'number' } },
         ],
       }),
       Device.countDocuments({
         tenantId,
         $or: [
-          { currentRxPowerDbm: { $gte: -27, $lt: -24.5 } },
-          { opticalRxPower: { $gte: -27, $lt: -24.5 } },
-          { opticalPowerDbm: { $gte: -27, $lt: -24.5 } },
+          { currentRxPowerDbm: { $gte: limits.criticalDbm, $lt: limits.warningDbm } },
+          { opticalRxPower: { $gte: limits.criticalDbm, $lt: limits.warningDbm } },
+          { opticalPowerDbm: { $gte: limits.criticalDbm, $lt: limits.warningDbm } },
         ],
       }),
       Device.countDocuments({
         tenantId,
         $or: [
-          { currentRxPowerDbm: { $lt: -27 } },
-          { opticalRxPower: { $lt: -27 } },
-          { opticalPowerDbm: { $lt: -27 } },
+          { currentRxPowerDbm: { $lt: limits.criticalDbm } },
+          { opticalRxPower: { $lt: limits.criticalDbm } },
+          { opticalPowerDbm: { $lt: limits.criticalDbm } },
           { opticalStatus: { $in: ['critical', 'warning', 'loss_of_signal'] } },
         ],
       }),
@@ -717,14 +711,17 @@ operatorRouter.get('/customers', async (req: AuthenticatedRequest, res: Response
 operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { fullName, phone, email, address, servicePlan, wanConfig, assignedDeviceId, fiberDropInfo, portalPassword, kyc } = req.body;
+    const full = await planProblem(tenantId, 'customers');
+    if (full) return res.status(409).json({ success: false, code: 'PLAN_LIMIT', error: full });
+    const { fullName, phone, email, address, servicePlan, wanConfig, assignedDeviceId, fiberDropInfo, portalPassword, kyc, gstin } = req.body;
+    if (gstin && !GSTIN.test(String(gstin).trim().toUpperCase())) return res.status(400).json({ success: false, error: 'This is not a correct GST number. It has 15 letters and digits.' });
 
     if (!fullName || !phone) {
       return res.status(400).json({ success: false, error: 'Full name and phone are required.' });
     }
 
-    const accountNumber = `CUST-${Math.floor(100000 + Math.random() * 900000)}`;
-    const serviceId = `SRV-${Math.floor(100000 + Math.random() * 900000)}`;
+    const accountNumber = await nextNumber(tenantId, 'CUST', (value) => Customer.exists({ tenantId, accountNumber: value }));
+    const serviceId = accountNumber.replace('CUST', 'SRV');
 
     // Resolve catalog plan from Plans & Subscriptions (CustomerPlan) when planId/name provided
     let matchedCatalogPlan: any = null;
@@ -752,20 +749,20 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
           monthlyFee: matchedCatalogPlan.price,
           dataLimitGb: matchedCatalogPlan.dataLimitGb ?? 0,
           currentCycleUsageGb: 0,
-          billingStatus: servicePlan?.billingStatus || 'paid',
+          billingStatus: servicePlan?.billingStatus || 'pending',
           startDate: new Date(),
           endDate: new Date(Date.now() + cycleDays * 86400000),
           renewalDate: new Date(Date.now() + cycleDays * 86400000),
         }
       : (servicePlan || {
-          planId: 'plan_100mbps',
-          name: 'Fiber Express 100 Mbps Unlimited',
-          downloadSpeedMbps: 100,
-          uploadSpeedMbps: 100,
-          monthlyFee: 699,
+          name: 'No plan chosen',
+          price: 0,
+          downloadSpeedMbps: 0,
+          uploadSpeedMbps: 0,
+          monthlyFee: 0,
           dataLimitGb: 0,
           currentCycleUsageGb: 0,
-          billingStatus: 'paid',
+          billingStatus: 'pending',
           renewalDate: new Date(Date.now() + 30 * 86400000),
         });
 
@@ -800,6 +797,7 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
     };
 
     const customer = await Customer.create({
+      ...(gstin ? { gstin: String(gstin).trim().toUpperCase() } : {}),
       tenantId,
       accountNumber,
       serviceId,
@@ -902,6 +900,16 @@ operatorRouter.put('/customers/:id', async (req: AuthenticatedRequest, res: Resp
     if (phone) customer.phone = phone.trim();
     if (altPhone !== undefined) (customer as any).altPhone = altPhone;
     if (email) customer.email = email.trim();
+    if (req.body.connectedOn !== undefined) {
+      const connected = req.body.connectedOn ? new Date(req.body.connectedOn) : null;
+      if (connected && (Number.isNaN(connected.getTime()) || connected.getTime() > Date.now() + 86400000)) return res.status(400).json({ success: false, error: 'The connection date cannot be in the future.' });
+      customer.connectedOn = connected || undefined;
+    }
+    if (req.body.gstin !== undefined) {
+      const gstin = String(req.body.gstin || '').trim().toUpperCase();
+      if (gstin && !GSTIN.test(gstin)) return res.status(400).json({ success: false, error: 'This is not a correct GST number. It has 15 letters and digits.' });
+      customer.gstin = gstin;
+    }
     if (address) {
       const existingCoords = (customer.address as any)?.coordinates || { lat: 0, lng: 0 };
       let nextCoords = existingCoords;
@@ -1253,6 +1261,7 @@ operatorRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
     }
     const tenantId = new Types.ObjectId(req.tenantId);
     await reconcileFleetLiveness(tenantId);
+    const limits = await opticalLevels(tenantId);
     const { search, status, opticalStatus } = req.query;
 
     const query: any = { tenantId };
@@ -1261,17 +1270,17 @@ operatorRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
         query.$or = [{ customerId: null }, { customerId: { $exists: false } }];
       } else if (status === 'low_signal' || status === 'bad_power' || opticalStatus === 'critical') {
         query.$or = [
-          { opticalRxPower: { $lt: -27 } },
-          { opticalPowerDbm: { $lt: -27 } },
-          { currentRxPowerDbm: { $lt: -27 } },
+          { opticalRxPower: { $lt: limits.criticalDbm } },
+          { opticalPowerDbm: { $lt: limits.criticalDbm } },
+          { currentRxPowerDbm: { $lt: limits.criticalDbm } },
           { opticalStatus: { $in: ['critical', 'warning', 'loss_of_signal'] } },
         ];
       } else if (status === 'good_signal' || status === 'good_power' || opticalStatus === 'good') {
         query.$or = [
-          { opticalRxPower: { $gte: -27 } },
-          { opticalPowerDbm: { $gte: -27 } },
-          { currentRxPowerDbm: { $gte: -27 } },
-          { opticalStatus: 'normal' },
+          { opticalRxPower: { $gte: limits.criticalDbm } },
+          { opticalPowerDbm: { $gte: limits.criticalDbm } },
+          { currentRxPowerDbm: { $gte: limits.criticalDbm } },
+          { opticalStatus: 'normal', currentRxPowerDbm: { $type: 'number' } },
         ];
       } else {
         query.status = status;
@@ -1279,17 +1288,17 @@ operatorRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
     } else if (opticalStatus && opticalStatus !== 'all') {
       if (opticalStatus === 'critical') {
         query.$or = [
-          { opticalRxPower: { $lt: -27 } },
-          { opticalPowerDbm: { $lt: -27 } },
-          { currentRxPowerDbm: { $lt: -27 } },
+          { opticalRxPower: { $lt: limits.criticalDbm } },
+          { opticalPowerDbm: { $lt: limits.criticalDbm } },
+          { currentRxPowerDbm: { $lt: limits.criticalDbm } },
           { opticalStatus: { $in: ['critical', 'warning', 'loss_of_signal'] } },
         ];
       } else if (opticalStatus === 'good' || opticalStatus === 'normal') {
         query.$or = [
-          { opticalRxPower: { $gte: -27 } },
-          { opticalPowerDbm: { $gte: -27 } },
-          { currentRxPowerDbm: { $gte: -27 } },
-          { opticalStatus: 'normal' },
+          { opticalRxPower: { $gte: limits.criticalDbm } },
+          { opticalPowerDbm: { $gte: limits.criticalDbm } },
+          { currentRxPowerDbm: { $gte: limits.criticalDbm } },
+          { opticalStatus: 'normal', currentRxPowerDbm: { $type: 'number' } },
         ];
       }
     }
@@ -1590,20 +1599,20 @@ const handleDeviceInspection = async (req: AuthenticatedRequest, res: Response) 
       wifi: {
         band24: {
           ssid: liveWifi24.ssid ?? device.wifi24?.ssid ?? null,
-          securityMode: liveWifi24.securityMode || device.wifi24?.securityMode || 'WPA2-PSK',
-          channel: liveWifi24.channel ?? device.wifi24?.channel ?? 6,
-          bandwidthMhz: device.wifi24?.bandwidthMhz ?? 20,
+          securityMode: liveWifi24.securityMode || device.wifi24?.securityMode || null,
+          channel: liveWifi24.channel ?? device.wifi24?.channel ?? null,
+          bandwidthMhz: device.wifi24?.bandwidthMhz ?? null,
           enabled: liveWifi24.enabled ?? device.wifi24?.enabled ?? true,
-          txPowerPercent: device.wifi24?.txPowerPercent ?? 100,
+          txPowerPercent: device.wifi24?.txPowerPercent ?? null,
           connectedClients: wifi24InspectClients.length,
         },
         band5g: {
           ssid: resolved5gSsid,
-          securityMode: liveWifi5g.securityMode || device.wifi5g?.securityMode || 'WPA2-PSK',
+          securityMode: liveWifi5g.securityMode || device.wifi5g?.securityMode || null,
           channel: resolved5gChan,
-          bandwidthMhz: device.wifi5g?.bandwidthMhz ?? 80,
+          bandwidthMhz: device.wifi5g?.bandwidthMhz ?? null,
           enabled: liveWifi5g.enabled ?? device.wifi5g?.enabled ?? true,
-          txPowerPercent: device.wifi5g?.txPowerPercent ?? 100,
+          txPowerPercent: device.wifi5g?.txPowerPercent ?? null,
           connectedClients: wifi5gInspectClients.length,
         },
       },
@@ -1653,10 +1662,10 @@ const handleDeviceInspection = async (req: AuthenticatedRequest, res: Response) 
         cpuUsagePercent: d.cpuUsagePercent ?? null,
         memoryUsagePercent: d.memoryUsagePercent ?? null,
         deltaDbm: d.opticalDelta ?? null,
-        healthTrend: d.opticalHealthTrend ?? 'stable',
-        opticalStatus: device.opticalStatus ?? (d.currentRxPowerDbm != null ? (d.currentRxPowerDbm < -27 ? 'critical' : d.currentRxPowerDbm < -24.5 ? 'warning' : 'normal') : 'normal'),
+        healthTrend: d.opticalHealthTrend ?? null,
+        opticalStatus: d.currentRxPowerDbm == null ? (device.opticalStatus === 'loss_of_signal' ? 'loss_of_signal' : null) : device.opticalStatus ?? null,
         losStatus: d.currentRxPowerDbm != null && d.currentRxPowerDbm < -30 ? 'CRITICAL_LOS' : 'NORMAL',
-        opticalAlarm: d.currentRxPowerDbm != null && d.currentRxPowerDbm < -27 ? 'HIGH_ATTENUATION_ALARM' : 'NONE',
+        opticalAlarm: d.currentRxPowerDbm != null && d.currentRxPowerDbm < (await opticalLevels(req.tenantId)).criticalDbm ? 'HIGH_ATTENUATION_ALARM' : 'NONE',
         lanHostCount: d.lanHostCount ?? (d.connectedClients?.length || 0),
         lastUpdated: device.lastInform ?? device.updatedAt ?? new Date(),
       },
@@ -1769,19 +1778,19 @@ operatorRouter.get('/devices/:id/configuration', async (req: AuthenticatedReques
         wifi24: {
           ssid: live24.ssid || device.wifi24?.ssid || '',
           enabled: live24.enabled ?? device.wifi24?.enabled ?? true,
-          channel: live24.channel ?? device.wifi24?.channel ?? 6,
+          channel: live24.channel ?? device.wifi24?.channel ?? null,
           channelAuto: device.wifi24?.channelAuto ?? true,
-          bandwidthMhz: device.wifi24?.bandwidthMhz ?? 20,
-          securityMode: live24.securityMode || device.wifi24?.securityMode || 'WPA2-PSK',
+          bandwidthMhz: device.wifi24?.bandwidthMhz ?? null,
+          securityMode: live24.securityMode || device.wifi24?.securityMode || null,
           passwordConfigured: Boolean(live24.password || device.wifi24?.password),
         },
         wifi5g: {
           ssid: live5g.ssid || device.wifi5g?.ssid || '',
           enabled: live5g.enabled ?? device.wifi5g?.enabled ?? true,
-          channel: live5g.channel ?? device.wifi5g?.channel ?? 44,
+          channel: live5g.channel ?? device.wifi5g?.channel ?? null,
           channelAuto: device.wifi5g?.channelAuto ?? true,
-          bandwidthMhz: device.wifi5g?.bandwidthMhz ?? 80,
-          securityMode: live5g.securityMode || device.wifi5g?.securityMode || 'WPA2-PSK',
+          bandwidthMhz: device.wifi5g?.bandwidthMhz ?? null,
+          securityMode: live5g.securityMode || device.wifi5g?.securityMode || null,
           passwordConfigured: Boolean(live5g.password || device.wifi5g?.password),
         },
         wan: {
@@ -1872,10 +1881,10 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
             instance: instNum,
             ssid: data.ssid ? data.ssid.trim() : (device.additionalSsids?.[idx]?.ssid || `WLAN-${instNum}`),
             ...(isPlainPwd(data.password) ? { password: data.password } : {}),
-            channel: data.channel !== undefined ? Number(data.channel) : (data.band === '5GHz' ? 44 : 6),
+            ...(Number(data.channel) > 0 ? { channel: Number(data.channel) } : {}),
             enabled: data.enabled !== undefined ? Boolean(data.enabled) : true,
-            securityMode: data.securityMode || 'WPA2-PSK',
-            bandwidthMhz: data.bandwidthMhz !== undefined ? Number(data.bandwidthMhz) : 20,
+            ...(data.securityMode ? { securityMode: data.securityMode } : {}),
+            ...(Number(data.bandwidthMhz) > 0 ? { bandwidthMhz: Number(data.bandwidthMhz) } : {}),
             band: data.band || '2.4GHz',
           };
           if (idx >= 0) {
@@ -2209,6 +2218,7 @@ operatorRouter.get('/devices/:id/commands/:commandId', async (req: Authenticated
         payloadHash: cmd.payloadHash,
         requestedBy: cmd.requestedBy,
         correlationId: cmd.correlationId,
+        answer: rawAnswer(cmd, device),
       },
     });
   } catch (error: any) {
@@ -4929,7 +4939,7 @@ operatorRouter.post('/devices/:id/scan-wifi', async (req: AuthenticatedRequest, 
         const ssid = String(rawParams[`${pfx}SSID`] || rawParams[`${pfx}Ssid`] || '').trim();
         if (!ssid) continue;
         const chan = Number(rawParams[`${pfx}Channel`] || 0);
-        const rssi = Number(rawParams[`${pfx}SignalStrength`] ?? rawParams[`${pfx}RSSI`] ?? -75);
+        const rssi = Number(rawParams[`${pfx}SignalStrength`] ?? rawParams[`${pfx}RSSI`] ?? NaN);
         const band = String(rawParams[`${pfx}OperatingFrequencyBand`] || (chan >= 36 ? '5.0 GHz' : '2.4 GHz'));
         const bw = Number(String(rawParams[`${pfx}OperatingChannelBandwidth`] || '20').replace(/[^\d]/g, '')) || 20;
         realNeighbors.push({
@@ -4938,8 +4948,8 @@ operatorRouter.post('/devices/:id/scan-wifi', async (req: AuthenticatedRequest, 
           bssid: String(rawParams[`${pfx}BSSID`] || rawParams[`${pfx}Bssid`] || 'N/A'),
           band,
           widthMhz: bw,
-          rssiDbm: rssi,
-          security: String(rawParams[`${pfx}SecurityModeEnabled`] || 'WPA2-PSK'),
+          rssiDbm: Number.isFinite(rssi) ? rssi : null,
+          security: rawParams[`${pfx}SecurityModeEnabled`] || null,
           isOwnNetwork: false,
         });
       }
@@ -5572,8 +5582,8 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           instance: add.instance,
           ssid: add.ssid,
           band: resolvedBand,
-          channel: add.channel ?? (resolvedBand === '5GHz' ? 44 : 6),
-          security: add.securityMode || 'WPA2-PSK',
+          channel: add.channel ?? null,
+          security: add.securityMode || null,
           password: add.password || null,
           status: add.enabled !== false ? 'Active' : 'Disabled',
           sourcePaths: {
@@ -5986,8 +5996,6 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           { name: 'GetParameterValues', protocol: 'TR-069/USP', description: 'Query parameter path from physical CPE parameter tree', permission: 'DEVICE_READ' },
           { name: 'GetParameterNames', protocol: 'TR-069/USP', description: 'Discover all supported parameter branches from CPE', permission: 'DEVICE_READ' },
           { name: 'SetParameterValues', protocol: 'TR-069/USP', description: 'Modify writeable parameter path on physical CPE', permission: 'DEVICE_WRITE' },
-          { name: 'Reboot', protocol: 'TR-069/USP', description: 'Dispatch graceful CPE device reboot RPC', permission: 'DEVICE_ADMIN' },
-          { name: 'FactoryReset', protocol: 'TR-069', description: 'Restore ONT firmware parameters to factory defaults', permission: 'DEVICE_SUPERADMIN' },
         ],
         // Reconcile any stale commands older than configured timeout (default 900s / 15 mins)
         queue: (await (async () => {
@@ -6517,14 +6525,15 @@ operatorRouter.post('/devices/:id/actions/:action', async (req: AuthenticatedReq
       });
     }
 
-    let commandAction: any = 'REBOOT_DEVICE';
-    if (action.toLowerCase() === 'reset' || action.toLowerCase() === 'factory_reset') {
-      commandAction = 'FACTORY_RESET';
-    } else if (action.toLowerCase() === 'reboot') {
-      commandAction = 'REBOOT_DEVICE';
-    } else if (action.toLowerCase() === 'sync' || action.toLowerCase() === 'refresh') {
-      commandAction = 'SUMMON_LIVE_POLL';
-    }
+    const known: Record<string, string> = {
+      reset: 'FACTORY_RESET',
+      factory_reset: 'FACTORY_RESET',
+      reboot: 'REBOOT_DEVICE',
+      sync: 'SUMMON_LIVE_POLL',
+      refresh: 'SUMMON_LIVE_POLL',
+    };
+    const commandAction: any = known[action.toLowerCase().replace(/-/g, '_')];
+    if (!commandAction) return res.status(400).json({ success: false, error: `Unknown action: ${action}` });
 
     // Deduplication: Cancel existing pending commands for same device/action
     await DeviceCommand.updateMany(
@@ -6586,30 +6595,84 @@ operatorRouter.post('/devices/:id/actions/:action', async (req: AuthenticatedReq
 /**
  * 8.0.8 Execute Custom RPC
  */
+const RAW_COMMANDS = ['GetParameterValues', 'GetParameterNames', 'SetParameterValues'];
+
 operatorRouter.post('/devices/:id/rpc', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { id } = req.params;
-    const { rpcName, params } = req.body;
+    const rpcName = String(req.body?.rpcName || '');
+    const path = String(req.body?.params?.path || '').trim();
+    const value = req.body?.params?.value;
 
-    const device = await Device.findOne(getSafeDeviceQuery(id, tenantId));
+    const device = await Device.findOne(getSafeDeviceQuery(req.params.id, tenantId));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
+    const refuse = (error: string) => res.status(400).json({ success: false, error });
 
-    return res.json({
+    if (!RAW_COMMANDS.includes(rpcName)) return refuse(`Choose one of: ${RAW_COMMANDS.join(', ')}. Use the buttons for restart and factory reset.`);
+    if (device.protocol === 'TR-369') return refuse('These commands work only for TR-069 routers.');
+    if (!/^(InternetGatewayDevice|Device)\.[\w.\-]*$/.test(path)) return refuse('The setting name must start with InternetGatewayDevice. or Device.');
+
+    let action: any = rpcName;
+    let parameters: any = { parameterNames: [path] };
+    if (rpcName === 'GetParameterNames') {
+      if (!path.endsWith('.')) return refuse('To list names, end with a dot, for example InternetGatewayDevice.LANDevice.');
+      parameters = { parameterPath: path, nextLevel: 1 };
+    }
+    if (rpcName === 'SetParameterValues') {
+      if (path.endsWith('.')) return refuse('Give the full name of one setting.');
+      if (/\.ManagementServer\./i.test(path)) return refuse('The server address and its login are changed on the ACS page, or this router would be lost.');
+      if (value === undefined || String(value) === '') return refuse('Type the new value.');
+      const text = String(value);
+      const type = /^(true|false)$/i.test(text) ? 'xsd:boolean' : /^\d{1,9}$/.test(text) && /(Port|Channel|Interval|Size|VLAN|Number|Time|MTU)\w*$/i.test(path) ? 'xsd:unsignedInt' : 'xsd:string';
+      parameters = { tr069ParamValues: [[path, text, type]] };
+    }
+
+    const command: any = await DeviceCommand.create({
+      tenantId,
+      deviceId: device._id,
+      customerId: device.customerId,
+      action,
+      parameters,
+      status: 'pending',
+      requestedBy: { userId: new Types.ObjectId(req.user!.id), role: req.user!.role, email: req.user!.email },
+      queuedAt: new Date(),
+      correlationId: req.correlationId || `raw_${Date.now()}`,
+    } as any);
+    triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
+    await recordAuditLog({
+      tenantId,
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: `DEVICE_COMMAND_${rpcName}`,
+      targetResource: 'Device',
+      targetId: String(device._id),
+      targetIdentifier: device.serialNumber,
+      afterState: { path },
+      correlationId: command.correlationId,
+    });
+
+    return res.status(202).json({
       success: true,
-      rpcName,
-      status: 'EXECUTED',
-      result: {
-        statusCode: 200,
-        response: `RPC [${rpcName}] executed successfully on ${device.protocol || 'TR-069'} agent.`,
-        data: params || {},
-      },
-      timestamp: new Date(),
+      commandId: command._id,
+      message: 'Sent to the router. The answer shows here when the router replies.',
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
 });
+
+/** What the router answered to a raw command, once it is finished. */
+const rawAnswer = (cmd: any, device: any) => {
+  if (!['success', 'verified'].includes(cmd.status)) return undefined;
+  if (cmd.action === 'GetParameterNames') return cmd.diagnosticResult?.names;
+  if (!['GetParameterValues', 'SetParameterValues'].includes(cmd.action)) return undefined;
+  const asked: string[] = cmd.parameters?.parameterNames || (cmd.parameters?.tr069ParamValues || []).map((p: any) => p[0]);
+  const found = Object.entries(device.rawParameters || {})
+    .filter(([name]) => asked.some((a) => (a.endsWith('.') ? name.startsWith(a) : name === a)))
+    .slice(0, 300);
+  return withoutSecrets(Object.fromEntries(found));
+};
 
 /**
  * 8.0.9 Refresh Connected Clients and Active Leases via TR-069
@@ -6763,6 +6826,8 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
       });
     }
 
+    const full = await planProblem(tenantId, 'customers');
+    if (full) return res.status(409).json({ success: false, code: 'PLAN_LIMIT', error: full });
     // Validate customer info
     if (!fullName || typeof fullName !== 'string' || fullName.trim().length < 2) {
       return res.status(400).json({ success: false, error: 'Subscriber full name must be at least 2 characters.' });
@@ -6772,8 +6837,8 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
       return res.status(400).json({ success: false, error: 'A valid 10-digit mobile phone number is required.' });
     }
 
-    const accountNumber = `CUST-${Math.floor(100000 + Math.random() * 900000)}`;
-    const serviceId = `SRV-${Math.floor(100000 + Math.random() * 900000)}`;
+    const accountNumber = await nextNumber(tenantId, 'CUST', (value) => Customer.exists({ tenantId, accountNumber: value }));
+    const serviceId = accountNumber.replace('CUST', 'SRV');
 
     let catalogPlan: any = null;
     if (planId && Types.ObjectId.isValid(String(planId))) {
@@ -6800,15 +6865,15 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
       email: email ? String(email).trim().toLowerCase() : `${cleanPhone.slice(-10)}@customer.${process.env.BASE_DOMAIN || 'isp.local'}`,
       address: address || {},
       servicePlan: {
-        planId: catalogPlan ? String(catalogPlan._id) : `plan_${downloadSpeedMbps || 100}mbps`,
-        name: catalogPlan?.name || planName || 'Fiber Express 100 Mbps Unlimited',
-        price: catalogPlan?.price ?? monthlyFee ?? 699,
-        downloadSpeedMbps: catalogPlan?.downloadSpeedMbps || downloadSpeedMbps || 100,
-        uploadSpeedMbps: catalogPlan?.uploadSpeedMbps || uploadSpeedMbps || catalogPlan?.downloadSpeedMbps || 100,
-        monthlyFee: catalogPlan?.price ?? monthlyFee ?? 699,
+        ...(catalogPlan ? { planId: String(catalogPlan._id) } : {}),
+        name: catalogPlan?.name || planName || 'No plan chosen',
+        price: catalogPlan?.price ?? monthlyFee ?? 0,
+        downloadSpeedMbps: catalogPlan?.downloadSpeedMbps || downloadSpeedMbps || 0,
+        uploadSpeedMbps: catalogPlan?.uploadSpeedMbps || uploadSpeedMbps || catalogPlan?.downloadSpeedMbps || downloadSpeedMbps || 0,
+        monthlyFee: catalogPlan?.price ?? monthlyFee ?? 0,
         dataLimitGb: catalogPlan?.dataLimitGb ?? dataLimitGb ?? 0,
         currentCycleUsageGb: 0,
-        billingStatus: 'paid',
+        billingStatus: 'pending',
         renewalDate,
       },
       wanConfig: {
@@ -7035,10 +7100,9 @@ operatorRouter.put('/network/olts/:id', async (req: AuthenticatedRequest, res: R
     if (photos !== undefined) updates.photos = photos;
     if (status !== undefined) updates.status = status;
     if (location !== undefined) {
-      if (location === null) {
-        updates.location = { ...(existing.location || {}), lat: 0, lng: 0 };
-      } else {
-        updates.location = { ...(existing.location || {}), ...location };
+      const place = location === null ? { lat: 0, lng: 0 } : location;
+      for (const key of ['name', 'lat', 'lng', 'address'] as const) {
+        if (place[key] !== undefined) updates[`location.${key}`] = place[key];
       }
     }
 
@@ -7073,6 +7137,7 @@ operatorRouter.delete('/network/olts/:id', async (req: AuthenticatedRequest, res
     const tenantId = new Types.ObjectId(req.tenantId);
     const { id } = req.params;
 
+    await assertOltFree(tenantId, id);
     const olt = await OLT.findOneAndDelete({ _id: id, tenantId });
     if (!olt) return res.status(404).json({ success: false, error: 'OLT not found' });
 
@@ -7093,7 +7158,7 @@ operatorRouter.delete('/network/olts/:id', async (req: AuthenticatedRequest, res
 
     return res.json({ success: true, message: 'OLT and its PON ports deleted successfully' });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
   }
 });
 
@@ -7116,7 +7181,7 @@ operatorRouter.post('/network/pons', async (req: AuthenticatedRequest, res: Resp
     const tenantId = new Types.ObjectId(req.tenantId);
     const { oltId, slotNumber, portNumber, portIdentifier, splitRatio, txPowerDbm, maxOnts } = req.body;
 
-    if (!oltId) return res.status(400).json({ success: false, error: 'OLT ID is required' });
+    if (!oltId || !(await OLT.exists({ _id: oltId, tenantId }))) return res.status(400).json({ success: false, error: 'Choose one of your OLTs.' });
 
     const pIdentifier = portIdentifier || `${slotNumber ?? 0}/${portNumber ?? 1}`;
     const pon = await PONPort.create({
@@ -7126,7 +7191,7 @@ operatorRouter.post('/network/pons', async (req: AuthenticatedRequest, res: Resp
       portNumber: portNumber ?? 1,
       portIdentifier: pIdentifier,
       splitRatio: splitRatio || '1:64',
-      txPowerDbm: txPowerDbm ?? 4.5,
+      txPowerDbm: Number.isFinite(Number(txPowerDbm)) && txPowerDbm !== '' && txPowerDbm != null ? Number(txPowerDbm) : undefined,
       maxOnts: maxOnts ?? 64,
       status: 'active',
     });
@@ -7154,6 +7219,7 @@ operatorRouter.delete('/network/pons/:id', async (req: AuthenticatedRequest, res
     const tenantId = new Types.ObjectId(req.tenantId);
     const { id } = req.params;
 
+    await assertPonFree(tenantId, id);
     const pon = await PONPort.findOneAndDelete({ _id: id, tenantId });
     if (!pon) return res.status(404).json({ success: false, error: 'PON Port not found' });
 
@@ -7171,7 +7237,7 @@ operatorRouter.delete('/network/pons/:id', async (req: AuthenticatedRequest, res
 
     return res.json({ success: true, message: 'PON Port removed successfully' });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
   }
 });
 
@@ -7206,126 +7272,56 @@ operatorRouter.get('/network/nodes', async (req: AuthenticatedRequest, res: Resp
   }
 });
 
+operatorRouter.get('/network/nodes/:id/details', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json({ success: true, ...(await boxDetails(new Types.ObjectId(req.tenantId), req.params.id)) });
+  } catch (error: any) {
+    return res.status(error.statusCode || 400).json({ success: false, error: error.message });
+  }
+});
+
 operatorRouter.post('/network/nodes', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { nodeCode, name, type, location, totalCapacity, upstreamNodeId, upstreamPortNumber, ponPortId, oltId, photos, notes } = req.body;
-
-    if (!nodeCode || !name) {
-      return res.status(400).json({ success: false, error: 'Node Code and Name are required' });
-    }
-
-    const node = await FiberNode.create({
-      tenantId,
-      nodeCode: nodeCode.trim().toUpperCase(),
-      name: name.trim(),
-      type: type || 'FAT_NAP_BOX',
-      location: {
-        lat: location?.lat || 0,
-        lng: location?.lng || 0,
-        address: location?.address || 'Not Configured',
-        elevationMeters: location?.elevationMeters || 0,
-      },
-      photos: photos || [],
-      totalCapacity: totalCapacity || 16,
-      usedCapacity: 0,
-      upstreamNodeId: upstreamNodeId || undefined,
-      upstreamPortNumber: upstreamPortNumber || undefined,
-      ponPortId: ponPortId || undefined,
-      oltId: oltId || undefined,
-      notes: notes || '',
-      status: 'healthy',
-    });
-
+    const node: any = await saveFiberNode(tenantId, req.body || {});
     await recordAuditLog({
-      tenantId,
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'FIBER_NODE_CREATED',
-      targetResource: 'FiberNode',
-      targetId: node._id.toString(),
-      targetIdentifier: node.nodeCode,
-      correlationId: req.correlationId || `node_create_${Date.now()}`,
+      tenantId, actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role,
+      action: 'FIBER_NODE_CREATED', targetResource: 'FiberNode', targetId: String(node._id), targetIdentifier: node.nodeCode,
+      correlationId: req.correlationId || `node_${Date.now()}`,
     });
-
-    return res.status(201).json({ success: true, node, message: 'Fiber Node provisioned successfully' });
+    return res.status(201).json({ success: true, node, message: 'Box saved' });
   } catch (error: any) {
-    return res.status(400).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 400).json({ success: false, error: error.message });
   }
 });
 
 operatorRouter.put('/network/nodes/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { id } = req.params;
-    const { nodeCode, name, type, location, totalCapacity, usedCapacity, upstreamNodeId, upstreamPortNumber, ponPortId, oltId, photos, notes, status } = req.body;
-
-    const node = await FiberNode.findOneAndUpdate(
-      { _id: id, tenantId },
-      {
-        $set: {
-          nodeCode: nodeCode?.trim()?.toUpperCase(),
-          name: name?.trim(),
-          type,
-          location,
-          photos,
-          totalCapacity,
-          usedCapacity,
-          upstreamNodeId: upstreamNodeId || null,
-          upstreamPortNumber,
-          ponPortId: ponPortId || null,
-          oltId: oltId || null,
-          notes,
-          status,
-        },
-      },
-      { new: true }
-    );
-
-    if (!node) return res.status(404).json({ success: false, error: 'Fiber Node not found' });
-
+    const node: any = await saveFiberNode(tenantId, req.body || {}, req.params.id);
     await recordAuditLog({
-      tenantId,
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'FIBER_NODE_UPDATED',
-      targetResource: 'FiberNode',
-      targetId: node._id.toString(),
-      targetIdentifier: node.nodeCode,
-      correlationId: req.correlationId || `node_upd_${Date.now()}`,
+      tenantId, actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role,
+      action: 'FIBER_NODE_UPDATED', targetResource: 'FiberNode', targetId: String(node._id), targetIdentifier: node.nodeCode,
+      correlationId: req.correlationId || `node_${Date.now()}`,
     });
-
-    return res.json({ success: true, node, message: 'Fiber Node updated successfully' });
+    return res.json({ success: true, node, message: 'Box saved' });
   } catch (error: any) {
-    return res.status(400).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 400).json({ success: false, error: error.message });
   }
 });
 
 operatorRouter.delete('/network/nodes/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { id } = req.params;
-
-    const node = await FiberNode.findOneAndDelete({ _id: id, tenantId });
-    if (!node) return res.status(404).json({ success: false, error: 'Fiber Node not found' });
-
+    const node = await removeFiberNode(tenantId, req.params.id);
     await recordAuditLog({
-      tenantId,
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'FIBER_NODE_DELETED',
-      targetResource: 'FiberNode',
-      targetId: node._id.toString(),
-      targetIdentifier: node.nodeCode,
-      correlationId: req.correlationId || `node_del_${Date.now()}`,
+      tenantId, actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role,
+      action: 'FIBER_NODE_DELETED', targetResource: 'FiberNode', targetId: String(node._id), targetIdentifier: node.nodeCode,
+      correlationId: req.correlationId || `node_${Date.now()}`,
     });
-
-    return res.json({ success: true, message: 'Fiber Node removed successfully' });
+    return res.json({ success: true, message: 'Box removed' });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 400).json({ success: false, error: error.message });
   }
 });
 
@@ -7361,130 +7357,45 @@ operatorRouter.get('/network/segments', async (req: AuthenticatedRequest, res: R
 operatorRouter.post('/network/segments', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { cableCode, name, category, fiberStandard, totalCores, liveCores, fromNodeId, toNodeId, lengthMeters, attenuationDbPerKm, measuredLossDb, coordinates, photos } = req.body;
-
-    if (!cableCode || !name) {
-      return res.status(400).json({ success: false, error: 'Cable Code and Name are required' });
-    }
-
-    const tCores = Number(totalCores || 24);
-    const lCores = Number(liveCores || 0);
-    const darkCores = Math.max(0, tCores - lCores);
-
-    const segment = await FiberSegment.create({
-      tenantId,
-      cableCode: cableCode.trim().toUpperCase(),
-      name: name.trim(),
-      category: category || 'DISTRIBUTION',
-      fiberStandard: fiberStandard || 'G.652.D Single-Mode',
-      totalCores: tCores,
-      liveCores: lCores,
-      darkCores,
-      fromNodeId: fromNodeId || undefined,
-      toNodeId: toNodeId || undefined,
-      lengthMeters: lengthMeters || 0,
-      attenuationDbPerKm: attenuationDbPerKm ?? 0.35,
-      measuredLossDb: measuredLossDb || 0,
-      coordinates: coordinates || [],
-      photos: photos || [],
-      status: 'healthy',
-    });
-
+    const segment: any = await saveFiberCable(tenantId, req.body || {});
     await recordAuditLog({
-      tenantId,
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'FIBER_SEGMENT_CREATED',
-      targetResource: 'FiberSegment',
-      targetId: segment._id.toString(),
-      targetIdentifier: segment.cableCode,
-      correlationId: req.correlationId || `seg_create_${Date.now()}`,
+      tenantId, actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role,
+      action: 'FIBER_SEGMENT_CREATED', targetResource: 'FiberSegment', targetId: String(segment._id), targetIdentifier: segment.cableCode,
+      correlationId: req.correlationId || `cable_${Date.now()}`,
     });
-
-    return res.status(201).json({ success: true, segment, message: 'Fiber Cable Segment created successfully' });
+    return res.status(201).json({ success: true, segment, message: 'Cable saved' });
   } catch (error: any) {
-    return res.status(400).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 400).json({ success: false, error: error.message });
   }
 });
 
 operatorRouter.put('/network/segments/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { id } = req.params;
-    const { cableCode, name, category, fiberStandard, totalCores, liveCores, fromNodeId, toNodeId, lengthMeters, attenuationDbPerKm, measuredLossDb, coordinates, photos, status } = req.body;
-
-    const tCores = totalCores !== undefined ? Number(totalCores) : 24;
-    const lCores = liveCores !== undefined ? Number(liveCores) : 0;
-    const darkCores = Math.max(0, tCores - lCores);
-
-    const segment = await FiberSegment.findOneAndUpdate(
-      { _id: id, tenantId },
-      {
-        $set: {
-          cableCode: cableCode?.trim()?.toUpperCase(),
-          name: name?.trim(),
-          category,
-          fiberStandard,
-          totalCores: tCores,
-          liveCores: lCores,
-          darkCores,
-          fromNodeId: fromNodeId || null,
-          toNodeId: toNodeId || null,
-          lengthMeters,
-          attenuationDbPerKm,
-          measuredLossDb,
-          coordinates,
-          photos,
-          status,
-        },
-      },
-      { new: true }
-    );
-
-    if (!segment) return res.status(404).json({ success: false, error: 'Fiber Segment not found' });
-
+    const segment: any = await saveFiberCable(tenantId, req.body || {}, req.params.id);
     await recordAuditLog({
-      tenantId,
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'FIBER_SEGMENT_UPDATED',
-      targetResource: 'FiberSegment',
-      targetId: segment._id.toString(),
-      targetIdentifier: segment.cableCode,
-      correlationId: req.correlationId || `seg_upd_${Date.now()}`,
+      tenantId, actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role,
+      action: 'FIBER_SEGMENT_UPDATED', targetResource: 'FiberSegment', targetId: String(segment._id), targetIdentifier: segment.cableCode,
+      correlationId: req.correlationId || `cable_${Date.now()}`,
     });
-
-    return res.json({ success: true, segment, message: 'Fiber Segment updated successfully' });
+    return res.json({ success: true, segment, message: 'Cable saved' });
   } catch (error: any) {
-    return res.status(400).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 400).json({ success: false, error: error.message });
   }
 });
 
 operatorRouter.delete('/network/segments/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { id } = req.params;
-
-    const segment = await FiberSegment.findOneAndDelete({ _id: id, tenantId });
-    if (!segment) return res.status(404).json({ success: false, error: 'Fiber Segment not found' });
-
+    const segment = await removeFiberCable(tenantId, req.params.id);
     await recordAuditLog({
-      tenantId,
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'FIBER_SEGMENT_DELETED',
-      targetResource: 'FiberSegment',
-      targetId: segment._id.toString(),
-      targetIdentifier: segment.cableCode,
-      correlationId: req.correlationId || `seg_del_${Date.now()}`,
+      tenantId, actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role,
+      action: 'FIBER_SEGMENT_DELETED', targetResource: 'FiberSegment', targetId: String(segment._id), targetIdentifier: segment.cableCode,
+      correlationId: req.correlationId || `cable_${Date.now()}`,
     });
-
-    return res.json({ success: true, message: 'Fiber Segment removed successfully' });
+    return res.json({ success: true, message: 'Cable removed' });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 400).json({ success: false, error: error.message });
   }
 });
 
@@ -7494,68 +7405,15 @@ operatorRouter.delete('/network/segments/:id', async (req: AuthenticatedRequest,
 operatorRouter.post('/network/link-customer', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { customerId, fatBoxId, fatPortNumber, splitterId, ponPortId, oltId, dropCableLengthMeters } = req.body;
-
-    if (!customerId) return res.status(400).json({ success: false, error: 'Customer ID is required' });
-
-    const customer = await Customer.findOne({ _id: customerId, tenantId });
-    if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
-
-    // Update customer fiberDropInfo
-    customer.fiberDropInfo = {
-      fatBoxId: fatBoxId ? new Types.ObjectId(fatBoxId) : undefined,
-      fatPortNumber: fatPortNumber ? Number(fatPortNumber) : undefined,
-      splitterId: splitterId ? new Types.ObjectId(splitterId) : undefined,
-      ponPortId: ponPortId ? new Types.ObjectId(ponPortId) : undefined,
-      oltId: oltId ? new Types.ObjectId(oltId) : undefined,
-      dropCableLengthMeters: dropCableLengthMeters ? Number(dropCableLengthMeters) : undefined,
-    };
-
-    await customer.save();
-
-    // Increment FAT box usedCapacity if linked
-    if (fatBoxId) {
-      const activeCustCount = await Customer.countDocuments({
-        tenantId,
-        'fiberDropInfo.fatBoxId': new Types.ObjectId(fatBoxId),
-      });
-      await FiberNode.updateOne(
-        { _id: new Types.ObjectId(fatBoxId), tenantId },
-        { $set: { usedCapacity: activeCustCount } }
-      );
-    }
-
-    // Increment PON port connected count
-    if (ponPortId) {
-      const activePonCount = await Customer.countDocuments({
-        tenantId,
-        'fiberDropInfo.ponPortId': new Types.ObjectId(ponPortId),
-      });
-      await PONPort.updateOne(
-        { _id: new Types.ObjectId(ponPortId), tenantId },
-        { $set: { connectedOntsCount: activePonCount } }
-      );
-    }
-
+    const { customer, warning } = await linkCustomerToBox(tenantId, req.body || {});
     await recordAuditLog({
-      tenantId,
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'CUSTOMER_FIBER_ROUTE_LINKED',
-      targetResource: 'Customer',
-      targetId: customer._id.toString(),
-      targetIdentifier: customer.accountNumber,
+      tenantId, actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role,
+      action: 'CUSTOMER_FIBER_ROUTE_LINKED', targetResource: 'Customer', targetId: String(customer._id), targetIdentifier: customer.accountNumber,
       correlationId: req.correlationId || `link_${Date.now()}`,
     });
-
-    return res.json({
-      success: true,
-      customer,
-      message: `Customer ${customer.fullName} successfully linked to Physical Fiber Path.`,
-    });
+    return res.json({ success: true, customer, warning, message: `${customer.fullName} is saved on the fibre map.` });
   } catch (error: any) {
-    return res.status(400).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 400).json({ success: false, error: error.message });
   }
 });
 
@@ -7574,6 +7432,29 @@ operatorRouter.get('/gis/layers', async (req: AuthenticatedRequest, res: Respons
 /**
  * 10.0b Read-Only Automatic Network Discovery & Logical OLT -> PON -> ONT Topology
  */
+/** Lines whose signal gets worse little by little */
+operatorRouter.get('/gis/falling-signal', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json({ success: true, routers: await SignalHistory.falling(req.tenantId!) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.get('/devices/:id/signal-days', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const device: any = await Device.findOne(getSafeDeviceQuery(req.params.id, new Types.ObjectId(req.tenantId))).select('_id').lean();
+    if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
+    const [days, levels] = await Promise.all([
+      SignalHistory.days(req.tenantId!, device._id, Math.min(180, Math.max(7, Number(req.query.days) || 90))),
+      opticalLevels(req.tenantId),
+    ]);
+    return res.json({ success: true, days, levels });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 operatorRouter.get('/gis/auto-topology', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const sync = req.query.sync !== 'false';
@@ -7644,7 +7525,7 @@ operatorRouter.delete('/gis/onts/:id/location', async (req: AuthenticatedRequest
     const customerQuery = device.customerId
       ? { _id: device.customerId, tenantId }
       : { assignedDeviceId: device._id, tenantId };
-    await Customer.updateMany(customerQuery, { $set: { 'address.coordinates': { lat: 0, lng: 0 } } });
+    await Customer.updateMany(customerQuery, { $unset: { 'address.coordinates': 1 } });
 
     return res.json({ success: true, id, message: 'ONT location tag removed from map.' });
   } catch (error: any) {
@@ -8025,6 +7906,7 @@ operatorRouter.post('/customers/:id/plan/activate', async (req: AuthenticatedReq
   try {
     const { planId, planName, price, billingCycleDays, downloadSpeedMbps, uploadSpeedMbps, dataLimitGb } = req.body;
     const result = await CustomerPlanService.activateCustomerPlan({
+      payLater: req.body.payLater === true,
       tenantId: req.tenantId!,
       customerId: req.params.id,
       planId,
@@ -8049,7 +7931,9 @@ operatorRouter.post('/customers/:id/plan/activate', async (req: AuthenticatedReq
 // 4. Customer Plan Renewal (Extend Validity + Record Payment + Emit PLAN_RENEWED & PAYMENT_RECEIVED)
 operatorRouter.post('/customers/:id/plan/renew', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { planId, billingCycleDays, paymentAmount, paymentReference, paymentMode } = req.body;
+    const { planId, paymentAmount, paymentReference, paymentMode } = req.body;
+    const billingCycleDays = Number(req.body.billingCycleDays || req.body.validityDays) || undefined;
+    if (billingCycleDays && !(billingCycleDays >= 1 && billingCycleDays <= 730)) return res.status(400).json({ success: false, error: 'Choose between 1 and 730 days.' });
     const result = await CustomerPlanService.renewCustomerPlan({
       tenantId: req.tenantId!,
       customerId: req.params.id,
@@ -8114,7 +7998,7 @@ operatorRouter.get('/plans/templates', async (req: AuthenticatedRequest, res: Re
 
     return res.json({ success: true, templates, defaultTokens: [
       '{customer_name}', '{customer_id}', '{account_number}', '{mobile_number}',
-      '{plan_name}', '{price}', '{expiry_date}', '{remaining_days}', '{operator_name}', '{tenant_id}'
+      '{plan_name}', '{price}', '{expiry_date}', '{remaining_days}', '{operator_name}', '{payment_link}'
     ] });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -8418,6 +8302,7 @@ operatorRouter.post('/tickets/:id/job', requireRole(TICKET_ROLES), async (req: A
     const a = customer?.address || {};
     const job = await TechnicianJob.create({
       tenantId,
+      jobNumber: await nextNumber(tenantId, 'JOB', (value) => TechnicianJob.exists({ tenantId, jobNumber: value })),
       ticketId: ticket._id,
       technicianUserId: technician._id,
       customerId: ticket.customerId,
@@ -8480,7 +8365,7 @@ operatorRouter.post('/customers/:id/tickets', async (req: AuthenticatedRequest, 
     const customer = await Customer.findOne({ _id: id, tenantId });
     if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
 
-    const ticketNumber = `TICK-${Date.now().toString().slice(-6)}`;
+    const ticketNumber = await nextNumber(tenantId, 'TICK', (value) => Ticket.exists({ tenantId, ticketNumber: value }));
 
     const ticket = await Ticket.create({
       tenantId,
@@ -8528,6 +8413,125 @@ operatorRouter.post('/customers/:id/tickets', async (req: AuthenticatedRequest, 
 });
 
 /**
+ * People who work for this ISP. Reading is open to all staff; only the operator admin may change it.
+ */
+const cleanStaff = (body: any): { values: Record<string, any>; error?: string } => {
+  const values: Record<string, any> = {};
+  if (body.fullName !== undefined) {
+    values.fullName = String(body.fullName).trim();
+    if (values.fullName.length < 2) return { values, error: 'Enter the full name.' };
+  }
+  if (body.email !== undefined) {
+    values.email = String(body.email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) return { values, error: 'Enter a valid e-mail address.' };
+  }
+  if (body.phone !== undefined) {
+    const digits = String(body.phone).replace(/\D/g, '');
+    if (digits.length < 10) return { values, error: 'Enter a mobile number with at least 10 digits.' };
+    values.phone = digits.length === 10 ? `+91${digits}` : `+${digits}`;
+  }
+  if (body.role !== undefined) {
+    if (!STAFF_ROLES.includes(body.role)) return { values, error: 'Choose what this person does.' };
+    values.role = body.role;
+  }
+  if (body.status !== undefined) {
+    if (!['active', 'inactive'].includes(body.status)) return { values, error: 'Status must be active or inactive.' };
+    values.status = body.status;
+  }
+  if (body.password && String(body.password).length < 8) return { values, error: 'The password needs at least 8 characters.' };
+  return { values };
+};
+
+const auditStaff = (req: AuthenticatedRequest, action: string, person: any) =>
+  recordAuditLog({
+    tenantId: req.tenantId,
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action,
+    targetResource: 'User',
+    targetId: String(person._id),
+    targetIdentifier: person.email,
+    afterState: { fullName: person.fullName, role: person.role, status: person.status, phone: person.phone },
+    correlationId: (req as any).correlationId || `staff_${Date.now()}`,
+  });
+
+operatorRouter.get('/staff', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const staff = await User.find({ tenantId: new Types.ObjectId(req.tenantId), role: { $in: STAFF_ROLES } }).sort({ fullName: 1 });
+    return res.json({ success: true, staff });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.post('/staff', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = { fullName: '', email: '', phone: '', role: '', ...req.body, status: 'active' };
+    const { values, error } = cleanStaff(body);
+    if (error) return res.status(400).json({ success: false, error });
+    const tenantId = new Types.ObjectId(req.tenantId);
+    if (await User.exists({ tenantId, email: values.email })) {
+      return res.status(409).json({ success: false, error: 'Someone here already uses this e-mail address.' });
+    }
+    if (await User.exists({ tenantId, phone: values.phone, role: { $in: STAFF_ROLES } })) {
+      return res.status(409).json({ success: false, error: 'Someone here already uses this mobile number.' });
+    }
+    const full = values.role === 'technician' ? await planProblem(tenantId, 'technicians') : null;
+    if (full) return res.status(409).json({ success: false, code: 'PLAN_LIMIT', error: full });
+
+    const person = await User.create({
+      ...values,
+      tenantId,
+      permissions: [],
+      ...(body.password ? { passwordHash: await bcrypt.hash(String(body.password), 10) } : {}),
+    });
+    await auditStaff(req, 'STAFF_ADDED', person);
+    return res.status(201).json({ success: true, person });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.put('/staff/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    if (!Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ success: false, error: 'Person not found' });
+    const person = await User.findOne({ _id: req.params.id, tenantId, role: { $in: STAFF_ROLES } });
+    if (!person) return res.status(404).json({ success: false, error: 'Person not found' });
+    const { values, error } = cleanStaff(req.body || {});
+    if (error) return res.status(400).json({ success: false, error });
+
+    const others = { tenantId, _id: { $ne: person._id } };
+    if (values.email && (await User.exists({ ...others, email: values.email }))) {
+      return res.status(409).json({ success: false, error: 'Someone here already uses this e-mail address.' });
+    }
+    if (values.phone && (await User.exists({ ...others, phone: values.phone, role: { $in: STAFF_ROLES } }))) {
+      return res.status(409).json({ success: false, error: 'Someone here already uses this mobile number.' });
+    }
+    const role = values.role || person.role;
+    const status = values.status || person.status;
+    const wasAdmin = person.role === 'operator_admin' && person.status === 'active';
+    if (wasAdmin && (role !== 'operator_admin' || status !== 'active')) {
+      if (!(await User.exists({ ...others, role: 'operator_admin', status: 'active' }))) {
+        return res.status(409).json({ success: false, error: 'This is the only admin. Make someone else an admin first.' });
+      }
+    }
+    const becomesTechnician = role === 'technician' && status === 'active' && !(person.role === 'technician' && person.status === 'active');
+    const full = becomesTechnician ? await planProblem(tenantId, 'technicians') : null;
+    if (full) return res.status(409).json({ success: false, code: 'PLAN_LIMIT', error: full });
+
+    person.set(values);
+    if (req.body?.password) person.passwordHash = await bcrypt.hash(String(req.body.password), 10);
+    await person.save();
+    await auditStaff(req, 'STAFF_CHANGED', person);
+    return res.json({ success: true, person });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
  * Technicians Fleet
  */
 operatorRouter.get('/technicians', async (req: AuthenticatedRequest, res: Response) => {
@@ -8565,7 +8569,7 @@ operatorRouter.post('/ai/command', async (req: AuthenticatedRequest, res: Respon
 
 operatorRouter.post('/ai/approve/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const result = await AICommandService.approveAction(req.params.id, req.user!.id);
+    const result = await AICommandService.approveAction(req.tenantId!, req.params.id, req.user!.id);
     return res.json({ success: true, result });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
@@ -8607,11 +8611,213 @@ operatorRouter.get('/reports/summary', handleGetReports);
 operatorRouter.get('/approvals', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const { status = 'pending' } = req.query;
-    const requests = await ApprovalRequest.find({ tenantId, status }).sort({ createdAt: -1 });
+    const status = String(req.query.status || 'pending');
+    await ApprovalPolicyService.expireOld(tenantId);
+    const requests = await ApprovalRequest.find({ tenantId, status: { $in: [status, status.toUpperCase()] } }).sort({ createdAt: -1 });
     return res.json({ success: true, requests });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** Runs a held request again with the approver's sign-in, and reads the answer it would have given. */
+const repeatRequest = (req: any, res: any, request: any): Promise<{ ok: boolean; error?: string; commandId?: string }> =>
+  new Promise((resolve) => {
+    const kept = { url: req.url, originalUrl: req.originalUrl, baseUrl: req.baseUrl, method: req.method, body: req.body, params: req.params };
+    const json = res.json;
+    const finish = (result: { ok: boolean; error?: string; commandId?: string }) => {
+      res.json = json;
+      res.status(200);
+      Object.assign(req, kept);
+      resolve(result);
+    };
+    res.json = (body: any) => {
+      const ok = res.statusCode < 400 && body?.success !== false;
+      finish({ ok, error: body?.error, commandId: body?.commandId || body?.command?._id });
+      return res;
+    };
+    Object.assign(req, { url: request.parameters.url, originalUrl: request.parameters.url, baseUrl: '', method: request.parameters.method, body: request.parameters.body || {} });
+    req.approvedRequestId = String(request._id);
+    req.app(req, res, (error: any) => finish({ ok: false, error: error?.message || 'This action no longer exists.' }));
+  });
+
+const POLICY_SWITCHES = [
+  'requireApprovalForReboot', 'requireApprovalForWanDelete', 'requireApprovalForFirmware', 'requireApprovalForReset', 'requireApprovalForBulk',
+] as const;
+
+operatorRouter.get('/approval-policy', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const policy: any = await ApprovalPolicyModel.findOne({ tenantId: new Types.ObjectId(req.tenantId) }).lean();
+    return res.json({
+      success: true,
+      policy: {
+        ...Object.fromEntries(POLICY_SWITCHES.map((key) => [key, Boolean(policy?.[key])])),
+        nocMayApprove: Boolean(policy?.approverRoles?.includes('noc_operator')),
+        autoExpireHours: policy?.autoExpireHours || 24,
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.put('/approval-policy', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const hours = Number(req.body?.autoExpireHours ?? 24);
+    if (!(hours >= 1 && hours <= 720)) return res.status(400).json({ success: false, error: 'Choose between 1 and 720 hours.' });
+    const values = {
+      ...Object.fromEntries(POLICY_SWITCHES.map((key) => [key, req.body?.[key] === true])),
+      approverRoles: ['operator_admin', ...(req.body?.nocMayApprove === true ? ['noc_operator'] : [])],
+      autoExpireHours: hours,
+    };
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const policy = await ApprovalPolicyModel.findOneAndUpdate({ tenantId }, { $set: values }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    await recordAuditLog({
+      tenantId,
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'APPROVAL_POLICY_CHANGED',
+      targetResource: 'ApprovalPolicy',
+      targetId: String(policy!._id),
+      targetIdentifier: 'Approvals',
+      afterState: values,
+      correlationId: (req as any).correlationId || `apr_policy_${Date.now()}`,
+    });
+    return res.json({ success: true });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** Settings of this ISP that change how the system behaves. */
+operatorRouter.get('/settings/operations', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenant: any = await Tenant.findById(req.tenantId).select('planReminders alarms owner.phone gstin billing upiId dailySummary').lean();
+    return res.json({
+      success: true,
+      opticalLevels: await opticalLevels(req.tenantId),
+      usualLevels: DEFAULT_LEVELS,
+      planReminders: Boolean(tenant?.planReminders?.enabled),
+      reminderDays: tenant?.planReminders?.daysBefore ?? 4,
+      dailySummary: Boolean(tenant?.dailySummary?.enabled),
+      alarms: {
+        oltDown: tenant?.alarms?.oltDown !== false,
+        areaDown: tenant?.alarms?.areaDown !== false,
+        tellCustomers: Boolean(tenant?.alarms?.tellCustomers),
+        phones: tenant?.alarms?.phones || [],
+        ownerPhone: tenant?.owner?.phone || '',
+      },
+      gstin: tenant?.gstin || '',
+      billing: billingSettings(tenant),
+      payLinksReady: Boolean(tenant && (await InvoiceService.canPayOnline(tenant))),
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.put('/settings/operations', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const $set: Record<string, any> = {};
+    if (req.body?.opticalLevels) {
+      const warningDbm = Number(req.body.opticalLevels.warningDbm);
+      const criticalDbm = Number(req.body.opticalLevels.criticalDbm);
+      if (!(warningDbm <= -10 && criticalDbm >= -40 && criticalDbm < warningDbm)) {
+        return res.status(400).json({ success: false, error: 'Use values between -10 and -40 dBm. The bad limit must be lower than the weak limit.' });
+      }
+      $set.opticalThresholds = { warningDbm, criticalDbm, chosen: true };
+    }
+    if (req.body?.alarms) {
+      for (const key of ['oltDown', 'areaDown', 'tellCustomers']) {
+        if (typeof req.body.alarms[key] === 'boolean') $set[`alarms.${key}`] = req.body.alarms[key];
+      }
+      if (Array.isArray(req.body.alarms.phones)) {
+        const phones = [...new Set(req.body.alarms.phones.map((p: any) => String(p).replace(/[^\d+]/g, '')).filter(Boolean))] as string[];
+        if (phones.length > 10 || phones.some((p) => !/^\+?\d{10,15}$/.test(p))) {
+          return res.status(400).json({ success: false, error: 'Enter up to 10 mobile numbers, each with at least 10 digits.' });
+        }
+        $set['alarms.phones'] = phones;
+      }
+    }
+    if (req.body?.gstin !== undefined) {
+      const gstin = String(req.body.gstin || '').trim().toUpperCase();
+      if (gstin && !GSTIN.test(gstin)) return res.status(400).json({ success: false, error: 'This is not a correct GST number. It has 15 letters and digits.' });
+      $set.gstin = gstin;
+    }
+    if (req.body?.billing) {
+      const b = req.body.billing;
+      for (const key of ['sendInvoices', 'autoBill', 'remindUnpaid', 'payLinks']) if (typeof b[key] === 'boolean') $set[`billing.${key}`] = b[key];
+      if (['none', 'included', 'extra'].includes(b.gstMode)) $set['billing.gstMode'] = b.gstMode;
+      if (b.gstRate !== undefined) {
+        if (!(Number(b.gstRate) >= 0 && Number(b.gstRate) <= 40)) return res.status(400).json({ success: false, error: 'GST must be between 0 and 40 percent.' });
+        $set['billing.gstRate'] = Number(b.gstRate);
+      }
+      if (b.billDaysBefore !== undefined) {
+        if (!(Number.isInteger(Number(b.billDaysBefore)) && Number(b.billDaysBefore) >= 1 && Number(b.billDaysBefore) <= 20)) return res.status(400).json({ success: false, error: 'Bills can be made 1 to 20 days before the plan ends.' });
+        $set['billing.billDaysBefore'] = Number(b.billDaysBefore);
+      }
+      if (b.note !== undefined) $set['billing.note'] = String(b.note).trim().slice(0, 300);
+    }
+    if (req.body?.reminderDays !== undefined) {
+      const days = Number(req.body.reminderDays);
+      if (!(Number.isInteger(days) && days >= 1 && days <= 10)) return res.status(400).json({ success: false, error: 'Reminders can start 1 to 10 days before the plan ends.' });
+      $set['planReminders.daysBefore'] = days;
+    }
+    if (typeof req.body?.dailySummary === 'boolean') $set['dailySummary.enabled'] = req.body.dailySummary;
+    if (typeof req.body?.planReminders === 'boolean') $set['planReminders.enabled'] = req.body.planReminders;
+    if (!Object.keys($set).length) return res.status(400).json({ success: false, error: 'Nothing to save.' });
+    await Tenant.updateOne({ _id: req.tenantId }, { $set });
+    forgetOpticalLevels(req.tenantId);
+    await recordAuditLog({
+      tenantId: req.tenantId,
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'OPERATOR_SETTINGS_CHANGED',
+      targetResource: 'Tenant',
+      targetId: String(req.tenantId),
+      targetIdentifier: 'Settings',
+      afterState: $set,
+      correlationId: (req as any).correlationId || `settings_${Date.now()}`,
+    });
+    return res.json({ success: true });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.get('/network-alarms', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const alarms = await NetworkAlarm.find({ tenantId: req.tenantId }).sort({ status: -1, startedAt: -1 }).limit(100).lean();
+    return res.json({ success: true, alarms, open: alarms.filter((a) => a.status === 'open').length });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.post('/network-alarms/test', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const sent = await NetworkAlarms.sendTest(String(req.tenantId));
+    const failed = sent.filter((s) => s.error);
+    if (failed.length) return res.status(502).json({ success: false, error: failed.map((s) => `${s.phone}: ${s.error}`).join(' ') });
+    return res.json({ success: true, message: `Test message sent to ${sent.map((s) => s.phone).join(', ')}.` });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.post('/network-alarms/:id/seen', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const alarm = await NetworkAlarm.findOneAndUpdate(
+      { _id: req.params.id, tenantId: req.tenantId },
+      { $set: { seenAt: new Date(), seenBy: req.user!.email } },
+      { new: true }
+    );
+    if (!alarm) return res.status(404).json({ success: false, error: 'Alarm not found' });
+    return res.json({ success: true, alarm });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error.message });
   }
 });
 
@@ -8619,6 +8825,7 @@ operatorRouter.post('/approvals/:id/decide', async (req: AuthenticatedRequest, r
   try {
     const { decision, notes } = req.body;
     const request = await ApprovalPolicyService.decideRequest({
+      tenantId: req.tenantId!,
       requestId: req.params.id,
       decision,
       approver: {
@@ -8628,7 +8835,11 @@ operatorRouter.post('/approvals/:id/decide', async (req: AuthenticatedRequest, r
         role: req.user!.role,
       },
       decisionNotes: notes,
+      run: (request) => repeatRequest(req, res, request),
     });
+    if (request.executionError) {
+      return res.status(409).json({ success: false, request, error: `Approved, but it could not be done: ${request.executionError}` });
+    }
     return res.json({ success: true, request });
   } catch (error: any) {
     console.error('Decide error in operatorRoutes:', error);
@@ -8668,13 +8879,34 @@ operatorRouter.get('/automation-rules', async (req: AuthenticatedRequest, res: R
 operatorRouter.post('/automation-rules', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const rule = await AutomationRule.create({
-      tenantId,
-      ...req.body,
-    });
+    const { values, error } = cleanRule(req.body);
+    if (error) return res.status(400).json({ success: false, error });
+    const rule = await AutomationRule.create({ ...values, tenantId, isActive: true, startedAt: new Date() });
     return res.status(201).json({ success: true, rule });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.put('/automation-rules/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { values, error } = cleanRule(req.body);
+    if (error) return res.status(400).json({ success: false, error });
+    const rule = await AutomationRule.findOneAndUpdate({ _id: req.params.id, tenantId: new Types.ObjectId(req.tenantId) }, { $set: values }, { new: true });
+    if (!rule) return res.status(404).json({ success: false, error: 'Rule not found' });
+    return res.json({ success: true, rule });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.delete('/automation-rules/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rule = await AutomationRule.findOneAndDelete({ _id: req.params.id, tenantId: new Types.ObjectId(req.tenantId) });
+    if (!rule) return res.status(404).json({ success: false, error: 'Rule not found' });
+    return res.json({ success: true });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -8682,7 +8914,11 @@ operatorRouter.patch('/automation-rules/:id/toggle', async (req: AuthenticatedRe
   try {
     const rule = await AutomationRule.findOne({ _id: req.params.id, tenantId: new Types.ObjectId(req.tenantId) });
     if (!rule) return res.status(404).json({ success: false, error: 'Rule not found' });
-    rule.isActive = !rule.isActive;
+    // A rule made before rules really ran counts as off until someone starts it
+    const running = rule.isActive && Boolean(rule.startedAt);
+    rule.isActive = !running;
+    rule.startedAt = running ? undefined : new Date();
+    rule.lastCheckedAt = undefined;
     await rule.save();
     return res.json({ success: true, rule });
   } catch (error: any) {
@@ -8711,12 +8947,8 @@ operatorRouter.get('/inventory', async (req: AuthenticatedRequest, res: Response
 operatorRouter.post('/inventory', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
-    const assetTag = `AST-${Date.now().toString().slice(-6)}`;
-    const item = await InventoryItem.create({
-      tenantId,
-      assetTag,
-      ...req.body,
-    });
+    const assetTag = await nextNumber(tenantId, 'AST', (value) => InventoryItem.exists({ tenantId, assetTag: value }));
+    const item = await InventoryItem.create({ assetTag, ...req.body, tenantId });
     return res.status(201).json({ success: true, item });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
@@ -8736,6 +8968,7 @@ operatorRouter.post('/messaging/send', async (req: AuthenticatedRequest, res: Re
       templateCode: templateCode || 'OUTAGE_NOTIFICATION',
       variables: variables || {},
     });
+    if (log.status === 'failed') return res.status(502).json({ success: false, log, error: log.errorMessage });
     return res.json({ success: true, log });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
@@ -8783,8 +9016,7 @@ operatorRouter.post('/device-lab/simulate-inform', async (req: AuthenticatedRequ
     const { manufacturer, modelName, serialNumber, rxPowerDbm } = req.body;
     if (!serialNumber) return res.status(400).json({ success: false, error: 'serialNumber is required' });
 
-    const result = await DeviceLabService.simulateCpeInform({
-      tenantId: req.tenantId!,
+    const result = DeviceLabService.simulateCpeInform({
       manufacturer,
       modelName,
       serialNumber,
@@ -8800,7 +9032,7 @@ operatorRouter.post('/device-lab/simulate-inform', async (req: AuthenticatedRequ
 operatorRouter.post('/device-lab/certify', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { manufacturer = 'Huawei' } = req.body;
-    const cert = await DeviceLabService.certifyVendorProfile(manufacturer);
+    const cert = DeviceLabService.vendorProfile(manufacturer);
     return res.json({ success: true, certification: cert });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -8870,21 +9102,11 @@ operatorRouter.get('/fiber/budget/customer/:id', async (req: AuthenticatedReques
  */
 operatorRouter.post('/fiber/otdr/localize', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { startNodeId, measuredDistanceMeters, estimatedLossDb } = req.body;
-    if (!startNodeId || !measuredDistanceMeters) {
-      return res.status(400).json({ success: false, error: 'startNodeId and measuredDistanceMeters are required' });
-    }
-
-    const projection = await OtdrLocalizationService.localizeFiberBreak({
-      tenantId: req.tenantId!,
-      startNodeId,
-      measuredDistanceMeters,
-      estimatedLossDb,
-    });
-
+    const { startNodeId, endNodeId, customerId, measuredDistanceMeters } = req.body || {};
+    const projection = await OtdrLocalizationService.localizeFiberBreak({ tenantId: req.tenantId!, startNodeId, endNodeId, customerId, measuredDistanceMeters });
     return res.json({ success: true, projection });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(400).json({ success: false, error: error.message });
   }
 });
 
@@ -8946,21 +9168,77 @@ operatorRouter.get('/operations-center/kpis', async (req: AuthenticatedRequest, 
  */
 operatorRouter.post('/billing/invoices/generate', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { customerId, discountAmount, taxRatePercent } = req.body;
-    if (!customerId) {
+    const { customerId, discountAmount, taxRatePercent, description, amount } = req.body;
+    if (!customerId || !Types.ObjectId.isValid(String(customerId))) {
       return res.status(400).json({ success: false, error: 'customerId is required' });
     }
+    const invoice = await BillingEngineService.generateInvoice({ tenantId: req.tenantId!, customerId: String(customerId), discountAmount, taxRatePercent, description, amount });
+    const saved = await InvoiceService.find(req.tenantId, invoice.invoiceId);
+    const sent = await InvoiceService.sendIfWanted(saved);
+    const sendProblem = sent ? undefined : (await Invoice.findById(saved._id).select('sendProblem').lean())?.sendProblem;
+    return res.json({ success: true, invoice, sent, sendProblem });
+  } catch (error: any) {
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
+  }
+});
 
-    const invoice = await BillingEngineService.generateInvoice({
-      tenantId: req.tenantId!,
-      customerId,
-      discountAmount,
-      taxRatePercent,
-    });
-
-    return res.json({ success: true, invoice });
+operatorRouter.get('/billing/invoices', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = 50;
+    const query: Record<string, any> = { tenantId };
+    const status = String(req.query.status || '');
+    if (status === 'unpaid') query.status = { $in: ['ISSUED', 'PENDING'] };
+    else if (status === 'overdue') Object.assign(query, { status: { $in: ['ISSUED', 'PENDING'] }, dueDate: { $lt: new Date() } });
+    else if (status === 'paid') query.status = 'PAID';
+    else if (status === 'cancelled') query.status = { $in: ['CANCELLED', 'VOID'] };
+    else if (status === 'notsent') Object.assign(query, { sendProblem: { $exists: true, $nin: [null, ''] } });
+    const search = String(req.query.search || '').trim();
+    if (search) {
+      const text = new RegExp(escapeRegex(search), 'i');
+      const customers = await Customer.find({ tenantId, $or: [{ fullName: text }, { phone: text }, { accountNumber: text }] }).select('_id').limit(500).lean();
+      query.$or = [{ invoiceNumber: text }, { customerId: { $in: customers.map((c) => c._id) } }];
+    }
+    const [invoices, total, sums] = await Promise.all([
+      Invoice.find(query).sort({ issuedAt: -1 }).skip((page - 1) * limit).limit(limit).populate('customerId', 'fullName phone accountNumber').lean(),
+      Invoice.countDocuments(query),
+      Invoice.aggregate([
+        { $match: { tenantId, status: { $in: ['ISSUED', 'PENDING'] } } },
+        { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$totalPayable' }, overdue: { $sum: { $cond: [{ $lt: ['$dueDate', new Date()] }, '$totalPayable', 0] } } } },
+      ]),
+    ]);
+    return res.json({ success: true, invoices, total, page, pages: Math.max(1, Math.ceil(total / limit)), unpaid: sums[0] || { count: 0, amount: 0, overdue: 0 } });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.post('/billing/invoices/:id/send', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const invoice = await InvoiceService.find(req.tenantId, req.params.id);
+    if (!invoice._id) return res.status(409).json({ success: false, error: 'This is an old receipt. Open it and send it yourself.' });
+    const sent = await InvoiceService.send(invoice);
+    if (!sent.success) return res.status(502).json({ success: false, error: sent.error || 'WhatsApp did not send the invoice.' });
+    return res.json({ success: true, message: `${invoice.invoiceNumber} was sent on WhatsApp.` });
+  } catch (error: any) {
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.post('/billing/invoices/:id/cancel', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const reason = String(req.body?.reason || '').trim();
+    if (!reason) return res.status(400).json({ success: false, error: 'Write why the invoice is cancelled.' });
+    const invoice = await InvoiceService.cancel(req.tenantId, req.params.id, reason);
+    await recordAuditLog({
+      tenantId: req.tenantId, actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role,
+      action: 'INVOICE_CANCELLED', targetResource: 'Invoice', targetId: String(invoice._id), targetIdentifier: `${invoice.invoiceNumber}: ${reason}`,
+      correlationId: `inv_cancel_${invoice._id}`,
+    });
+    return res.json({ success: true, message: `${invoice.invoiceNumber} is cancelled.` });
+  } catch (error: any) {
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
   }
 });
 
@@ -8971,13 +9249,14 @@ operatorRouter.post('/billing/invoices/:id/pay', async (req: AuthenticatedReques
       tenantId: req.tenantId!,
       invoiceId: req.params.id,
       paymentMethod,
-      transactionReference,
+      transactionReference: transactionReference || undefined,
       amountPaid,
+      actor: { id: req.user!.id, email: req.user!.email, role: req.user!.role },
     });
 
     return res.json({ success: true, invoice });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
   }
 });
 
@@ -8992,95 +9271,22 @@ operatorRouter.get('/billing/invoices/customer/:id', async (req: AuthenticatedRe
 
 operatorRouter.get('/billing/invoices/:id/download', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { id } = req.params;
-    const { PaymentTransaction } = await import('../models/PaymentTransaction.js');
-    const { Invoice } = await import('../models/Invoice.js');
-    const tenantId = new Types.ObjectId(req.tenantId);
-
-    let txn = await PaymentTransaction.findOne({
-      tenantId,
-      $or: [{ transactionId: id }, { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined }],
-    });
-
-    let invDoc = null;
-    if (!txn) {
-      invDoc = await Invoice.findOne({
-        tenantId,
-        $or: [
-          { invoiceId: id },
-          { invoiceNumber: id },
-          { 'paymentDetails.transactionReference': id },
-          { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined },
-        ],
-      });
-    }
-
-    if (!txn && !invDoc) {
-      // Fallback for synthetic renewal/activation references (REC-<acc>-01, ACT-<acc>, paymentReference)
-      const accMatch = id.match(/^(?:REC|ACT)-(.+?)(?:-01)?$/);
-      const fallbackCust = await Customer.findOne({
-        tenantId,
-        $or: [
-          { 'servicePlan.paymentReference': id },
-          ...(accMatch ? [{ accountNumber: accMatch[1] }] : []),
-        ],
-      }).lean();
-
-      if (!fallbackCust) {
-        return res.status(404).json({ success: false, error: 'Invoice not found' });
-      }
-
-      const fallbackHtml = BillingEngineService.renderInvoiceHtml({
-        invoiceId: id,
-        invoiceDate: new Date(
-          fallbackCust.servicePlan?.lastPaymentDate || fallbackCust.servicePlan?.startDate || fallbackCust.createdAt || Date.now()
-        ).toLocaleDateString(),
-        status: String(fallbackCust.servicePlan?.billingStatus || 'PAID').toUpperCase(),
-        customerName: fallbackCust.fullName,
-        accountNumber: fallbackCust.accountNumber,
-        phone: fallbackCust.phone || 'N/A',
-        address: [fallbackCust.address?.street, fallbackCust.address?.city].filter(Boolean).join(', '),
-        gateway: 'ACS Billing Engine',
-        paymentMode: fallbackCust.servicePlan?.paymentReference ? 'ONLINE / UPI' : 'OPERATOR_DESK',
-        planName: fallbackCust.servicePlan?.name || 'Fiber Broadband Service',
-        amount: Number(
-          fallbackCust.servicePlan?.lastPaymentAmount ||
-            fallbackCust.servicePlan?.price ||
-            fallbackCust.servicePlan?.monthlyFee || 0
-        ),
-      });
-      res.setHeader('Content-Type', 'text/html');
-      return res.send(fallbackHtml);
-    }
-
-    const customerId = txn ? txn.customerId : invDoc?.customerId;
-    const customer = customerId ? await Customer.findById(customerId) : null;
-
-    const invoiceHtml = BillingEngineService.renderInvoiceHtml({
-      invoiceId: txn ? txn.transactionId : (invDoc?.invoiceNumber || invDoc?.invoiceId || id),
-      invoiceDate: txn
-        ? new Date(txn.createdAt).toLocaleDateString()
-        : invDoc?.issuedAt
-        ? new Date(invDoc.issuedAt).toLocaleDateString()
-        : new Date().toLocaleDateString(),
-      status: txn ? txn.status : invDoc?.status || 'PAID',
-      customerName: customer?.fullName || txn?.customerName || 'Subscriber',
-      accountNumber: customer?.accountNumber || txn?.accountNumber || invDoc?.accountNumber || 'N/A',
-      phone: customer?.phone || txn?.customerPhone || 'N/A',
-      address: [customer?.address?.street, customer?.address?.city].filter(Boolean).join(', '),
-      gateway: txn ? txn.gateway : 'ACS Billing Engine',
-      paymentMode: txn ? txn.paymentMode || 'ONLINE' : invDoc?.paymentDetails?.paymentMethod || 'OPERATOR_DESK',
-      planName: txn?.metadata?.planName || invDoc?.lineItems?.[0]?.description || customer?.servicePlan?.name || 'Fiber Broadband Service',
-      subtotal: invDoc?.subtotal,
-      taxAmount: invDoc?.taxAmount,
-      taxRatePercent: invDoc?.taxRatePercent,
-      amount: txn ? txn.amount : invDoc?.totalPayable ?? 0,
-    });
-
-    res.setHeader('Content-Type', 'text/html');
-    return res.send(invoiceHtml);
+    return await sendInvoiceFile(res, await InvoiceService.find(req.tenantId, req.params.id), req.query.format);
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: 'Error generating invoice' });
+    return res.status(error.statusCode || 500).json({ success: false, error: error.statusCode ? error.message : 'The invoice could not be opened.' });
+  }
+});
+
+/** A link the operator can copy and give to a customer. */
+operatorRouter.post('/billing/customers/:id/pay-link', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const [tenant, customer] = await Promise.all([Tenant.findById(req.tenantId).lean(), Customer.findOne({ _id: req.params.id, tenantId: req.tenantId }).select('_id').lean()]);
+    if (!tenant || !customer) return res.status(404).json({ success: false, error: 'Customer not found' });
+    const url = await InvoiceService.payUrl(tenant, customer._id);
+    if (!url) return res.status(409).json({ success: false, error: 'Payment links need a UPI ID or Razorpay in Payment settings, and the web address of this server (APP_URL).' });
+    return res.json({ success: true, url });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -9482,6 +9688,10 @@ operatorRouter.get('/analytics/technician-mttr', async (req: AuthenticatedReques
 // Inbound WhatsApp message processor (Webhooks & simulator)
 operatorRouter.post('/whatsapp/inbound', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    // Real messages arrive through the WhatsApp connection; this only lets the administrator try the bot
+    if (req.user?.role !== 'operator_admin') {
+      return res.status(403).json({ success: false, error: 'Only the administrator can test the bot' });
+    }
     const { fromPhone, messageText, messageId, senderName } = req.body;
     if (!fromPhone || messageText === undefined) {
       return res.status(400).json({ success: false, error: 'fromPhone and messageText are required' });
@@ -9565,6 +9775,15 @@ operatorRouter.post('/leads/:id/convert', async (req: AuthenticatedRequest, res:
     if (!planName) {
       return res.status(400).json({ success: false, error: 'planName is required' });
     }
+    const catalogPlan: any = await CustomerPlan.findOne({
+      tenantId: req.tenantId,
+      name: { $regex: new RegExp(`^${String(planName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+    }).lean();
+    if (!catalogPlan && !(Number(planPrice) > 0)) {
+      return res.status(400).json({ success: false, error: 'Choose one of your plans, or type its price' });
+    }
+    const full = await planProblem(req.tenantId!, 'customers');
+    if (full) return res.status(409).json({ success: false, code: 'PLAN_LIMIT', error: full });
 
     const actor = {
       id: req.user?.id || 'operator_1',
@@ -9576,7 +9795,8 @@ operatorRouter.post('/leads/:id/convert', async (req: AuthenticatedRequest, res:
       req.params.id,
       {
         planName,
-        planPrice: planPrice || 699,
+        planPrice: Number(catalogPlan?.price ?? planPrice),
+        plan: catalogPlan,
         actor,
       }
     );

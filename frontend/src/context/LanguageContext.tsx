@@ -26,7 +26,7 @@ export const translations: Translations = {
   // Hero Section
   heroBadge: { en: 'Next-Gen TR-069 / TR-181 ACS Cloud', te: 'నెక్స్ట్-జెన్ TR-069 / TR-181 ఏసీఎస్ క్లౌడ్' },
   heroTitle1: { en: 'Autonomous ACS & ISP Operating System', te: 'ఆటోమేటెడ్ ఏసీఎస్ & ఐఎస్పీ ఆపరేటింగ్ సిస్టమ్' },
-  heroTitle2: { en: 'Zero-Touch ONT Configuration & Live Diagnostics', te: 'జీరో-టచ్ రౌటర్ కాన్ఫిగరేషన్ & లైవ్ డయాగ్నోస్టిక్స్' },
+  heroTitle2: { en: 'Zero-Touch ONT Configuration & Live Diagnostics', te: 'జీరో-టచ్ రూటర్ కాన్ఫిగరేషన్ & లైవ్ డయాగ్నోస్టిక్స్' },
   heroDesc: {
     en: 'Real-time TR-069 CWMP stack, dynamic WAN & VLAN slot provisioning, multi-vendor ONT support (Syrotech, Genexis, Huawei, ZTE, TP-Link, Realtek, Netlink), and built-in bandwidth speedtest.',
     te: 'రియల్-టైమ్ TR-069 CWMP స్టాక్, డైనమిక్ వ్యాన్ & వీలాన్ స్లాట్ ప్రొవిజనింగ్, మల్టీ-వెండర్ ONT మద్దతు (సైరోటెక్, జెనెసిస్, హువాయి, ZTE, టిపి-లింక్, రియల్టెక్), మరియు అంతర్నిర్మిత స్పీడ్‌టెస్ట్.'
@@ -38,7 +38,7 @@ export const translations: Translations = {
   portalHeading: { en: 'Choose your portal', te: 'మీ పోర్టల్ ఎంచుకోండి' },
   portalSubheading: { en: 'Select your operational dashboard to access ACS controls', te: 'మీ బాధ్యతకు అనుగుణంగా తగిన పోర్టల్‌ను ఎంచుకోండి' },
   portalOperator: { en: 'Operator', te: 'ఆపరేటర్' },
-  portalOperatorDesc: { en: 'Routers, OLTs, customers, billing and staff for one ISP.', te: 'ఒక ISP కి సంబంధించిన రౌటర్లు, OLTలు, కస్టమర్లు, బిల్లింగ్, సిబ్బంది.' },
+  portalOperatorDesc: { en: 'Routers, OLTs, customers, billing and staff for one ISP.', te: 'ఒక ISP కి సంబంధించిన రూటర్లు, OLTలు, కస్టమర్లు, బిల్లింగ్, సిబ్బంది.' },
   portalSuperadmin: { en: 'Super admin', te: 'సూపర్ అడ్మిన్' },
   portalSuperadminDesc: { en: 'Create ISPs, set their plans and watch the whole platform.', te: 'కొత్త ISPలను సృష్టించండి, వారి ప్లాన్లు సెట్ చేయండి, సిస్టమ్ మొత్తాన్ని చూడండి.' },
   portalSubscriber: { en: 'Customer', te: 'కస్టమర్' },
@@ -62,14 +62,14 @@ export const translations: Translations = {
 
   // Live ACS Capabilities
   featuresHeading: { en: 'What you can do', te: 'ఏమేమి చేయవచ్చు' },
-  feat1Title: { en: 'Configure routers remotely', te: 'రౌటర్లను దూరం నుంచే సెట్ చేయండి' },
-  feat1Desc: { en: 'Set WAN, VLAN and Wi-Fi over TR-069, on both TR-098 and TR-181 routers.', te: 'TR-069 ద్వారా WAN, VLAN, వైఫై సెట్ చేయండి. TR-098, TR-181 రెండు రకాల రౌటర్లకూ పనిచేస్తుంది.' },
-  feat2Title: { en: 'Mix router brands', te: 'వేర్వేరు కంపెనీల రౌటర్లు' },
-  feat2Desc: { en: 'The system detects the model and skips settings that router does not support.', te: 'మోడల్‌ను గుర్తించి, ఆ రౌటర్ సపోర్ట్ చేయని సెట్టింగ్‌లను పంపకుండా వదిలేస్తుంది.' },
+  feat1Title: { en: 'Configure routers remotely', te: 'రూటర్లను దూరం నుంచే సెట్ చేయండి' },
+  feat1Desc: { en: 'Set WAN, VLAN and Wi-Fi over TR-069, on both TR-098 and TR-181 routers.', te: 'TR-069 ద్వారా WAN, VLAN, వైఫై సెట్ చేయండి. TR-098, TR-181 రెండు రకాల రూటర్లకూ పనిచేస్తుంది.' },
+  feat2Title: { en: 'Mix router brands', te: 'వేర్వేరు కంపెనీల రూటర్లు' },
+  feat2Desc: { en: 'The system detects the model and skips settings that router does not support.', te: 'మోడల్‌ను గుర్తించి, ఆ రూటర్ సపోర్ట్ చేయని సెట్టింగ్‌లను పంపకుండా వదిలేస్తుంది.' },
   feat3Title: { en: 'Find faults quickly', te: 'సమస్యను త్వరగా గుర్తించండి' },
   feat3Desc: { en: 'Run ping and traceroute, and check optical power for each customer.', te: 'పింగ్, ట్రేస్‌రూట్ నడపండి. ప్రతి కస్టమర్ ఆప్టికల్ పవర్ చూడండి.' },
-  feat4Title: { en: 'See router sessions live', te: 'రౌటర్ సెషన్లను లైవ్‌గా చూడండి' },
-  feat4Desc: { en: 'See when each router last reported, and ask it to connect now.', te: 'ప్రతి రౌటర్ చివరిగా ఎప్పుడు రిపోర్ట్ చేసిందో చూడండి, వెంటనే కనెక్ట్ అవ్వమని అడగండి.' },
+  feat4Title: { en: 'See router sessions live', te: 'రూటర్ సెషన్లను లైవ్‌గా చూడండి' },
+  feat4Desc: { en: 'See when each router last reported, and ask it to connect now.', te: 'ప్రతి రూటర్ చివరిగా ఎప్పుడు రిపోర్ట్ చేసిందో చూడండి, వెంటనే కనెక్ట్ అవ్వమని అడగండి.' },
 
   // Footer
   footerRights: { en: 'All Rights Reserved. Carrier-Grade Broadband Management.', te: 'సర్వ హక్కులు ప్రత్యేకించబడ్డాయి. టెలికాం బ్రాడ్‌బ్యాండ్ మేనేజ్‌మెంట్.' },
@@ -87,7 +87,7 @@ export const translations: Translations = {
   navAdmin: { en: 'Administration', te: 'అడ్మినిస్ట్రేషన్' },
   navHelp: { en: 'Help & Support', te: 'సహాయం & మద్దతు' },
   navCustomers: { en: 'Customers', te: 'కస్టమర్లు' },
-  navDevices: { en: 'Device Inventory', te: 'రౌటర్ జాబితా (ONT)' },
+  navDevices: { en: 'Device Inventory', te: 'రూటర్ జాబితా (ONT)' },
   navWan: { en: 'WAN Configuration', te: 'WAN కాన్ఫిగరేషన్' },
   navOlt: { en: 'OLT & Topology', te: 'OLT & టోపాలజీ' },
   navGis: { en: 'Fiber GIS', te: 'ఫైబర్ మ్యాప్ (GIS)' },
@@ -139,8 +139,11 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const setLang = (newLang: Language) => {
-    setLangState(newLang);
+    if (newLang === lang) return;
     localStorage.setItem('acs_lang', newLang);
+    setLangState(newLang);
+    // The fixed texts of the screens (i18n/telugu.cjs) read the language when the page loads
+    window.location.reload();
   };
 
   const t = (key: keyof typeof translations): string => {

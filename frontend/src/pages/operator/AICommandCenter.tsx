@@ -89,7 +89,7 @@ export const AICommandCenter: React.FC = () => {
                   <Activity className="w-4 h-4 text-brand-600" />
                   <h4 className="text-sm font-semibold text-slate-900">What was found</h4>
                 </div>
-                <Badge variant="info">Confidence Score: {(result.confidenceScore * 100).toFixed(0)}%</Badge>
+                <Badge variant="info">Based on fresh data from {(result.confidenceScore * 100).toFixed(0)}% of the routers</Badge>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
@@ -145,7 +145,6 @@ export const AICommandCenter: React.FC = () => {
                         <span className="font-semibold text-slate-900 text-xs">{action.description}</span>
                         {action.isPrivileged && <Badge variant="warning">Privileged Action</Badge>}
                       </div>
-                      <p className="text-xs font-mono text-slate-400 mt-0.5">Action ID: {action.actionType}</p>
                     </div>
 
                     {action.isPrivileged && result.approvalStatus !== 'approved' && (

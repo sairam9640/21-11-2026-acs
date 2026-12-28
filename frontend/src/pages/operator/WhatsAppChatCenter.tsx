@@ -35,7 +35,7 @@ import { Button } from '../../components/ui/Button.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { toast } from '../../components/ui/Feedback.js';
-import { api } from '../../services/api.js';
+import { api, must } from '../../services/api.js';
 
 export const WhatsAppChatCenter: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'chat' | 'leads'>('chat');
@@ -59,7 +59,12 @@ export const WhatsAppChatCenter: React.FC = () => {
 
   // Convert Lead Modal
   const [selectedLeadForConvert, setSelectedLeadForConvert] = useState<any | null>(null);
-  const [convertForm, setConvertForm] = useState({ planName: 'SuperFast 100M Unlimited', planPrice: 699 });
+  const [convertForm, setConvertForm] = useState({ planName: '', planPrice: 0 });
+  const [plans, setPlans] = useState<any[]>([]);
+  useEffect(() => {
+    if (!selectedLeadForConvert || plans.length) return;
+    void api.getPlanCatalog().then((res: any) => setPlans((res.plans || res.catalog || []).filter((p: any) => p.isActive !== false)));
+  }, [selectedLeadForConvert, plans.length]);
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -131,7 +136,7 @@ export const WhatsAppChatCenter: React.FC = () => {
 
     setIsSending(true);
     try {
-      await api.sendWhatsAppReply(selectedPhone, replyText.trim());
+      must(await api.sendWhatsAppReply(selectedPhone, replyText.trim()));
       setReplyText('');
       setFeedback({ type: 'success', message: 'Reply sent to customer on WhatsApp!' });
       await fetchChatHistory(selectedPhone);
@@ -149,6 +154,7 @@ export const WhatsAppChatCenter: React.FC = () => {
     if (!selectedLeadForConvert) return;
     try {
       const res: any = await api.convertWhatsAppLead(selectedLeadForConvert._id, convertForm);
+      if (!res.success) return void toast.error(res.error || 'The customer was not created.');
       setSelectedLeadForConvert(null);
       setFeedback({
         type: 'success',
@@ -611,22 +617,23 @@ export const WhatsAppChatCenter: React.FC = () => {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Broadband Plan</label>
-                <input
-                  type="text"
+                <select
                   required
                   value={convertForm.planName}
-                  onChange={(e) => setConvertForm({ ...convertForm, planName: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold"
-                />
+                  onChange={(e) => setConvertForm({ planName: e.target.value, planPrice: Number(plans.find((p) => p.name === e.target.value)?.price || 0) })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-semibold"
+                >
+                  <option value="">{plans.length ? 'Choose a plan' : 'No plans yet: add one under Billing'}</option>
+                  {plans.map((p) => <option key={p._id} value={p.name}>{p.name}</option>)}
+                </select>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Monthly Price (₹)</label>
                 <input
                   type="number"
-                  required
+                  readOnly
                   value={convertForm.planPrice}
-                  onChange={(e) => setConvertForm({ ...convertForm, planPrice: Number(e.target.value) })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-semibold"
                 />
               </div>

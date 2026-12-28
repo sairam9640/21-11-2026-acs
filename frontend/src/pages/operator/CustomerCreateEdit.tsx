@@ -26,6 +26,7 @@ export const CustomerCreateEdit: React.FC = () => {
     phone: '',
     altPhone: '',
     email: '',
+    gstin: '',
     portalPassword: '',
     door: '',
     building: '',
@@ -162,6 +163,7 @@ export const CustomerCreateEdit: React.FC = () => {
     const res = await api.createCustomer({
       fullName: formData.fullName,
       phone: formData.phone,
+      ...(formData.gstin.trim() ? { gstin: formData.gstin.trim().toUpperCase() } : {}),
       email: formData.email || `${formData.phone.replace(/[^0-9]/g, '')}@customer.isp.local`,
       ...(formData.portalPassword.trim() ? { portalPassword: formData.portalPassword.trim() } : {}),
       address: {
@@ -190,7 +192,7 @@ export const CustomerCreateEdit: React.FC = () => {
         dataLimitGb: Number(formData.dataLimitGb || 0),
         billingCycleDays: cycleDays,
         currentCycleUsageGb: 0,
-        billingStatus: 'paid',
+        billingStatus: 'pending',
         renewalDate: new Date(Date.now() + cycleDays * 86400000),
       },
       wanConfig: {
@@ -269,6 +271,12 @@ export const CustomerCreateEdit: React.FC = () => {
                 placeholder="kiran.rao@example.com"
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              />
+              <Input
+                label="GST number (business customers only)"
+                maxLength={15}
+                value={formData.gstin}
+                onChange={(e) => setFormData({ ...formData, gstin: e.target.value.toUpperCase() })}
               />
               <Input
                 label="Portal Password (Optional)"

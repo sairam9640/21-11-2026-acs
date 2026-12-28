@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export interface ISmtpSettings {
   enabled: boolean;
@@ -97,3 +98,4 @@ const SystemSettingSchema = new Schema<ISystemSetting>(
 );
 
 export const SystemSetting = model<ISystemSetting>('SystemSetting', SystemSettingSchema);
+protectSecrets(SystemSetting);

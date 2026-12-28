@@ -14,6 +14,7 @@ import {
   Shield,
   Sliders,
 } from 'lucide-react';
+import { toast } from '../../../components/ui/Feedback.js';
 import { api } from '../../../services/api.js';
 import { fmtDateTime } from './NocChartsAndCards.js';
 
@@ -679,6 +680,8 @@ export const NocVendorProfilesView: React.FC<{ canWrite: boolean }> = ({ canWrit
     if (res.success) {
       setShowAdd(false);
       load();
+    } else {
+      toast.error(res.error || 'The server did not accept it.');
     }
   };
 

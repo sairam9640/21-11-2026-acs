@@ -728,7 +728,7 @@ export class NocService {
     const [targets, devices, customers] = await Promise.all([
       SnmpTarget.find(targetFilter),
       Device.find({ tenantId: tId }).lean(),
-      Customer.find({ tenantId: tId }).select('_id accountNumber fullName phone address wanConfig fiberTermination').lean(),
+      Customer.find({ tenantId: tId }).select('_id accountNumber fullName phone address wanConfig').lean(),
     ]);
 
     const custById = new Map<string, any>(customers.map((c: any) => [String(c._id), c]));

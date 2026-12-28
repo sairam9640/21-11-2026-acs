@@ -53,7 +53,7 @@ export const LiveTelemetryStrip: React.FC<LiveTelemetryStripProps> = ({
     .join(' ');
 
   const facts = [
-    { label: 'Online', value: `${totalOnline} of ${totalDevices}`, tone: 'text-emerald-700' },
+    { label: 'Online', value: `${totalOnline} / ${totalDevices}`, tone: 'text-emerald-700' },
     { label: 'Offline', value: totalOffline, tone: totalOffline > 0 ? 'text-rose-700' : 'text-slate-900' },
     { label: 'Router check-ins', value: cwmpInformsCount, tone: 'text-slate-900' },
   ];

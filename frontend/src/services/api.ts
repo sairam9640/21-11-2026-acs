@@ -14,6 +14,12 @@ export interface ApiResponse<T = any> {
   [key: string]: any;
 }
 
+/** Requests never throw. Wrap one in this where a refusal has to reach the catch block. */
+export const must = <T,>(res: ApiResponse<T>): ApiResponse<T> => {
+  if (!res || res.success === false) throw new Error(res?.error || 'The server did not accept it.');
+  return res;
+};
+
 class ApiService {
   private token: string | null = null;
   private tenantSlug: string | null = null;
@@ -123,6 +129,7 @@ class ApiService {
           window.dispatchEvent(new Event('auth:expired'));
         }
         return {
+          ...data,
           success: false,
           error: data.error || `HTTP error ${response.status}`,
           status: response.status,
@@ -493,8 +500,12 @@ class ApiService {
     });
   }
 
-  async deleteTenant(id: string) {
-    return this.request(`/superadmin/tenants/${id}`, {
+  async changeAcsPassword(id: string, step: 'change' | 'send' | 'retire') {
+    return this.request(`/superadmin/tenants/${id}/acs-password`, { method: 'POST', body: JSON.stringify({ step }) });
+  }
+
+  async deleteTenant(id: string, confirm: string) {
+    return this.request(`/superadmin/tenants/${id}?confirm=${encodeURIComponent(confirm)}`, {
       method: 'DELETE',
     });
   }
@@ -810,13 +821,6 @@ class ApiService {
     });
   }
 
-  async runDiagnostics(deviceId: string, payload: any) {
-    return this.request(`/operator/devices/${deviceId}/diagnostics`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
   async getOlts() {
     return this.request('/operator/network/olts');
   }
@@ -893,6 +897,30 @@ class ApiService {
     return this.request(`/operator/network/nodes/${id}`, {
       method: 'DELETE',
     });
+  }
+
+  async getFiberNodeDetails(id: string) {
+    return this.request(`/operator/network/nodes/${id}/details`);
+  }
+
+  async localizeFiberCut(payload: { startNodeId: string; endNodeId?: string; measuredDistanceMeters: number }) {
+    return this.request('/operator/fiber/otdr/localize', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async getFiberMapQuality() {
+    return this.request('/operator/fiber/validation/quality-score');
+  }
+
+  async getSignalDays(deviceId: string, days = 90) {
+    return this.request(`/operator/devices/${deviceId}/signal-days?days=${days}`);
+  }
+
+  async getFallingSignal() {
+    return this.request('/operator/gis/falling-signal');
+  }
+
+  async getCustomerFiberBudget(customerId: string) {
+    return this.request(`/operator/fiber/budget/customer/${customerId}`);
   }
 
   async getFiberSegments(category?: string, search?: string) {
@@ -979,7 +1007,7 @@ class ApiService {
   }
 
   // Deterministic Billing & Invoices
-  async generateInvoice(payload: { customerId: string; discountAmount?: number; taxRatePercent?: number }) {
+  async generateInvoice(payload: { customerId: string; discountAmount?: number; taxRatePercent?: number; description?: string; amount?: number }) {
     return this.request('/operator/billing/invoices/generate', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -991,6 +1019,78 @@ class ApiService {
       method: 'POST',
       body: JSON.stringify(payload || {}),
     });
+  }
+
+  async radius(path = '', body?: unknown, method = 'POST') {
+    return this.request(`/operator/radius${path}`, body || method === 'DELETE' ? { method, ...(body ? { body: JSON.stringify(body) } : {}) } : {});
+  }
+
+  /** Company admin: only this company's own operators */
+  async company(path: string, body?: unknown, method = 'POST') {
+    return this.request(`/company/${path}`, body ? { method, body: JSON.stringify(body) } : {});
+  }
+
+  /** Platform owner: all companies */
+  async companies(path = '', body?: unknown, method = 'POST') {
+    return this.request(`/superadmin/companies${path}`, body || method === 'DELETE' ? { method, ...(body ? { body: JSON.stringify(body) } : {}) } : {});
+  }
+
+  async moveOperatorToCompany(tenantId: string, companyId: string | null) {
+    return this.request(`/superadmin/tenants/${tenantId}/company`, { method: 'PUT', body: JSON.stringify({ companyId }) });
+  }
+
+  async getInvoices(params: { status?: string; search?: string; page?: number }) {
+    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v).map(([k, v]) => [k, String(v)]));
+    return this.request(`/operator/billing/invoices?${query}`);
+  }
+
+  async sendInvoice(id: string) {
+    return this.request(`/operator/billing/invoices/${encodeURIComponent(id)}/send`, { method: 'POST' });
+  }
+
+  async cancelInvoice(id: string, reason: string) {
+    return this.request(`/operator/billing/invoices/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) });
+  }
+
+  async getPayLink(customerId: string) {
+    return this.request(`/operator/billing/customers/${customerId}/pay-link`, { method: 'POST' });
+  }
+
+  async getOperationSettings() {
+    return this.request('/operator/settings/operations');
+  }
+
+  async saveOperationSettings(changes: Record<string, unknown>) {
+    return this.request('/operator/settings/operations', { method: 'PUT', body: JSON.stringify(changes) });
+  }
+
+  async getNetworkAlarms() {
+    return this.request('/operator/network-alarms');
+  }
+
+  async testNetworkAlarm() {
+    return this.request('/operator/network-alarms/test', { method: 'POST' });
+  }
+
+  async markNetworkAlarmSeen(id: string) {
+    return this.request(`/operator/network-alarms/${id}/seen`, { method: 'POST' });
+  }
+
+  async getStaff() {
+    return this.request('/operator/staff');
+  }
+
+  async saveStaff(id: string | undefined, person: Record<string, unknown>) {
+    return this.request(id ? `/operator/staff/${id}` : '/operator/staff', { method: id ? 'PUT' : 'POST', body: JSON.stringify(person) });
+  }
+
+  /** The public payment page: no sign-in, only the private address */
+  async payLink(token: string, action = '', body?: Record<string, unknown>) {
+    return this.request(`/pay/${encodeURIComponent(token)}${action ? `/${action}` : ''}`, body ? { method: 'POST', body: JSON.stringify(body) } : {});
+  }
+
+  async checkCustomerPayment(transactionId: string) {
+    return this.request('/customer/pay/check', { method: 'POST', body: JSON.stringify({ transactionId }) });
   }
 
   async getOperatorCustomerInvoices(customerId: string) {
@@ -1030,14 +1130,14 @@ class ApiService {
       throw new Error(errMsg);
     }
 
-    const html = await res.text();
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const pdf = (res.headers.get('content-type') || '').includes('pdf');
+    const blob = new Blob([await res.arrayBuffer()], { type: pdf ? 'application/pdf' : 'text/html;charset=utf-8' });
     const blobUrl = URL.createObjectURL(blob);
     const popup = window.open(blobUrl, '_blank', 'noopener,noreferrer');
     if (!popup) {
       const a = document.createElement('a');
       a.href = blobUrl;
-      a.download = `${(invoiceLabel || 'invoice').replace(/[^a-zA-Z0-9_-]/g, '_')}.html`;
+      a.download = `${(invoiceLabel || 'invoice').replace(/[^a-zA-Z0-9_-]/g, '_')}.${pdf ? 'pdf' : 'html'}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1264,11 +1364,20 @@ class ApiService {
     return this.request('/operator/automation-rules');
   }
 
-  async createAutomationRule(payload: any) {
-    return this.request('/operator/automation-rules', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  async saveAutomationRule(id: string | undefined, rule: Record<string, unknown>) {
+    return this.request(`/operator/automation-rules${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(rule) });
+  }
+
+  async deleteAutomationRule(id: string) {
+    return this.request(`/operator/automation-rules/${id}`, { method: 'DELETE' });
+  }
+
+  async getApprovalPolicy() {
+    return this.request('/operator/approval-policy');
+  }
+
+  async saveApprovalPolicy(policy: Record<string, unknown>) {
+    return this.request('/operator/approval-policy', { method: 'PUT', body: JSON.stringify(policy) });
   }
 
   async toggleAutomationRule(id: string) {
@@ -1408,7 +1517,7 @@ class ApiService {
     return this.request('/customer/gateways');
   }
 
-  async initiateCustomerPayment(payload: { gateway: string }) {
+  async initiateCustomerPayment(payload: { gateway: string; invoiceId?: string }) {
     return this.request('/customer/pay/initiate', {
       method: 'POST',
       body: JSON.stringify(payload),

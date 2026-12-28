@@ -1,3 +1,4 @@
+import { nextNumber } from '../utils/sequence.js';
 import { Types } from 'mongoose';
 import { Incident, Alert, IIncident, IncidentSeverity, IncidentStatus } from '../models/Incident.js';
 import { TechnicianJob } from '../models/TechnicianJob.js';
@@ -67,7 +68,7 @@ export class IncidentService {
       const slaMinutes = severity === 'critical' ? 120 : 240; // 2h or 4h SLA
       const slaDeadline = new Date(Date.now() + slaMinutes * 60 * 1000);
 
-      const incidentNumber = `INC-${Date.now().toString().slice(-6)}`;
+      const incidentNumber = await nextNumber(tId, 'INC', (value) => Incident.exists({ tenantId: tId, incidentNumber: value }));
       const incident = await Incident.create({
         tenantId: tId,
         incidentNumber,
@@ -77,7 +78,8 @@ export class IncidentService {
         status: 'active',
         category: sourceType === 'FIBER_CUT' ? 'FIBER_CUT' : 'OPTICAL_DEGRADATION',
         slaDeadline,
-        affectedCustomersCount: severity === 'critical' ? 32 : 1,
+        // Only what is known: one router. Others are added when they are linked.
+        affectedCustomersCount: 1,
       });
 
       alert.incidentId = incident._id;
@@ -119,7 +121,7 @@ export class IncidentService {
 
     if (!customer) throw new Error('Link a customer to this incident before sending a technician');
 
-    const jobNumber = `JOB-${Date.now().toString().slice(-6)}`;
+    const jobNumber = await nextNumber(tId, 'JOB', (value) => TechnicianJob.exists({ tenantId: tId, jobNumber: value }));
     const job = await TechnicianJob.create({
       tenantId: new Types.ObjectId(tenantId),
       jobNumber,
@@ -135,8 +137,8 @@ export class IncidentService {
       location: {
         lat: customer.address?.coordinates?.lat || 0,
         lng: customer.address?.coordinates?.lng || 0,
-        address: `${customer.address?.street}, ${customer.address?.area}`,
-        area: customer.address?.area || 'Kormangala',
+        address: [customer.address?.street, customer.address?.area].filter(Boolean).join(', '),
+        area: customer.address?.area || '',
       },
       guidedChecklist: [
         { id: 'step1', label: 'Inspect FAT/NAP drop cable continuity', required: true, completed: false },

@@ -4,6 +4,7 @@ import { PaymentGatewayConfig, IPaymentGatewayConfig, PaymentGatewayType } from 
 import { PaymentTransaction, IPaymentTransaction, PaymentStatus } from '../models/PaymentTransaction.js';
 import { Customer } from '../models/Customer.js';
 import { Tenant } from '../models/Tenant.js';
+import { Invoice } from '../models/Invoice.js';
 import { CustomerPlanService } from './customerPlanService.js';
 import { PlanNotificationService } from './planNotificationService.js';
 import { recordAuditLog } from '../middleware/audit.js';
@@ -188,6 +189,7 @@ export class PaymentGatewayService {
     amount: number;
     planId?: string;
     planName?: string;
+    invoiceId?: string;
     validityDays?: number;
     description?: string;
   }): Promise<IPaymentOrderResult> {
@@ -229,6 +231,7 @@ export class PaymentGatewayService {
       metadata: {
         planId: params.planId,
         planName: params.planName,
+        invoiceId: params.invoiceId,
         validityDays: params.validityDays || 30,
         operatorBranch: 'Main Office',
       },
@@ -314,7 +317,26 @@ export class PaymentGatewayService {
     );
     if (!claimed) return false;
 
-    await CustomerPlanService.renewCustomerPlan({
+    const bill = claimed.metadata?.invoiceId
+      ? await Invoice.findOne({ tenantId: claimed.tenantId, customerId: claimed.customerId, invoiceId: claimed.metadata.invoiceId })
+      : null;
+    const failed = async (e: any) => {
+      console.error(`[Payments] ${claimed.transactionId} is paid but could not be applied:`, e.message);
+      await PaymentTransaction.updateOne({ _id: claimed._id }, { $set: { 'metadata.problem': `Paid, but not applied: ${e.message}` } });
+    };
+    if (bill && ['ISSUED', 'PENDING'].includes(bill.status)) {
+      const { BillingEngineService } = await import('./billingEngineService.js');
+      await BillingEngineService.settleInvoicePayment({
+        tenantId: claimed.tenantId,
+        invoiceId: bill.invoiceId,
+        paymentMethod: details.paymentMode,
+        transactionReference: claimed.transactionId,
+        amountPaid: claimed.amount,
+        actor,
+      }).catch(failed);
+    } else if (bill && !bill.renewsPlan) {
+      await failed(new Error(`bill ${bill.invoiceNumber} was already ${bill.status.toLowerCase()}. Give the money back or use it for the next bill.`));
+    } else await CustomerPlanService.renewCustomerPlan({
       tenantId: claimed.tenantId,
       customerId: claimed.customerId,
       billingCycleDays: claimed.metadata?.validityDays || 30,
@@ -322,7 +344,7 @@ export class PaymentGatewayService {
       paymentReference: claimed.transactionId,
       paymentMode: details.paymentMode,
       actor,
-    }).catch((e) => console.error(`[Payments] ${claimed.transactionId} is paid but the plan renewal failed:`, e.message));
+    }).catch(failed);
 
     await recordAuditLog({
       tenantId: claimed.tenantId,
@@ -357,6 +379,20 @@ export class PaymentGatewayService {
         transaction,
         { gatewayTransactionId: paid.id, rawGatewayResponse: paid, paymentMode: 'RAZORPAY Gateway' },
         actor
+      );
+    }
+  }
+
+  /** Money can arrive without a message from the gateway, for example when its webhook was never set up. */
+  static async checkWaiting(now = Date.now()): Promise<void> {
+    const waiting = await PaymentTransaction.find({
+      gateway: 'RAZORPAY',
+      status: 'INITIATED',
+      createdAt: { $gte: new Date(now - 2 * 3600_000), $lte: new Date(now - 3 * 60_000) },
+    }).limit(50);
+    for (const transaction of waiting) {
+      await this.refreshFromGateway(transaction, { id: 'system', email: 'system', role: 'SYSTEM' }).catch((e) =>
+        console.warn(`[Payments] ${transaction.transactionId}:`, e.message)
       );
     }
   }

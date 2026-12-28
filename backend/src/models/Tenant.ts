@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export interface ITenantPlanConfig {
   name: string;
@@ -30,8 +31,14 @@ export interface ITenant extends Document {
   customDomain?: string;
   operatorKey: string;
   cwmpPassword?: string;
+  previousCwmpPassword?: string; // still accepted from routers while they move to the new one
+  cwmpPasswordChangedAt?: Date;
+  previousCwmpPasswordLastUsedAt?: Date;
   upiId?: string; // operator's own UPI address for direct customer payments
   status: 'active' | 'trial' | 'suspended' | 'archived';
+  companyId?: Types.ObjectId; // the company this operator belongs to; none = directly under the platform
+  suspendedBy?: 'platform' | 'company';
+  companySharePercent?: number; // part of the collected money that goes to the company
   owner: {
     name: string;
     email: string;
@@ -59,8 +66,30 @@ export interface ITenant extends Document {
     snmpNms?: boolean;
   };
   opticalThresholds: {
-    warningDbm: number; // e.g. -27.0
-    criticalDbm: number; // e.g. -30.0
+    warningDbm: number;
+    criticalDbm: number;
+    chosen?: boolean; // the operator saved these; otherwise the usual limits are used
+  };
+  /** From `daysBefore` days ahead the customer hears every day that the plan is ending */
+  planReminders?: { enabled: boolean; daysBefore?: number; lastDay?: string };
+  dailySummary?: { enabled: boolean; lastDay?: string };
+  radius?: { cutExpired: boolean; whenExpired: 'stop' | 'limit'; graceDays: number; limitKbps: number };
+  alarms?: {
+    oltDown: boolean;
+    areaDown: boolean;
+    phones: string[]; // empty = the owner's number
+    tellCustomers: boolean;
+  };
+  gstin?: string;
+  billing?: {
+    gstMode?: 'none' | 'included' | 'extra'; // not chosen = "included" with a GSTIN, otherwise "none"
+    gstRate: number;
+    sendInvoices: boolean; // WhatsApp the PDF whenever a bill is made or paid
+    autoBill: boolean; // make the next bill by itself before the plan ends
+    billDaysBefore: number;
+    remindUnpaid: boolean; // WhatsApp a day before the due date, 2 days after it and 7 days after it
+    payLinks: boolean;
+    note?: string;
   };
   whatsapp?: {
     status: 'NOT_CONNECTED' | 'SCAN_QR_REQUIRED' | 'CONNECTED' | 'DISCONNECTED';
@@ -86,6 +115,9 @@ const TenantSchema = new Schema<ITenant>(
     customDomain: { type: String, sparse: true, unique: true },
     operatorKey: { type: String, required: true, unique: true, index: true },
     cwmpPassword: { type: String, trim: true },
+    previousCwmpPassword: { type: String, trim: true },
+    cwmpPasswordChangedAt: { type: Date },
+    previousCwmpPasswordLastUsedAt: { type: Date },
     upiId: { type: String, trim: true },
     status: {
       type: String,
@@ -93,6 +125,9 @@ const TenantSchema = new Schema<ITenant>(
       default: 'active',
       index: true,
     },
+    companyId: { type: Schema.Types.ObjectId, ref: 'Company', index: true },
+    suspendedBy: { type: String, enum: ['platform', 'company'] },
+    companySharePercent: { type: Number, min: 0, max: 100, default: 0 },
     owner: {
       name: { type: String, required: true },
       email: { type: String, required: true, lowercase: true, trim: true },
@@ -139,6 +174,32 @@ const TenantSchema = new Schema<ITenant>(
     opticalThresholds: {
       warningDbm: { type: Number, default: -27.0 },
       criticalDbm: { type: Number, default: -30.0 },
+      chosen: { type: Boolean, default: false },
+    },
+    planReminders: { enabled: { type: Boolean, default: false }, daysBefore: { type: Number, default: 4, min: 1, max: 10 }, lastDay: { type: String } },
+    dailySummary: { enabled: { type: Boolean, default: false }, lastDay: { type: String } },
+    radius: {
+      cutExpired: { type: Boolean, default: false },
+      whenExpired: { type: String, enum: ['stop', 'limit'], default: 'limit' },
+      graceDays: { type: Number, default: 1, min: 0, max: 15 },
+      limitKbps: { type: Number, default: 256, min: 64 },
+    },
+    alarms: {
+      oltDown: { type: Boolean, default: true },
+      areaDown: { type: Boolean, default: true },
+      phones: [{ type: String, trim: true }],
+      tellCustomers: { type: Boolean, default: false },
+    },
+    gstin: { type: String, trim: true, uppercase: true },
+    billing: {
+      gstMode: { type: String, enum: ['none', 'included', 'extra'] },
+      gstRate: { type: Number, default: 18, min: 0, max: 40 },
+      sendInvoices: { type: Boolean, default: true },
+      autoBill: { type: Boolean, default: false },
+      billDaysBefore: { type: Number, default: 4, min: 1, max: 20 },
+      remindUnpaid: { type: Boolean, default: true },
+      payLinks: { type: Boolean, default: true },
+      note: { type: String, trim: true, maxlength: 300 },
     },
     whatsapp: {
       status: {
@@ -156,7 +217,18 @@ const TenantSchema = new Schema<ITenant>(
     timezone: { type: String, default: 'Asia/Kolkata' },
     locale: { type: String, default: 'en-IN' },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    toJSON: {
+      transform: (_doc, ret: any) => {
+        delete ret.cwmpPassword;
+        delete ret.previousCwmpPassword;
+        delete ret.operatorKey;
+        return ret;
+      },
+    },
+  }
 );
 
 export const Tenant = model<ITenant>('Tenant', TenantSchema);
+protectSecrets(Tenant);

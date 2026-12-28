@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
 import { Customer } from '../models/Customer.js';
+import { Company } from '../models/Company.js';
 import { Tenant } from '../models/Tenant.js';
 import { generateToken, authenticateToken } from '../middleware/auth.js';
 import { AuthenticatedRequest } from '../middleware/tenantIsolation.js';
@@ -22,6 +23,9 @@ import {
 } from '../utils/authSecurity.js';
 
 export const authRouter = Router();
+
+/** Both sign in on the same page; what they may open is decided on every request. */
+const PLATFORM_ROLES = ['super_admin', 'company_admin'];
 
 authRouter.use(authIpLimiter);
 
@@ -183,15 +187,15 @@ authRouter.post('/superadmin/request-otp', async (req: AuthenticatedRequest, res
 
     let user: any = null;
     if (isEmail) {
-      user = await User.findOne({ email: rawInput.toLowerCase(), role: 'super_admin' });
+      user = await User.findOne({ email: rawInput.toLowerCase(), role: { $in: PLATFORM_ROLES } });
     } else if (cleanDigits.length === 10) {
-      user = await User.findOne({ phone: { $regex: new RegExp(cleanDigits + '$') }, role: 'super_admin' });
+      user = await User.findOne({ phone: { $regex: new RegExp(cleanDigits + '$') }, role: { $in: PLATFORM_ROLES } });
     }
 
     if (!user) {
       // Fallback search across all super admins
       user = await User.findOne({
-        role: 'super_admin',
+        role: { $in: PLATFORM_ROLES },
         $or: [
           { email: rawInput.toLowerCase() },
           { phone: { $regex: new RegExp(cleanDigits + '$') } },
@@ -210,7 +214,7 @@ authRouter.post('/superadmin/request-otp', async (req: AuthenticatedRequest, res
     if (!user || user.status !== 'active') {
       return res.status(403).json({
         success: false,
-        error: `Access Denied: '${rawInput}' is not registered as an authorized Super Administrator. Only registered Super Admins under Global Users & Access Control can log in.`,
+        error: `Access Denied: '${rawInput}' has no platform or company admin login.`,
       });
     }
 
@@ -243,7 +247,7 @@ authRouter.post('/superadmin/request-otp', async (req: AuthenticatedRequest, res
     let waSuccess = false;
     const dispatchPhone = user.phone || process.env.SUPERADMIN_PHONE || '+919999999999';
     try {
-      const waResult = await WhatsAppService.sendOtpMessage(dispatchPhone, dynamicOtp, user.fullName, 'Super Admin Control Plane');
+      const waResult = await WhatsAppService.sendOtpMessage(dispatchPhone, dynamicOtp, user.fullName, user.role === 'company_admin' ? 'Company admin' : 'Super admin');
       waSuccess = waResult.success;
     } catch (err: any) {
       console.warn('[SuperAdmin Auth] WhatsApp OTP dispatch warning:', err.message);
@@ -282,14 +286,14 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
 
     let user: any = null;
     if (isEmail) {
-      user = await User.findOne({ email: rawInput.toLowerCase(), role: 'super_admin' });
+      user = await User.findOne({ email: rawInput.toLowerCase(), role: { $in: PLATFORM_ROLES } });
     } else if (cleanDigits.length === 10) {
-      user = await User.findOne({ phone: { $regex: new RegExp(cleanDigits + '$') }, role: 'super_admin' });
+      user = await User.findOne({ phone: { $regex: new RegExp(cleanDigits + '$') }, role: { $in: PLATFORM_ROLES } });
     }
 
     if (!user) {
       user = await User.findOne({
-        role: 'super_admin',
+        role: { $in: PLATFORM_ROLES },
         $or: [
           { email: rawInput.toLowerCase() },
           { phone: { $regex: new RegExp(cleanDigits + '$') } },
@@ -298,7 +302,7 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
     }
 
     if (!user || user.status !== 'active') {
-      return res.status(401).json({ success: false, error: 'Invalid super administrator credentials' });
+      return res.status(401).json({ success: false, error: 'Invalid credentials' });
     }
     if (!(await consumeLoginAttempt(user._id.toString()))) {
       return res.status(429).json(TOO_MANY_ATTEMPTS);
@@ -317,7 +321,7 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
     }
 
     if (!authenticated) {
-      return res.status(401).json({ success: false, error: 'Invalid OTP code or password. Please enter the 6-digit code received or your Super Admin password.' });
+      return res.status(401).json({ success: false, error: 'Invalid OTP code or password. Please enter the 6-digit code received or your password.' });
     }
 
     const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() || req.socket?.remoteAddress || req.ip || '127.0.0.1';
@@ -335,14 +339,14 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
       userId: user._id.toString(),
       email: user.email,
       role: user.role,
-      permissions: user.permissions || ['SUPERADMIN_ALL'],
+      permissions: user.permissions || [],
     });
 
     await recordAuditLog({
       actorId: user._id.toString(),
       actorEmail: user.email,
       actorRole: user.role,
-      action: 'SUPER_ADMIN_LOGIN',
+      action: user.role === 'company_admin' ? 'COMPANY_ADMIN_LOGIN' : 'SUPER_ADMIN_LOGIN',
       targetResource: 'ControlPlane',
       targetId: user._id.toString(),
       correlationId: req.correlationId || `sa_login_${Date.now()}`,
@@ -360,6 +364,7 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
         fullName: user.fullName,
         role: user.role,
         permissions: user.permissions,
+        companyName: user.companyId ? (await Company.findById(user.companyId).select('name').lean())?.name : undefined,
       },
     });
   } catch (error: any) {
@@ -1508,8 +1513,11 @@ authRouter.get('/me', authenticateToken, async (req: AuthenticatedRequest, res: 
       tenant = await Tenant.findById(user.tenantId);
     }
 
+    const company = user.companyId ? await Company.findById(user.companyId).select('name status').lean() : null;
+
     return res.json({
       success: true,
+      company: company ? { id: company._id, name: company.name } : null,
       user: {
         id: user._id,
         email: user.email,
