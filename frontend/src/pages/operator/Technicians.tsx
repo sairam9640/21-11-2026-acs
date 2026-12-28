@@ -6,6 +6,7 @@ import { StateWrapper } from '../../components/ui/StateWrapper';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Segments } from '../../components/device/InternetConnections';
+import { SeePhotos } from '../../components/field/JobPhotos.js';
 import { api } from '../../services/api';
 import { dateTime, jobState, jobTone, timeLeft, urgency } from '../../utils/names';
 
@@ -68,6 +69,7 @@ export const Technicians: React.FC = () => {
                       <Badge variant={jobTone(j.status)} dot>{jobState(j.status)}</Badge>
                     </span>
                   </button>
+                  {j.photos > 0 && <SeePhotos jobId={j._id} count={j.photos} />}
                 </li>
               );
             })}

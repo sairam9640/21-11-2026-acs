@@ -1,6 +1,8 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Wrench, MapPin, Activity, Home, Wifi, Smartphone, HelpCircle, CreditCard, LogOut } from 'lucide-react';
+import { TwoStepButton } from '../settings/TwoStep.js';
+import { BrandMark } from '../../context/BrandContext.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
 
@@ -39,12 +41,14 @@ export const MobileShell: React.FC<MobileShellProps> = ({ children, portalType, 
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="sticky top-0 z-30 bg-ink-900 text-white">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
-          <div className="min-w-0">
+          <BrandMark className="h-9 w-9 shrink-0" fallback={null} />
+          <div className="min-w-0 flex-1">
             <p className="truncate text-xs text-slate-300">{tenant?.displayName || 'Internet'}</p>
             <h1 className="truncate text-base font-semibold">{title}</h1>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <button type="button" onClick={() => setLang(te ? 'en' : 'te')} className="rounded-lg px-2.5 py-2 text-sm text-slate-200 hover:bg-white/10">{te ? 'English' : 'తెలుగు'}</button>
+            {portalType === 'technician' && <TwoStepButton icon className="rounded-lg p-2.5 text-slate-200 hover:bg-white/10" />}
             <button
               type="button"
               onClick={() => {

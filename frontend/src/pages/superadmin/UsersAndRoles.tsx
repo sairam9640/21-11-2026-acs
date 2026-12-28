@@ -48,6 +48,7 @@ export const UsersAndRoles: React.FC = () => {
 
   // Modals
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [clearTwoStep, setClearTwoStep] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isResetPwdModalOpen, setIsResetPwdModalOpen] = useState(false);
@@ -138,6 +139,7 @@ export const UsersAndRoles: React.FC = () => {
       status: u.status || 'active',
       password: '',
     });
+    setClearTwoStep(false);
     setIsEditModalOpen(true);
   };
 
@@ -225,6 +227,7 @@ export const UsersAndRoles: React.FC = () => {
     };
     if (!payload.password) delete payload.password;
 
+    if (clearTwoStep) payload.twoStepOff = true;
     const res = await api.updateSuperAdminUser(selectedUser._id, payload);
     setModalLoading(false);
 
@@ -648,6 +651,13 @@ export const UsersAndRoles: React.FC = () => {
             onChange={(e) => setFormData({ ...formData, password: e.target.value })}
             icon={Lock}
           />
+
+          {selectedUser?.twoFactorEnabled && (
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="mt-1" checked={clearTwoStep} onChange={(e) => setClearTwoStep(e.target.checked)} />
+              <span>Remove the second sign-in code (only when the phone and recovery codes are lost)</span>
+            </label>
+          )}
 
           <div className="pt-4 flex items-center justify-end space-x-3 border-t border-slate-200">
             <Button

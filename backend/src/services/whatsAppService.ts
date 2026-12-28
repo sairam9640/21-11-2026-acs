@@ -28,7 +28,7 @@ const TENANT_AUTH_BASE = process.env.WA_TENANT_AUTH_PATH || path.resolve(process
 
 // Evolution API Configuration
 const EVOLUTION_API_URL = (process.env.EVOLUTION_API_URL || 'http://evolution-api:8080').replace(/\/+$/, '');
-const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || 'evolution_isp_os_wa_2026_key';
+const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || '';
 const EVOLUTION_INSTANCE = process.env.EVOLUTION_INSTANCE_NAME || 'ai-isp-os';
 
 export interface EvolutionConnectResponse {
@@ -1015,12 +1015,12 @@ export class WhatsAppService {
     const session = await this.getSessionConfig();
 
     const formattedMessage =
-      `🔐 *AI ISP OS — Operator Security Authentication*\n\n` +
+      `🔐 *${tenantName}*\n\n` +
       `Hello *${operatorName}*,\n\n` +
       `Your one-time verification code for *${tenantName}* is:\n\n` +
       `👉 *${otpCode}*\n\n` +
       `⏱️ _Valid for 5 minutes. Do NOT share this passcode with anyone._\n` +
-      `🛡️ AI ISP OS Control Plane Security`;
+      `🛡️ ${tenantName}`;
 
     const messageId = `wa_msg_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
     let sentViaRealEngine = false;

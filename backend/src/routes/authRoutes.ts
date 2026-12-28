@@ -1,3 +1,4 @@
+import { TwoStep, TwoStepError } from '../services/twoStep.js';
 import { Router, Response } from 'express';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
@@ -323,6 +324,8 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
     if (!authenticated) {
       return res.status(401).json({ success: false, error: 'Invalid OTP code or password. Please enter the 6-digit code received or your password.' });
     }
+    if (await TwoStep.stops(user, req.body, res)) return;
+    await clearLoginAttempts(user._id.toString());
 
     const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() || req.socket?.remoteAddress || req.ip || '127.0.0.1';
     const userAgent = (req.headers['user-agent'] as string) || '';
@@ -364,6 +367,7 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
         fullName: user.fullName,
         role: user.role,
         permissions: user.permissions,
+        companyId: user.companyId,
         companyName: user.companyId ? (await Company.findById(user.companyId).select('name').lean())?.name : undefined,
       },
     });
@@ -780,6 +784,7 @@ authRouter.post('/operator/verify-otp', async (req: AuthenticatedRequest, res: R
     if (!authenticated) {
       return res.status(401).json({ success: false, error: 'Invalid WhatsApp OTP or login password. Please enter the dynamic 6-digit code or your account password.' });
     }
+    if (await TwoStep.stops(operatorUser, req.body, res)) return;
 
     await clearLoginAttempts(operatorUser._id.toString());
 
@@ -941,6 +946,7 @@ authRouter.post('/operator/login', async (req: AuthenticatedRequest, res: Respon
     if (!(await bcrypt.compare(String(password), user.passwordHash))) {
       return res.status(401).json({ success: false, error: 'Invalid operator credentials.' });
     }
+    if (await TwoStep.stops(user, req.body, res)) return;
     await clearLoginAttempts(user._id.toString());
 
     const token = generateToken({
@@ -1125,6 +1131,7 @@ authRouter.post('/technician/login', async (req: AuthenticatedRequest, res: Resp
         return res.status(401).json({ success: false, error: 'Invalid technician credentials.' });
       }
     }
+    if (await TwoStep.stops(techUser, req.body, res)) return;
 
     const token = generateToken({
       userId: techUser._id.toString(),
@@ -1500,6 +1507,28 @@ authRouter.post('/customer/set-password', async (req: AuthenticatedRequest, res:
   }
 });
 
+/** Second step of sign-in: a code from an authenticator app. Each person switches it on for themself. */
+const twoStep = (work: (req: AuthenticatedRequest) => Promise<object>) => async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!(await consumeLoginAttempt(`two-step:${req.user!.id}`))) return res.status(429).json(TOO_MANY_ATTEMPTS);
+    const result = await work(req);
+    await clearLoginAttempts(`two-step:${req.user!.id}`);
+    return res.json({ success: true, ...result });
+  } catch (error: any) {
+    return res.status(error instanceof TwoStepError ? 400 : 500).json({ success: false, error: error.message });
+  }
+};
+authRouter.get('/two-step', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  const user: any = await User.findById(req.user!.id).select('twoFactorEnabled twoStepRecovery').lean();
+  return res.json({ success: true, on: Boolean(user?.twoFactorEnabled), recoveryLeft: user?.twoStepRecovery?.length || 0 });
+});
+authRouter.post('/two-step/start', authenticateToken, twoStep((req) => TwoStep.start(req.user!.id)));
+authRouter.post('/two-step/confirm', authenticateToken, twoStep(async (req) => ({ recoveryCodes: await TwoStep.confirm(req.user!.id, req.body?.code) })));
+authRouter.post('/two-step/off', authenticateToken, twoStep(async (req) => {
+  await TwoStep.off(req.user!.id, req.body?.code);
+  return {};
+}));
+
 /**
  * Get Current User Profile & Tenant Info
  */
@@ -1526,6 +1555,7 @@ authRouter.get('/me', authenticateToken, async (req: AuthenticatedRequest, res: 
         role: user.role,
         permissions: user.permissions,
         tenantId: user.tenantId,
+        companyId: user.companyId,
       },
       tenant: tenant
         ? {

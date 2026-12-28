@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { CompanyAdmins } from '../../components/company/CompanyAdmins.js';
 import { CompanyTotals, OperatorTable } from '../../components/company/OperatorTable.js';
+import { BrandFields, BrandSettings } from '../../components/settings/BrandSettings.js';
+import { MonthlyReport } from '../../components/reports/MonthlyReport.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { confirmDialog, toast } from '../../components/ui/Feedback.js';
@@ -11,7 +13,7 @@ import { useAuth } from '../../context/AuthContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
 import { api } from '../../services/api.js';
 
-const NEW = { name: '', slug: '', city: '', ownerName: '', ownerPhone: '', ownerEmail: '', ownerPassword: '', maxCustomers: '1000', maxDevices: '1000', monthlyFee: '0', sharePercent: '0' };
+const NEW = { name: '', slug: '', city: '', ownerName: '', ownerPhone: '', ownerEmail: '', ownerPassword: '', maxCustomers: '1000', maxDevices: '1000', monthlyFee: '0', sharePercent: '0', brand: {} };
 
 /** What a company admin sees: their operators and nothing of any other company. */
 export const CompanyPages: React.FC = () => {
@@ -58,7 +60,7 @@ export const CompanyPages: React.FC = () => {
     const res: any = form._id
       ? await api.company(`operators/${form._id}`, { name: form.name, ...numbers }, 'PUT')
       : await api.company('operators', {
-          name: form.name, slug: form.slug.trim().toLowerCase(), address: { city: form.city }, owner: { name: form.ownerName, phone: form.ownerPhone, email: form.ownerEmail.trim() }, ownerPassword: form.ownerPassword || undefined, ...numbers,
+          name: form.name, slug: form.slug.trim().toLowerCase(), address: { city: form.city }, owner: { name: form.ownerName, phone: form.ownerPhone, email: form.ownerEmail.trim() }, ownerPassword: form.ownerPassword || undefined, brand: form.brand, ...numbers,
         });
     setBusy(false);
     if (!res.success) return setFormError(res.error);
@@ -107,7 +109,9 @@ export const CompanyPages: React.FC = () => {
         {data && page !== 'admins' && (
           <div className="space-y-5">
             {page === 'dashboard' && <CompanyTotals totals={data.totals} />}
+            {page === 'dashboard' && <MonthlyReport from="/company" />}
             {table}
+            {page === 'dashboard' && <BrandSettings path="/company/brand" />}
           </div>
         )}
       </StateWrapper>
@@ -134,6 +138,8 @@ export const CompanyPages: React.FC = () => {
               {field('monthlyFee', tt('Monthly fee to you (₹)', 'మీకు నెలవారీ ఫీజు (₹)'), { type: 'number', min: 0 })}
               {field('sharePercent', tt('Your share of collections (%)', 'వసూళ్లలో మీ వాటా (%)'), { type: 'number', min: 0, max: 100 })}
             </div>
+            {!form._id && <BrandFields value={form.brand} onChange={(brand) => setForm({ ...form, brand })} />}
+            {form._id && <BrandSettings path={`/company/operators/${form._id}/brand`} />}
             {formError && <p role="alert" className="text-sm text-rose-700">{formError}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setForm(null)}>{tt('Close', 'మూసేయండి')}</Button>

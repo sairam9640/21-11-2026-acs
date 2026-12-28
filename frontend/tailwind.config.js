@@ -25,10 +25,8 @@ export default {
           50: '#f5f7fa', 100: '#ecf0f5', 200: '#dde3ec', 300: '#c3cddb', 400: '#8d9bb0', 500: '#5b6b82',
           600: '#43526a', 700: '#2f3c52', 800: '#1d293d', 900: '#111b2e', 950: '#0a1220',
         },
-        brand: {
-          50: '#eef4ff', 100: '#dbe7ff', 200: '#bcd2ff', 300: '#8fb3ff', 400: '#5b8bf8', 500: '#2f68ee',
-          600: '#1a52d6', 700: '#1442b0', 800: '#13398d', 900: '#142f6b', 950: '#0e1f47',
-        },
+        // The values are in index.css; an operator with an own colour changes them while the page runs
+        brand: Object.fromEntries([50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map((n) => [n, `rgb(var(--brand-${n}) / <alpha-value>)`])),
         ink: { 700: '#24365a', 800: '#182644', 900: '#101b34', 950: '#0b1428' },
       },
       boxShadow: {

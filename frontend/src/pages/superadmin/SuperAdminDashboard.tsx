@@ -229,6 +229,13 @@ export const SuperAdminDashboard: React.FC = () => {
             />
           </div>
 
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <StatCard title="Companies" value={(kpis.totalCompanies || 0).toLocaleString()} subtitle="With their own operators" icon={Building2} variant="sky" onClick={() => navigate('/superadmin/companies')} />
+            <StatCard title="Issues" value={(kpis.issues || 0).toLocaleString()} subtitle="Complaints, alarms and weak signal" icon={AlertTriangle} variant="rose" />
+            <StatCard title="Open complaints" value={(kpis.complaints || 0).toLocaleString()} subtitle="Waiting for an answer" icon={Users} variant="amber" />
+            <StatCard title="Open alarms" value={(kpis.alarms || 0).toLocaleString()} subtitle="OLT or area down" icon={Signal} variant="purple" />
+          </div>
+
           {/* SECTION 2: CPE CONNECTIONS & OPTICAL POWER HEALTH (GOOD VS BAD POWER, REPORTED, OFFLINE) */}
           <div className="bg-white p-5 border border-slate-200 rounded-xl shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">

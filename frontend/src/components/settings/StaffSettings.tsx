@@ -38,8 +38,8 @@ export const StaffSettings: React.FC = () => {
   const save = async () => {
     setBusy(true);
     setError('');
-    const { _id, fullName, email, phone, role, password, status } = edit;
-    const res: any = await api.saveStaff(_id, { fullName, email, phone, role, ...(_id ? { status } : {}), ...(password ? { password } : {}) });
+    const { _id, fullName, email, phone, role, password, status, twoStepOff } = edit;
+    const res: any = await api.saveStaff(_id, { fullName, email, phone, role, ...(_id ? { status } : {}), ...(password ? { password } : {}), ...(twoStepOff ? { twoStepOff } : {}) });
     setBusy(false);
     if (!res.success) return setError(res.error);
     toast.success(tt('Saved.', 'సేవ్ అయింది.'));
@@ -81,6 +81,7 @@ export const StaffSettings: React.FC = () => {
             </label>
             <Input label={edit._id ? tt('New password (empty = keep)', 'కొత్త పాస్‌వర్డ్ (ఖాళీ = పాతదే)') : tt('Password', 'పాస్‌వర్డ్')} type="password" autoComplete="new-password" value={edit.password} onChange={(e) => setEdit({ ...edit, password: e.target.value })} />
             {edit._id && <Switch on={edit.status === 'active'} onChange={(v) => setEdit({ ...edit, status: v ? 'active' : 'inactive' })} label={tt('May sign in', 'లాగిన్ చేయవచ్చు')} />}
+            {edit._id && edit.twoFactorEnabled && <Switch on={Boolean(edit.twoStepOff)} onChange={(v) => setEdit({ ...edit, twoStepOff: v })} label={tt('Remove their second sign-in code', 'రెండో లాగిన్ కోడ్ తీసేయాలి')} help={tt('Only when they lost their phone and recovery codes.', 'వారి ఫోన్, రికవరీ కోడ్‌లు పోయినప్పుడు మాత్రమే.')} />}
             {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setEdit(null)}>{tt('Close', 'మూసేయండి')}</Button>

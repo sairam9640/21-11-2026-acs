@@ -35,6 +35,9 @@ export interface IUser extends Document {
   otpCode?: string;
   otpExpiresAt?: Date;
   twoFactorEnabled: boolean;
+  twoStepAuthKey?: string;
+  twoStepLast?: number;
+  twoStepRecovery?: string[];
   accountNumber?: string;
   customerId?: Types.ObjectId;
   status: 'active' | 'inactive' | 'suspended';
@@ -81,6 +84,9 @@ const UserSchema = new Schema<IUser>(
       index: true,
     },
     lastLoginAt: { type: Date },
+    twoStepAuthKey: { type: String },
+    twoStepLast: { type: Number },
+    twoStepRecovery: { type: [String], default: undefined },
     activeSessions: [
       {
         sessionId: { type: String, required: true },
@@ -100,6 +106,9 @@ const UserSchema = new Schema<IUser>(
         delete ret.passwordHash;
         delete ret.otpCode;
         delete ret.otpExpiresAt;
+        delete ret.twoStepAuthKey;
+        delete ret.twoStepLast;
+        delete ret.twoStepRecovery;
         delete ret.activeSessions;
         return ret;
       },

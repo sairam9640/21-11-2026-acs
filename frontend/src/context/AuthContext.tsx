@@ -8,6 +8,7 @@ export interface UserContext {
   role: string;
   permissions: string[];
   companyName?: string;
+  companyId?: string;
 }
 
 export interface TenantContext {

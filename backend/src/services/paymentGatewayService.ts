@@ -1,3 +1,4 @@
+import { CustomerPlan } from '../models/CustomerPlan.js';
 import crypto from 'crypto';
 import { Types } from 'mongoose';
 import { PaymentGatewayConfig, IPaymentGatewayConfig, PaymentGatewayType } from '../models/PaymentGatewayConfig.js';
@@ -25,11 +26,17 @@ export class WebhookSignatureError extends Error {
 
 // 1. AES-256-GCM Encryption / Decryption Utilities
 export class GatewayCrypto {
+  private static serverSecret(): string {
+    const secret = (process.env.JWT_SECRET || '').trim();
+    if (!secret) throw new Error('FATAL: PAYMENT_SECRET_MASTER_KEY or JWT_SECRET must be set in production.');
+    return process.env.JWT_SECRET!;
+  }
+
   private static getMasterKey(): string {
     const key = (process.env.PAYMENT_SECRET_MASTER_KEY || '').trim();
     if (!key || key === 'ai-acs-os-master-aes-256-secret-key-32b!') {
       if (process.env.NODE_ENV === 'production') {
-        const seed = process.env.JWT_SECRET || 'ai-isp-os-prod-jwt-secret';
+        const seed = this.serverSecret();
         return crypto.createHmac('sha256', seed).update('payment-gateway-master-key-seed').digest('hex');
       }
       return 'ai-acs-os-dev-only-aes-256-key-32b!';
@@ -41,7 +48,7 @@ export class GatewayCrypto {
     const salt = (process.env.PAYMENT_SECRET_SALT || '').trim();
     if (!salt || salt === 'ai-acs-salt-2026') {
       if (process.env.NODE_ENV === 'production') {
-        const seed = process.env.JWT_SECRET || 'ai-isp-os-prod-jwt-secret';
+        const seed = this.serverSecret();
         return crypto.createHmac('sha256', seed).update('payment-gateway-salt-seed').digest('hex').slice(0, 32);
       }
       return 'ai-acs-dev-salt-isolated-2026';
@@ -192,6 +199,8 @@ export class PaymentGatewayService {
     invoiceId?: string;
     validityDays?: number;
     description?: string;
+    /** The plan the customer changes to with this payment */
+    changePlanId?: string;
   }): Promise<IPaymentOrderResult> {
     const tenantId = new Types.ObjectId(params.tenantId);
     const customer = await Customer.findOne({ _id: params.customerId, tenantId });
@@ -230,6 +239,7 @@ export class PaymentGatewayService {
       description: params.description || `Broadband Subscription: ${params.planName || 'Plan Renewal'}`,
       metadata: {
         planId: params.planId,
+        changePlanId: params.changePlanId,
         planName: params.planName,
         invoiceId: params.invoiceId,
         validityDays: params.validityDays || 30,
@@ -324,7 +334,30 @@ export class PaymentGatewayService {
       console.error(`[Payments] ${claimed.transactionId} is paid but could not be applied:`, e.message);
       await PaymentTransaction.updateOne({ _id: claimed._id }, { $set: { 'metadata.problem': `Paid, but not applied: ${e.message}` } });
     };
-    if (bill && ['ISSUED', 'PENDING'].includes(bill.status)) {
+    if (claimed.metadata?.changePlanId) {
+      const { PlanChange } = await import('./planChange.js');
+      const [customer, plan] = await Promise.all([
+        Customer.findOne({ _id: claimed.customerId, tenantId: claimed.tenantId }).lean(),
+        CustomerPlan.findOne({ _id: claimed.metadata.changePlanId, tenantId: claimed.tenantId }).lean(),
+      ]);
+      // The price that was paid counts, also when the plan got dearer meanwhile
+      await (plan
+        ? CustomerPlanService.activateCustomerPlan({
+            tenantId: claimed.tenantId,
+            customerId: claimed.customerId,
+            planName: plan.name,
+            price: claimed.amount,
+            billingCycleDays: claimed.metadata.validityDays || plan.billingCycleDays,
+            downloadSpeedMbps: plan.downloadSpeedMbps,
+            uploadSpeedMbps: plan.uploadSpeedMbps,
+            dataLimitGb: plan.dataLimitGb,
+            extraDays: PlanChange.extraDays(customer, { price: claimed.amount, billingCycleDays: claimed.metadata.validityDays || plan.billingCycleDays }),
+            payment: { paymentMethod: details.paymentMode, transactionReference: claimed.transactionId },
+            actor,
+          }).then(() => Customer.updateOne({ _id: claimed.customerId }, { $set: { 'servicePlan.planId': String(plan._id) } }))
+        : Promise.reject(new Error('the plan was deleted'))
+      ).catch(failed);
+    } else if (bill && ['ISSUED', 'PENDING'].includes(bill.status)) {
       const { BillingEngineService } = await import('./billingEngineService.js');
       await BillingEngineService.settleInvoicePayment({
         tenantId: claimed.tenantId,

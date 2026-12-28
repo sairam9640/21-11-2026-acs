@@ -4,6 +4,7 @@ import { ArrowRight } from 'lucide-react';
 import { api } from '../../services/api.js';
 import { AuthLayout, ModeSwitch } from '../../components/layout/AuthLayout.js';
 import { useLanguage } from '../../context/LanguageContext.js';
+import { useBrand } from '../../context/BrandContext.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { Button, Input } from '../../components/ui/Button.js';
 
@@ -43,6 +44,13 @@ export const OperatorLogin: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const { login } = useAuth();
+  const { siteSlug } = useBrand();
+  // On its own web address the operator is known already
+  useEffect(() => {
+    if (!siteSlug) return;
+    setSlug(siteSlug);
+    setPasswordSlug(siteSlug);
+  }, [siteSlug]);
   const { lang } = useLanguage();
   const L = (en: string, te: string) => (lang === 'te' ? te : en);
   const navigate = useNavigate();
@@ -301,7 +309,7 @@ export const OperatorLogin: React.FC = () => {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
-          <Input label={ispLabel} value={passwordSlug} onChange={(e) => setPasswordSlug(e.target.value)} helperText={ispHelp} />
+          {!siteSlug && <Input label={ispLabel} value={passwordSlug} onChange={(e) => setPasswordSlug(e.target.value)} helperText={ispHelp} />}
           <Button type="submit" className="w-full" isLoading={isLoading}>{L('Sign in', 'లాగిన్')}</Button>
           <button
             type="button"

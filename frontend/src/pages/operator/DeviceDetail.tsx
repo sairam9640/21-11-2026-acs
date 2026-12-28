@@ -33,7 +33,6 @@ import {
   MapPin,
   ListOrdered,
   Terminal,
-  Compass,
   HardDrive,
   Network,
   ChevronRight,
@@ -72,6 +71,9 @@ import { api, must } from '../../services/api.js';
 import { isVlanInputValid, vlanFields, vlanInput, vlanLabel } from '../../utils/vlan.js';
 import { WanManagementSuite } from '../../components/device/WanManagementSuite.js';
 import { WlanSignalMap3D } from '../../components/device/WlanSignalMap3D.js';
+import { WifiScan } from '../../components/device/WifiScan.js';
+import { RouterTimers } from '../../components/device/RouterTimers.js';
+import { DataUse } from '../../components/device/DataUse.js';
 import { SignalTrend } from '../../components/device/SignalTrend.js';
 import { GponOpticalChartPanel } from '../../components/device/GponOpticalChartPanel.js';
 import { WifiPassword, wifiSecurityName } from '../../components/device/WifiPassword.js';
@@ -618,8 +620,6 @@ export const DeviceDetail: React.FC = () => {
   };
 
   // Site Survey Scan State
-  const [surveyScanning, setSurveyScanning] = useState(false);
-  const [surveyMessage, setSurveyMessage] = useState<string | null>(null);
 
   // Summon & Periodic Inform State
   const [isSummoning, setIsSummoning] = useState(false);
@@ -1151,28 +1151,6 @@ export const DeviceDetail: React.FC = () => {
     }
   };
 
-  const handleScanNeighborWiFi = async () => {
-    if (!id) return;
-    setSurveyScanning(true);
-    setSurveyMessage(null);
-    try {
-      const res = await api.scanNeighborWiFi(id);
-      if (res.success) {
-        setSurveyMessage(res.message || 'RF Neighbor Wi-Fi survey completed and updated.');
-        await fetchWorkspace(id, true);
-        if (res.supported !== false) {
-          setTimeout(() => setSurveyMessage(null), 5000);
-        }
-      } else {
-        setSurveyMessage(res.error || 'Unable to run RF Neighbor Wi-Fi survey.');
-      }
-    } catch (err: any) {
-      setSurveyMessage(`Scan error: ${err.message}`);
-    } finally {
-      setSurveyScanning(false);
-    }
-  };
-
   const handleDeleteDevice = async () => {
     if (!id) return;
     setIsDeleting(true);
@@ -1235,6 +1213,13 @@ export const DeviceDetail: React.FC = () => {
     a.download = `${workspace.header?.serialNumber || 'ont'}-noc-audit.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const downloadRouterData = async () => {
+    const res: any = await api.get(`/operator/devices/${id}/router-data`);
+    if (!res.success) return toast.error(res.error);
+    const { maker, model, firmware } = res.data.router;
+    api.saveFile(new Blob([JSON.stringify(res.data)], { type: 'application/json' }), `${[maker, model, firmware, 'router-data'].filter(Boolean).join('-').replace(/[^\w.-]+/g, '_')}.json`);
   };
 
   const quickPingAbort = useRef<AbortController | null>(null);
@@ -1444,6 +1429,17 @@ export const DeviceDetail: React.FC = () => {
                         >
                           <Download className="w-3.5 h-3.5 text-slate-600" />
                           <span>Download full report</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverflowMenuOpen(false);
+                            void downloadRouterData();
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-slate-900 hover:bg-slate-50 flex items-center space-x-2"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-600" />
+                          <span>Download router data (JSON)</span>
                         </button>
                         <button
                           type="button"
@@ -3043,11 +3039,18 @@ export const DeviceDetail: React.FC = () => {
                   {/* Bottom Information Bar */}
                   <div className="p-3.5 bg-brand-50 border border-brand-200 rounded-xl text-xs text-brand-700 flex items-center space-x-2.5">
                     <Info className="w-4 h-4 shrink-0 text-brand-600" />
-                    <span>Connected client telemetry is dynamically synchronized via TR-069 LANDevice.Hosts and WLANConfiguration.AssociatedDevice parameter trees.</span>
+                    <span>This list comes from the router itself each time it reports.</span>
                   </div>
                 </div>
               );
             })()}
+
+            {activeTab === 'connected' && (
+              <div className="grid items-start gap-5 lg:grid-cols-2">
+                <DataUse deviceId={id!} />
+                <RouterTimers deviceId={id!} />
+              </div>
+            )}
 
             {/* TAB CONTENT 3B: DEDICATED 3D WLAN SIGNAL MAP */}
             {activeTab === 'signal_map' && (
@@ -3081,67 +3084,7 @@ export const DeviceDetail: React.FC = () => {
             )}
 
             {/* TAB CONTENT 4: SITE SURVEY */}
-            {activeTab === 'survey' && (
-              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-semibold text-slate-900">Other Wi-Fi networks near this router</h3>
-                    <p className="text-xs text-slate-500">Shows which channels are crowded</p>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <Button size="sm" variant="primary" onClick={handleScanNeighborWiFi} isLoading={surveyScanning}>
-                      <Compass className="w-3.5 h-3.5 mr-1.5" />
-                      <span>Scan now</span>
-                    </Button>
-                    
-                  </div>
-                </div>
-
-                {surveyMessage && (
-                  <div className="p-3 bg-brand-50 border border-brand-200 text-brand-700 rounded-xl text-xs font-semibold flex items-center space-x-2">
-                    <Info className="w-4 h-4 shrink-0" />
-                    <span>{surveyMessage}</span>
-                  </div>
-                )}
-
-                {workspace.siteSurvey && workspace.siteSurvey.length > 0 ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs font-mono">
-                      <thead className="bg-slate-50 text-slate-700 border-b border-slate-300 font-semibold text-xs">
-                        <tr>
-                          <th className="p-3.5">Channel</th>
-                          <th className="p-3.5">SSID</th>
-                          <th className="p-3.5">BSSID / MAC</th>
-                          <th className="p-3.5">Frequency Band</th>
-                          <th className="p-3.5">Bandwidth</th>
-                          <th className="p-3.5">Signal (RSSI)</th>
-                          <th className="p-3.5">Security</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {workspace.siteSurvey.map((sv: any, idx: number) => (
-                          <tr key={idx} className="hover:bg-slate-50">
-                            <td className="p-3.5 font-semibold text-brand-600">Ch {sv.channel}</td>
-                            <td className="p-3.5 text-slate-900 font-semibold">{sv.ssid}</td>
-                            <td className="p-3.5 text-slate-500">{sv.bssid || 'N/A'}</td>
-                            <td className="p-3.5 text-violet-700 font-medium">{sv.band}</td>
-                            <td className="p-3.5 text-slate-700">{sv.widthMhz} MHz</td>
-                            <td className="p-3.5 font-semibold text-emerald-700">{sv.rssiDbm} dBm</td>
-                            <td className="p-3.5 text-slate-500">{sv.security || 'WPA2-PSK'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <div className="py-12 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-center space-y-2">
-                    <Compass className="w-8 h-8 text-slate-400 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-900">No scan yet</p>
-                    <p className="text-xs text-slate-500">Press “Scan now”. Not every router can do this.</p>
-                  </div>
-                )}
-              </div>
-            )}
+            {activeTab === 'survey' && <WifiScan deviceId={id!} online={workspace.header?.status === 'online'} onChanged={() => { if (id) void fetchWorkspace(id, true); }} />}
 
             {/* TAB CONTENT 5: DIAGNOSTICS */}
             {activeTab === 'diagnostics' && (
@@ -3150,6 +3093,19 @@ export const DeviceDetail: React.FC = () => {
                 online={workspace.header?.status === 'online'}
                 history={Array.isArray(workspace.diagnostics) ? workspace.diagnostics : []}
                 onFinished={() => fetchWorkspace(id!, true)}
+              />
+            )}
+
+            {activeTab === 'queue' && (
+              <Segments
+                value={tasksSubView}
+                onChange={(k) => setTasksSubView(k as any)}
+                items={[
+                  { id: 'queue', label: pendingCmdCount > 0 ? `Tasks (${pendingCmdCount})` : 'Tasks' },
+                  { id: 'firmware', label: 'Firmware' },
+                  { id: 'actions', label: 'Restart, reset and read' },
+                  { id: 'audit', label: 'Who changed what' },
+                ]}
               />
             )}
 
@@ -3536,18 +3492,6 @@ export const DeviceDetail: React.FC = () => {
 
             {/* TAB CONTENT 13: AUDIT TRAILS */}
             {/* TAB 7: FIRMWARE & TASKS */}
-            {activeTab === 'queue' && (
-              <Segments
-                value={tasksSubView}
-                onChange={(k) => setTasksSubView(k as any)}
-                items={[
-                  { id: 'queue', label: pendingCmdCount > 0 ? `Tasks (${pendingCmdCount})` : 'Tasks' },
-                  { id: 'firmware', label: 'Firmware' },
-                  { id: 'actions', label: 'Restart, reset and read' },
-                  { id: 'audit', label: 'Who changed what' },
-                ]}
-              />
-            )}
 
             {activeTab === 'queue' && tasksSubView === 'firmware' && (
               <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-card space-y-4">

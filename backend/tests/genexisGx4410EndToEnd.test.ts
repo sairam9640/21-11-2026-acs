@@ -91,9 +91,9 @@ describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test S
     expect(gpvRes).toBeDefined();
     const dev = await Device.findOne({ serialNumber: testSerial });
     expect(dev?.wifi24?.ssid).toBe('Genexis_GX4410_2.4G');
-    expect(dev?.wifi24?.password).toBe('Genexis@Pass2026');
+    expect(dev?.wifi24?.password).toBe(Genexis4410Agent.wifiKey);
     expect(dev?.wifi5g?.ssid).toBe('Genexis_GX4410_5G');
-    expect(dev?.wifi5g?.password).toBe('Genexis@Pass5G2026');
+    expect(dev?.wifi5g?.password).toBe(Genexis4410Agent.wifiKey);
   });
 
   it('5. Should scale Optical RX & TX power accurately for Genexis (-19.45 dBm and +2.38 dBm)', async () => {

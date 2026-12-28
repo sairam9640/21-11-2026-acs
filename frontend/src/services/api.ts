@@ -165,11 +165,22 @@ class ApiService {
     });
   }
 
+  /** Asks for the second code; set by the window that shows the question */
+  askSecondCode: ((wrong: string | null) => Promise<string | null>) | null = null;
+
+  /** Staff sign-in. When the account has a second step, the code is asked for and the same request is sent again. */
+  private async signIn(endpoint: string, body: Record<string, unknown>) {
+    let res: any = await this.request(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    while (!res.success && ['TWO_STEP_NEEDED', 'TWO_STEP_WRONG'].includes(res.code) && this.askSecondCode) {
+      const twoStepCode = await this.askSecondCode(res.code === 'TWO_STEP_WRONG' ? res.error : null);
+      if (!twoStepCode) return { ...res, error: 'Sign-in was stopped. The second code is needed.' };
+      res = await this.request(endpoint, { method: 'POST', body: JSON.stringify({ ...body, twoStepCode }) });
+    }
+    return res;
+  }
+
   async superAdminVerifyOtp(email: string, otp: string) {
-    return this.request('/auth/superadmin/verify-otp', {
-      method: 'POST',
-      body: JSON.stringify({ email, otp }),
-    });
+    return this.signIn('/auth/superadmin/verify-otp', { email, otp });
   }
 
   async getOperatorAuthPolicy() {
@@ -184,17 +195,11 @@ class ApiService {
   }
 
   async operatorVerifyOtp(phone: string, otp: string, slug?: string) {
-    return this.request('/auth/operator/verify-otp', {
-      method: 'POST',
-      body: JSON.stringify({ phone, otp, slug: slug || undefined }),
-    });
+    return this.signIn('/auth/operator/verify-otp', { phone, otp, slug: slug || undefined });
   }
 
   async operatorLogin(email?: string, password?: string, slug?: string) {
-    return this.request('/auth/operator/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password, slug: slug || undefined }),
-    });
+    return this.signIn('/auth/operator/login', { email, password, slug: slug || undefined });
   }
 
   async operatorForgotPassword(phone: string, slug?: string) {
@@ -222,15 +227,12 @@ class ApiService {
   }
 
   async technicianLogin(phone?: string, password?: string, otp?: string, slug?: string) {
-    return this.request('/auth/technician/login', {
-      method: 'POST',
-      body: JSON.stringify({
+    return this.signIn('/auth/technician/login', {
         phone,
         password: password || undefined,
         otp: otp || undefined,
         tenantSlug: slug || this.tenantSlug,
-      }),
-    });
+      });
   }
 
   async requestCustomerOtp(customerNumberOrPhone: string, tenantSlug?: string) {
@@ -718,12 +720,6 @@ class ApiService {
     });
   }
 
-  async scanNeighborWiFi(id: string) {
-    return this.request(`/operator/devices/${id}/scan-wifi`, {
-      method: 'POST',
-    });
-  }
-
   // WAN Profile Management Endpoints
   async getWanProfiles(deviceId: string) {
     return this.request(`/operator/devices/${deviceId}/wan/profiles`);
@@ -1145,6 +1141,30 @@ class ApiService {
     setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
   }
 
+  /** Saves a file that needs the sign-in to be read. */
+  async downloadFile(path: string, fileName: string) {
+    const slug = this.getTenantSlug();
+    const res = await fetch(`${API_BASE}${path}`, { headers: { Authorization: `Bearer ${this.getToken()}`, ...(slug ? { 'x-tenant-slug': slug } : {}) } });
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `The file could not be made (${res.status})`);
+    this.saveFile(await res.blob(), fileName);
+  }
+
+  saveFile(blob: Blob, fileName: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  /** Copies in a cloud and how long old readings stay */
+  async storage(action = '', body?: Record<string, unknown>) {
+    return this.request(`/superadmin/storage${action}`, body ? { method: action ? 'POST' : 'PUT', body: JSON.stringify(body) } : {});
+  }
+
   // Plan Management & Expiring Subscriptions
   async getPlanCatalog(params?: { sortBy?: string; status?: string; search?: string }) {
     const q = new URLSearchParams();
@@ -1517,7 +1537,7 @@ class ApiService {
     return this.request('/customer/gateways');
   }
 
-  async initiateCustomerPayment(payload: { gateway: string; invoiceId?: string }) {
+  async initiateCustomerPayment(payload: { gateway: string; invoiceId?: string; changePlanId?: string }) {
     return this.request('/customer/pay/initiate', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -1637,13 +1657,6 @@ class ApiService {
     return this.request('/operator/firmware/deploy', {
       method: 'POST',
       body: JSON.stringify({ deviceId, firmwareId }),
-    });
-  }
-
-  async batchDeployFirmware(firmwareId: string) {
-    return this.request('/operator/firmware/batch-deploy', {
-      method: 'POST',
-      body: JSON.stringify({ firmwareId }),
     });
   }
 

@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Archive, Cpu, Database, HardDrive, Radio, RefreshCw, Server } from 'lucide-react';
+import { StorageSettings } from '../../components/settings/StorageSettings.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button } from '../../components/ui/Button.js';
+import { useLanguage } from '../../context/LanguageContext.js';
 import { api } from '../../services/api.js';
 
 const duration = (seconds?: number) => {
@@ -15,6 +17,8 @@ const duration = (seconds?: number) => {
 };
 
 export const SystemHealth: React.FC = () => {
+  const { lang } = useLanguage();
+  const tt = (en: string, te: string) => (lang === 'te' ? te : en);
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -34,27 +38,28 @@ export const SystemHealth: React.FC = () => {
   const h = data?.platformHealth || {};
   const s = data?.systemMetrics || {};
   const b = h.backup || {};
+  const when = b.lastAt ? new Date(b.lastAt).toLocaleString('en-GB') : '';
   const backupNote: Record<string, string> = {
-    ok: `Made ${b.lastAt ? new Date(b.lastAt).toLocaleString() : ''}, ${b.copies} copies kept`,
-    late: `Last one was ${b.lastAt ? new Date(b.lastAt).toLocaleString() : ''}. A new one is due every day.`,
-    none: 'No copy of the database has been made yet',
-    unknown: 'The backup folder is not connected to this server',
+    ok: tt(`Made ${when}, ${b.copies} copies kept`, `${when} కి చేశాం, ${b.copies} కాపీలు ఉన్నాయి`),
+    late: tt(`Last one was ${when}. A new one is due every day.`, `చివరిది ${when}. రోజూ కొత్తది రావాలి.`),
+    none: tt('No copy of the database has been made yet', 'డేటాబేస్ కాపీ ఇంకా చేయలేదు'),
+    unknown: tt('The backup folder is not connected to this server', 'బ్యాకప్ ఫోల్డర్ ఈ సర్వర్‌కి కనెక్ట్ కాలేదు'),
   };
   const cards = [
-    { icon: Server, name: 'API server', value: duration(h.api?.uptimeSeconds), note: 'Running since last restart', ok: Boolean(h.api) },
-    { icon: Database, name: 'Database', value: h.database?.latencyMs != null ? `${h.database.latencyMs} ms` : 'No reply', note: 'Time to answer a check', ok: h.database?.status === 'healthy' },
-    { icon: Radio, name: 'ACS (TR-069)', value: h.acs?.activeSessions ?? 0, note: `Open router sessions, ${h.acs?.queueDepth ?? 0} commands waiting`, ok: Boolean(h.acs) },
-    { icon: Cpu, name: 'Memory', value: s.memoryPercent != null ? `${s.memoryPercent}%` : 'Unknown', note: `${s.memoryUsedGb ?? '?'} of ${s.memoryTotalGb ?? '?'} GB used`, ok: (s.memoryPercent ?? 0) < 90 },
-    { icon: HardDrive, name: 'Disk', value: s.diskPercent != null ? `${s.diskPercent}%` : 'Unknown', note: s.diskTotalGb ? `${s.diskFreeGb} GB free of ${s.diskTotalGb} GB` : 'Not reported by this server', ok: (s.diskPercent ?? 0) < 90 },
-    { icon: Archive, name: 'Backup', value: b.sizeBytes ? `${(b.sizeBytes / 1048576).toFixed(1)} MB` : 'None', note: backupNote[b.state] || backupNote.unknown, ok: b.state === 'ok' },
+    { icon: Server, name: tt('API server', 'API సర్వర్'), value: duration(h.api?.uptimeSeconds), note: tt('Running since last restart', 'చివరి రీస్టార్ట్ నుంచి నడుస్తోంది'), ok: Boolean(h.api) },
+    { icon: Database, name: tt('Database', 'డేటాబేస్'), value: h.database?.latencyMs != null ? `${h.database.latencyMs} ms` : tt('No reply', 'జవాబు లేదు'), note: tt('Time to answer a check', 'జవాబుకి పట్టిన సమయం'), ok: h.database?.status === 'healthy' },
+    { icon: Radio, name: 'ACS (TR-069)', value: h.acs?.activeSessions ?? 0, note: tt(`Open router sessions, ${h.acs?.queueDepth ?? 0} commands waiting`, `ఇప్పుడు కలిసి ఉన్న రూటర్లు, ${h.acs?.queueDepth ?? 0} కమాండ్‌లు వేచి ఉన్నాయి`), ok: Boolean(h.acs) },
+    { icon: Cpu, name: tt('Memory', 'మెమరీ'), value: s.memoryPercent != null ? `${s.memoryPercent}%` : tt('Unknown', 'తెలియదు'), note: tt(`${s.memoryUsedGb ?? '?'} of ${s.memoryTotalGb ?? '?'} GB used`, `${s.memoryTotalGb ?? '?'} GB లో ${s.memoryUsedGb ?? '?'} GB వాడకం`), ok: (s.memoryPercent ?? 0) < 90 },
+    { icon: HardDrive, name: tt('Disk', 'డిస్క్'), value: s.diskPercent != null ? `${s.diskPercent}%` : tt('Unknown', 'తెలియదు'), note: s.diskTotalGb ? tt(`${s.diskFreeGb} GB free of ${s.diskTotalGb} GB`, `${s.diskTotalGb} GB లో ${s.diskFreeGb} GB ఖాళీ`) : tt('Not reported by this server', 'ఈ సర్వర్ చెప్పలేదు'), ok: (s.diskPercent ?? 0) < 90 },
+    { icon: Archive, name: tt('Backup', 'బ్యాకప్'), value: b.sizeBytes ? `${(b.sizeBytes / 1048576).toFixed(1)} MB` : tt('None', 'లేదు'), note: backupNote[b.state] || backupNote.unknown, ok: b.state === 'ok' },
   ];
 
   return (
     <Shell
       portalType="superadmin"
-      title="System health"
-      subtitle="Measured on the server when this page loads"
-      breadcrumbs={[{ label: 'System health' }]}
+      title={tt('System health', 'సిస్టమ్ స్థితి')}
+      subtitle={tt('Measured on the server when this page loads', 'ఈ పేజీ తెరిచినప్పుడు సర్వర్‌లో కొలిచినవి')}
+      breadcrumbs={[{ label: tt('System health', 'సిస్టమ్ స్థితి') }]}
       primaryAction={
         <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isLoading} onClick={fetchHealth}>
           Refresh
@@ -71,7 +76,7 @@ export const SystemHealth: React.FC = () => {
                   <span>{c.name}</span>
                 </div>
                 <Badge variant={c.ok ? 'success' : 'danger'} dot>
-                  {c.ok ? 'OK' : 'Check'}
+                  {c.ok ? tt('OK', 'బాగుంది') : tt('Check', 'చూడండి')}
                 </Badge>
               </div>
               <p className="mt-3 text-2xl font-semibold text-slate-900 tabular-nums">{c.value}</p>
@@ -79,6 +84,7 @@ export const SystemHealth: React.FC = () => {
             </div>
           ))}
         </div>
+        <div className="mt-6"><StorageSettings /></div>
       </StateWrapper>
     </Shell>
   );

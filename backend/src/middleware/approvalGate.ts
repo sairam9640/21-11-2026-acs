@@ -10,7 +10,6 @@ const RISKY: Array<{ method: string; path: RegExp; action: HighRiskActionType }>
   { method: 'POST', path: /\/devices\/([^/]+)\/actions\/(?:reset|factory[-_]reset)$/i, action: 'FACTORY_RESET' },
   { method: 'DELETE', path: /\/devices\/([^/]+)\/wan\/profiles\/[^/]+$/i, action: 'DELETE_WAN_PROFILE' },
   { method: 'POST', path: /\/firmware\/deploy$/i, action: 'FIRMWARE_UPGRADE' },
-  { method: 'POST', path: /\/firmware\/batch-deploy$/i, action: 'BULK_CONFIGURATION' },
 ];
 
 /**

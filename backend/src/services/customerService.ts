@@ -323,7 +323,7 @@ export class CustomerService {
         .populate('assignedToUserId', 'fullName email phone')
         .sort({ createdAt: -1 })
         .limit(25),
-      TechnicianJob.find({ customerId: customer._id }).sort({ createdAt: -1 }).limit(15),
+      TechnicianJob.find({ customerId: customer._id }).select('-evidence.photoUrls').sort({ createdAt: -1 }).limit(15),
       DeviceCommand.find({ customerId: customer._id }).sort({ queuedAt: -1 }).limit(25),
       AuditLog.find({
         $or: [

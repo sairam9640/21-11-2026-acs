@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BarChart3, Download, TrendingUp, Users, Radio, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { MonthlyReport } from '../../components/reports/MonthlyReport.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Button } from '../../components/ui/Button.js';
@@ -8,7 +9,7 @@ import { api } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 
 export const OperatorReports: React.FC = () => {
-  const { tenant } = useAuth();
+  const { tenant, user } = useAuth();
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +82,7 @@ export const OperatorReports: React.FC = () => {
     >
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchReports}>
         <div className="space-y-6">
+          {['operator_admin', 'accountant', 'super_admin'].includes(user?.role || '') && <MonthlyReport from="/operator" />}
           {/* Key Metrics Grid */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="bg-white border border-slate-300 rounded-xl p-5 shadow-xs">

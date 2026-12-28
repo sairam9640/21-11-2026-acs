@@ -123,7 +123,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
             visibleSeries.informs ? 'text-slate-700 font-medium' : 'text-slate-400 line-through'
           }`}
         >
-          <span className="w-2.5 h-2.5 rounded-full bg-brand-600" />
+          <span className="w-2.5 h-2.5 rounded-full bg-[#1A52D6]" />
           <span>Informs</span>
         </button>
         <button

@@ -1,3 +1,8 @@
+import { PlanChange } from '../services/planChange.js';
+import { ClientBlock } from '../services/clientBlock.js';
+import { RouterTimers, TimerError } from '../services/routerTimers.js';
+import { UsageHistory } from '../services/usageHistory.js';
+import { clientCounts, connectedNow } from '../utils/clientCounts.js';
 import { CheckoutService } from '../services/checkoutService.js';
 import { InvoiceService, sendInvoiceFile } from '../services/invoiceService.js';
 import { opticalLevels, opticalStatusOf } from '../services/opticalLevels.js';
@@ -131,11 +136,7 @@ function extractLiveConnectedClients(device: any): any[] {
     Device.findByIdAndUpdate(device._id, {
       $set: {
         connectedClients: extracted,
-        wifiClients24: extracted.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length,
-        wifiClients5: extracted.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length,
-        lanClients: extracted.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length,
-        totalClientsConnected: extracted.length,
-        lanHostCount: extracted.length,
+        ...clientCounts(extracted),
       },
     }).catch(() => {});
   }
@@ -331,8 +332,8 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
     }
 
     const liveClients = extractLiveConnectedClients(devAny);
-    const activeClientsOnly = liveClients.filter((c) => c.connected !== false && c.active !== false && c.status !== 'Offline');
-    const connectedCount = activeClientsOnly.length > 0 ? activeClientsOnly.length : (devAny?.lanHostCount || 0);
+    const activeClientsOnly = connectedNow(liveClients);
+    const connectedCount = liveClients.length > 0 ? activeClientsOnly.length : devAny?.status === 'online' ? devAny?.lanHostCount || 0 : 0;
 
     const decodeCustomerSecret = (rawVal?: any): string => {
       if (!rawVal || typeof rawVal !== 'string') return '';
@@ -463,7 +464,7 @@ customerRouter.post('/wifi', async (req: AuthenticatedRequest, res: Response) =>
     // Dispatched connection request to push immediately
     triggerGenieAcsConnectionRequest(device.serialNumber, req.tenantId).catch(() => {});
 
-    return res.json({ success: true, result, message: 'Wi-Fi configuration queued and pushed to router via TR-069.' });
+    return res.json({ success: true, result, message: 'Saved. The router is changing it now.' });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
   }
@@ -519,7 +520,7 @@ customerRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
     if (!device) return res.json({ success: true, devices: [] });
 
     const clients = extractLiveConnectedClients(device);
-    return res.json({ success: true, devices: clients });
+    return res.json({ success: true, devices: clients, canBlock: ClientBlock.possible(device) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -527,7 +528,6 @@ customerRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
 
 customerRouter.post('/devices/block', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { mac, block } = req.body;
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
 
@@ -540,18 +540,50 @@ customerRouter.post('/devices/block', async (req: AuthenticatedRequest, res: Res
     }
     if (!device) return res.status(400).json({ success: false, error: 'No router assigned' });
 
-    const result = await DeviceManagementService.queueAndExecuteCommand({
-      tenantId: req.tenantId!,
-      deviceId: device._id,
-      action: block ? 'BLOCK_CLIENT' : 'UNBLOCK_CLIENT',
-      parameters: { mac },
-      user: req.user!,
-      correlationId: req.correlationId!,
-    });
-
-    return res.json({ success: true, verified: result?.verified ?? true, result });
+    const result = await ClientBlock.set(device, req.body?.mac, Boolean(req.body?.block), req.user!, req.correlationId);
+    return res.json({ success: true, result });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+const ownRouter = async (req: AuthenticatedRequest) => {
+  const customer = await getAuthenticatedCustomer(req);
+  if (!customer) return null;
+  const device =
+    (customer.assignedDeviceId && (await Device.findOne({ _id: customer.assignedDeviceId, tenantId: customer.tenantId }).lean())) ||
+    (await Device.findOne({ customerId: customer._id, tenantId: customer.tenantId }).lean());
+  return device ? { customer, device: device as any } : null;
+};
+
+/** Times at which a Wi-Fi name or a device has no internet. The night restart is the operator's to set. */
+customerRouter.get('/timers', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const own = await ownRouter(req);
+    if (!own) return res.status(404).json({ success: false, error: 'No router is linked to your account.' });
+    return res.json({ success: true, timers: RouterTimers.view(own.device) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+customerRouter.put('/timers', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const own = await ownRouter(req);
+    if (!own) return res.status(404).json({ success: false, error: 'No router is linked to your account.' });
+    return res.json({ success: true, timers: await RouterTimers.save(own.device, req.body, req.user!, false) });
+  } catch (error: any) {
+    return res.status(error instanceof TimerError ? 400 : 500).json({ success: false, error: error.message });
+  }
+});
+
+customerRouter.get('/data-use', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    const own = await ownRouter(req);
+    return res.json({ success: true, use: await UsageHistory.days(customer.tenantId, customer._id, own?.device._id) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -851,9 +883,30 @@ customerRouter.post('/pay/initiate', async (req: AuthenticatedRequest, res: Resp
   try {
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
-    return res.json(await CheckoutService.start(customer, req.body?.gateway, req.body?.invoiceId));
+    return res.json(await CheckoutService.start(customer, req.body?.gateway, req.body?.invoiceId, req.body?.changePlanId));
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/** Other plans the customer may change to, if the ISP allows it */
+customerRouter.get('/plan-options', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    return res.json({ success: true, ...(await PlanChange.options(customer)) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+customerRouter.post('/plan-request', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    const ticket = await PlanChange.ask(customer, req.body?.planId);
+    return res.status(201).json({ success: true, ticketNumber: ticket.ticketNumber });
+  } catch (error: any) {
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
   }
 });
 

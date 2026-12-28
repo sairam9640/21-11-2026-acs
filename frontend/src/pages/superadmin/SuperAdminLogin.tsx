@@ -22,7 +22,8 @@ export const SuperAdminLogin: React.FC<{ company?: boolean }> = ({ company = fal
     phone: '',
     password: '',
     confirmPassword: '',
-    setupToken: '',
+    // The installer opens this page on the server's own screen with the code already in the address
+    setupToken: new URLSearchParams(window.location.hash.slice(1)).get('setup') || '',
   });
 
   const { login } = useAuth();

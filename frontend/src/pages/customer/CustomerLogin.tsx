@@ -3,12 +3,15 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api.js';
 import { AuthLayout, ModeSwitch } from '../../components/layout/AuthLayout.js';
 import { useLanguage } from '../../context/LanguageContext.js';
+import { useBrand } from '../../context/BrandContext.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { Button, Input } from '../../components/ui/Button.js';
 
 export const CustomerLogin: React.FC = () => {
   const [customerNumber, setCustomerNumber] = useState('');
-  const [slug] = useState(() => new URLSearchParams(window.location.search).get('isp') || '');
+  const { siteSlug } = useBrand();
+  const [asked] = useState(() => new URLSearchParams(window.location.search).get('isp') || '');
+  const slug = asked || siteSlug;
   const [authMode, setAuthMode] = useState<'otp' | 'password' | 'set_password'>('otp');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');

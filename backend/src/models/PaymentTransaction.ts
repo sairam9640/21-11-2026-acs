@@ -29,6 +29,7 @@ export interface IPaymentTransaction extends Document {
   description: string;
   metadata: {
     planId?: string;
+    changePlanId?: string;
     invoiceId?: string; // the bill this payment is for
     problem?: string;
     planName?: string;
@@ -87,6 +88,7 @@ const PaymentTransactionSchema = new Schema<IPaymentTransaction>(
     description: { type: String, default: 'Broadband Plan Subscription Payment' },
     metadata: {
       planId: { type: String },
+      changePlanId: { type: String },
       invoiceId: { type: String },
       problem: { type: String },
       planName: { type: String },

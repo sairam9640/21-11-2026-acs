@@ -16,6 +16,7 @@ import {
   Shield,
   Signal,
 } from 'lucide-react';
+import { aboutMetres } from '../../utils/wifiDistance.js';
 
 export interface WlanClientInput {
   id?: string;
@@ -62,6 +63,7 @@ interface PositionedNode {
   band: '5G' | '2.4G' | 'ETH';
   bandLabel: string;
   rssi: number | null;
+  metres: number | null;
   rssiSupported: boolean;
   linkSpeedMbps: number | null;
   ssid?: string;
@@ -74,6 +76,10 @@ interface PositionedNode {
   quality: 'Excellent' | 'Good' | 'Fair' | 'Weak' | 'Wired' | 'Unreported';
   color: string;
 }
+
+/** Distance from the middle for a signal; the rings and the devices use the same scale. */
+const radiusOf = (dbm: number) => 0.24 + ((-28 - Math.max(-92, Math.min(-28, dbm))) / 64) * 0.68;
+const WORLD = 1.15;
 
 const VIEW_PRESETS: Record<ViewPreset, { yaw: number; pitch: number; label: string }> = {
   iso3d: { yaw: 0.42, pitch: 0.56, label: '3D Isometric' },
@@ -122,8 +128,7 @@ function classifySignal(band: '5G' | '2.4G' | 'ETH', rssi: number | null, isActi
   if (rssi === null) {
     return { quality: 'Unreported', color: band === '5G' ? '#A78BFA' : '#34D399', radiusNorm: 0.72 };
   }
-  const clamped = Math.max(-92, Math.min(-28, rssi));
-  const radiusNorm = 0.24 + ((-28 - clamped) / 64) * 0.68;
+  const radiusNorm = radiusOf(rssi);
 
   if (rssi >= -55) return { quality: 'Excellent', color: '#22C55E', radiusNorm };
   if (rssi >= -67) return { quality: 'Good', color: '#4ADE80', radiusNorm };
@@ -133,25 +138,21 @@ function classifySignal(band: '5G' | '2.4G' | 'ETH', rssi: number | null, isActi
 
 function calculateSignalDiagnostics(node: PositionedNode): {
   estimatedMbps: string;
-  latencyRisk: string;
   efficiencyPct: number;
   verdict: string;
 } {
   if (node.band === 'ETH') {
-    const phy = node.linkSpeedMbps && node.linkSpeedMbps > 0 ? node.linkSpeedMbps : 1000;
     return {
-      estimatedMbps: `${Math.round(phy * 0.94)} Mbps`,
-      latencyRisk: '< 1 ms jitter (Low)',
+      estimatedMbps: node.linkSpeedMbps && node.linkSpeedMbps > 0 ? `${Math.round(node.linkSpeedMbps * 0.94)} Mbps` : '—',
       efficiencyPct: 98,
-      verdict: 'Optimal Full-Duplex Wired Link',
+      verdict: 'Connected with a cable',
     };
   }
   if (node.rssi === null) {
     return {
-      estimatedMbps: node.linkSpeedMbps ? `~${Math.round(node.linkSpeedMbps * 0.65)} Mbps` : 'N/A (No RSSI)',
-      latencyRisk: 'RSSI not reported by CPE',
+      estimatedMbps: node.linkSpeedMbps ? `~${Math.round(node.linkSpeedMbps * 0.65)} Mbps` : '—',
       efficiencyPct: 0,
-      verdict: 'Trigger Live Poll to sample client RSSI',
+      verdict: 'The router does not report the signal of this device',
     };
   }
 
@@ -165,32 +166,28 @@ function calculateSignalDiagnostics(node: PositionedNode): {
   if (rssi >= -55) {
     return {
       estimatedMbps: `~${Math.round(maxBandPhy * 0.72)} Mbps`,
-      latencyRisk: 'Minimal (< 2 ms jitter)',
       efficiencyPct: 95,
-      verdict: 'Strong Green Zone • Peak Plan Speed Supported',
+      verdict: 'Strong signal',
     };
   }
   if (rssi >= -67) {
     return {
       estimatedMbps: `~${Math.round(maxBandPhy * 0.55)} Mbps`,
-      latencyRisk: 'Low (2–5 ms jitter)',
       efficiencyPct: 78,
-      verdict: 'Healthy Coverage • Stable HD Streaming',
+      verdict: 'Good signal',
     };
   }
   if (rssi >= -77) {
     return {
       estimatedMbps: `~${Math.round(maxBandPhy * 0.32)} Mbps`,
-      latencyRisk: 'Moderate (Packet Retry Risk)',
       efficiencyPct: 48,
-      verdict: node.band === '5G' ? 'Fair Signal • Consider 2.4 GHz / Move Closer' : 'Fair Signal • Check Wall Obstruction',
+      verdict: node.band === '5G' ? 'Fair signal. 2.4 GHz reaches further' : 'Fair signal. A wall may be in between',
     };
   }
   return {
     estimatedMbps: `~${Math.round(maxBandPhy * 0.14)} Mbps`,
-    latencyRisk: 'High Latency / Dropouts Likely',
     efficiencyPct: 20,
-    verdict: 'Weak Edge Signal • Recommend Mesh Extender',
+    verdict: 'Weak signal. Move closer or add a Wi-Fi extender',
   };
 }
 
@@ -366,7 +363,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
         // Clean uniform angular distribution across the 360-degree pie sectors
         const angle = bandPhase + (idx / Math.max(1, count)) * Math.PI * 2;
         const planeY = band === '5G' ? 0.44 : band === '2.4G' ? 0.0 : -0.36;
-        const worldRadius = radiusNorm * 1.15;
+        const worldRadius = radiusNorm * WORLD;
 
         nodes.push({
           key: `${mac}_${band}_${idx}`,
@@ -376,7 +373,8 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           kind,
           band,
           bandLabel: band === '5G' ? '5.0 GHz' : band === 'ETH' ? 'Ethernet' : '2.4 GHz',
-          rssi,
+          rssi: band === 'ETH' ? null : rssi,
+          metres: band === 'ETH' ? null : aboutMetres(rssi, band),
           rssiSupported: supported,
           linkSpeedMbps: c.linkSpeedMbps != null ? Number(c.linkSpeedMbps) : null,
           ssid: c.ssid,
@@ -469,10 +467,10 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
     ) => {
       // Concentric dBm zones from outer to inner so green core sits cleanly inside
       const zones = [
-        { r: 1.15, fill: 'rgba(244, 63, 94, 0.08)', stroke: showSignalFills ? 'rgba(244, 63, 94, 0.42)' : ringAccent, tag: '-85 dBm Edge' },
-        { r: 0.86, fill: 'rgba(245, 158, 11, 0.09)', stroke: showSignalFills ? 'rgba(245, 158, 11, 0.45)' : ringAccent, tag: '-70 dBm Fair' },
-        { r: 0.58, fill: 'rgba(34, 197, 94, 0.16)', stroke: showSignalFills ? 'rgba(34, 197, 94, 0.65)' : ringAccent, tag: '-60 dBm Good' },
-        { r: 0.34, fill: 'rgba(34, 197, 94, 0.28)', stroke: showSignalFills ? 'rgba(74, 222, 128, 0.90)' : ringAccent, tag: '-45 dBm Strong' },
+        { r: radiusOf(-90) * WORLD, dbm: -90, fill: 'rgba(244, 63, 94, 0.08)', stroke: showSignalFills ? 'rgba(244, 63, 94, 0.42)' : ringAccent },
+        { r: radiusOf(-77) * WORLD, dbm: -77, fill: 'rgba(245, 158, 11, 0.09)', stroke: showSignalFills ? 'rgba(245, 158, 11, 0.45)' : ringAccent },
+        { r: radiusOf(-67) * WORLD, dbm: -67, fill: 'rgba(34, 197, 94, 0.16)', stroke: showSignalFills ? 'rgba(34, 197, 94, 0.65)' : ringAccent },
+        { r: radiusOf(-55) * WORLD, dbm: -55, fill: 'rgba(34, 197, 94, 0.28)', stroke: showSignalFills ? 'rgba(74, 222, 128, 0.90)' : ringAccent },
       ];
 
       zones.forEach((zone, zIdx) => {
@@ -520,7 +518,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           const markerPt = project(z.r * 0.72, planeY, z.r * 0.69, width, height, yaw, pitch, zScale, panX, panY);
           ctx.fillStyle = 'rgba(226, 232, 240, 0.82)';
           ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-          ctx.fillText(z.tag.split(' ')[0] + ' dBm', Math.round(markerPt.sx + 4), Math.round(markerPt.sy + 3));
+          ctx.fillText(`${z.dbm} dBm · ~${aboutMetres(z.dbm, '2.4')} m`, Math.round(markerPt.sx + 4), Math.round(markerPt.sy + 3));
         });
       }
 
@@ -714,7 +712,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
 
         // Collision-checked dark pill label with device name + dBm (integer-snapped for crisp typography)
         const shortName = zScale > 1.8 ? node.label : (node.label.length > 14 ? `${node.label.slice(0, 12)}…` : node.label);
-        const rssiText = node.rssi !== null ? `${node.rssi} dBm` : node.band === 'ETH' ? 'LAN' : 'N/A';
+        const rssiText = node.rssi !== null ? `${node.rssi} dBm · ~${node.metres} m` : node.band === 'ETH' ? 'LAN' : 'no signal reading';
         const pillText = `${shortName} • ${rssiText}`;
         ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
         const pillW = Math.round(ctx.measureText(pillText).width + 14);
@@ -792,13 +790,13 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-100 flex items-center space-x-2">
-              <span>WLAN 3D Signal Map</span>
+              <span>3D signal map</span>
               <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                 {stats.totalActive} ONLINE
               </span>
             </h3>
             <p className="text-2xs text-slate-400">
-              Stable view • Drag to rotate anytime • Green center = strong signal • Click any device for dBm details
+              Closer to the middle means a stronger signal. Metres are worked out from the signal and are only approximate.
             </p>
           </div>
         </div>
@@ -906,8 +904,9 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           <canvas
             ref={canvasRef}
             onContextMenu={(e) => e.preventDefault()}
-            className={`w-full block cursor-grab active:cursor-grabbing select-none ${compact ? 'h-[320px]' : 'h-[420px]'}`}
-            onMouseDown={(e) => {
+            className={`w-full block touch-pan-y cursor-grab active:cursor-grabbing select-none ${compact ? 'h-[320px]' : 'h-[420px]'}`}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture?.(e.pointerId);
               cameraRef.current.dragging = true;
               cameraRef.current.dragMode = e.shiftKey || e.button === 1 || e.button === 2 ? 'pan' : 'rotate';
               cameraRef.current.lastX = e.clientX;
@@ -915,7 +914,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
               const hit = findHitNode(e.clientX, e.clientY);
               if (hit) setSelectedKey(hit);
             }}
-            onMouseMove={(e) => {
+            onPointerMove={(e) => {
               if (cameraRef.current.dragging) {
                 const dx = e.clientX - cameraRef.current.lastX;
                 const dy = e.clientY - cameraRef.current.lastY;
@@ -934,10 +933,13 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
                 setHoveredKey(findHitNode(e.clientX, e.clientY));
               }
             }}
-            onMouseUp={() => {
+            onPointerCancel={() => {
               cameraRef.current.dragging = false;
             }}
-            onMouseLeave={() => {
+            onPointerUp={() => {
+              cameraRef.current.dragging = false;
+            }}
+            onPointerLeave={() => {
               cameraRef.current.dragging = false;
               setHoveredKey(null);
             }}
@@ -950,7 +952,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
           {positionedNodes.length === 0 && (
             <div className="pointer-events-none absolute inset-x-0 bottom-12 flex justify-center">
               <div className="px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-slate-700 text-xs text-slate-300">
-                No connected devices match the active frequency filter
+                No connected device here
               </div>
             </div>
           )}
@@ -1012,12 +1014,12 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
                 return (
                   <div className="p-2.5 rounded-lg bg-slate-950/90 border border-slate-800 space-y-1.5 text-2xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Est. Speedtest Rate:</span>
+                      <span className="text-slate-400">Likely speed:</span>
                       <span className="font-mono font-bold text-emerald-400">{diag.estimatedMbps}</span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Latency / Jitter:</span>
-                      <span className="font-mono text-slate-200">{diag.latencyRisk}</span>
+                      <span className="text-slate-400">Distance from the router:</span>
+                      <span className="font-mono text-slate-200">{activeNode.metres !== null ? `about ${activeNode.metres} m` : '—'}</span>
                     </div>
                     {diag.efficiencyPct > 0 && (
                       <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
@@ -1036,14 +1038,14 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
             </div>
           ) : (
             <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs text-slate-400 text-center">
-              Click any device node on the 3D radar to inspect signal dBm &amp; frequency details.
+              Press a device to see its signal and distance.
             </div>
           )}
 
           {/* Quick Select List */}
           <div className="space-y-1.5 max-h-[210px] overflow-y-auto pr-1">
             <p className="text-2xs font-bold uppercase tracking-wider text-slate-400">
-              Mapped Devices ({positionedNodes.length})
+              Devices on the map ({positionedNodes.length})
             </p>
             {positionedNodes.map((n) => (
               <button
@@ -1061,7 +1063,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
                   <span className="text-xs font-medium text-slate-200 truncate">{n.label}</span>
                 </div>
                 <span className="text-2xs font-mono shrink-0 ml-2" style={{ color: n.color }}>
-                  {n.bandLabel} • {n.rssi !== null ? `${n.rssi} dBm` : n.band === 'ETH' ? 'LAN' : 'N/A'}
+                  {n.bandLabel} • {n.rssi !== null ? `${n.rssi} dBm · ~${n.metres} m` : n.band === 'ETH' ? 'LAN' : 'N/A'}
                 </span>
               </button>
             ))}

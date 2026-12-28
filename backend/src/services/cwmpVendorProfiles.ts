@@ -1,3 +1,4 @@
+import { deniedByRouter } from '../utils/denyList.js';
 /**
  * TR-069 Multi-Vendor CPE Data Models & Parameter Profiles
  * Isolates Safe Baseline TR-098/TR-181 requests from Optical Discovery.
@@ -131,7 +132,7 @@ export class CwmpVendorProfiles {
 
   /**
    * Automatically extracts 10-digit mobile phone and clean customer name from PPPoE subscriber ID
-   * Example: 'ss8549293374_sid@ftth.bsnl.in' -> { phone: '+918549293374', cleanName: 'Subscriber 8549293374' }
+   * Example: 'ss9999999999_sid@ftth.bsnl.in' -> { phone: '+919999999999', cleanName: 'Subscriber 9999999999' }
    */
   static enrichSubscriberFromPppoe(pppoeUsername?: string): { phone?: string; cleanName?: string } {
     if (!pppoeUsername) return {};
@@ -1469,6 +1470,7 @@ export class CwmpVendorProfiles {
       mergedByMac.set(normMac, existing);
     }
 
+    const denied = deniedByRouter(rawParams);
     // 3. Produce normalized client records
     const results: NormalizedConnectedClient[] = [];
     for (const entry of mergedByMac.values()) {
@@ -1526,7 +1528,7 @@ export class CwmpVendorProfiles {
         connected: isOnline,
         active: isOnline,
         status: isOnline ? 'Online' : 'Offline',
-        isBlocked: blockedByMac.get(entry.mac) ?? false,
+        isBlocked: denied ? denied.has(entry.mac) : blockedByMac.get(entry.mac) ?? false,
         lastSeen: isOnline ? lastSeenDefault : (existingByMac.get(entry.mac)?.lastSeen ? new Date(existingByMac.get(entry.mac).lastSeen) : lastSeenDefault),
       });
     }

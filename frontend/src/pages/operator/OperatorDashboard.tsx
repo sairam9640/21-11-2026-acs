@@ -39,6 +39,8 @@ import {
 import { LiveTelemetryStrip } from '../../components/charts/LiveTelemetryStrip.js';
 import { api } from '../../services/api.js';
 import { subscribeTenantRealtime } from '../../services/socketService.js';
+import { rupees } from '../../components/billing/BillsAndPayments.js';
+import { useLanguage } from '../../context/LanguageContext.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
 
@@ -63,6 +65,17 @@ export const OperatorDashboard: React.FC = () => {
 
   const navigate = useNavigate();
   const { tenant } = useAuth();
+
+  const { lang } = useLanguage();
+  const tt = (en: string, te: string) => (lang === 'te' ? te : en);
+  const [numbers, setNumbers] = useState<any>(null);
+
+  useEffect(() => {
+    const load = () => void api.get('/operator/dashboard/numbers').then((res: any) => res.success && setNumbers(res.numbers));
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const fetchDashboard = useCallback(async (background = false) => {
     try {
@@ -338,6 +351,26 @@ export const OperatorDashboard: React.FC = () => {
           lastUpdated={lastUpdated}
           onSyncNow={() => fetchDashboard(true)}
         />
+
+        {numbers && (
+          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 shadow-card sm:grid-cols-3 xl:flex">
+            {([
+              [tt('Customers', 'కస్టమర్లు'), numbers.customers.toLocaleString('en-IN'), tt(`${numbers.activeCustomers} active`, `${numbers.activeCustomers} యాక్టివ్`), '/operator/customers'],
+              [tt('Open complaints', 'పెండింగ్ కంప్లైంట్లు'), numbers.complaints, '', '/operator/tickets'],
+              [tt('Weak signal', 'తక్కువ సిగ్నల్'), numbers.weakSignal, tt('routers online now', 'ఇప్పుడు ఆన్‌లైన్ రూటర్లు'), '/operator/devices'],
+              ...(numbers.collected === undefined ? [] : [
+                [tt('Collected this month', 'ఈ నెల వసూలు'), rupees(numbers.collected), '', '/operator/billing/invoices'],
+                [tt('Still to collect', 'రావాల్సింది'), rupees(numbers.unpaid), '', '/operator/billing/invoices'],
+              ]),
+            ] as Array<[string, string | number, string, string]>).map(([label, value, small, to]) => (
+              <button key={label} type="button" onClick={() => navigate(to)} className="flex-1 bg-white px-5 py-4 text-left hover:bg-slate-50 focus-visible:outline-offset-[-2px]">
+                <span className="block text-xs text-slate-500">{label}</span>
+                <span className="mt-1 block text-xl font-semibold tabular-nums text-slate-900">{value}</span>
+                {small && <span className="block text-xs text-slate-500">{small}</span>}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* ROW 1: 6 Enterprise KPI Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">

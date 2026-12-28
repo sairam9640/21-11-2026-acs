@@ -1,3 +1,5 @@
+import { OffsiteBackup } from './services/offsiteBackup.js';
+import { publicRouter } from './routes/publicRoutes.js';
 import { payRouter } from './routes/payRoutes.js';
 import { InvoiceService } from './services/invoiceService.js';
 import { PaymentGatewayService } from './services/paymentGatewayService.js';
@@ -20,6 +22,8 @@ import { companyRouter } from './routes/companyRoutes.js';
 import { RadiusService } from './services/radiusService.js';
 import { superAdminRouter } from './routes/superAdminRoutes.js';
 import { NetworkAlarms } from './services/networkAlarms.js';
+import { RouterOff } from './services/routerOff.js';
+import { RouterTimers } from './services/routerTimers.js';
 import { operatorRouter, reconcileFleetLiveness } from './routes/operatorRoutes.js';
 import { technicianRouter } from './routes/technicianRoutes.js';
 import { customerRouter } from './routes/customerRoutes.js';
@@ -287,6 +291,7 @@ app.use('/api/v1/mobile', mobileUpdateRouter);
 app.use('/api/v1/technician', technicianRouter);
 app.use('/api/v1/customer', customerRouter);
 app.use('/api/v1/pay', payRouter);
+app.use('/api/v1/public', publicRouter);
 
 // Inbound TR-069 CWMP and Firmware routes (Port 4000 fallback)
 app.use(cwmpRouter);
@@ -689,7 +694,14 @@ export const startServer = async () => {
         }
         // OLT not reachable, fibre cut and power cut alarms
         NetworkAlarms.onEvent((slug, data) => realtimeEvents.emitToTenant(slug, 'network:alarm', data));
+        setInterval(() => void OffsiteBackup.run().catch((err: any) => console.error('[Backup copy]', err?.message || err)), 30 * 60_000);
+        setInterval(() => void OffsiteBackup.clean().catch((err: any) => console.error('[Old data]', err?.message || err)), 6 * 3_600_000);
         setInterval(() => void NetworkAlarms.run().catch((err: any) => console.error('[Alarms]', err?.message || err)), 60_000);
+        // One router that stays off, and the times set on single routers
+        setInterval(() => {
+          void RouterOff.run().catch((err: any) => console.error('[Router off]', err?.message || err));
+          void RouterTimers.run().catch((err: any) => console.error('[Timers]', err?.message || err));
+        }, 60_000);
         // Automatic rules every minute; plan reminders decide themselves whether today is done
         setInterval(async () => {
           const { AutomationEngineService } = await import('./services/automationEngineService.js');

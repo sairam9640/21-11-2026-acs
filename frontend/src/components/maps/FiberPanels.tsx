@@ -238,6 +238,9 @@ export const LinkCustomerForm: React.FC<{ boxId?: string; customer?: any; data: 
   const [person, setPerson] = useState<any>(customer || null);
   const [port, setPort] = useState(String(customer?.fatPortNumber || ''));
   const [drop, setDrop] = useState(String(customer?.dropCableLengthMeters || ''));
+  // Only needed while the box is not known; a box already says its OLT and PON port
+  const [olt, setOlt] = useState(ref(customer?.oltId));
+  const [pon, setPon] = useState(ref(customer?.ponPortId));
   const [search, setSearch] = useState('');
   const [found, setFound] = useState<any[] | null>(null);
   const [details, setDetails] = useState<any>(null);
@@ -253,7 +256,7 @@ export const LinkCustomerForm: React.FC<{ boxId?: string; customer?: any; data: 
   const free: number[] = [...new Set([...(details?.freePorts || []), ...(details?.customers || []).filter((c: any) => c.id === person?.id).map((c: any) => c.port)])].filter(Boolean).sort((a: number, b: number) => a - b) as number[];
   return (
     <Modal isOpen onClose={onClose} title={tt('Connect a customer to a box', 'కస్టమర్‌ను బాక్స్‌కు కలపండి')} maxWidth="lg">
-      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save(() => api.linkCustomerFiber({ customerId: person.id, fatBoxId: box || undefined, fatPortNumber: Number(port) || undefined, dropCableLengthMeters: Number(drop) || undefined })); }}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save(() => api.linkCustomerFiber({ customerId: person.id, fatBoxId: box || undefined, fatPortNumber: Number(port) || undefined, dropCableLengthMeters: Number(drop) || undefined, ...(box ? {} : { oltId: olt || undefined, ponPortId: pon || undefined }) })); }}>
         <Problem text={problem} />
         {person ? (
           <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 border border-slate-200 text-sm">
@@ -280,6 +283,18 @@ export const LinkCustomerForm: React.FC<{ boxId?: string; customer?: any; data: 
           <option value="">{tt('Not connected', 'కలపలేదు')}</option>
           {(data?.nodes || []).filter((n: any) => !['POLE', 'MANHOLE'].includes(n.type)).map((n: any) => <option key={n.id} value={n.id}>{n.code} — {n.name}</option>)}
         </Select>
+        {!box && (
+          <div className="grid grid-cols-2 gap-3">
+            <Select label="OLT" value={olt} onChange={(e) => { setOlt(e.target.value); setPon(''); }}>
+              <option value="">{tt('Not chosen', 'ఎంచుకోలేదు')}</option>
+              {(data?.olts || []).map((o: any) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </Select>
+            <Select label={tt('PON port', 'PON పోర్టు')} value={pon} onChange={(e) => setPon(e.target.value)} disabled={!olt}>
+              <option value="">{tt('Not chosen', 'ఎంచుకోలేదు')}</option>
+              {(data?.pons || []).filter((p: any) => p.oltId === olt).map((p: any) => <option key={p.id} value={p.id}>{p.portIdentifier}</option>)}
+            </Select>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Select label={tt('Port', 'పోర్టు')} value={port} onChange={(e) => setPort(e.target.value)} disabled={!box}>
             <option value="">{details && !free.length ? tt('No free port', 'ఖాళీ పోర్టు లేదు') : tt('Choose a free port', 'ఖాళీ పోర్టు ఎంచుకోండి')}</option>

@@ -30,6 +30,7 @@ export function normalizeTenantSlug(tenantSlug?: string): string {
 }
 
 function deriveTenantSecret(purpose: string, cleanSlug: string): string {
+  if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') throw new Error('FATAL: JWT_SECRET must be set in production.');
   const key = (process.env.JWT_SECRET || 'ai-isp-os-dev-only-secret-key-2026').trim();
   return crypto.createHmac('sha256', key).update(`${purpose}:${cleanSlug}`).digest('hex').slice(0, 16);
 }

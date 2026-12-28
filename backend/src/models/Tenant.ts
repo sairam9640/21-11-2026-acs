@@ -29,6 +29,8 @@ export interface ITenant extends Document {
   slug: string; // e.g. 'rudra', 'speednet'
   subdomain: string; // e.g. 'rudra.ai-ispos.com'
   customDomain?: string;
+  /** A page was already opened on its own web address */
+  domainReady?: boolean;
   operatorKey: string;
   cwmpPassword?: string;
   previousCwmpPassword?: string; // still accepted from routers while they move to the new one
@@ -79,7 +81,11 @@ export interface ITenant extends Document {
     areaDown: boolean;
     phones: string[]; // empty = the owner's number
     tellCustomers: boolean;
+    routerOff?: { tellTechnician: boolean; makeTicket: boolean; tellCustomer: boolean; afterMinutes: number };
   };
+  /** "ask": the customer sends a request; "pay": the plan changes as soon as it is paid */
+  planChange?: { mode: 'off' | 'ask' | 'pay' };
+  technicianRules?: { photoToClose: boolean };
   gstin?: string;
   billing?: {
     gstMode?: 'none' | 'included' | 'extra'; // not chosen = "included" with a GSTIN, otherwise "none"
@@ -112,7 +118,8 @@ const TenantSchema = new Schema<ITenant>(
     displayName: { type: String, default: function(this: any) { return this.name || 'ISP Tenant'; }, trim: true },
     slug: { type: String, required: true, unique: true, index: true, lowercase: true, trim: true },
     subdomain: { type: String, required: true, unique: true, index: true, lowercase: true },
-    customDomain: { type: String, sparse: true, unique: true },
+    customDomain: { type: String, lowercase: true, sparse: true, unique: true },
+    domainReady: Boolean,
     operatorKey: { type: String, required: true, unique: true, index: true },
     cwmpPassword: { type: String, trim: true },
     previousCwmpPassword: { type: String, trim: true },
@@ -189,7 +196,15 @@ const TenantSchema = new Schema<ITenant>(
       areaDown: { type: Boolean, default: true },
       phones: [{ type: String, trim: true }],
       tellCustomers: { type: Boolean, default: false },
+      routerOff: {
+        tellTechnician: { type: Boolean, default: false },
+        makeTicket: { type: Boolean, default: false },
+        tellCustomer: { type: Boolean, default: false },
+        afterMinutes: { type: Number, default: 60, min: 15, max: 1440 },
+      },
     },
+    planChange: { mode: { type: String, enum: ['off', 'ask', 'pay'], default: 'off' } },
+    technicianRules: { photoToClose: { type: Boolean, default: false } },
     gstin: { type: String, trim: true, uppercase: true },
     billing: {
       gstMode: { type: String, enum: ['none', 'included', 'extra'] },

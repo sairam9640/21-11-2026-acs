@@ -1,9 +1,24 @@
+import { CompanyService } from '../services/companyService.js';
+import { lineView, type LineFacts } from '../services/lineView.js';
+import { countOffline, MonthlyReport } from '../services/monthlyReport.js';
+import { placeFrom, savePlace } from '../services/customerPlace.js';
+import { freeSlot, slotWrites, wifiSlots } from '../services/extraWifi.js';
+import { ClientBlock } from '../services/clientBlock.js';
+import { RouterTimers, TimerError } from '../services/routerTimers.js';
+import { UsageHistory } from '../services/usageHistory.js';
+import { offSettings } from '../services/routerOff.js';
+import { Brand, BrandError } from '../services/brand.js';
+import { TwoStep } from '../services/twoStep.js';
+import { routerData } from '../services/routerData.js';
+import { currentScan } from '../services/wifiScan.js';
+import { connectedNow } from '../utils/clientCounts.js';
 import { radiusRouter } from './radiusRoutes.js';
 import { billingSettings, InvoiceService, sendInvoiceFile } from '../services/invoiceService.js';
 import { Invoice } from '../models/Invoice.js';
 import { giveRouterToIsp } from '../services/routerIntake.js';
 import http from 'http';
 import { runServerCheck } from '../services/serverCheck.js';
+import { channelWrites, securityWrites, widthWrites } from '../services/wifiWrites.js';
 import { RouterDiagnostics, normalizeRouterTest, cleanHost } from '../services/routerDiagnostics.js';
 import bcrypt from 'bcryptjs';
 import { Router, Response } from 'express';
@@ -241,6 +256,8 @@ export async function reconcileFleetLiveness(tenantId: Types.ObjectId): Promise<
 
   if (bulkOps.length > 0) {
     await Device.bulkWrite(bulkOps, { ordered: false });
+    const gone = bulkOps.filter((op) => op.updateOne.update.$set.status === 'offline').length;
+    if (gone) await countOffline(tenantId, gone).catch(() => undefined);
   }
   return bulkOps.length;
 }
@@ -439,6 +456,24 @@ function resolveWifiInstanceForBand(device: any, band: '2.4GHz' | '5GHz', explic
   const isTplink = vendor === 'TPLINK' || /archer|c6|c5|c20|c50|xc220/i.test(String(device?.modelName || ''));
   return isTplink ? 3 : (vendor === 'VSOL' || vendor === 'RICHERLINK') ? 2 : 5;
 }
+
+/** Customers, complaints and weak signal for the dashboard; money only for the roles that work with it */
+operatorRouter.get('/dashboard/numbers', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const [n] = await CompanyService.operators({ _id: new Types.ObjectId(req.tenantId) });
+    if (!n) return res.status(404).json({ success: false, error: 'Operator not found' });
+    const money = ['operator_admin', 'accountant', 'super_admin'].includes(req.user!.role);
+    return res.json({
+      success: true,
+      numbers: {
+        customers: n.customers, activeCustomers: n.activeCustomers, complaints: n.complaints, weakSignal: n.weakSignal, alarms: n.alarms,
+        ...(money ? { collected: n.collected, unpaid: n.unpaid } : {}),
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
 
 /**
  * 7.1 Operator NOC Dashboard Summary
@@ -1677,8 +1712,8 @@ const handleDeviceInspection = async (req: AuthenticatedRequest, res: Response) 
         uptimeSeconds: d.uptimeSeconds ?? 0,
       },
       lan: {
-        hostCount: Math.max(d.lanHostCount || 0, allInspectClients.length),
-        totalClients: allInspectClients.length,
+        hostCount: connectedNow(allInspectClients).length,
+        totalClients: connectedNow(allInspectClients).length,
         wifiClients: wifi24InspectClients.length + wifi5gInspectClients.length,
         wifi24Clients: wifi24InspectClients.length,
         wifi5gClients: wifi5gInspectClients.length,
@@ -1904,11 +1939,38 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
             tr069ParamValues.push([resolveWritableWifiPath(instNum, 'Enable'), Boolean(data.enabled), 'xsd:boolean']);
           }
           if (data.channel !== undefined) {
-            tr069ParamValues.push([resolveWritableWifiPath(instNum, 'Channel'), Number(data.channel), 'xsd:unsignedInt']);
+            tr069ParamValues.push(...channelWrites(device.rawParameters || {}, resolveWritableWifiPath(instNum, 'Channel'), Number(data.channel) || 0));
           }
         }
       }
     }
+
+    // Width and security type go to the router only where it lists such a setting. Otherwise the person is told.
+    const notSent: string[] = [];
+    const applyWidthAndSecurity = (band: 'wifi24' | 'wifi5g', wanted: any, inst: number) => {
+      const raw = device.rawParameters || {};
+      const now: any = device[band] || {};
+      const width = Number(wanted.bandwidthMhz) || 0;
+      if (width && width !== Number(now.bandwidthMhz)) {
+        const writes = widthWrites(raw, resolveWritableWifiPath(inst, 'Channel'), width);
+        if (writes) {
+          tr069ParamValues.push(...writes);
+          auditChanges[`${band}.bandwidthMhz`] = { old: now.bandwidthMhz, new: width };
+          device[band] = { ...(now.toObject?.() || now), bandwidthMhz: width };
+        } else notSent.push('channel width');
+      }
+      const mode = String(wanted.securityMode || '');
+      if (mode && mode !== now.securityMode) {
+        const ssidPath = resolveWritableWifiPath(inst, 'SSID');
+        const writes = securityWrites(raw, ssidPath, isTr181Wifi ? CwmpVendorProfiles.resolveTr181AccessPointIndex(raw, inst) : null, mode);
+        const already = writes && String(raw[writes[0][0]]) === writes[0][1];
+        if (writes && !already) {
+          tr069ParamValues.push(...writes);
+          auditChanges[`${band}.securityMode`] = { old: now.securityMode, new: mode };
+          device[band] = { ...((device[band] as any)?.toObject?.() || device[band]), securityMode: mode } as any;
+        } else if (!writes) notSent.push('security type');
+      }
+    };
 
     // 1. Wi-Fi 2.4 GHz Changes (resolves exact CPE instance dynamically)
     const inst24 = resolveWifiInstanceForBand(device, '2.4GHz', ssidInstance);
@@ -1931,8 +1993,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         auditChanges['wifi24.channel'] = { old: device.wifi24?.channel, new: Number(wifi24.channel) };
         if (!device.wifi24) device.wifi24 = {} as any;
         device.wifi24.channel = Number(wifi24.channel);
-        const chanPath = resolveWritableWifiPath(inst24, 'Channel');
-        tr069ParamValues.push([chanPath, Number(wifi24.channel), 'xsd:unsignedInt']);
+        tr069ParamValues.push(...channelWrites(device.rawParameters || {}, resolveWritableWifiPath(inst24, 'Channel'), Number(wifi24.channel) || 0));
       }
       if (wifi24.enabled !== undefined) {
         auditChanges['wifi24.enabled'] = { old: device.wifi24?.enabled, new: Boolean(wifi24.enabled) };
@@ -1941,14 +2002,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         const enPath = resolveWritableWifiPath(inst24, 'Enable');
         tr069ParamValues.push([enPath, Boolean(wifi24.enabled), 'xsd:boolean']);
       }
-      if (wifi24.bandwidthMhz !== undefined) {
-        if (!device.wifi24) device.wifi24 = {} as any;
-        device.wifi24.bandwidthMhz = Number(wifi24.bandwidthMhz) || 20;
-      }
-      if (wifi24.securityMode) {
-        if (!device.wifi24) device.wifi24 = {} as any;
-        device.wifi24.securityMode = wifi24.securityMode;
-      }
+      applyWidthAndSecurity('wifi24', wifi24, inst24);
     }
 
     // 2. Wi-Fi 5.0 GHz Changes (only on verified dual-band CPEs; resolves instance dynamically)
@@ -1973,8 +2027,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         auditChanges['wifi5g.channel'] = { old: device.wifi5g?.channel, new: Number(wifi5g.channel) };
         if (!device.wifi5g) device.wifi5g = {} as any;
         device.wifi5g.channel = Number(wifi5g.channel);
-        const chanPath = resolveWritableWifiPath(inst5g, 'Channel');
-        tr069ParamValues.push([chanPath, Number(wifi5g.channel), 'xsd:unsignedInt']);
+        tr069ParamValues.push(...channelWrites(device.rawParameters || {}, resolveWritableWifiPath(inst5g, 'Channel'), Number(wifi5g.channel) || 0));
       }
       if (wifi5g.enabled !== undefined) {
         auditChanges['wifi5g.enabled'] = { old: device.wifi5g?.enabled, new: Boolean(wifi5g.enabled) };
@@ -1983,14 +2036,7 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         const enPath = resolveWritableWifiPath(inst5g, 'Enable');
         tr069ParamValues.push([enPath, Boolean(wifi5g.enabled), 'xsd:boolean']);
       }
-      if (wifi5g.bandwidthMhz !== undefined) {
-        if (!device.wifi5g) device.wifi5g = {} as any;
-        device.wifi5g.bandwidthMhz = Number(wifi5g.bandwidthMhz) || 80;
-      }
-      if (wifi5g.securityMode) {
-        if (!device.wifi5g) device.wifi5g = {} as any;
-        device.wifi5g.securityMode = wifi5g.securityMode;
-      }
+      applyWidthAndSecurity('wifi5g', wifi5g, inst5g);
     }
 
     device.markModified('wifi24');
@@ -2040,6 +2086,11 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
         device
       );
       tr069ParamValues.push(...wanTr069Params);
+    }
+
+    const left = notSent.length ? `This router does not let us change the ${[...new Set(notSent)].join(' and ')} from here.` : '';
+    if (tr069ParamValues.length === 0) {
+      return res.status(422).json({ success: false, code: 'NOTHING_TO_SEND', error: left || 'There is nothing to change: the router already has these settings.' });
     }
 
     // An older change that is fully covered by this one is not needed any more. Everything else stays in the queue.
@@ -2108,7 +2159,8 @@ operatorRouter.put('/devices/:id/configuration', async (req: AuthenticatedReques
       success: true,
       status: 'PENDING_PUSH',
       commandId,
-      message: 'Configuration successfully queued in Native TR-069 CWMP Engine. Dispatched directly to physical ONT.',
+      message: `The change is on its way to the router.${left ? ` ${left}` : ''}`,
+      notSent: [...new Set(notSent)],
       pendingConfig: device.pendingConfig,
       updatedFields: Object.keys(auditChanges),
     });
@@ -2450,63 +2502,27 @@ operatorRouter.post('/devices/:id/wifi/ssid', async (req: AuthenticatedRequest, 
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
     const { id } = req.params;
-    const { ssid, band = '2.4GHz', password, channel, enabled = true, bandwidthMhz, securityMode = 'WPA2-PSK' } = req.body;
-
-    if (!ssid || !ssid.trim()) {
-      return res.status(400).json({ success: false, error: 'SSID Name is required.' });
-    }
+    const ssid = String(req.body?.ssid || '').trim();
+    const password = String(req.body?.password || '');
+    const band = req.body?.band === '5GHz' ? '5GHz' : '2.4GHz';
+    if (!ssid || Buffer.byteLength(ssid) > 32) return res.status(400).json({ success: false, error: 'Enter a Wi-Fi name of up to 32 letters.' });
+    if (password.length < 8 || password.length > 63) return res.status(400).json({ success: false, error: 'The Wi-Fi password needs 8 to 63 characters.' });
 
     const device = await Device.findOne(getSafeDeviceQuery(id, tenantId));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
-    if (!device.additionalSsids) device.additionalSsids = [];
-
-    // Determine next instance number for the requested band
-    const is5G = band === '5GHz';
-    const usedInstances = new Set([
-      1, 2, 5,
-      ...device.additionalSsids.map((s: any) => s.instance)
-    ]);
-
-    let nextInstance = is5G ? 6 : 3;
-    while (usedInstances.has(nextInstance)) {
-      nextInstance++;
+    const raw = device.rawParameters || {};
+    const slot = freeSlot(raw, band);
+    if (!slot) {
+      return res.status(422).json({ success: false, code: 'NO_FREE_WIFI_NAME', error: `This router has no free ${band === '5GHz' ? '5 GHz' : '2.4 GHz'} Wi-Fi name. Switch off one that is not needed, or use the other band.` });
     }
-
-    const newSsidObj = {
-      instance: nextInstance,
-      band: is5G ? '5GHz' : '2.4GHz',
-      ssid: ssid.trim(),
-      password: password || '',
-      enabled: Boolean(enabled),
-      channel: Number(channel) || (is5G ? 44 : 6),
-      bandwidthMhz: Number(bandwidthMhz) || (is5G ? 80 : 20),
-      securityMode: securityMode || 'WPA2-PSK',
-    };
-
-    device.additionalSsids.push(newSsidObj as any);
-    device.markModified('additionalSsids');
-    await device.save();
-
-    // Queue TR-069 command
-    const tr069ParamValues: [string, any, string][] = [
-      [`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${nextInstance}.SSID`, newSsidObj.ssid, 'xsd:string'],
-      [`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${nextInstance}.Enable`, newSsidObj.enabled, 'xsd:boolean'],
-      [`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${nextInstance}.BeaconType`, '11i', 'xsd:string'],
-    ];
-    if (newSsidObj.password) {
-      tr069ParamValues.push([`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${nextInstance}.PreSharedKey.1.KeyPassphrase`, newSsidObj.password, 'xsd:string']);
-    }
-
+    const newSsidObj = { instance: slot.instance, band, ssid, password, enabled: true, securityMode: 'WPA2-PSK' };
     await DeviceCommand.create({
       tenantId,
       deviceId: device._id,
       customerId: device.customerId,
       action: 'SET_WIFI_CONFIG',
-      parameters: {
-        ssidObj: newSsidObj,
-        tr069ParamValues,
-      },
+      parameters: { ssidObj: newSsidObj, tr069ParamValues: slotWrites(raw, slot, ssid, password) },
       status: 'queued',
       requestedBy: {
         userId: Types.ObjectId.isValid(req.user!.id) ? new Types.ObjectId(req.user!.id) : new Types.ObjectId(),
@@ -2515,11 +2531,15 @@ operatorRouter.post('/devices/:id/wifi/ssid', async (req: AuthenticatedRequest, 
       },
       queuedAt: new Date(),
       correlationId: req.correlationId || `wifi_add_${Date.now()}`,
-    }).catch(() => {});
+    });
+    device.additionalSsids = [...(device.additionalSsids || []).filter((x: any) => x.instance !== slot.instance), newSsidObj] as any;
+    device.markModified('additionalSsids');
+    await device.save();
+    triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
 
     return res.json({
       success: true,
-      message: `New Wireless SSID [${newSsidObj.ssid}] (WLAN-${nextInstance}) created and queued for CPE provisioning.`,
+      message: `Wi-Fi name "${ssid}" was sent to the router.`,
       ssid: newSsidObj,
       additionalSsids: device.additionalSsids,
     });
@@ -2540,30 +2560,18 @@ operatorRouter.delete('/devices/:id/wifi/ssid/:instance', async (req: Authentica
     const device = await Device.findOne(getSafeDeviceQuery(id, tenantId));
     if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
 
-    if (!device.additionalSsids) device.additionalSsids = [];
-
-    const targetIdx = device.additionalSsids.findIndex((s: any) => s.instance === instNum);
-    if (targetIdx === -1 && instNum !== 1 && instNum !== 2 && instNum !== 5) {
-      return res.status(404).json({ success: false, error: `SSID Instance ${instNum} not found.` });
+    const slots = wifiSlots(device.rawParameters || {});
+    const slot = slots.find((x) => x.instance === instNum);
+    if (!slot) return res.status(404).json({ success: false, error: 'This Wi-Fi name is not on the router.' });
+    if (slots.find((x) => x.band === slot.band)?.instance === instNum) {
+      return res.status(409).json({ success: false, error: "This is the customer's main Wi-Fi. It cannot be removed here." });
     }
-
-    if (targetIdx >= 0) {
-      device.additionalSsids.splice(targetIdx, 1);
-      device.markModified('additionalSsids');
-      await device.save();
-    }
-
-    // Queue TR-069 disable command
     await DeviceCommand.create({
       tenantId,
       deviceId: device._id,
       customerId: device.customerId,
       action: 'SET_WIFI_CONFIG',
-      parameters: {
-        tr069ParamValues: [
-          [`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${instNum}.Enable`, false, 'xsd:boolean'],
-        ],
-      },
+      parameters: { tr069ParamValues: [[`${slot.base}Enable`, false, 'xsd:boolean']] },
       status: 'queued',
       requestedBy: {
         userId: Types.ObjectId.isValid(req.user!.id) ? new Types.ObjectId(req.user!.id) : new Types.ObjectId(),
@@ -2572,11 +2580,15 @@ operatorRouter.delete('/devices/:id/wifi/ssid/:instance', async (req: Authentica
       },
       queuedAt: new Date(),
       correlationId: req.correlationId || `wifi_del_${Date.now()}`,
-    }).catch(() => {});
+    });
+    device.additionalSsids = (device.additionalSsids || []).filter((x: any) => x.instance !== instNum) as any;
+    device.markModified('additionalSsids');
+    await device.save();
+    triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
 
     return res.json({
       success: true,
-      message: `SSID Instance ${instNum} successfully deleted and disabled on ONT.`,
+      message: 'The Wi-Fi name is being switched off on the router.',
       additionalSsids: device.additionalSsids,
     });
   } catch (error: any) {
@@ -4909,117 +4921,6 @@ operatorRouter.post('/devices/summon-all', async (req: AuthenticatedRequest, res
 });
 
 /**
- * 8.0.6 Neighbor Wi-Fi RF Environment Diagnostic Scan (Real TR-181/TR-098 NeighboringWiFiDiagnostic — Zero Synthetic SSIDs)
- */
-operatorRouter.post('/devices/:id/scan-wifi', async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const tenantId = new Types.ObjectId(req.tenantId);
-    const device = await Device.findOne(getSafeDeviceQuery(req.params.id, tenantId));
-    if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
-
-    const d = device as any;
-    const rawParams = d.rawParameters || {};
-    const rawKeys = Object.keys(rawParams);
-
-    const supportsNeighborDiag = rawKeys.some((k) =>
-      /NeighboringWiFiDiagnostic|X_CT[-_]COM_WlanNeighbor|X_HW_NeighborAP/i.test(k)
-    );
-
-    // Extract any real neighbor entries already cached from CPE
-    const nbKeys = rawKeys.filter((k) => /NeighboringWiFiDiagnostic\.Result\.(\d+)\.|X_CT[-_]COM_WlanNeighbor\.(\d+)\./i.test(k));
-    const realNeighbors: any[] = [];
-    if (nbKeys.length > 0) {
-      const indices = Array.from(new Set(nbKeys.map((k) => {
-        const m = k.match(/(?:Result|X_CT[-_]COM_WlanNeighbor)\.(\d+)\./i);
-        return m ? parseInt(m[1], 10) : null;
-      }).filter((v): v is number => v !== null))).sort((a, b) => a - b);
-
-      for (const nIdx of indices) {
-        const pfx = nbKeys.find((k) => new RegExp(`\\.${nIdx}\\.`).test(k))?.replace(new RegExp(`(\\.${nIdx}\\.).*$`), '$1') || '';
-        const ssid = String(rawParams[`${pfx}SSID`] || rawParams[`${pfx}Ssid`] || '').trim();
-        if (!ssid) continue;
-        const chan = Number(rawParams[`${pfx}Channel`] || 0);
-        const rssi = Number(rawParams[`${pfx}SignalStrength`] ?? rawParams[`${pfx}RSSI`] ?? NaN);
-        const band = String(rawParams[`${pfx}OperatingFrequencyBand`] || (chan >= 36 ? '5.0 GHz' : '2.4 GHz'));
-        const bw = Number(String(rawParams[`${pfx}OperatingChannelBandwidth`] || '20').replace(/[^\d]/g, '')) || 20;
-        realNeighbors.push({
-          channel: chan,
-          ssid,
-          bssid: String(rawParams[`${pfx}BSSID`] || rawParams[`${pfx}Bssid`] || 'N/A'),
-          band,
-          widthMhz: bw,
-          rssiDbm: Number.isFinite(rssi) ? rssi : null,
-          security: rawParams[`${pfx}SecurityModeEnabled`] || null,
-          isOwnNetwork: false,
-        });
-      }
-    }
-
-    let commandId: any = null;
-    if (supportsNeighborDiag && device.status === 'online') {
-      const cmd = await DeviceCommand.create({
-        tenantId,
-        deviceId: device._id,
-        serialNumber: device.serialNumber,
-        action: 'RUN_DIAGNOSTICS',
-        status: 'pending',
-        queuedAt: new Date(),
-        parameters: {
-          diagnosticType: 'WIFI_SURVEY',
-        },
-        requestedBy: {
-          userId: req.user!.id,
-          role: req.user!.role,
-          email: req.user!.email,
-        },
-        correlationId: req.correlationId || `rf_scan_${Date.now()}`,
-      }).catch(() => null);
-      if (cmd) commandId = cmd._id;
-      triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
-    }
-
-    if (realNeighbors.length > 0) {
-      d.neighborWiFiSurvey = realNeighbors;
-      await device.save();
-    }
-
-    await recordAuditLog({
-      tenantId,
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'WIFI_RF_SITE_SURVEY_TRIGGERED',
-      targetResource: 'Device',
-      targetId: device._id.toString(),
-      targetIdentifier: device.serialNumber,
-      correlationId: req.correlationId || `rf_scan_${Date.now()}`,
-    });
-
-    if (!supportsNeighborDiag && realNeighbors.length === 0) {
-      return res.json({
-        success: true,
-        supported: false,
-        scannedNeighbors: d.neighborWiFiSurvey || [],
-        message: 'This ONT firmware does not expose TR-069/TR-181 NeighboringWiFiDiagnostic in its parameter tree. Neighbor RF scan requires router firmware support.',
-      });
-    }
-
-    return res.json({
-      success: true,
-      supported: true,
-      commandId,
-      scannedNeighbors: realNeighbors.length > 0 ? realNeighbors : (d.neighborWiFiSurvey || []),
-      message: commandId
-        ? 'TR-069 NeighboringWiFiDiagnostic dispatched to live ONT. Results will populate automatically on diagnostic completion.'
-        : `Loaded ${realNeighbors.length} real neighbor BSSID(s) from CPE telemetry.`,
-      scannedAt: new Date(),
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-/**
  * 8.0.6.1 Fleet-Wide CPE Discovery & Reconcile Sync
  */
 operatorRouter.post('/devices/sync-fleet', async (req: AuthenticatedRequest, res: Response) => {
@@ -5966,9 +5867,9 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           };
         })(),
         connectedDevices,
-        lanHostCount: Math.max(d.lanHostCount || 0, connectedDevices.length, liveOnlineCount || 0),
+        lanHostCount: connectedNow(connectedDevices).length,
         liveOnlineCount,
-        siteSurvey: d.neighborWiFiSurvey && d.neighborWiFiSurvey.length > 0 ? d.neighborWiFiSurvey : [],
+        wifiScan: d.wifiScan || null,
         diagnostics: d.diagnosticHistory || [],
         ports,
         portsStatus: 'LIVE',
@@ -6230,6 +6131,30 @@ const handleRunDiagnostic = async (req: AuthenticatedRequest, res: Response) => 
 operatorRouter.post('/devices/:id/diagnostics/run', handleRunDiagnostic);
 operatorRouter.post('/devices/:id/diagnostics', handleRunDiagnostic);
 operatorRouter.post('/devices/:id/diagnostics/structured', handleRunDiagnostic);
+operatorRouter.post('/devices/:id/scan-wifi', (req: AuthenticatedRequest, res: Response) => {
+  req.body = { type: 'wifi_survey' };
+  return handleRunDiagnostic(req, res);
+});
+/** All names and values this router gave, as one file; passwords and personal values are hidden */
+operatorRouter.get('/devices/:id/router-data', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const device: any = await Device.findOne(getSafeDeviceQuery(req.params.id, new Types.ObjectId(req.tenantId))).select('manufacturer modelName hardwareVersion softwareVersion protocol lastInform rawParameters').lean();
+    if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
+    return res.json({ success: true, data: await routerData(device) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+/** The last scan of the Wi-Fi networks around this router */
+operatorRouter.get('/devices/:id/wifi-scan', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const device: any = await Device.findOne(getSafeDeviceQuery(req.params.id, new Types.ObjectId(req.tenantId))).select('wifiScan status rawParameters').lean();
+    if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
+    return res.json({ success: true, online: device.status === 'online', scan: currentScan(device) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
 
 operatorRouter.get('/devices/:id/diagnostics/:testId', async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -6252,7 +6177,7 @@ operatorRouter.get('/devices/:id/diagnostics/:testId', async (req: Authenticated
 });
 
 /** Everything that can be checked without touching the router, for one customer. */
-async function checkCustomer(customer: any, device: any) {
+async function checkCustomer(customer: any, device: any, line?: LineFacts) {
   const wan = device ? selectPrimaryInternetWan(device) : undefined;
   const raw = (device?.rawParameters || {}) as Record<string, any>;
   const view = wan
@@ -6272,6 +6197,7 @@ async function checkCustomer(customer: any, device: any) {
     vlan: view ? compareVlan(view, customer?.wanConfig) : undefined,
     raw,
     lastChange,
+    line,
   });
 }
 
@@ -6283,13 +6209,14 @@ operatorRouter.get('/problems', async (req: AuthenticatedRequest, res: Response)
     const customers = await Customer.find({ tenantId, status: { $ne: 'churned' } }).select('-portalPassword -documents').limit(5000).lean();
     const devices = await Device.find({ tenantId, _id: { $in: customers.map((c) => c.assignedDeviceId).filter(Boolean) } });
     const byId = new Map(devices.map((d) => [String(d._id), d]));
+    const lineOf = await lineView(tenantId);
     const problems: any[] = [];
     for (let i = 0; i < customers.length; i += 50) {
       const part = await Promise.all(
         customers.slice(i, i + 50).map(async (c: any) => {
           if (c.status === 'pending_install') return null;
           const device = byId.get(String(c.assignedDeviceId || ''));
-          const { cause, checks } = await checkCustomer(c, device);
+          const { cause, checks } = await checkCustomer(c, device, lineOf(c, device));
           return cause && {
             customer: { _id: c._id, fullName: c.fullName, phone: c.phone, accountNumber: c.accountNumber, area: c.address?.area || c.address?.city || '' },
             device: device ? { _id: device._id, serialNumber: device.serialNumber } : null,
@@ -6323,7 +6250,7 @@ operatorRouter.get('/problems/:kind(customer|device)/:id', async (req: Authentic
       if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
       if (device.customerId) customer = await Customer.findOne({ _id: device.customerId, tenantId }).lean();
     }
-    const result = await checkCustomer(customer, device);
+    const result = await checkCustomer(customer, device, (await lineView(tenantId))(customer, device));
     return res.json({
       success: true,
       ...result,
@@ -6982,21 +6909,45 @@ operatorRouter.post('/devices/:id/wifi', async (req: AuthenticatedRequest, res: 
  */
 operatorRouter.post('/devices/:id/block-client', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { mac, block } = req.body;
-    const action = block ? 'BLOCK_CLIENT' : 'UNBLOCK_CLIENT';
-
-    const result = await DeviceManagementService.queueAndExecuteCommand({
-      tenantId: req.tenantId!,
-      deviceId: req.params.id,
-      action,
-      parameters: { mac },
-      user: req.user!,
-      correlationId: req.correlationId!,
-    });
-
+    const device = await Device.findOne(getSafeDeviceQuery(req.params.id, new Types.ObjectId(req.tenantId)));
+    if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
+    const result = await ClientBlock.set(device, req.body?.mac, Boolean(req.body?.block), req.user!, req.correlationId);
     return res.json({ success: true, result });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/** Night restart and the times without internet */
+operatorRouter.get('/devices/:id/timers', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const device = await Device.findOne(getSafeDeviceQuery(req.params.id, new Types.ObjectId(req.tenantId))).lean();
+    if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
+    return res.json({ success: true, timers: RouterTimers.view(device) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+operatorRouter.put('/devices/:id/timers', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const device = await Device.findOne(getSafeDeviceQuery(req.params.id, new Types.ObjectId(req.tenantId))).lean();
+    if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
+    return res.json({ success: true, timers: await RouterTimers.save(device, req.body, req.user!, true) });
+  } catch (error: any) {
+    return res.status(error instanceof TimerError ? 400 : 500).json({ success: false, error: error.message });
+  }
+});
+
+/** Internet used per day, and per device where the router counts it */
+operatorRouter.get('/devices/:id/data-use', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = new Types.ObjectId(req.tenantId);
+    const device: any = await Device.findOne(getSafeDeviceQuery(req.params.id, tenantId)).select('customerId').lean();
+    if (!device) return res.status(404).json({ success: false, error: 'Device not found' });
+    const customer = await Customer.findOne({ tenantId, $or: [{ assignedDeviceId: device._id }, ...(device.customerId ? [{ _id: device.customerId }] : [])] }).select('_id').lean();
+    return res.json({ success: true, use: await UsageHistory.days(tenantId, customer?._id, device._id) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -7402,6 +7353,26 @@ operatorRouter.delete('/network/segments/:id', async (req: AuthenticatedRequest,
 /**
  * 9.4 Customer-to-Physical-Fiber Linking with User Approval & Audit Logs
  */
+/** Where the house is: a point on the map, coordinates, or a link shared from Google Maps */
+operatorRouter.put('/customers/:id/place', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ success: false, error: 'Customer not found' });
+    const text = typeof req.body?.text === 'string' ? req.body.text.slice(0, 2000) : `${Number(req.body?.lat)},${Number(req.body?.lng)}`;
+    const place = await placeFrom(text);
+    if (!place) return res.status(400).json({ success: false, error: 'No place was found in this. Paste a Google Maps link, or type it like 17.3850, 78.4867.' });
+    const customer = await savePlace(new Types.ObjectId(req.tenantId), req.params.id, place);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
+    await recordAuditLog({
+      tenantId: req.tenantId, actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role,
+      action: 'CUSTOMER_PLACE_SAVED', targetResource: 'Customer', targetId: String(customer._id), targetIdentifier: customer.accountNumber, afterState: place,
+      correlationId: req.correlationId || `place_${Date.now()}`,
+    });
+    return res.json({ success: true, place });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 operatorRouter.post('/network/link-customer', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = new Types.ObjectId(req.tenantId);
@@ -8349,8 +8320,31 @@ operatorRouter.get('/technician-jobs', async (req: AuthenticatedRequest, res: Re
       .populate('technicianUserId', 'fullName phone')
       .sort({ createdAt: -1 })
       .limit(500)
+      .select('-evidence.photoUrls')
       .lean();
-    return res.json({ success: true, jobs });
+    // Pictures are large: the list only says how many there are
+    const counts = await TechnicianJob.aggregate([
+      { $match: { _id: { $in: jobs.map((j: any) => j._id) }, 'evidence.photoUrls.0': { $exists: true } } },
+      { $project: { n: { $size: '$evidence.photoUrls' } } },
+    ]);
+    const photos = new Map(counts.map((c: any) => [String(c._id), c.n]));
+    return res.json({ success: true, jobs: jobs.map((j: any) => ({ ...j, photos: photos.get(String(j._id)) || 0 })) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+operatorRouter.get('/technician-jobs/:id/photos', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const job = Types.ObjectId.isValid(req.params.id)
+      ? await TechnicianJob.findOne({
+          _id: req.params.id,
+          tenantId: new Types.ObjectId(req.tenantId),
+          ...(req.user!.role === 'technician' ? { technicianUserId: new Types.ObjectId(req.user!.id) } : {}),
+        }).select('evidence.photoUrls').lean()
+      : null;
+    if (!job) return res.status(404).json({ success: false, error: 'Job not found' });
+    return res.json({ success: true, photos: job.evidence?.photoUrls || [] });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -8525,6 +8519,8 @@ operatorRouter.put('/staff/:id', async (req: AuthenticatedRequest, res: Response
     if (req.body?.password) person.passwordHash = await bcrypt.hash(String(req.body.password), 10);
     await person.save();
     await auditStaff(req, 'STAFF_CHANGED', person);
+    // For someone who lost the phone with the login codes
+    if (req.body?.twoStepOff === true && person.twoFactorEnabled) await TwoStep.clear(person, req.user);
     return res.json({ success: true, person });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -8602,6 +8598,14 @@ const handleGetReports = async (req: AuthenticatedRequest, res: Response) => {
   }
 };
 
+operatorRouter.get('/reports/monthly', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenant: any = await Tenant.findById(req.tenantId).select('name displayName').lean();
+    return await MonthlyReport.send(res, [new Types.ObjectId(req.tenantId)], req.query, tenant?.displayName || tenant?.name || '');
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error.message });
+  }
+});
 operatorRouter.get('/reports', handleGetReports);
 operatorRouter.get('/reports/summary', handleGetReports);
 
@@ -8691,9 +8695,28 @@ operatorRouter.put('/approval-policy', async (req: AuthenticatedRequest, res: Re
 });
 
 /** Settings of this ISP that change how the system behaves. */
+const brandWork = (work: (req: AuthenticatedRequest) => Promise<void>) => async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await work(req);
+    return res.json({ success: true, brand: await Brand.settings('operator', req.tenantId!) });
+  } catch (error: any) {
+    return res.status(error instanceof BrandError ? error.status : 500).json({ success: false, error: error.message });
+  }
+};
+operatorRouter.get('/settings/brand', brandWork(async () => {}));
+operatorRouter.put('/settings/brand', brandWork(async (req) => {
+  if (!['super_admin', 'company_admin', 'operator_admin'].includes(req.user!.role)) throw new BrandError(403, 'Only an admin can change this.');
+  const look = await Brand.check(req.body, req.tenantId);
+  await Brand.save('operator', req.tenantId!, look);
+  await recordAuditLog({
+    tenantId: new Types.ObjectId(req.tenantId), actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role, action: 'BRAND_UPDATED', targetResource: 'Tenant', targetId: req.tenantId!,
+    afterState: { domain: look.domain, color: look.color, logo: look.logo === undefined ? undefined : Boolean(look.logo) }, correlationId: req.correlationId || `brand_${Date.now()}`,
+  });
+}));
+
 operatorRouter.get('/settings/operations', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const tenant: any = await Tenant.findById(req.tenantId).select('planReminders alarms owner.phone gstin billing upiId dailySummary').lean();
+    const tenant: any = await Tenant.findById(req.tenantId).select('planReminders alarms owner.phone gstin billing upiId dailySummary planChange technicianRules').lean();
     return res.json({
       success: true,
       opticalLevels: await opticalLevels(req.tenantId),
@@ -8701,11 +8724,14 @@ operatorRouter.get('/settings/operations', async (req: AuthenticatedRequest, res
       planReminders: Boolean(tenant?.planReminders?.enabled),
       reminderDays: tenant?.planReminders?.daysBefore ?? 4,
       dailySummary: Boolean(tenant?.dailySummary?.enabled),
+      planChange: tenant?.planChange?.mode || 'off',
+      photoToClose: Boolean(tenant?.technicianRules?.photoToClose),
       alarms: {
         oltDown: tenant?.alarms?.oltDown !== false,
         areaDown: tenant?.alarms?.areaDown !== false,
         tellCustomers: Boolean(tenant?.alarms?.tellCustomers),
         phones: tenant?.alarms?.phones || [],
+        routerOff: offSettings(tenant),
         ownerPhone: tenant?.owner?.phone || '',
       },
       gstin: tenant?.gstin || '',
@@ -8731,6 +8757,15 @@ operatorRouter.put('/settings/operations', async (req: AuthenticatedRequest, res
     if (req.body?.alarms) {
       for (const key of ['oltDown', 'areaDown', 'tellCustomers']) {
         if (typeof req.body.alarms[key] === 'boolean') $set[`alarms.${key}`] = req.body.alarms[key];
+      }
+      const off = req.body.alarms.routerOff;
+      if (off) {
+        for (const key of ['tellTechnician', 'makeTicket', 'tellCustomer']) if (typeof off[key] === 'boolean') $set[`alarms.routerOff.${key}`] = off[key];
+        if (off.afterMinutes !== undefined) {
+          const after = Number(off.afterMinutes);
+          if (!(Number.isInteger(after) && after >= 15 && after <= 1440)) return res.status(400).json({ success: false, error: 'Choose a time between 15 minutes and 24 hours.' });
+          $set['alarms.routerOff.afterMinutes'] = after;
+        }
       }
       if (Array.isArray(req.body.alarms.phones)) {
         const phones = [...new Set(req.body.alarms.phones.map((p: any) => String(p).replace(/[^\d+]/g, '')).filter(Boolean))] as string[];
@@ -8764,6 +8799,8 @@ operatorRouter.put('/settings/operations', async (req: AuthenticatedRequest, res
       if (!(Number.isInteger(days) && days >= 1 && days <= 10)) return res.status(400).json({ success: false, error: 'Reminders can start 1 to 10 days before the plan ends.' });
       $set['planReminders.daysBefore'] = days;
     }
+    if (['off', 'ask', 'pay'].includes(req.body?.planChange)) $set['planChange.mode'] = req.body.planChange;
+    if (typeof req.body?.photoToClose === 'boolean') $set['technicianRules.photoToClose'] = req.body.photoToClose;
     if (typeof req.body?.dailySummary === 'boolean') $set['dailySummary.enabled'] = req.body.dailySummary;
     if (typeof req.body?.planReminders === 'boolean') $set['planReminders.enabled'] = req.body.planReminders;
     if (!Object.keys($set).length) return res.status(400).json({ success: false, error: 'Nothing to save.' });

@@ -164,6 +164,9 @@ export class CustomerPlanService {
     dataLimitGb?: number;
     /** The plan starts now and the customer gets a bill to pay */
     payLater?: boolean;
+    /** Already paid, for example online */
+    payment?: { paymentMethod: string; transactionReference: string };
+    extraDays?: number;
     actor?: { id: string; email: string; role: string };
   }) {
     const tId = new Types.ObjectId(params.tenantId);
@@ -193,11 +196,12 @@ export class CustomerPlanService {
     }
 
     if (!planName || !(Number(price) >= 0)) throw new Error('Choose a plan with a price.');
+    cycleDays += params.extraDays || 0;
     const unpaid = Boolean(params.payLater) && Number(price) > 0;
     const startDate = new Date();
     const endDate = new Date(startDate.getTime() + cycleDays * 24 * 60 * 60 * 1000);
 
-    const reference = `ACT_${Date.now()}`;
+    const reference = params.payment?.transactionReference || `ACT_${Date.now()}`;
     customer.servicePlan = {
       planId: params.planId?.toString(),
       name: planName,
@@ -226,7 +230,7 @@ export class CustomerPlanService {
       const invoice = await InvoiceService.create({
         tenantId: tId,
         customerId: cId,
-        ...(unpaid ? {} : { received: Number(price), payment: { paymentMethod: 'CASH', transactionReference: reference } }),
+        ...(unpaid ? {} : { received: Number(price), payment: params.payment || { paymentMethod: 'CASH', transactionReference: reference } }),
         periodStart: startDate,
         periodEnd: endDate,
         ...(unpaid ? { dueDate: new Date(Date.now() + 3 * 24 * 3600_000) } : {}),

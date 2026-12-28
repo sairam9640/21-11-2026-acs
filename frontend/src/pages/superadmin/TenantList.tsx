@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
+import { BrandFields, type BrandValue } from '../../components/settings/BrandSettings.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
@@ -142,6 +143,7 @@ export const TenantList: React.FC = () => {
     const computedSlug = formData.slug.toLowerCase().trim();
 
     const res = await api.createTenant({
+      ...({ brand } as any),
       name: formData.name,
       gstin: formData.gstin.trim(),
       displayName: formData.displayName || formData.name,
@@ -185,6 +187,8 @@ export const TenantList: React.FC = () => {
       toast.error(res.error || 'Failed to provision ISP Tenant');
     }
   };
+
+  const [brand, setBrand] = useState<BrandValue>({});
 
   const openEditModal = (t: Tenant) => {
     setEditingTenantId(t._id);
@@ -476,6 +480,7 @@ export const TenantList: React.FC = () => {
         <Button
           onClick={() => {
             resetForm();
+            setBrand({});
             setIsCreateModalOpen(true);
           }}
           variant="primary"
@@ -738,6 +743,8 @@ export const TenantList: React.FC = () => {
               />
             </div>
           </div>
+
+          <BrandFields value={brand} onChange={setBrand} />
 
           {/* Section 4: SaaS Plan Tier Selection */}
           <div className="border-t border-slate-200 pt-5 space-y-4">

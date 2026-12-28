@@ -12,6 +12,11 @@ import { SupportedParameterCache } from '../src/models/SupportedParameterCache.j
 import { downloadSpeed, speedTestUrl } from '../src/services/routerDiagnostics.js';
 import { parsePing } from '../src/services/serverCheck.js';
 import { FakeRouter, tr098 } from './helpers/fakeRouter.js';
+import { madeUp } from './helpers/madeUp.js';
+
+// The & must reach the router unchanged
+const newLogin = madeUp('a&b');
+const typedLogin = madeUp();
 
 const WAN = 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.';
 const PPP = `${WAN}WANPPPConnection.1.`;
@@ -80,11 +85,11 @@ describe('Changes and tests on a simulated router', () => {
 
   it('writes a new PPPoE login and VLAN to the right connection and checks it', async () => {
     const wan = await internet();
-    const res = await call('put', `/devices/${device._id}/wan/profiles/${wan._id}`).send({ pppoeUsername: 'new@isp', pppoePassword: 'N3w&Pass', vlanEnabled: true, vlanId: 321 });
+    const res = await call('put', `/devices/${device._id}/wan/profiles/${wan._id}`).send({ pppoeUsername: 'new@isp', pppoePassword: newLogin, vlanEnabled: true, vlanId: 321 });
     expect(res.body.success).toBe(true);
     for (let i = 0; i < 2; i++) await router.connect();
     expect(router.values[`${PPP}Username`]).toBe('new@isp');
-    expect(router.values[`${PPP}Password`]).toBe('N3w&Pass');
+    expect(router.values[`${PPP}Password`]).toBe(newLogin);
     expect(router.values[`${WAN}X_CT-COM_WANGponLinkConfig.VLANIDMark`]).toBe('321');
     // The management connection is untouched
     expect(router.values['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.X_CT-COM_WANGponLinkConfig.VLANIDMark']).toBe('50');
@@ -163,11 +168,11 @@ describe('Changes and tests on a simulated router', () => {
   });
 
   it('a new PPPoE login typed on the customer page reaches the router', async () => {
-    const res = await call('put', `/customers/${customer._id}`).send({ wanConfig: { pppoeUsername: 'cust@isp', pppoePassword: 'cust-pw-1', vlanId: 200 } });
+    const res = await call('put', `/customers/${customer._id}`).send({ wanConfig: { pppoeUsername: 'cust@isp', pppoePassword: typedLogin, vlanId: 200 } });
     expect(res.body.routerUpdate).toMatchObject({ queued: true });
     for (let i = 0; i < 2; i++) await router.connect();
     expect(router.values[`${PPP}Username`]).toBe('cust@isp');
-    expect(router.values[`${PPP}Password`]).toBe('cust-pw-1');
+    expect(router.values[`${PPP}Password`]).toBe(typedLogin);
   });
 
   it('ping runs on the router and shows exactly what the router measured', async () => {

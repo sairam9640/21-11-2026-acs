@@ -1,9 +1,10 @@
+import type { LineFacts } from './lineView.js';
 /**
  * Answers "why is this customer's internet not working?" from what is really known: each check says what was seen,
  * and the first bad one, in the order power -> fibre -> login -> address -> Wi-Fi -> bill, is the likely cause.
  */
 export type CheckState = 'ok' | 'warn' | 'bad' | 'unknown';
-export type CheckId = 'account' | 'link' | 'router' | 'signal' | 'login' | 'vlan' | 'address' | 'wifi' | 'change';
+export type CheckId = 'account' | 'link' | 'router' | 'signal' | 'login' | 'vlan' | 'address' | 'wifi' | 'change' | 'others';
 
 export interface Check {
   id: CheckId;
@@ -19,6 +20,8 @@ export interface ProblemInput {
   liveness?: { isOnline: boolean; offlineReason?: string | null; lastInformAgoSeconds?: number | null };
   wan?: any;
   vlan?: { router: number | null; record: number | null; result: string };
+  /** What the OLT, the alarms and the neighbours say */
+  line?: LineFacts;
   /** The router's own values */
   raw?: Record<string, any>;
   lastChange?: { status: string; errorMessage?: string; action?: string } | null;
@@ -54,11 +57,23 @@ export function findProblems(input: ProblemInput): { checks: Check[]; cause: Che
   const rx = Number.isFinite(Number(device.currentRxPowerDbm)) && device.currentRxPowerDbm !== null && device.currentRxPowerDbm !== undefined ? Number(device.currentRxPowerDbm) : null;
   if (online) add('router', 'ok', 'online', ago != null ? { minutes: Math.round(ago / 60) } : undefined);
   else {
-    const reason = liveness?.offlineReason || device.offlineReason;
-    if (reason === 'DYING_GASP') add('router', 'bad', 'no_power');
+    // The OLT knows within a minute; the reason saved with the router may be from an earlier time
+    const seen = input.line?.seen;
+    const reason = seen === 'dying_gasp' ? 'DYING_GASP' : seen === 'los' ? 'OPTICAL_LOS' : seen === 'online' ? null : liveness?.offlineReason || device.offlineReason;
+    if (input.line?.oltDown) add('router', 'bad', 'olt_down', { olt: input.line.oltDown });
+    else if (seen === 'online' && device.lastInform) add('router', 'bad', 'silent_light_ok', ago != null ? { minutes: Math.round(ago / 60) } : undefined);
+    else if (reason === 'DYING_GASP') add('router', 'bad', 'no_power');
     else if (reason === 'OPTICAL_LOS') add('router', 'bad', 'no_light');
     else if (reason === 'NEVER_REPORTED' || !device.lastInform) add('router', 'bad', 'never_seen');
     else add('router', 'bad', 'silent', ago != null ? { minutes: Math.round(ago / 60) } : undefined);
+  }
+
+  if (!online && !input.line?.oltDown) {
+    const { group, alarm } = input.line || {};
+    if (alarm) add('others', 'bad', alarm.cause === 'power' ? 'area_power' : alarm.cause === 'fibre' ? 'area_fibre' : 'area_down', { count: alarm.affected, place: alarm.name });
+    else if (group && group.off >= 3 && group.off * 2 > group.total) add('others', 'bad', 'many', { off: group.off, total: group.total, place: group.name });
+    else if (group && group.off <= 1) add('others', 'ok', 'only_one', { working: group.total - 1, place: group.name });
+    else if (group) add('others', 'warn', 'some', { off: group.off, total: group.total, place: group.name });
   }
 
   if (rx === null) add('signal', 'unknown', 'no_reading');
@@ -114,7 +129,7 @@ export function findProblems(input: ProblemInput): { checks: Check[]; cause: Che
   else if (lastChange && ['pending', 'queued', 'sending', 'sent', 'applied_pending_verification', 'verifying'].includes(lastChange.status)) add('change', 'warn', 'waiting');
 
   // The order in which a technician would look
-  const order: CheckId[] = ['link', 'router', 'signal', 'account', 'login', 'vlan', 'address', 'wifi', 'change'];
+  const order: CheckId[] = ['link', 'others', 'router', 'signal', 'account', 'login', 'vlan', 'address', 'wifi', 'change'];
   const bad = order.flatMap((id) => checks.filter((c) => c.id === id && c.state === 'bad'));
   // A wrong VLAN is why the login gets no answer
   const vlanFirst = bad.find((c) => c.id === 'login' && c.code === 'server_silent') && bad.find((c) => c.id === 'vlan');

@@ -72,7 +72,7 @@ describe('PPPoE sign-in and cutting', () => {
     const copy = Buffer.from(raw);
     auth.copy(copy, 4);
     expect(checkSignature(parsePacket(copy)!, secret)).toBe('ok');
-    return { packet, ms, ok: packet.code === CODE.ACCESS_ACCEPT, rate: vendorAttribute(packet, VENDOR.MIKROTIK, 8)?.toString(), mode: textOf(packet, ATTR.CLASS) };
+    return { packet, ms, ok: packet.code === CODE.ACCESS_ACCEPT, rate: vendorAttribute(packet, VENDOR.MIKROTIK, 8)?.toString(), mode: textOf(packet, ATTR.CLASS).split(':')[0], given: textOf(packet, ATTR.CLASS) };
   };
   const account = async (status: number, name: string, session: string, more: Out[] = []) => {
     const raw = await RadiusService.receive('accounting', buildCheckedRequest(CODE.ACCOUNTING_REQUEST, ++id % 256, await secretOf(), [[ATTR.ACCT_STATUS, status], [ATTR.USER_NAME, name], [ATTR.ACCT_SESSION_ID, session], ...more]), nas.ip, 41000 + id);
@@ -183,6 +183,15 @@ describe('PPPoE sign-in and cutting', () => {
     await RadiusService.matchSessions();
     expect(heard).toEqual(['late']);
     expect((await ask('late', 'pass-word-9'))!.mode).toBe('full');
+    // Another plan: the line starts again with the new speed
+    const given = (await ask('ravi', 'pass-word-9'))!.given;
+    expect(given).toBe('full:100x50');
+    await account(1, 'ravi', 's9', [[ATTR.CLASS, given]]);
+    await Customer.updateOne({ tenantId: tenant._id, 'wanConfig.pppoeUsername': 'ravi' }, { $set: { 'servicePlan.downloadSpeedMbps': 200 } });
+    await RadiusService.matchSessions();
+    expect(heard).toEqual(['late', 'ravi']);
+    expect((await ask('ravi', 'pass-word-9'))!.rate).toBe('50000k/200000k');
+    heard.length = 1;
     // A blocked customer goes off at once, the others stay
     await Customer.updateOne({ tenantId: tenant._id, 'wanConfig.pppoeUsername': 'ravi' }, { $set: { status: 'suspended' } });
     await RadiusService.matchSessions();

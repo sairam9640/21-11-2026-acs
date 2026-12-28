@@ -16,6 +16,7 @@ const NAMES: Record<string, Say> = {
   vlan: { en: 'VLAN', te: 'VLAN' },
   address: { en: 'Internet address', te: 'IP అడ్రస్' },
   wifi: { en: 'Wi-Fi', te: 'వైఫై' },
+  others: { en: 'Neighbours on the same fibre', te: 'అదే ఫైబర్‌లో పక్కవాళ్లు' },
   change: { en: 'Last change sent', te: 'చివరగా పంపిన మార్పు' },
 };
 const t = (en: string, te: string, fixEn?: string, fixTe?: string): Text => ({ en, te, ...(fixEn ? { fix: { en: fixEn, te: fixTe! } } : {}) });
@@ -31,6 +32,14 @@ const TEXT: Record<string, Text> = {
   'router.no_light': t('No light on the fibre (LOS)', 'ఫైబర్‌లో లైట్ రావట్లేదు (LOS)', 'The fibre is cut, bent or unplugged. Send a technician.', 'ఫైబర్ కట్ అయి ఉండొచ్చు లేదా ఊడిపోయి ఉండొచ్చు. టెక్నీషియన్‌ను పంపండి.'),
   'router.never_seen': t('The router has never connected to the server', 'రూటర్ ఒక్కసారి కూడా సర్వర్‌కు కనెక్ట్ కాలేదు', 'Check the ACS address and login in the router.', 'రూటర్‌లో ACS అడ్రస్, లాగిన్ చూడండి.'),
   'router.silent': t('The router stopped answering {ago} ago', 'రూటర్ {ago} నుంచి సమాధానం ఇవ్వట్లేదు', 'Ask if the power is on and if the LOS light is red.', 'కరెంట్ ఉందా, LOS లైట్ ఎర్రగా ఉందా అని అడగండి.'),
+  'router.olt_down': t('The OLT {olt} does not answer', 'OLT {olt} సమాధానం ఇవ్వట్లేదు', 'Check the power and the network of the OLT. All its customers are affected.', 'OLT కరెంట్, నెట్‌వర్క్ చూడండి. దాని కస్టమర్లందరికీ సమస్య ఉంటుంది.'),
+  'router.silent_light_ok': t('Power and fibre are fine, but the router has not reported for {ago}', 'కరెంట్, ఫైబర్ బాగున్నాయి, కానీ రూటర్ {ago} నుంచి రిపోర్ట్ చేయట్లేదు', 'Check the internet login, the VLAN and the ACS address. A restart of the router may help.', 'ఇంటర్నెట్ లాగిన్, VLAN, ACS అడ్రస్ చూడండి. రూటర్ రీస్టార్ట్ చేసినా రావచ్చు.'),
+  'others.area_power': t('Power cut in the area: {count} customers off, {place}', 'ఏరియాలో కరెంట్ పోయింది: {count} మంది ఆఫ్, {place}', 'Wait for the power. No visit is needed.', 'కరెంట్ వచ్చే వరకు ఆగండి. ఎవరినీ పంపాల్సిన పని లేదు.'),
+  'others.area_fibre': t('Fibre cable cut: {count} customers off, {place}', 'ఫైబర్ కేబుల్ కట్: {count} మంది ఆఫ్, {place}', 'Send the cable team. The fibre map shows where to look.', 'కేబుల్ టీమ్‌ను పంపండి. ఎక్కడ చూడాలో ఫైబర్ మ్యాప్‌లో ఉంటుంది.'),
+  'others.area_down': t('Many are off together: {count} customers, {place}', 'చాలామందికి ఒకేసారి పోయింది: {count} మంది, {place}', 'The problem is in the line or the OLT, not in this house.', 'సమస్య లైన్‌లో లేదా OLT లో ఉంది, ఈ ఇంట్లో కాదు.'),
+  'others.many': t('{off} of {total} are off, {place}', '{total} మందిలో {off} మంది ఆఫ్, {place}', 'The problem is in the shared cable or box, not in this house.', 'సమస్య అందరికీ కలిసిన కేబుల్ లేదా బాక్స్‌లో ఉంది, ఈ ఇంట్లో కాదు.'),
+  'others.some': t('{off} of {total} are off, {place}', '{total} మందిలో {off} మంది ఆఫ్, {place}'),
+  'others.only_one': t('Only this house is off; {working} others work, {place}', 'ఈ ఇంటికి మాత్రమే పోయింది; మిగతా {working} మందికి వస్తోంది, {place}'),
   'signal.good': t('Good: {rx} dBm', 'బాగుంది: {rx} dBm'),
   'signal.low': t('A little low: {rx} dBm', 'కొంచెం తక్కువ: {rx} dBm', 'Clean the connector before it gets worse.', 'ఇంకా తగ్గకముందే కనెక్టర్ క్లీన్ చేయండి.'),
   'signal.weak': t('Too weak: {rx} dBm', 'చాలా బలహీనం: {rx} dBm', 'Check the connector, joints and splitter.', 'కనెక్టర్, జాయింట్, స్ప్లిటర్ చూడండి.'),
@@ -67,7 +76,7 @@ const span = (minutes: number, lang: 'en' | 'te') => {
   const [count, en, te] = minutes < 120 ? [minutes, 'minutes', 'నిమిషాల'] : minutes < 2880 ? [Math.round(minutes / 60), 'hours', 'గంటల'] : [Math.round(minutes / 1440), 'days', 'రోజుల'];
   return `${count} ${lang === 'te' ? te : en}`;
 };
-export const checkText = (c: Check, lang: 'en' | 'te') => fill(TEXT[`${c.id}.${c.code}`]?.[lang] || c.code, c.values?.minutes != null ? { ...c.values, ago: span(Number(c.values.minutes), lang) } : c.values);
+export const checkText = (c: Check, lang: 'en' | 'te') => fill(TEXT[`${c.id}.${c.code}`]?.[lang] || c.code, c.id === 'others' ? { ...c.values, place: c.values?.place || (lang === 'te' ? 'అదే బాక్స్' : 'same box') } : c.values?.minutes != null ? { ...c.values, ago: span(Number(c.values.minutes), lang) } : c.values);
 export const checkFix = (c: Check, lang: 'en' | 'te') => TEXT[`${c.id}.${c.code}`]?.fix?.[lang] || '';
 
 export const StateIcon: React.FC<{ state: Check['state']; className?: string }> = ({ state, className = 'h-4 w-4' }) =>

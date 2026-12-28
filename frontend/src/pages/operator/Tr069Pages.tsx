@@ -22,6 +22,7 @@ import {
   Link2,
   Activity,
 } from 'lucide-react';
+import { WifiScan } from '../../components/device/WifiScan.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { StatCard } from '../../components/ui/StatCard.js';
 import { DataTable, Column } from '../../components/ui/DataTable.js';
@@ -427,26 +428,6 @@ export const Tr069RemoteActions: React.FC = () => {
 
           <Card className="p-4 space-y-3">
             <div className="flex items-center space-x-2">
-              <Wifi className="w-4 h-4 text-brand-700" />
-              <h3 className="text-sm font-semibold text-slate-900">Scan Neighbor Wi-Fi Channels</h3>
-            </div>
-            <p className="text-xs text-slate-500">
-              Request site interference scan across surrounding 2.4GHz and 5GHz APs.
-            </p>
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={Wifi}
-              disabled={!selectedDevice}
-              isLoading={busyAction === 'ScanWiFi'}
-              onClick={() => runAction('ScanWiFi', () => api.scanNeighborWiFi(selectedDevice._id))}
-            >
-              Scan Neighbor Wi-Fi
-            </Button>
-          </Card>
-
-          <Card className="p-4 space-y-3">
-            <div className="flex items-center space-x-2">
               <Activity className="w-4 h-4 text-brand-600" />
               <h3 className="text-sm font-semibold text-slate-900">Ping from the router</h3>
             </div>
@@ -511,6 +492,7 @@ export const Tr069RemoteActions: React.FC = () => {
             </div>
           </Card>
         </div>
+        {selectedDevice && <WifiScan deviceId={String(selectedDevice._id)} online={selectedDevice.status === 'online'} />}
       </div>
 
       <Modal
@@ -522,7 +504,7 @@ export const Tr069RemoteActions: React.FC = () => {
         <div className="space-y-4">
           <p className="text-xs text-slate-700">
             {confirmModal === 'factory-reset'
-              ? 'This sends TR-069 FactoryReset, erasing subscriber Wi-Fi & WAN configuration unless re-provisioned via ZTP.'
+              ? 'This sends TR-069 FactoryReset, erasing subscriber Wi-Fi & WAN configuration.'
               : 'This sends TR-069 Reboot and will temporarily disconnect the subscriber session.'}
           </p>
           {confirmModal === 'factory-reset' && (

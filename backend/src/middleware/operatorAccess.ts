@@ -28,6 +28,7 @@ const RULES: Rule[] = [
   { methods: ['POST'], path: /^\/billing\/customers\/[^/]+\/pay-link$/, roles: [...DESK, 'accountant'] },
   { methods: WRITE, path: /^\/billing(\/|$)/, roles: MONEY },
   { methods: ['GET'], path: /^\/analytics\/revenue/, roles: MONEY },
+  { methods: ['GET'], path: /^\/reports\/monthly/, roles: MONEY },
   { methods: WRITE, path: /^\/customers\/[^/]+\/plan(\/|$)/, roles: [...DESK, 'accountant'] },
   { methods: WRITE, path: /^\/plans(\/|$)/, roles: MONEY },
 

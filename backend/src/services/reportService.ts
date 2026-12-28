@@ -53,6 +53,10 @@ export class ReportService {
       Device.countDocuments({ ...filter, currentRxPowerDbm: { $gte: limits.warningDbm } }),
     ]);
 
+    const solved = await Ticket.aggregate([
+      { $match: { ...filter, closedAt: { $gte: new Date(Date.now() - 90 * 24 * 3_600_000) } } },
+      { $group: { _id: null, ms: { $avg: { $subtract: ['$closedAt', '$createdAt'] } } } },
+    ]);
     const oltTelemetry = {
       totalOlts: snmpTargets.length,
       onlineOlts: snmpTargets.filter((t: any) => t.status === 'online').length,
@@ -128,8 +132,7 @@ export class ReportService {
         totalJobs,
         completedJobs,
         slaComplianceRate: Number(techSlaCompliance.toFixed(1)),
-        averageResolutionHours: 1.2,
-        repeatVisitsCount: 0,
+        averageResolutionHours: solved[0] ? Number((solved[0].ms / 3_600_000).toFixed(1)) : null,
       },
       fiberInfrastructure: {
         totalSegments: fiberSegments.length,

@@ -19,7 +19,7 @@ export const Section: React.FC<{ title: string; help: string; children: React.Re
   </section>
 );
 
-export const Switch: React.FC<{ on: boolean; onChange: (on: boolean) => void; label: string; help?: string; disabled?: boolean }> = ({ on, onChange, label, help, disabled }) => {
+export const Switch: React.FC<{ on: boolean; onChange: (on: boolean) => void; label: string; help?: string; disabled?: boolean; name?: string }> = ({ on, onChange, label, help, disabled, name }) => {
   const id = React.useId();
   return (
     <div className="flex items-start justify-between gap-4">
@@ -27,7 +27,7 @@ export const Switch: React.FC<{ on: boolean; onChange: (on: boolean) => void; la
         <label htmlFor={id} className="text-sm font-medium text-slate-900">{label}</label>
         {help && <p className="text-xs text-slate-500">{help}</p>}
       </div>
-      <button id={id} type="button" role="switch" aria-checked={on} disabled={disabled} onClick={() => onChange(!on)} className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${on ? 'bg-brand-600' : 'bg-slate-300'}`}>
+      <button id={id} type="button" role="switch" aria-label={name} aria-checked={on} disabled={disabled} onClick={() => onChange(!on)} className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${on ? 'bg-brand-600' : 'bg-slate-300'}`}>
         <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : ''}`} />
       </button>
     </div>
@@ -52,7 +52,10 @@ export const OperationsSettings: React.FC = () => {
       planReminders: res.planReminders,
       reminderDays: String(res.reminderDays),
       dailySummary: res.dailySummary,
-      alarms: { ...res.alarms, phones: (res.alarms.phones || []).join(', ') },
+      alarms: { ...res.alarms, phones: (res.alarms.phones || []).join(', '), routerOff: undefined },
+      routerOff: { ...res.alarms.routerOff, afterMinutes: String(res.alarms.routerOff.afterMinutes) },
+      planChange: res.planChange,
+      photoToClose: res.photoToClose,
       warningDbm: String(res.opticalLevels.warningDbm),
       criticalDbm: String(res.opticalLevels.criticalDbm),
       payLinksReady: res.payLinksReady,
@@ -71,6 +74,7 @@ export const OperationsSettings: React.FC = () => {
   const changed = (...keys: string[]) => keys.some((k) => JSON.stringify(form[k]) !== JSON.stringify(saved[k]));
   const set = (part: any) => setForm({ ...form, ...part });
   const bill = (part: any) => set({ billing: { ...form.billing, ...part } });
+  const off = (part: any) => set({ routerOff: { ...form.routerOff, ...part } });
   const alarm = (part: any) => set({ alarms: { ...form.alarms, ...part } });
   const save = async (name: string, keys: string[], changes: Record<string, unknown>) => {
     setBusy(name);
@@ -155,6 +159,39 @@ export const OperationsSettings: React.FC = () => {
         <Switch on={form.alarms.tellCustomers} onChange={(v) => alarm({ tellCustomers: v })} label={tt('Also tell the affected customers', 'ఆ ఏరియా కస్టమర్లకు కూడా చెప్పాలి')} />
         <Switch on={form.dailySummary} onChange={(v) => set({ dailySummary: v })} label={tt('A summary every evening at 8', 'రోజూ రాత్రి 8 కి ఆ రోజు లెక్క')} help={tt('Money received, plans ending, offline routers and complaints.', 'వచ్చిన డబ్బు, అయిపోతున్న ప్లాన్లు, ఆఫ్‌లైన్ రూటర్లు, కంప్లైంట్లు.')} />
         <Input label={tt('Send alarms to these mobile numbers', 'అలారాలు ఈ మొబైల్ నంబర్లకు')} value={form.alarms.phones} onChange={(e) => alarm({ phones: e.target.value })} helperText={tt(`Separate with commas. Empty: the owner (${form.alarms.ownerPhone}).`, `కామాతో వేరు చేయండి. ఖాళీ అయితే: ఓనర్ (${form.alarms.ownerPhone}).`)} />
+      </Section>
+
+      <Section
+        title={tt('When one customer’s router stays off', 'ఒక కస్టమర్ రూటర్ ఆగిపోయి ఉంటే')}
+        help={tt('Nothing is sent until you switch it on here.', 'ఇక్కడ ఆన్ చేసే వరకు ఏదీ వెళ్ళదు.')}
+        saveText={saveText}
+        saving={busy === 'off'}
+        changed={changed('routerOff')}
+        onSave={() => save('off', ['routerOff'], { alarms: { routerOff: { ...form.routerOff, afterMinutes: Number(form.routerOff.afterMinutes) } } })}
+      >
+        <Switch on={form.routerOff.tellTechnician} onChange={(v) => off({ tellTechnician: v })} label={tt('WhatsApp message to the technician', 'టెక్నీషియన్‌కు WhatsApp మెసేజ్')} help={tt('With the likely reason: power, fibre or the router.', 'కారణంతో పాటు: కరెంట్, ఫైబర్ లేదా రూటర్.')} />
+        <Switch on={form.routerOff.makeTicket} onChange={(v) => off({ makeTicket: v })} label={tt('Make a complaint by itself for the technician', 'టెక్నీషియన్‌కు కంప్లైంట్ దానంతట అదే తయారవ్వాలి')} />
+        <Switch on={form.routerOff.tellCustomer} onChange={(v) => off({ tellCustomer: v })} label={tt('Also message the customer', 'కస్టమర్‌కు కూడా మెసేజ్ పంపాలి')} />
+        <div className="max-w-xs"><Input type="number" min={15} max={1440} label={tt('After how many minutes off', 'ఎన్ని నిమిషాలు ఆగి ఉంటే')} value={form.routerOff.afterMinutes} onChange={(e) => off({ afterMinutes: e.target.value })} /></div>
+      </Section>
+
+      <Section
+        title={tt('Customers and technicians', 'కస్టమర్లు, టెక్నీషియన్లు')}
+        help={tt('What they may do in their own app.', 'వారి యాప్‌లో వారు ఏం చేయవచ్చు.')}
+        saveText={saveText}
+        saving={busy === 'app'}
+        changed={changed('planChange', 'photoToClose')}
+        onSave={() => save('app', ['planChange', 'photoToClose'], { planChange: form.planChange, photoToClose: form.photoToClose })}
+      >
+        <label className="block text-sm font-medium text-slate-700">
+          {tt('Changing the plan in the customer app', 'కస్టమర్ యాప్‌లో ప్లాన్ మార్చుకోవడం')}
+          <select className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={form.planChange} onChange={(e) => set({ planChange: e.target.value })}>
+            <option value="off">{tt('Not allowed', 'వద్దు')}</option>
+            <option value="ask">{tt('The customer asks, your office decides', 'కస్టమర్ అడుగుతారు, ఆఫీస్ నిర్ణయిస్తుంది')}</option>
+            <option value="pay">{tt('The customer pays online and the speed changes by itself', 'ఆన్‌లైన్‌లో కడితే స్పీడ్ దానంతట అదే మారుతుంది')}</option>
+          </select>
+        </label>
+        <Switch on={form.photoToClose} onChange={(v) => set({ photoToClose: v })} label={tt('A photo is needed to close a job', 'పని ముగించాలంటే ఫోటో తప్పనిసరి')} help={tt('Off: the technician may add photos, but does not have to.', 'ఆఫ్ అయితే ఫోటో పెట్టవచ్చు, తప్పనిసరి కాదు.')} />
       </Section>
 
       <Section

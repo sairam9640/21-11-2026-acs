@@ -64,7 +64,7 @@ export const SuperAdminSettings: React.FC = () => {
   const [pairingError, setPairingError] = useState<string | null>(null);
 
   // WhatsApp Test State
-  const [testPhoneTarget, setTestPhoneTarget] = useState('+919845000001');
+  const [testPhoneTarget, setTestPhoneTarget] = useState('');
   const [testPhoneMessage, setTestPhoneMessage] = useState('Hello! This is a test OTP verification message from AI ISP OS.');
   const [testingWa, setTestingWa] = useState(false);
   const [testWaResult, setTestWaResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -452,7 +452,7 @@ export const SuperAdminSettings: React.FC = () => {
                         <Smartphone className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                         <input
                           type="text"
-                          placeholder="+919845000001 or +919949666907"
+                          placeholder="+919999999999"
                           value={saAlertPhone}
                           onChange={(e) => setSaAlertPhone(e.target.value)}
                           className="w-full pl-9 pr-3.5 py-2 text-xs font-mono font-medium border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"

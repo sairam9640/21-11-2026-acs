@@ -16,6 +16,10 @@ export interface ICompany extends Document {
   /** What the company pays the platform owner each month */
   monthlyFee: number;
   note?: string;
+  /** Own web address, and whether a page was already opened on it */
+  domain?: string;
+  domainReady?: boolean;
+  brand?: { logoUrl?: string; color?: string };
   createdAt: Date;
 }
 
@@ -29,6 +33,9 @@ const CompanySchema = new Schema<ICompany>(
     limits: { operators: { type: Number, default: 0, min: 0 }, customers: { type: Number, default: 0, min: 0 }, devices: { type: Number, default: 0, min: 0 } },
     monthlyFee: { type: Number, default: 0, min: 0 },
     note: { type: String, maxlength: 500 },
+    domain: { type: String, lowercase: true, sparse: true, unique: true },
+    domainReady: Boolean,
+    brand: { logoUrl: String, color: String },
   },
   { timestamps: true }
 );

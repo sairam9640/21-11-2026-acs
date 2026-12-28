@@ -20,20 +20,25 @@ export const CustomerBilling: React.FC = () => {
 
   const [items, setItems] = useState<PayItem[]>([]);
   const [waiting, setWaiting] = useState<any>(null);
-  const [paying, setPaying] = useState<PayItem | null>(null);
+  const [paying, setPaying] = useState<(PayItem & { changePlanId?: string }) | null>(null);
+  const [other, setOther] = useState<{ mode: string; plans: any[] }>({ mode: 'off', plans: [] });
+  const [asking, setAsking] = useState('');
 
   const fetchBillingData = async (silent = false) => {
     if (!silent) setIsLoading(true);
     setError(null);
     try {
-      const [homeRes, invRes, gwRes]: any = await Promise.all([
+      const [homeRes, invRes, gwRes, planRes]: any = await Promise.all([
         api.getCustomerHome(),
         api.getCustomerInvoices(),
         api.getCustomerPaymentGateways(),
+        api.get('/customer/plan-options'),
       ]);
 
       if (!silent) setIsLoading(false);
+      if (planRes.success) setOther(planRes);
       if (homeRes.success) setData(homeRes);
+      else if (!silent) setError(homeRes.error || 'Failed to fetch billing info');
       if (invRes.success) setInvoices(invRes.invoices || []);
       if (gwRes.success) {
         setGateways(gwRes.gateways || []);
@@ -98,6 +103,33 @@ export const CustomerBilling: React.FC = () => {
               {items.length === 0 && <li className="px-4 py-6 text-center text-sm text-slate-500">{tt('Nothing to pay now.', 'ఇప్పుడు కట్టాల్సింది ఏమీ లేదు.')}</li>}
             </ul>
           </Card>
+
+          {other.mode !== 'off' && other.plans.length > 0 && (
+            <Card className="overflow-hidden">
+              <h3 className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-slate-900">{tt('Change the plan', 'ప్లాన్ మార్చుకోండి')}</h3>
+              <ul className="divide-y divide-slate-100">
+                {other.plans.map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-4">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">{p.name}</p>
+                      <p className="text-sm text-slate-700">{[p.down ? `${p.down} Mbps` : '', p.dataGb ? `${p.dataGb} GB` : '', `${rupees(p.price)} / ${p.days} ${tt('days', 'రోజులు')}`].filter(Boolean).join(' · ')}</p>
+                      {p.extraDays > 0 && <p className="text-xs text-emerald-700">{tt(`Your unused days give ${p.extraDays} extra days on this plan.`, `మీ పాత ప్లాన్‌లో మిగిలిన రోజులకు ఇందులో ${p.extraDays} రోజులు అదనంగా వస్తాయి.`)}</p>}
+                    </div>
+                    {other.mode === 'pay' ? (
+                      <Button variant="secondary" disabled={Boolean(waiting)} onClick={() => setPaying({ label: p.name, amount: p.price, changePlanId: p.id })}>{tt('Pay and change', 'కట్టి మార్చుకో')}</Button>
+                    ) : (
+                      <Button variant="secondary" isLoading={asking === p.id} onClick={async () => {
+                        setAsking(p.id);
+                        const res: any = await api.post('/customer/plan-request', { planId: p.id });
+                        setAsking('');
+                        res.success ? toast.success(tt(`We got your request (${res.ticketNumber}). We will call you.`, `మీ రిక్వెస్ట్ అందింది (${res.ticketNumber}). మేము కాల్ చేస్తాం.`)) : toast.error(res.error);
+                      }}>{tt('Ask for it', 'ఇది కావాలి')}</Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           {/* Invoices Ledger */}
           <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
@@ -169,7 +201,7 @@ export const CustomerBilling: React.FC = () => {
         </div>
       </StateWrapper>
 
-      <Modal isOpen={Boolean(paying)} onClose={() => setPaying(null)} title={tt('Pay your bill', 'మీ బిల్ కట్టండి')}>
+      <Modal isOpen={Boolean(paying)} onClose={() => setPaying(null)} title={paying?.changePlanId ? tt('Change your plan', 'ప్లాన్ మార్చుకోండి') : tt('Pay your bill', 'మీ బిల్ కట్టండి')}>
         {paying && (
           <Checkout
             item={paying}
@@ -177,7 +209,7 @@ export const CustomerBilling: React.FC = () => {
             provider={data?.customer?.ispName || tt('Your internet provider', 'మీ ఇంటర్నెట్ సంస్థ')}
             prefill={{ name: data?.customer?.fullName, contact: data?.customer?.phone, email: data?.customer?.email }}
             te={lang === 'te'}
-            start={(gateway, invoiceId) => api.initiateCustomerPayment({ gateway, invoiceId })}
+            start={(gateway, invoiceId) => api.initiateCustomerPayment({ gateway, invoiceId, changePlanId: paying.changePlanId })}
             reference={(transactionId, reference) => api.submitPaymentReference({ transactionId, reference })}
             check={(transactionId) => api.checkCustomerPayment(transactionId)}
             onBack={() => setPaying(null)}

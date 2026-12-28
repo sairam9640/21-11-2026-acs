@@ -13,7 +13,7 @@ It completely **bypasses paid Meta Cloud API gateways** (saving ₹0.50 to ₹1.
 - Upgraded `@whiskeysockets/baileys` to latest stable `^6.7.24`.
 - Dynamic protocol negotiation against WhatsApp Web version `[ 2, 3000, 1043857760 ]`.
 - Live 237-byte encrypted QR token generation accepted by WhatsApp Mobile app.
-- Eliminated all fake/mock placeholder numbers (`+919988776655`, `+919949666907`) and dummy confirmation buttons.
+- Eliminated all fake/mock placeholder numbers and dummy confirmation buttons.
 - Real phone number automatically extracted from `socket.user.id` upon successful pairing.
 
 ### 2. 8-Digit Phone Pairing Code (Camera-Free Pairing)

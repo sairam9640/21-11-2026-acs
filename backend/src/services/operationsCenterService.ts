@@ -64,7 +64,7 @@ export class OperationsCenterService {
       Device.find({ tenantId: tId }),
       Incident.find({ tenantId: tId, status: { $in: ['open', 'in_progress'] } }),
       Ticket.find({ tenantId: tId, status: { $in: ['open', 'assigned', 'in_progress'] } }),
-      TechnicianJob.find({ tenantId: tId }),
+      TechnicianJob.find({ tenantId: tId }).select('-evidence.photoUrls'),
       ApprovalRequest.countDocuments({ tenantId: tId, status: { $in: ['pending', 'PENDING'] } }),
     ]);
 

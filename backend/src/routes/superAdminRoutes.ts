@@ -1,3 +1,7 @@
+import { issuesOf } from '../services/companyService.js';
+import { Brand, BrandError } from '../services/brand.js';
+import { OffsiteBackup, StorageError } from '../services/offsiteBackup.js';
+import { TwoStep } from '../services/twoStep.js';
 import { giveRouterToIsp } from '../services/routerIntake.js';
 import { generateOtp, secretsMatch } from '../utils/authSecurity.js';
 import crypto from 'crypto';
@@ -230,6 +234,12 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
       PendingDeviceMapping.countDocuments({ status: 'PENDING' }),
     ]);
 
+    const issues = await issuesOf(allTenants.map((t) => t._id));
+    const totalIssues = allTenants.map((t) => issues(t._id)).reduce((sum, one) => ({
+      complaints: sum.complaints + one.complaints, alarms: sum.alarms + one.alarms, weakSignal: sum.weakSignal + one.weakSignal, issues: sum.issues + one.issues,
+    }), { complaints: 0, alarms: 0, weakSignal: 0, issues: 0 });
+    const totalCompanies = await Company.countDocuments();
+
     // Compute operator-wise breakdown table
     const operatorBreakdown = await Promise.all(
       allTenants.map(async (t) => {
@@ -255,6 +265,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
           reportingRatioPercent: devices > 0 ? Number(((onlineCount / devices) * 100).toFixed(1)) : 0,
           lastSuccessfulCommunication: lastInformDev?.lastInform || null,
           activeIncidents: incidentCount,
+          ...issues(t._id),
         };
       })
     );
@@ -287,6 +298,8 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         criticalAlarms,
         activeIncidents,
         pendingQuarantineCount,
+        totalCompanies,
+        ...totalIssues,
         mrr,
         arr,
         currency: 'INR',
@@ -444,7 +457,10 @@ superAdminRouter.post('/tenants', async (req: AuthenticatedRequest, res: Respons
     if (req.body.companyId && !(await Company.exists({ _id: req.body.companyId }))) {
       return res.status(404).json({ success: false, error: 'Company not found.' });
     }
-    const tenant = await createOperator(req.body, req.user!, cleanHost);
+    const { brand, ...body } = req.body;
+    const look = await Brand.check(brand);
+    const tenant = await createOperator(body, req.user!, cleanHost);
+    await Brand.save('operator', tenant._id, look);
 
     const urls = buildPrimaryCwmpUrls(cleanHost, tenant.slug);
     const acsCredentials = resolveTenantCwmpCredentials(tenant.slug, (tenant as any).cwmpPassword);
@@ -461,7 +477,7 @@ superAdminRouter.post('/tenants', async (req: AuthenticatedRequest, res: Respons
       acsCredentials,
     });
   } catch (error: any) {
-    return res.status(error instanceof TenantSetupError ? error.status : 500).json({ success: false, error: error.message });
+    return res.status(error instanceof TenantSetupError || error instanceof BrandError ? error.status : 500).json({ success: false, error: error.message });
   }
 });
 
@@ -706,12 +722,10 @@ superAdminRouter.put('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
     }
 
     if (branding) {
-      tenant.branding = {
-        ...tenant.branding,
-        companyName: branding.companyName || tenant.name,
-        supportPhone: branding.supportPhone || tenant.owner?.phone || '',
-        supportEmail: branding.supportEmail || tenant.owner?.email || '',
-      };
+      // One by one: logo and colour stay as they are
+      tenant.branding.companyName = branding.companyName || tenant.name;
+      tenant.branding.supportPhone = branding.supportPhone || tenant.owner?.phone || '';
+      tenant.branding.supportEmail = branding.supportEmail || tenant.owner?.email || '';
     }
 
     if (plan) {
@@ -817,6 +831,7 @@ superAdminRouter.delete('/tenants/:id', async (req: AuthenticatedRequest, res: R
 
     const removed = await deleteTenantData(tenant._id);
     await Tenant.deleteOne({ _id: tenant._id });
+    await Brand.forget(tenant._id);
 
     await recordAuditLog({
       actorId: req.user!.id,
@@ -982,6 +997,7 @@ superAdminRouter.put('/users/:id', async (req: AuthenticatedRequest, res: Respon
     }
     if (status) user.status = status;
     if (permissions && Array.isArray(permissions)) user.permissions = permissions;
+    if (req.body?.twoStepOff === true && user.twoFactorEnabled) await TwoStep.clear(user, req.user);
 
     user.updatedAt = new Date();
     await user.save();
@@ -2017,7 +2033,38 @@ superAdminRouter.post('/settings/alerts/test-whatsapp', async (req: Authenticate
  * Companies: each has its own operators and sees only those
  */
 const companyFailure = (res: Response, error: any) =>
-  res.status(error instanceof CompanyError ? error.status : 500).json({ success: false, error: error.message });
+  res.status(error instanceof CompanyError || error instanceof BrandError ? error.status : 500).json({ success: false, error: error.message });
+
+const storageWork = (action: string | null, work: (req: AuthenticatedRequest) => Promise<unknown>) => async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await work(req);
+    if (action) {
+      await recordAuditLog({
+        actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role, action, targetResource: 'SystemSetting', targetId: 'storage',
+        correlationId: req.correlationId || `storage_${Date.now()}`,
+      });
+    }
+    return res.json({ success: true, storage: await OffsiteBackup.settings() });
+  } catch (error: any) {
+    return res.status(error instanceof StorageError ? 400 : 500).json({ success: false, error: error.message });
+  }
+};
+superAdminRouter.get('/storage', storageWork(null, async () => {}));
+superAdminRouter.put('/storage', storageWork('STORAGE_SETTINGS_CHANGED', (req) => OffsiteBackup.save(req.body)));
+superAdminRouter.post('/storage/send', storageWork('BACKUP_SENT', () => OffsiteBackup.run()));
+
+const brandFor = (kind: 'operator' | 'company', change: boolean) => async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (change) await Brand.save(kind, req.params.id, await Brand.check(req.body, req.params.id));
+    return res.json({ success: true, brand: await Brand.settings(kind, req.params.id) });
+  } catch (error: any) {
+    return res.status(error instanceof BrandError ? error.status : 500).json({ success: false, error: error.message });
+  }
+};
+superAdminRouter.get('/tenants/:id/brand', brandFor('operator', false));
+superAdminRouter.put('/tenants/:id/brand', brandFor('operator', true));
+superAdminRouter.get('/companies/:id/brand', brandFor('company', false));
+superAdminRouter.put('/companies/:id/brand', brandFor('company', true));
 
 superAdminRouter.get('/companies', async (_req: AuthenticatedRequest, res: Response) => {
   try {

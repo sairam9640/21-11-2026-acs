@@ -52,6 +52,10 @@ import {
 import { ticketState } from '../../utils/names.js';
 import { BillsAndPayments } from '../../components/billing/BillsAndPayments.js';
 import { BrandLogo } from '../../components/device/BrandLogo.js';
+import { DataUse } from '../../components/device/DataUse.js';
+import { RouterTimers } from '../../components/device/RouterTimers.js';
+import { WifiScan } from '../../components/device/WifiScan.js';
+import { CustomerPlace } from '../../components/maps/CustomerPlace.js';
 import { ProblemCheck } from '../../components/device/ProblemCheck.js';
 import { Tabs } from '../../components/ui/Tabs.js';
 import { Shell } from '../../components/layout/Shell.js';
@@ -211,7 +215,7 @@ export const Customer360: React.FC = () => {
       if (res?.success) {
         setFeedback({
           type: 'success',
-          message: !currentlyBlocked ? `Paused network access for ${mac}` : `Restored network access for ${mac}`,
+          message: !currentlyBlocked ? `${mac} has no internet now.` : `${mac} can use the internet again.`,
         });
         await fetch360Data(true);
       } else {
@@ -953,6 +957,8 @@ export const Customer360: React.FC = () => {
 
           {/* TAB 2: FIBER GIS ROUTE */}
           {activeTab === 'fiber' && (
+            <div className="space-y-5">
+            <CustomerPlace customer={data.customer} device={device} route={fiberPath} onSaved={() => fetch360Data(true)} />
             <Card className="p-5 border border-slate-200 bg-white rounded-xl shadow-xs space-y-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -968,7 +974,7 @@ export const Customer360: React.FC = () => {
 
               {fiberPath.length === 0 ? (
                 <p className="py-8 text-center text-xs text-slate-500">
-                  No fiber path is linked yet. Link this customer to a FAT box on the fiber map to see the route.
+                  No fibre route yet. Choose the OLT or the box above.
                 </p>
               ) : (
                 <div className="relative border-l-2 border-slate-200 ml-4 pl-6 space-y-4 py-2">
@@ -990,6 +996,7 @@ export const Customer360: React.FC = () => {
                 </div>
               )}
             </Card>
+            </div>
           )}
 
           {/* TAB 3: OPTICAL, WAN & CONNECTED DEVICES */}
@@ -1166,8 +1173,8 @@ export const Customer360: React.FC = () => {
                           PPPoE & WAN Network Interface
                         </h3>
                         <div className="flex items-center space-x-2">
-                          <Badge variant={customerInternetWan?.status === 'Connected' ? 'success' : 'warning'}>
-                            {customerInternetWan?.status || 'Unknown'}
+                          <Badge variant={device?.status === 'offline' ? 'neutral' : customerInternetWan?.status === 'Connected' ? 'success' : 'warning'}>
+                            {device?.status === 'offline' ? 'Last known values' : customerInternetWan?.status || 'Unknown'}
                           </Badge>
                           {device?._id && (
                             <Button
@@ -1433,7 +1440,7 @@ export const Customer360: React.FC = () => {
                           <Clock className="w-4 h-4 text-slate-500" />
                           <div>
                             <h3 className="font-semibold text-slate-900 text-sm">
-                              2. Seen before Devices
+                              2. Seen before
                               <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-slate-200 text-slate-700">
                                 {inactiveClientsList.length} Offline History
                               </span>
@@ -1469,6 +1476,16 @@ export const Customer360: React.FC = () => {
                   </div>
                 );
               })()}
+
+              {device?._id && (
+                <>
+                  <div className="grid gap-5 lg:grid-cols-2 items-start">
+                    <DataUse deviceId={String(device._id)} />
+                    <RouterTimers deviceId={String(device._id)} />
+                  </div>
+                  <WifiScan deviceId={String(device._id)} online={device.status === 'online'} onChanged={() => fetch360Data(true)} />
+                </>
+              )}
             </div>
           )}
 
@@ -1790,8 +1807,8 @@ export const Customer360: React.FC = () => {
                   {(data?.auditHistory || []).map((a: any) => (
                     <div key={a._id} className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
                       <div>
-                        <span className="font-semibold text-slate-900">{a.action}</span>
-                        <span className="text-2xs text-slate-500 block">By {a.actor?.email || a.actor?.role}</span>
+                        <span className="font-semibold text-slate-900">{String(a.action).toLowerCase().replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase())}</span>
+                        <span className="text-2xs text-slate-500 block">By {a.actorEmail || a.actorRole}</span>
                       </div>
                       <span className="text-slate-400 text-2xs">{new Date(a.timestamp).toLocaleDateString()}</span>
                     </div>

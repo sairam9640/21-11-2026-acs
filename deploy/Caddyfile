@@ -1,0 +1,49 @@
+# Web server for ports 80 and 443. Certificates are made and renewed by itself, also for the own domains of
+# operators and companies: the backend says which addresses are registered.
+{
+	on_demand_tls {
+		ask http://backend:4000/api/v1/public/domain-ok
+	}
+}
+
+(acs) {
+	@routers path_regexp ^/(tr069|tr69|cwmp|inform|acs|service|openacs|genieacs|firmware/download)
+	handle @routers {
+		reverse_proxy backend:7547
+	}
+	# Some routers send their report to the bare address
+	@bare {
+		method POST
+		path /
+	}
+	handle @bare {
+		reverse_proxy backend:7547
+	}
+	# Straight to the backend, so that it sees the real address of the visitor
+	@server path /api/* /socket.io/* /health/*
+	handle @server {
+		reverse_proxy backend:4000
+	}
+	handle {
+		reverse_proxy frontend:80
+	}
+}
+
+http:// {
+	# People go to https; routers, and pages opened by IP address inside the network, stay on http
+	@people {
+		method GET HEAD
+		not path_regexp ^/(tr069|tr69|cwmp|inform|acs|service|openacs|genieacs|firmware|health|api/speedtest|api/v1/public)
+		not header_regexp Host ^([0-9.]+|localhost|\[.*\]|[^.]+|.+\.local)(:[0-9]+)?$
+	}
+	redir @people https://{host}{uri} 308
+	import acs
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	import acs
+}

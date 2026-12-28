@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { DeviceCommand } from '../models/DeviceCommand.js';
+import { addPass, ownAddresses, readNearby, scanReport, type NearbyNetwork } from './wifiScan.js';
 import { triggerGenieAcsConnectionRequest } from './connectionRequestService.js';
 
 /**
@@ -13,6 +14,9 @@ export type RouterTest = 'PING' | 'TRACEROUTE' | 'SPEEDTEST' | 'WIFI_SURVEY';
 export const RESULT_TIMEOUT_MS = 5 * 60_000;
 const FIRST_LOOK_MS = 10_000;
 const NEXT_LOOK_MS = 8_000;
+/** A Wi-Fi scan is repeated for up to two minutes: one pass misses weak networks. */
+const SCAN_FOR_MS = 2 * 60_000;
+const SCAN_PASSES = 3;
 const SPEED_TEST_BYTES = 25 * 1024 * 1024;
 
 type Read = (path: string) => any;
@@ -31,6 +35,13 @@ export function cleanHost(value: unknown): string {
     .slice(0, 253);
 }
 
+/** Where routers that do not list the scan in advance may still have it */
+const SCAN_ROOTS = [
+  'Device.WiFi.NeighboringWiFiDiagnostic.',
+  'InternetGatewayDevice.WiFi.NeighboringWiFiDiagnostic.',
+  'InternetGatewayDevice.LANDevice.1.WiFi.NeighboringWiFiDiagnostic.',
+];
+
 /** The object in the router's own tree that holds this test. */
 export function diagnosticRoot(type: RouterTest, keys: string[]): string {
   // Some TR-098 routers also list a few "Device." names, so only a tree without "InternetGatewayDevice." is TR-181.
@@ -42,7 +53,7 @@ export function diagnosticRoot(type: RouterTest, keys: string[]): string {
       return tr181 ? 'Device.IP.Diagnostics.DownloadDiagnostics.' : 'InternetGatewayDevice.DownloadDiagnostics.';
     case 'WIFI_SURVEY': {
       const known = keys.map((k) => k.match(/^(.*\.NeighboringWiFiDiagnostic\.)/)?.[1]).find(Boolean);
-      return known || (tr181 ? 'Device.WiFi.NeighboringWiFiDiagnostic.' : 'InternetGatewayDevice.LANDevice.1.WiFi.NeighboringWiFiDiagnostic.');
+      return known || SCAN_ROOTS[tr181 ? 0 : 1];
     }
     default:
       return tr181 ? 'Device.IP.Diagnostics.IPPing.' : 'InternetGatewayDevice.IPPingDiagnostics.';
@@ -209,10 +220,13 @@ export function readDiagnosticResult(type: RouterTest, root: string, values: Map
           : speed.reason,
     };
   }
-  const found = [...values.keys()].filter((k) => /^Result\.\d+\.(?:SSID|BSSID)$/.test(k.slice(root.length)) && k.startsWith(root));
-  const count = new Set(found.map((k) => k.slice(root.length).split('.')[1])).size;
-  return { ...base, targetHost: 'Wi-Fi', success: true, rawOutput: `Wi-Fi networks found nearby: ${count}` };
+  return scanResult(readNearby(values, root));
 }
+
+const scanResult = (networks: NearbyNetwork[]) => ({
+  type: 'wifi_survey', source: 'router', targetHost: 'Wi-Fi', executedAt: new Date(), success: true,
+  rawOutput: `Wi-Fi networks found nearby: ${networks.filter((n) => !n.own).length}`,
+});
 
 export class RouterDiagnostics {
   /** Queues a test for the router and wakes it up. */
@@ -288,6 +302,14 @@ export class RouterDiagnostics {
   static async expireIfOld(cmd: any): Promise<boolean> {
     if (cmd.status !== 'waiting_for_result') return false;
     if (Date.now() - new Date(cmd.sentAt || cmd.queuedAt).getTime() < RESULT_TIMEOUT_MS) return false;
+    if (cmd.parameters?.networks) {
+      // An earlier pass of this scan did bring networks
+      cmd.status = 'success';
+      cmd.diagnosticResult = scanResult(cmd.parameters.networks);
+      cmd.completedAt = new Date();
+      await cmd.save();
+      return true;
+    }
     cmd.status = 'timed_out';
     cmd.completedAt = new Date();
     cmd.errorMessage = 'The router accepted the test but did not report a result within 5 minutes.';
@@ -305,7 +327,8 @@ export class RouterDiagnostics {
       if (!type || !p.diagnosticRoot) continue;
       const result = readDiagnosticResult(type, p.diagnosticRoot, values, p.host || '');
       if (!result) continue;
-      cmd.diagnosticResult = result;
+      if (type === 'WIFI_SURVEY' && result.success && (await this.scanPass(device, cmd, values))) continue;
+      cmd.diagnosticResult = type === 'WIFI_SURVEY' && cmd.parameters.networks ? scanResult(cmd.parameters.networks) : result;
       cmd.status = 'success';
       cmd.completedAt = new Date();
       await cmd.save();
@@ -313,6 +336,54 @@ export class RouterDiagnostics {
       device.diagnosticHistory.unshift(result);
       if (device.diagnosticHistory.length > 20) device.diagnosticHistory.pop();
     }
+  }
+
+  /** Adds one pass to the report. True when the router should listen once more. */
+  private static async scanPass(device: any, cmd: any, values: Map<string, any>): Promise<boolean> {
+    const p = cmd.parameters as any;
+    const networks = addPass(p.networks || [], readNearby(values, p.diagnosticRoot, ownAddresses(device.rawParameters || {})));
+    const passes = (p.passes || 0) + 1;
+    const startedAt = p.startedAt || cmd.sentAt || cmd.queuedAt;
+    device.wifiScan = scanReport(device, networks, passes);
+    device.markModified?.('wifiScan');
+    cmd.parameters = { ...p, networks, passes, startedAt, routerFinished: false, lastLookAt: undefined };
+    cmd.markModified('parameters');
+    if (passes >= SCAN_PASSES || Date.now() - new Date(startedAt).getTime() > SCAN_FOR_MS) return false;
+    cmd.status = 'pending';
+    await cmd.save();
+    this.wake(device.serialNumber, 2_000);
+    return true;
+  }
+
+  /** The router refused to run the test. A Wi-Fi scan is tried at the other places routers keep it. */
+  static async refused(device: any, faultCode: any, reason: string): Promise<void> {
+    const cmd = await DeviceCommand.findOne({ deviceId: device._id, action: 'RUN_DIAGNOSTICS', status: { $in: ['sending', 'sent'] } }).sort({ sentAt: -1 });
+    if (!cmd) return;
+    const p = (cmd.parameters || {}) as any;
+    const scan = normalizeRouterTest(p.diagnosticType) === 'WIFI_SURVEY';
+    if (scan && p.networks) {
+      cmd.status = 'success';
+      cmd.diagnosticResult = scanResult(p.networks);
+    } else {
+      const tried = [...(p.triedRoots || []), p.diagnosticRoot];
+      const family = String(p.diagnosticRoot || '').split('.')[0];
+      const next = scan && SCAN_ROOTS.find((r) => r.startsWith(`${family}.`) && !tried.includes(r));
+      if (next) {
+        cmd.parameters = { ...p, triedRoots: tried, useRoot: next };
+        cmd.markModified('parameters');
+        cmd.status = 'pending';
+        await cmd.save();
+        this.wake(device.serialNumber, 2_000);
+        return;
+      }
+      cmd.status = 'failed';
+      cmd.faultCode = Number(faultCode) || undefined;
+      cmd.errorMessage = scan
+        ? 'This router’s software cannot scan for nearby Wi-Fi from here. A newer firmware may add it.'
+        : `The router refused this test: ${reason}`;
+    }
+    cmd.completedAt = new Date();
+    await cmd.save();
   }
 
   /** The router refused to give the result. */
@@ -331,6 +402,7 @@ export class RouterDiagnostics {
       targetHost: cmd.parameters?.host,
       state: waiting ? (cmd.status === 'waiting_for_result' ? 'running' : 'waiting') : cmd.diagnosticResult ? 'done' : 'failed',
       message: cmd.errorMessage,
+      ...(cmd.parameters?.passes ? { passes: cmd.parameters.passes } : {}),
       result: cmd.diagnosticResult || null,
     };
   }

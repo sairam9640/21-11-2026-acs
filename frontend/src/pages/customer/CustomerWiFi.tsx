@@ -70,8 +70,9 @@ export const CustomerWiFi: React.FC = () => {
           setLastSyncedTime(d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }));
         }
       }
+      else if (!silent) setFeedback({ type: 'error', message: res.error || 'Your router could not be read. Try again.' });
     } catch (err: any) {
-      console.error('Failed to load Wi-Fi settings:', err);
+      if (!silent) setFeedback({ type: 'error', message: 'No answer from the server. Try again.' });
     } finally {
       if (!silent) setIsFetching(false);
     }
@@ -98,6 +99,10 @@ export const CustomerWiFi: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if ([pass24, isDualBand ? pass5g : ''].some((p) => p && !/^[\x20-\x7e]{8,63}$/.test(p))) {
+      setFeedback({ type: 'error', message: 'The password needs 8 to 63 English letters, numbers or signs.' });
+      return;
+    }
     setIsLoading(true);
     setFeedback(null);
 
@@ -116,7 +121,7 @@ export const CustomerWiFi: React.FC = () => {
         setSyncStatus('PENDING_PUSH');
         setFeedback({
           type: 'success',
-          message: 'Wi-Fi configuration queued in ACS Cloud and dispatched to router via TR-069.',
+          message: 'Saved. The router is changing it now. Then connect your phones again with the new name and password.',
         });
         // Dispatched! Check update status in 4 seconds
         setTimeout(() => {
@@ -125,13 +130,13 @@ export const CustomerWiFi: React.FC = () => {
       } else {
         setFeedback({
           type: 'error',
-          message: res.error || 'Failed to update Wi-Fi. Please check connection.',
+          message: res.error || 'The Wi-Fi could not be changed. Try again.',
         });
       }
     } catch (err: any) {
       setFeedback({
         type: 'error',
-        message: err.message || 'Error communicating with network controller.',
+        message: err.message || 'No answer from the server. Try again.',
       });
     } finally {
       setIsLoading(false);
@@ -153,9 +158,11 @@ export const CustomerWiFi: React.FC = () => {
           setIsForceSyncing(false);
         }, 4000);
       } else {
+        setFeedback({ type: 'error', message: res.error || 'The router did not answer. It updates at its next check-in.' });
         setIsForceSyncing(false);
       }
     } catch (err: any) {
+      setFeedback({ type: 'error', message: 'No answer from the server. Try again.' });
       setIsForceSyncing(false);
     }
   };

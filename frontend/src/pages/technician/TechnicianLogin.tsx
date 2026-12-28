@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api.js';
 import { AuthLayout, ModeSwitch } from '../../components/layout/AuthLayout.js';
 import { useLanguage } from '../../context/LanguageContext.js';
+import { useBrand } from '../../context/BrandContext.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { Button, Input } from '../../components/ui/Button.js';
 
@@ -18,6 +19,10 @@ export const TechnicianLogin: React.FC = () => {
   const [info, setInfo] = useState<string | null>(null);
 
   const { login } = useAuth();
+  const { siteSlug } = useBrand();
+  useEffect(() => {
+    if (siteSlug) setSlug(siteSlug);
+  }, [siteSlug]);
   const { lang } = useLanguage();
   const L = (en: string, te: string) => (lang === 'te' ? te : en);
   const navigate = useNavigate();
@@ -76,13 +81,15 @@ export const TechnicianLogin: React.FC = () => {
         ]}
       />
       <form onSubmit={handleLogin} className="space-y-4">
-        <Input
-          label={L('ISP code', 'ISP కోడ్')}
-          required
-          value={slug}
-          onChange={(e) => setSlug(e.target.value.toLowerCase().trim())}
-          helperText={L('Your ISP admin can tell you this.', 'మీ ISP అడ్మిన్‌ను అడగండి.')}
-        />
+        {!siteSlug && (
+          <Input
+            label={L('ISP code', 'ISP కోడ్')}
+            required
+            value={slug}
+            onChange={(e) => setSlug(e.target.value.toLowerCase().trim())}
+            helperText={L('Your ISP admin can tell you this.', 'మీ ISP అడ్మిన్‌ను అడగండి.')}
+          />
+        )}
         <Input
           label={L('Mobile number', 'మొబైల్ నంబర్')}
           type="tel"

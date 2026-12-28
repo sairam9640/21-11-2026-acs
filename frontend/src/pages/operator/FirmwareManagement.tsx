@@ -31,7 +31,7 @@ export const FirmwareManagement: React.FC = () => {
   });
   const [isSaving, setIsSaving] = useState(false);
 
-  const [deployModal, setDeployModal] = useState<{ mode: 'single' | 'batch'; firmware: any } | null>(null);
+  const [deployModal, setDeployModal] = useState<{ firmware: any } | null>(null);
   const [targetDeviceId, setTargetDeviceId] = useState('');
   const [isDeploying, setIsDeploying] = useState(false);
   const [regFile, setRegFile] = useState<File | null>(null);
@@ -100,23 +100,11 @@ export const FirmwareManagement: React.FC = () => {
     setIsDeploying(true);
     setFeedback(null);
     try {
-      if (deployModal.mode === 'single') {
-        const res = await api.deployFirmware(targetDeviceId, deployModal.firmware._id);
-        setFeedback({
-          type: res?.success ? 'success' : 'error',
-          text: res?.success
-            ? res.message || 'TR-069 Download RPC queued.'
-            : res?.error || 'Deploy failed.',
-        });
-      } else {
-        const res = await api.batchDeployFirmware(deployModal.firmware._id);
-        setFeedback({
-          type: res?.success ? 'success' : 'error',
-          text: res?.success
-            ? `${res.message} — Deployed: ${res.deployedCount ?? 0}, Skipped: ${res.skippedCount ?? 0}`
-            : res?.error || 'Batch deploy failed.',
-        });
-      }
+      const res = await api.deployFirmware(targetDeviceId, deployModal.firmware._id);
+      setFeedback({
+        type: res?.success ? 'success' : 'error',
+        text: res?.success ? res.message || 'The upgrade was sent to the router.' : res?.error || 'The upgrade could not be sent.',
+      });
       setDeployModal(null);
     } catch (err: any) {
       setFeedback({ type: 'error', text: err.message || 'Firmware deployment failed.' });
@@ -184,17 +172,9 @@ export const FirmwareManagement: React.FC = () => {
             size="sm"
             variant="outline"
             icon={Send}
-            onClick={() => setDeployModal({ mode: 'single', firmware: f })}
+            onClick={() => setDeployModal({ firmware: f })}
           >
             Deploy to ONT
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            icon={Layers}
-            onClick={() => setDeployModal({ mode: 'batch', firmware: f })}
-          >
-            Batch Deploy
           </Button>
         </div>
       ),
@@ -323,7 +303,7 @@ export const FirmwareManagement: React.FC = () => {
       <Modal
         isOpen={Boolean(deployModal)}
         onClose={() => setDeployModal(null)}
-        title={deployModal?.mode === 'batch' ? 'Confirm Batch Firmware Rollout' : 'Confirm Single-ONT Firmware Upgrade'}
+        title={'Upgrade one router'}
         subtitle={
           deployModal
             ? `${deployModal.firmware.vendor} ${deployModal.firmware.modelName} → ${deployModal.firmware.targetVersion}`
@@ -334,11 +314,11 @@ export const FirmwareManagement: React.FC = () => {
           <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-700 flex items-start space-x-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              Pre-flight safety checks verify optical stability and online status. ONTs with optical LOS (&lt; -27 dBm) are automatically skipped.
+              The router restarts and is offline for a few minutes. A router that is offline or has a weak fibre signal is refused.
             </span>
           </div>
 
-          {deployModal?.mode === 'single' && (
+          {deployModal && (
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Select Target ONT</label>
               <select
@@ -363,7 +343,7 @@ export const FirmwareManagement: React.FC = () => {
               size="sm"
               variant="primary"
               isLoading={isDeploying}
-              disabled={deployModal?.mode === 'single' && !targetDeviceId}
+              disabled={!targetDeviceId}
               onClick={handleConfirmDeploy}
             >
               Send upgrade

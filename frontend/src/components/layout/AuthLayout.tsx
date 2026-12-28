@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Zap } from 'lucide-react';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { BrandMark, useBrand } from '../../context/BrandContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
 
 const PORTALS = [
@@ -20,14 +21,15 @@ export const AuthLayout: React.FC<{
   children: React.ReactNode;
 }> = ({ portal, title, subtitle, error, notice, children }) => {
   const { lang, setLang } = useLanguage();
+  const { brand, ownSite, ready } = useBrand();
+  // On an operator's own web address the pages of the platform are not offered
+  const portals = PORTALS.filter((p) => p.to !== portal && !(ownSite && p.to === '/superadmin/login') && !(ownSite === 'operator' && p.to === '/company/login'));
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 font-sans text-slate-900">
       <header className="flex h-16 items-center justify-between px-4 sm:px-8">
         <Link to="/" className="flex items-center gap-2.5 font-semibold">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">
-            <Zap className="h-4 w-4" />
-          </span>
-          AI ISP OS
+          <BrandMark className="h-8 w-8" />
+          {brand?.name || (ready ? 'AI ISP OS' : '')}
         </Link>
         <button
           type="button"
@@ -58,7 +60,7 @@ export const AuthLayout: React.FC<{
             <div className="mt-6">{children}</div>
           </div>
           <nav className="mt-6 flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm text-slate-500">
-            {PORTALS.filter((p) => p.to !== portal).map((p) => (
+            {portals.map((p) => (
               <Link key={p.to} to={p.to} className="hover:text-brand-600">
                 {lang === 'te' ? p.te : p.en}
               </Link>

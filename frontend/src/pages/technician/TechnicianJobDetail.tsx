@@ -4,15 +4,7 @@ import {
   Wrench,
   CheckSquare,
   Square,
-  Camera,
   Signal,
-  CheckCircle2,
-  AlertTriangle,
-  User,
-  MapPin,
-  Bot,
-  ArrowLeft,
-  FileSignature,
 } from 'lucide-react';
 import { MobileShell } from '../../components/layout/MobileShell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
@@ -21,6 +13,7 @@ import { Button, Input } from '../../components/ui/Button.js';
 import { toast } from '../../components/ui/Feedback.js';
 import { jobState, jobTone } from '../../utils/names.js';
 import { ProblemCheck } from '../../components/device/ProblemCheck.js';
+import { JobPhotos } from '../../components/field/JobPhotos.js';
 import { api } from '../../services/api.js';
 
 export const TechnicianJobDetail: React.FC = () => {
@@ -30,6 +23,7 @@ export const TechnicianJobDetail: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [measuredPower, setMeasuredPower] = useState('');
   const [techNotes, setTechNotes] = useState('');
+  const [photos, setPhotos] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const navigate = useNavigate();
@@ -86,6 +80,7 @@ export const TechnicianJobDetail: React.FC = () => {
     setIsSubmitting(true);
     const res = await api.completeTechnicianJob(id, {
       technicianNotes: techNotes.trim(),
+      ...(photos.length ? { photoUrls: photos } : {}),
     });
     setIsSubmitting(false);
 
@@ -196,7 +191,7 @@ export const TechnicianJobDetail: React.FC = () => {
             {/* Closure Evidence & Signature */}
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
               <h3 className="text-xs font-semibold text-slate-800 flex items-center space-x-2">
-                <Camera className="w-4 h-4 text-brand-600" />
+                <Wrench className="w-4 h-4 text-brand-600" />
                 <span>Work notes</span>
               </h3>
 
@@ -209,6 +204,8 @@ export const TechnicianJobDetail: React.FC = () => {
                   onChange={(e) => setTechNotes(e.target.value)}
                 />
               </div>
+
+              <JobPhotos photos={photos} onChange={setPhotos} />
 
               <Button
                 variant="primary"

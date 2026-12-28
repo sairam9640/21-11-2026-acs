@@ -530,7 +530,7 @@ snmpRouter.get('/targets/:id/onu-fleet', async (req: AuthenticatedRequest, res: 
         .select('_id serialNumber macAddress status opticalStatus currentRxPowerDbm currentTxPowerDbm ponPort oltName customerId')
         .lean(),
       Customer.find({ tenantId })
-        .select('_id fullName phone accountNumber address fiberDropInfo gpsCoordinates')
+        .select('_id fullName phone accountNumber address fiberDropInfo')
         .lean(),
     ]);
 
@@ -636,8 +636,8 @@ snmpRouter.get('/targets/:id/onu-fleet', async (req: AuthenticatedRequest, res: 
           fatBoxName: placeOnMap(matchedCust)?.box || null,
           splitterName: placeOnMap(matchedCust)?.splitter || null,
           fiberCoreColor: placeOnMap(matchedCust)?.colour || null,
-          gpsLat: matchedCust?.gpsCoordinates?.lat ?? null,
-          gpsLng: matchedCust?.gpsCoordinates?.lng ?? null,
+          gpsLat: matchedCust?.address?.coordinates?.lat || null,
+          gpsLng: matchedCust?.address?.coordinates?.lng || null,
         };
       })
       .sort((a, b) => {

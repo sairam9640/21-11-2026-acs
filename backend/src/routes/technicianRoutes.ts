@@ -41,6 +41,7 @@ technicianRouter.get('/jobs', async (req: AuthenticatedRequest, res: Response) =
     }
 
     const jobs = await TechnicianJob.find(query)
+      .select('-evidence.photoUrls')
       .populate('customerId', 'fullName phone address servicePlan')
       .sort({ priority: -1, scheduledDate: 1 });
 
@@ -155,8 +156,16 @@ technicianRouter.post('/jobs/:id/complete', async (req: AuthenticatedRequest, re
     if (job.status === 'completed' || job.status === 'cancelled') {
       return res.status(409).json({ success: false, error: `This job is already ${job.status}.` });
     }
+    const photos = (Array.isArray(photoUrls) ? photoUrls.map(String) : []).slice(0, 6);
+    if (photos.some((p) => !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) || p.length > 700_000)) {
+      return res.status(400).json({ success: false, error: 'These photos cannot be used. Take them again.' });
+    }
+    const rules: any = await Tenant.findById(job.tenantId).select('technicianRules').lean();
+    if (rules?.technicianRules?.photoToClose && !photos.length && !job.evidence.photoUrls?.length) {
+      return res.status(422).json({ success: false, code: 'PHOTO_NEEDED', error: 'Add a photo of the finished work before closing the job.' });
+    }
     job.evidence.technicianNotes = technicianNotes;
-    if (Array.isArray(photoUrls)) job.evidence.photoUrls = photoUrls.map(String);
+    if (photos.length) job.evidence.photoUrls = photos;
     if (customerSignatureUrl) job.evidence.customerSignatureUrl = String(customerSignatureUrl);
     job.status = 'completed';
     job.completedAt = new Date();

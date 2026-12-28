@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CompanyAdmins } from '../../components/company/CompanyAdmins.js';
 import { CompanyTotals, OperatorTable } from '../../components/company/OperatorTable.js';
+import { BrandFields, BrandSettings } from '../../components/settings/BrandSettings.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { rupees } from '../../components/billing/BillsAndPayments.js';
 import { Badge } from '../../components/ui/Badge.js';
@@ -11,7 +12,7 @@ import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { useLanguage } from '../../context/LanguageContext.js';
 import { api } from '../../services/api.js';
 
-const NEW = { name: '', city: '', gstin: '', contactName: '', contactPhone: '', contactEmail: '', password: '', operators: '0', customers: '0', devices: '0', monthlyFee: '0' };
+const NEW = { name: '', city: '', gstin: '', contactName: '', contactPhone: '', contactEmail: '', password: '', brand: {}, operators: '0', customers: '0', devices: '0', monthlyFee: '0' };
 
 /** Platform owner: every company, with its operators and logins. */
 export const Companies: React.FC = () => {
@@ -54,7 +55,7 @@ export const Companies: React.FC = () => {
     const contact = { name: form.contactName, phone: form.contactPhone, email: form.contactEmail };
     const body = {
       name: form.name, city: form.city, gstin: form.gstin, contact, monthlyFee: form.monthlyFee, limits: { operators: form.operators, customers: form.customers, devices: form.devices },
-      ...(form._id ? {} : { admin: { fullName: form.contactName, phone: form.contactPhone, email: form.contactEmail, password: form.password || undefined } }),
+      ...(form._id ? {} : { brand: form.brand, admin: { fullName: form.contactName, phone: form.contactPhone, email: form.contactEmail, password: form.password || undefined } }),
     };
     const res: any = form._id ? await api.companies(`/${form._id}`, body, 'PUT') : await api.companies('', body);
     setBusy(false);
@@ -137,6 +138,7 @@ export const Companies: React.FC = () => {
                 </div>
               )}
             </section>
+            <BrandSettings path={`/superadmin/companies/${c._id}/brand`} />
             <section className="max-w-2xl">
               <h2 className="mb-3 text-base font-semibold">{tt('Company admins', 'కంపెనీ అడ్మిన్లు')}</h2>
               <CompanyAdmins admins={open.admins} save={(p) => api.companies(`/${c._id}/admins`, p)} onSaved={() => show(c._id)} />
@@ -164,6 +166,7 @@ export const Companies: React.FC = () => {
               {field('devices', tt('Routers', 'రూటర్లు'), { type: 'number', min: 0 })}
               {field('monthlyFee', tt('Monthly fee to you (₹)', 'మీకు నెలవారీ ఫీజు (₹)'), { type: 'number', min: 0 })}
             </div>
+            {!form._id && <BrandFields value={form.brand} onChange={(brand) => setForm({ ...form, brand })} />}
             {formError && <p role="alert" className="text-sm text-rose-700">{formError}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setForm(null)}>{tt('Close', 'మూసేయండి')}</Button>

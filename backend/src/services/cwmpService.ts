@@ -1,3 +1,6 @@
+import { clientCounts, connectedNow } from '../utils/clientCounts.js';
+import { ClientBlock } from './clientBlock.js';
+import { UsageHistory } from './usageHistory.js';
 import { BLOCK_NOT_POSSIBLE } from './deviceManagementService.js';
 import { opticalLevels, opticalStatusOf } from './opticalLevels.js';
 import { Device, IDevice, IRxPowerRecord, IConnectedClient } from '../models/Device.js';
@@ -9,7 +12,6 @@ import { CwmpVendorProfiles, CpeVendor } from './cwmpVendorProfiles.js';
 import { CwmpXmlParser, escapeXml } from './cwmpXmlParser.js';
 import { Tr069Spec, TR069_EVENT_CODES } from './tr069Spec.js';
 import { RedisService } from './redisService.js';
-import { ZtpService } from './ztpService.js';
 import { MetricsService } from './metricsService.js';
 import { buildPrimaryCwmpUrls, resolveTenantCwmpCredentials } from '../utils/cwmpCredentials.js';
 
@@ -98,8 +100,10 @@ export interface ActiveSessionContext {
   clientIp: string;
   tenantId: string;
   tenantSlug: string;
-  stage: 'INFORM_ACKED' | 'MISMATCH_BLOCKED' | 'GPN_SENT' | 'WAN_SLOT_GPN_SENT' | 'BASELINE_SENT' | 'OPTICAL_SENT' | 'HOST_SUBTREE_GPV_SENT' | 'HOST_SUBTREE_HOSTS_ONLY_SENT' | 'ADD_OBJECT_SENT' | 'SPV_SENT' | 'SPA_SENT' | 'CUSTOM_RPC_SENT' | 'VERIFICATION_GPV_SENT' | 'DIAGNOSTIC_SENT' | 'DIAGNOSTIC_RESULT_GPV_SENT' | 'SETTINGS_READ_SENT' | 'AUTO_MGMT_SPV_SENT' | 'AUTO_MGMT_PERIODIC_ONLY_SENT' | 'COMPLETED';
+  stage: 'INFORM_ACKED' | 'MISMATCH_BLOCKED' | 'GPN_SENT' | 'WAN_SLOT_GPN_SENT' | 'BASELINE_SENT' | 'OPTICAL_SENT' | 'HOST_SUBTREE_GPV_SENT' | 'HOST_SUBTREE_HOSTS_ONLY_SENT' | 'ADD_OBJECT_SENT' | 'ROW_ADD_SENT' | 'SPV_SENT' | 'SPA_SENT' | 'CUSTOM_RPC_SENT' | 'VERIFICATION_GPV_SENT' | 'DIAGNOSTIC_SENT' | 'DIAGNOSTIC_RESULT_GPV_SENT' | 'SETTINGS_READ_SENT' | 'AUTO_MGMT_SPV_SENT' | 'AUTO_MGMT_PERIODIC_ONLY_SENT' | 'COMPLETED';
   activeOpticalCandidate?: string;
+  /** Both families of setting names were asked for in this connection */
+  otherRootTried?: boolean;
   supportedOpticalPath?: string;
   lastQueriedPaths?: string[];
   dynamicHostsSynced?: boolean;
@@ -275,6 +279,13 @@ export class CwmpService {
    * Builds non-disruptive ManagementServer SetParameterValues RPC to auto-configure
    * PeriodicInformEnable=true, PeriodicInformInterval=300s, and server-managed ConnectionRequest credentials.
    */
+  /** What the router itself reported decides which family of names it uses, not its brand. */
+  private static treeRootOf(session: any, device: any): 'Device.' | 'InternetGatewayDevice.' {
+    const keys = Object.keys(device?.rawParameters || {});
+    if (keys.some((k) => k.startsWith('InternetGatewayDevice.'))) return 'InternetGatewayDevice.';
+    return session?.vendor === 'TR181_STANDARD' || keys.some((k) => k.startsWith('Device.')) ? 'Device.' : 'InternetGatewayDevice.';
+  }
+
   private static buildAutoManagementBaselineSpv(
     device: any,
     session: ActiveSessionContext,
@@ -622,7 +633,7 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
     // 3. Priority 3: ALL Wi-Fi Interfaces (prioritize primary instances 1, 2, 3, 5 first so dual-band radios are always included)
     const allWifiParams = names
       .filter((n) =>
-        /(?:LANDevice\.\d+\.WLANConfiguration\.\d+\.(?:SSID|Enable|Status|Channel|Standard|OperatingStandards|OperatingChannelBandwidth|X_CT[-_]COM_ChannelWidth|X_HW_ChannelWidth|ChannelWidth|PossibleChannels|BeaconType|TotalAssociations|X_TP_Band|X_RFBand|RFBand|Band|X_CT[-_]COM_RFBand|X_HW_RFBand|X_ZTE[-_]COM_RFBand|X_ALU_COM_RFBand|X_SYROTECH_Band|X_REALTEK_Band|X_ZTE[-_]COM_Band|X_BROADCOM_COM_Band|X_GENEXIS_Band|X_HW_WorkMode|OperatingFrequencyBand|SupportedFrequencyBands|PreSharedKey\.\d+\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|WPA\.PreSharedKey|WPAKey|WPAPsk|SharedKey)|Device\.WiFi\.(?:SSID|Radio|AccessPoint)\.\d+\.(?:SSID|Channel|Enable|Status|LowerLayers|SSIDReference|OperatingFrequencyBand|SupportedFrequencyBands|OperatingStandards|OperatingChannelBandwidth|PossibleChannels|AssociatedDeviceNumberOfEntries|Security\.ModeEnabled|Security\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)))$/i.test(n) &&
+        /(?:LANDevice\.\d+\.WLANConfiguration\.\d+\.(?:SSID|BSSID|Enable|Status|Channel|AutoChannelEnable|Standard|OperatingStandards|OperatingChannelBandwidth|X_CT[-_]COM_ChannelWidth|X_HW_ChannelWidth|ChannelWidth|PossibleChannels|BeaconType|TotalAssociations|X_TP_Band|X_RFBand|RFBand|Band|X_CT[-_]COM_RFBand|X_HW_RFBand|X_ZTE[-_]COM_RFBand|X_ALU_COM_RFBand|X_SYROTECH_Band|X_REALTEK_Band|X_ZTE[-_]COM_Band|X_BROADCOM_COM_Band|X_GENEXIS_Band|X_HW_WorkMode|OperatingFrequencyBand|SupportedFrequencyBands|PreSharedKey\.\d+\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|WPA\.PreSharedKey|WPAKey|WPAPsk|SharedKey)|Device\.WiFi\.(?:SSID|Radio|AccessPoint)\.\d+\.(?:SSID|BSSID|Channel|AutoChannelEnable|Enable|Status|LowerLayers|SSIDReference|OperatingFrequencyBand|SupportedFrequencyBands|OperatingStandards|OperatingChannelBandwidth|PossibleChannels|AssociatedDeviceNumberOfEntries|Security\.ModeEnabled|Security\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)))$/i.test(n) &&
         !n.endsWith('.')
       )
       .sort((a, b) => {
@@ -652,6 +663,11 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
       !n.endsWith('.')
     );
     for (const hp of hostParams) pushConfirmed(hp, maxBatchSize);
+    // 6. Byte counters, for the data-use graph
+    const counters = names.filter((n) =>
+      /(?:WAN(?:PPP|IP)Connection\.\d+\.Stats\.(?:Ethernet)?Bytes(?:Received|Sent)|Device\.PPP\.Interface\.\d+\.(?:LastChange|Stats\.Bytes(?:Received|Sent))|AssociatedDevice\.\d+\.(?:Stats\.)?(?:X_[\w-]+_)?(?:Total)?Bytes(?:Received|Sent)|Device\.Hosts\.AccessControl\.\d+\.(?:PhysAddress|AccessPolicy|Enable))$/.test(n)
+    );
+    for (const c of counters.slice(0, 80)) pushConfirmed(c, maxBatchSize + 80);
 
     return { paths: confirmedParams, opticalRxCandidates, opticalTxCandidates, opticalCompanionCandidates };
   }
@@ -1325,7 +1341,7 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
 
     if (connectedClients.length > 0) {
       data.connectedClients = connectedClients as any;
-      data.lanHostCount = Math.max(data.lanHostCount || 0, connectedClients.length);
+      data.lanHostCount = connectedNow(connectedClients).length;
     }
 
     return data;
@@ -2018,15 +2034,11 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
         if (informClients.length > 0) {
           device.connectedClients = informClients as any;
           device.markModified('connectedClients');
-          device.wifiClients24 = informClients.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length;
-          device.wifiClients5 = informClients.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length;
-          device.lanClients = informClients.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length;
-          device.totalClientsConnected = informClients.length;
-          device.lanHostCount = Math.max(informData.lanHostCount || 0, informClients.length);
+          Object.assign(device, clientCounts(informClients));
         } else if (informData.connectedClients && informData.connectedClients.length > 0) {
           device.connectedClients = informData.connectedClients;
           device.markModified('connectedClients');
-          device.lanHostCount = informData.connectedClients.length;
+          Object.assign(device, clientCounts(informData.connectedClients));
         }
 
         // Process Continuous Optical Telemetry, Deduplication, History (20 Limit), and Critical/Recovery Alerts
@@ -2165,11 +2177,7 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
 
         if (initialClients.length > 0) {
           deviceData.connectedClients = initialClients;
-          deviceData.wifiClients24 = initialClients.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length;
-          deviceData.wifiClients5 = initialClients.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length;
-          deviceData.lanClients = initialClients.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length;
-          deviceData.totalClientsConnected = initialClients.length;
-          deviceData.lanHostCount = Math.max(informData.lanHostCount || 0, initialClients.length);
+          Object.assign(deviceData, clientCounts(initialClients));
         }
 
         if (rxPower !== undefined) deviceData.currentRxPowerDbm = rxPower;
@@ -2177,7 +2185,7 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
         if (informData.opticalBiasCurrent !== undefined) deviceData.biasCurrentMa = informData.opticalBiasCurrent;
         if (informData.opticalVoltage !== undefined) deviceData.opticalVoltageV = informData.opticalVoltage;
         if (informData.temperatureC !== undefined) deviceData.temperatureC = informData.temperatureC;
-        if (informData.lanHostCount !== undefined) deviceData.lanHostCount = informData.lanHostCount;
+        if (informData.lanHostCount !== undefined && !initialClients.length) deviceData.lanHostCount = informData.lanHostCount;
 
         let newDevice: any;
         try {
@@ -2659,7 +2667,7 @@ ${stringElements}
             const diagParams = (pendingCmd as any).parameters || {};
             const diagType = normalizeRouterTest(diagParams.diagnosticType || diagParams.type);
             const raw = (dev.rawParameters || {}) as Record<string, any>;
-            const root = diagType ? diagnosticRoot(diagType, Object.keys(raw)) : '';
+            const root = diagType ? diagParams.useRoot || diagnosticRoot(diagType, Object.keys(raw)) : '';
             const request = diagType ? buildDiagnosticRequest(diagType, root, diagParams, raw) : { error: 'Routers cannot run this kind of test.' };
             if ('error' in request) {
               pendingCmd.status = 'failed';
@@ -2830,7 +2838,23 @@ ${stringElements}
           }
 
           // Left in the queue by an older version: sending it would shut out every device in the house
-          if (cmdAction === 'BLOCK_CLIENT') {
+          if (cmdAction === 'BLOCK_CLIENT' && (pendingCmd as any).parameters?.addRow) {
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            await pendingCmd.save();
+            session.stage = 'ROW_ADD_SENT';
+            return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${sessionNs}">
+  <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">18</cwmp:ID></soapenv:Header>
+  <soapenv:Body>
+    <cwmp:AddObject>
+      <ObjectName>${escapeXml((pendingCmd as any).parameters.addRow)}</ObjectName>
+      <ParameterKey>${pendingCmd._id}</ParameterKey>
+    </cwmp:AddObject>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+          }
+          if (cmdAction === 'BLOCK_CLIENT' && !(pendingCmd as any).parameters?.tr069ParamValues?.length) {
             pendingCmd.status = 'failed';
             pendingCmd.completedAt = new Date();
             pendingCmd.errorMessage = BLOCK_NOT_POSSIBLE;
@@ -3288,7 +3312,7 @@ RPC sent: SetParameterValues
       if (!hasCompletedDiscovery && session.stage !== 'GPN_SENT' && (Date.now() - lastGpnTs) >= 120_000) {
         session.stage = 'GPN_SENT';
         this.recentGpnAt.set(session.serialNumber, Date.now());
-        const rootPath = session.vendor === 'TR181_STANDARD' ? 'Device.' : 'InternetGatewayDevice.';
+        const rootPath = this.treeRootOf(session, dev);
         const gpnXml = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID></soapenv:Header>
@@ -4047,6 +4071,13 @@ ${stringElements}
         timestamp: new Date(),
       }).catch(() => {});
 
+      if (session?.stage === 'ROW_ADD_SENT') {
+        const instance = xml.match(/<InstanceNumber>\s*(\d+)\s*<\/InstanceNumber>/i)?.[1];
+        if (instance) await ClientBlock.rowAdded(device, instance);
+        else await ClientBlock.rowRefused(device, 9002);
+        session.stage = 'INFORM_ACKED';
+        return this.checkPendingRpcOrPoll(clientIp, session.sessionId, undefined, undefined, connectionKey);
+      }
       // Locate the in-flight command that triggered AddObject
       const pendingCmd = await DeviceCommand.findOne({ 
         deviceId: device._id, 
@@ -4691,6 +4722,16 @@ ${notifyParams.map((p) => `        <SetParameterAttributesStruct>
         session.stage = 'COMPLETED';
         return null;
       }
+      if (session?.stage === 'ROW_ADD_SENT') {
+        await ClientBlock.rowRefused(device, fault.faultCode);
+        session.stage = 'COMPLETED';
+        return null;
+      }
+      if (session?.stage === 'DIAGNOSTIC_SENT') {
+        await RouterDiagnostics.refused(device, fault.faultCode, detailedErrorMsg);
+        session.stage = 'COMPLETED';
+        return null;
+      }
       if (session?.stage === 'DIAGNOSTIC_RESULT_GPV_SENT') {
         await RouterDiagnostics.resultRefused(device._id, detailedErrorMsg);
         session.stage = 'COMPLETED';
@@ -4836,12 +4877,25 @@ Timestamp: ${new Date().toISOString()}
         console.warn(
           `[CWMP ACS] Baseline GPV batch (ID: ${incomingCwmpId}) rejected with Fault ${fault.faultCode} on ${session?.serialNumber || device.serialNumber} (${session?.modelName || device.modelName}). Dispatching GPN discovery fallback.`
         );
-        if (session) session.stage = 'GPN_SENT';
+        // The list of names itself was refused: try the other family of names once, then leave the router alone.
+        // Asking for the same thing again would go on for as long as the router answers.
+        const listRefused = session?.stage === 'GPN_SENT';
+        if (listRefused && session?.otherRootTried) {
+          session.stage = 'COMPLETED';
+          device.lastParameterSyncStatus = `FAULT_${fault.faultCode}`;
+          await this.saveDeviceResilient(device);
+          await this.clearConnectionSession(connectionKey).catch(() => {});
+          return null;
+        }
+        if (session) {
+          session.stage = 'GPN_SENT';
+          if (listRefused) session.otherRootTried = true;
+        }
         device.lastParameterSyncStatus = `FAULT_${fault.faultCode}_DISCOVERY_FALLBACK`;
         await this.saveDeviceResilient(device);
 
-        const isTr181 = session?.vendor === 'TR181_STANDARD';
-        const gpnRoot = isTr181 ? 'Device.' : 'InternetGatewayDevice.';
+        const usual = this.treeRootOf(session, device);
+        const gpnRoot = !listRefused ? usual : usual === 'Device.' ? 'InternetGatewayDevice.' : 'Device.';
         const gpnXml = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID></soapenv:Header>
@@ -5835,12 +5889,9 @@ ${hostsOnlyElements}
     if (parsedClients.length > 0 || explicitHostCount !== undefined) {
       device.connectedClients = parsedClients as any;
       device.markModified('connectedClients');
-      device.wifiClients24 = parsedClients.filter((c) => c.connected && (c.band === '2.4GHz' || c.interfaceType === '2.4GHz')).length;
-      device.wifiClients5 = parsedClients.filter((c) => c.connected && (c.band === '5GHz' || c.interfaceType === '5GHz')).length;
-      device.lanClients = parsedClients.filter((c) => c.connected && (c.band === 'Ethernet' || c.interfaceType === 'Ethernet')).length;
-      const liveConnectedCount = parsedClients.filter((c) => c.connected).length;
-      device.totalClientsConnected = explicitHostCount !== undefined ? Math.max(explicitHostCount, liveConnectedCount) : liveConnectedCount;
-      device.lanHostCount = explicitHostCount !== undefined ? explicitHostCount : liveConnectedCount;
+      Object.assign(device, clientCounts(parsedClients));
+      // Until the list itself has been read, the router's own number is all there is
+      if (!parsedClients.length && explicitHostCount !== undefined) device.lanHostCount = explicitHostCount;
     }
 
     // If CPE reports HostNumberOfEntries > max cached Hosts.Host.<N>.* index, queue newly added Host table rows automatically
@@ -5903,28 +5954,7 @@ ${hostsOnlyElements}
 
     // Results of tests the router ran
     await RouterDiagnostics.collect(device, pMap);
-
-    const neighborResultKeys = Object.keys(mergedRawForBand).filter((k) => /NeighboringWiFiDiagnostic\.Result\.(\d+)\./i.test(k));
-    if (neighborResultKeys.length > 0) {
-      const nbIndices = Array.from(new Set(neighborResultKeys.map((k) => {
-        const m = k.match(/NeighboringWiFiDiagnostic\.Result\.(\d+)\./i);
-        return m ? parseInt(m[1], 10) : null;
-      }).filter((v): v is number => v !== null))).sort((a, b) => a - b);
-      const realNeighbors = nbIndices.map((nIdx) => {
-        const pfx = neighborResultKeys.find((k) => k.includes(`Result.${nIdx}.`))?.replace(/Result\.\d+\..*$/, `Result.${nIdx}.`) || '';
-        const ssid = String(mergedRawForBand[`${pfx}SSID`] || '').trim();
-        const bssid = String(mergedRawForBand[`${pfx}BSSID`] || '').trim();
-        const chan = Number(mergedRawForBand[`${pfx}Channel`] || 0);
-        const rssi = Number(mergedRawForBand[`${pfx}SignalStrength`] ?? NaN);
-        const band = String(mergedRawForBand[`${pfx}OperatingFrequencyBand`] || (chan >= 36 ? '5.0 GHz' : '2.4 GHz'));
-        const bw = Number(String(mergedRawForBand[`${pfx}OperatingChannelBandwidth`] || '20').replace(/[^\d]/g, '')) || 20;
-        const sec = String(mergedRawForBand[`${pfx}SecurityModeEnabled`] || '');
-        return ssid ? { channel: chan, ssid, bssid, band, widthMhz: bw, rssiDbm: Number.isFinite(rssi) ? rssi : null, security: sec || null, isOwnNetwork: false } : null;
-      }).filter(Boolean);
-      if (realNeighbors.length > 0) {
-        (device as any).neighborWiFiSurvey = realNeighbors;
-      }
-    }
+    await UsageHistory.fromRouter(device, Object.fromEntries(pMap)).catch((error: any) => console.error('[Data use]', error.message));
 
     device.lastParameterSyncStatus = 'PARTIAL_SUCCESS';
 

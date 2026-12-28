@@ -1182,7 +1182,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                                     </div>
                                     <div className="mt-1 text-2xs text-brand-400 font-medium">
                                       {p.totalOnuCount !== undefined
-                                        ? `ONUs: ${p.activeOnuCount ?? 0}/${p.totalOnuCount} Up`
+                                        ? `${p.activeOnuCount ?? 0} online, ${Math.max(0, p.totalOnuCount - (p.activeOnuCount ?? 0))} offline`
                                         : p.operStatus.toUpperCase()}
                                     </div>
                                   </button>

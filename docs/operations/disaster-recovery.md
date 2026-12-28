@@ -9,6 +9,15 @@ Two things a backup does **not** contain, so keep them somewhere outside the ser
    OLT, PPPoE and Wi-Fi passwords in a backup cannot be read.
 2. A copy of `./backups` itself. If the server's disk fails, copies on that disk go with it.
 
+## Keep the copies in a second place
+
+- **Cloud or another server:** Super admin → System health → "Copy to a cloud or another server". Works with any
+  S3 store (Backblaze B2, Wasabi, AWS S3, Cloudflare R2, MinIO). The newest daily copy is sent within half an hour.
+- **Another disk or a mounted folder:** set `BACKUP_SECOND_PATH` in `.env`, create an empty file `.acs-backup` in
+  that folder (it proves that the disk is really connected), then `docker compose up -d mongodb-backup`.
+
+To use a copy from the cloud, download it from the store's website into `./backups` and follow "Put a copy back".
+
 ## Make a copy now
 
     docker compose run --rm --no-deps mongodb-backup once

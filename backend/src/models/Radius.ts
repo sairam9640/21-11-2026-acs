@@ -46,6 +46,8 @@ export interface IRadiusSession extends Document {
   username: string;
   customerId?: Types.ObjectId;
   mode: RadiusMode;
+  /** Speed the line was started with, "down x up" in Mbps */
+  speed?: string;
   ip?: string;
   mac?: string;
   startedAt: Date;
@@ -64,6 +66,7 @@ const SessionSchema = new Schema<IRadiusSession>({
   username: { type: String, required: true },
   customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
   mode: { type: String, enum: ['full', 'limited'], default: 'full' },
+  speed: { type: String },
   ip: { type: String },
   mac: { type: String },
   startedAt: { type: Date, required: true },

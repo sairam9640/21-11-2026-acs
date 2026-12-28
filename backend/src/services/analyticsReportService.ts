@@ -138,7 +138,7 @@ export class AnalyticsReportService {
     const tId = new Types.ObjectId(tenantId);
     const technicians = await User.find({ tenantId: tId, role: 'technician' }).select('fullName email phone');
 
-    const jobs = await TechnicianJob.find({ tenantId: tId });
+    const jobs = await TechnicianJob.find({ tenantId: tId }).select('-evidence.photoUrls');
 
     return technicians.map((tech) => {
       const techJobs = jobs.filter((j) => String(j.technicianUserId) === String(tech._id));

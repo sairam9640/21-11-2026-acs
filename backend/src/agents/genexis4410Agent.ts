@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import http from 'http';
 import https from 'https';
 import { CwmpVendorProfiles } from '../services/cwmpVendorProfiles.js';
@@ -44,6 +45,9 @@ export interface Genexis4410State {
 }
 
 export class Genexis4410Agent {
+  /** Made up at each start; this simulated router belongs to nobody */
+  static readonly wifiKey = `wifi-${crypto.randomBytes(5).toString('hex')}`;
+  static readonly lineKey = `line-${crypto.randomBytes(5).toString('hex')}`;
   public state: Genexis4410State;
   public acsUrl: string;
   public cwmpSessionId: string = '';
@@ -65,19 +69,19 @@ export class Genexis4410Agent {
       // Virtual CPE Simulator state for automated Vitest suites (not used in production)
       wifi24: {
         ssid: 'Genexis_GX4410_2.4G',
-        key: 'Genexis@Pass2026',
+        key: Genexis4410Agent.wifiKey,
         channel: 6,
         enabled: true,
       },
       wifi5g: {
         ssid: 'Genexis_GX4410_5G',
-        key: 'Genexis@Pass5G2026',
+        key: Genexis4410Agent.wifiKey,
         channel: 44,
         enabled: true,
       },
       wanPppoe: {
         username: 'gx4410_user@isp.in',
-        password: 'PppoePassword#99',
+        password: Genexis4410Agent.lineKey,
         ipAddress: '103.14.77.102',
         status: 'Connected',
         vlanId: 100,

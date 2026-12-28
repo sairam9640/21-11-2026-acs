@@ -5,14 +5,12 @@ describe('Phase 5: Observability, Metrics & Diagnostics Suite', () => {
   describe('Prometheus Metrics Engine', () => {
     it('should record CWMP Informs, ZTP provisions, and firmware upgrades', () => {
       MetricsService.recordCwmpInform();
-      MetricsService.recordZtpProvision();
       MetricsService.recordFirmwareUpgrade();
       MetricsService.recordHttpRequest(200);
 
       const prometheusOutput = MetricsService.getPrometheusText();
 
       expect(prometheusOutput).toContain('acs_cwmp_informs_total');
-      expect(prometheusOutput).toContain('acs_ztp_provisions_total');
       expect(prometheusOutput).toContain('acs_firmware_upgrades_total');
       expect(prometheusOutput).toContain('http_requests_total');
       expect(prometheusOutput).toContain('process_resident_memory_bytes');

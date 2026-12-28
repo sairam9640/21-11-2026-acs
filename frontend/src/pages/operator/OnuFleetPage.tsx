@@ -633,6 +633,8 @@ export const OnuFleetPage: React.FC = () => {
                       className={`text-left p-3 rounded-xl border transition ${
                         active
                           ? 'bg-brand-50 border-brand-600 shadow-2xs'
+                          : p.totalOnuCount >= 3 && p.activeOnuCount * 2 < p.totalOnuCount
+                          ? 'bg-rose-50 border-rose-300 hover:bg-rose-100'
                           : 'bg-white border-slate-200 hover:bg-slate-50'
                       }`}
                     >
@@ -647,6 +649,7 @@ export const OnuFleetPage: React.FC = () => {
                       <div className="mt-1.5 flex items-center justify-between text-xs text-slate-600">
                         <span className="font-semibold text-emerald-700">
                           {p.activeOnuCount} / {p.totalOnuCount} ONUs
+                          {p.totalOnuCount > p.activeOnuCount && <span className="ml-1.5 text-rose-700">{p.totalOnuCount - p.activeOnuCount} offline</span>}
                         </span>
                         <span className="font-mono">
                           ↓{p.rxMbps.toFixed(1)} ↑{p.txMbps.toFixed(1)} Mbps

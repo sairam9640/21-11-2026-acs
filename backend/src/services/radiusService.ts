@@ -1,3 +1,4 @@
+import { UsageHistory } from './usageHistory.js';
 import crypto from 'crypto';
 import dgram from 'dgram';
 import { Types } from 'mongoose';
@@ -57,6 +58,12 @@ const passwordsOf = (customer: any): string[] => {
   const decoded = Buffer.from(stored, 'base64').toString('utf8');
   const wasBase64 = /^[\x20-\x7e]+$/.test(decoded) && Buffer.from(decoded).toString('base64').replace(/=+$/, '') === stored.replace(/=+$/, '');
   return wasBase64 ? [stored, decoded] : [stored];
+};
+
+/** "down x up" in Mbps */
+const speedOf = (customer: any): string => {
+  const down = Number(customer.servicePlan?.downloadSpeedMbps) || 0;
+  return `${down}x${Number(customer.servicePlan?.uploadSpeedMbps) || down}`;
 };
 
 const ipText = (value?: Buffer) => (value?.length === 4 ? Array.from(value).join('.') : undefined);
@@ -189,12 +196,11 @@ export class RadiusService {
     const verdict = verdictFor(customer, settings);
     if (verdict.mode === 'refused') return refuse(verdict.reason!, customer._id);
 
-    const out: Out[] = [...proof, [ATTR.CLASS, verdict.mode], [ATTR.ACCT_INTERIM_INTERVAL, INTERIM_SECONDS]];
+    const out: Out[] = [...proof, [ATTR.CLASS, verdict.mode === 'full' ? `full:${speedOf(customer)}` : verdict.mode], [ATTR.ACCT_INTERIM_INTERVAL, INTERIM_SECONDS]];
     if (verdict.mode === 'limited') {
       out.push(vendorOut(VENDOR.MIKROTIK, 8, `${settings.limitKbps}k/${settings.limitKbps}k`), vendorOut(VENDOR.MIKROTIK, 19, ADDRESS_LIST));
     } else {
-      const down = Number(customer.servicePlan?.downloadSpeedMbps) || 0;
-      const up = Number(customer.servicePlan?.uploadSpeedMbps) || down;
+      const [down, up] = speedOf(customer).split('x').map(Number);
       // MikroTik counts from its own side: what it receives is the customer's upload
       if (down > 0) out.push(vendorOut(VENDOR.MIKROTIK, 8, `${Math.round(up * 1000)}k/${Math.round(down * 1000)}k`));
       // The line drops by itself when the plan ends, also if this server cannot reach the MikroTik then
@@ -222,12 +228,14 @@ export class RadiusService {
     const upload = bytes(ATTR.ACCT_INPUT_OCTETS, ATTR.ACCT_INPUT_GIGAWORDS);
     const download = bytes(ATTR.ACCT_OUTPUT_OCTETS, ATTR.ACCT_OUTPUT_GIGAWORDS);
     const ip = ipText(attribute(packet, ATTR.FRAMED_IP));
-    const mode: RadiusMode = textOf(packet, ATTR.CLASS) === 'limited' ? 'limited' : 'full';
+    const given = textOf(packet, ATTR.CLASS);
+    const mode: RadiusMode = given === 'limited' ? 'limited' : 'full';
+    const speed = given.match(/^full:([\d.]+x[\d.]+)$/)?.[1];
     const write = () =>
       RadiusSession.findOneAndUpdate(
         { nasId: nas._id, sessionId, username },
         {
-          $set: { lastSeenAt: now, mode, ...(ip ? { ip } : {}), ...(status === 2 ? { endedAt: now, endCause: String(numberOf(packet, ATTR.ACCT_TERMINATE_CAUSE) || '') } : {}) },
+          $set: { lastSeenAt: now, mode, ...(speed ? { speed } : {}), ...(ip ? { ip } : {}), ...(status === 2 ? { endedAt: now, endCause: String(numberOf(packet, ATTR.ACCT_TERMINATE_CAUSE) || '') } : {}) },
           $max: { uploadBytes: upload, downloadBytes: download },
           $setOnInsert: {
             tenantId: nas.tenantId, mac: textOf(packet, ATTR.CALLING_STATION).slice(0, 40), startedAt: new Date(now.getTime() - numberOf(packet, ATTR.ACCT_SESSION_TIME) * 1000),
@@ -241,6 +249,12 @@ export class RadiusService {
     // Late news of a session that was given up as lost
     if (status !== 2 && before?.endedAt && before.endCause === 'LOST') await RadiusSession.updateOne({ _id: before._id }, { $set: { endedAt: null }, $unset: { endCause: 1 } });
     const fresh = Math.max(0, upload - (before?.uploadBytes || 0)) + Math.max(0, download - (before?.downloadBytes || 0));
+    if (customer && fresh > 0) {
+      await UsageHistory.add(nas.tenantId, 'line', customer._id, {
+        down: Math.max(0, download - (before?.downloadBytes || 0)),
+        up: Math.max(0, upload - (before?.uploadBytes || 0)),
+      }).catch((error) => console.error('[Data use]', error.message));
+    }
     if (customer && fresh > 0) await Customer.updateOne({ _id: customer._id }, { $inc: { 'servicePlan.currentCycleUsageGb': fresh / 1e9 } });
     return done();
   }
@@ -299,10 +313,14 @@ export class RadiusService {
       ]);
       // Slowed down, but by now blocked or to be stopped completely
       const stop = await Customer.find({ _id: { $in: limited }, ...(settings.cutExpired && settings.whenExpired === 'stop' ? notFull(settings) : { status: { $in: ['suspended', 'churned'] } }) }).distinct('_id');
+      // The plan has another speed now: the line starts again and gets it
+      const open: any[] = await RadiusSession.find({ tenantId, endedAt: null, mode: 'full', speed: { $exists: true }, customerId: { $exists: true } }).select('customerId speed').lean();
+      const plans = new Map((await Customer.find({ _id: { $in: open.map((s) => s.customerId) } }).select('servicePlan').lean()).map((c: any) => [String(c._id), speedOf(c)]));
+      const otherSpeed = open.filter((s) => (plans.get(String(s.customerId)) ?? s.speed) !== s.speed).map((s) => s._id);
       const wrong = await RadiusSession.find({
         tenantId, endedAt: null,
         $and: [
-          { $or: [{ mode: 'full', customerId: { $in: tooMuch } }, { mode: 'limited', customerId: { $in: [...tooLittle, ...stop] } }] },
+          { $or: [{ mode: 'full', customerId: { $in: tooMuch } }, { mode: 'limited', customerId: { $in: [...tooLittle, ...stop] } }, { _id: { $in: otherSpeed } }] },
           { $or: [{ cutTriedAt: null }, { cutTriedAt: { $lt: new Date(Date.now() - 10 * 60_000) } }] },
         ],
       }).limit(500);

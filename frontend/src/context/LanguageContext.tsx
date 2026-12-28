@@ -26,7 +26,7 @@ export const translations: Translations = {
   // Hero Section
   heroBadge: { en: 'Next-Gen TR-069 / TR-181 ACS Cloud', te: 'నెక్స్ట్-జెన్ TR-069 / TR-181 ఏసీఎస్ క్లౌడ్' },
   heroTitle1: { en: 'Autonomous ACS & ISP Operating System', te: 'ఆటోమేటెడ్ ఏసీఎస్ & ఐఎస్పీ ఆపరేటింగ్ సిస్టమ్' },
-  heroTitle2: { en: 'Zero-Touch ONT Configuration & Live Diagnostics', te: 'జీరో-టచ్ రూటర్ కాన్ఫిగరేషన్ & లైవ్ డయాగ్నోస్టిక్స్' },
+  heroTitle2: { en: 'Router Settings & Live Diagnostics', te: 'రూటర్ సెట్టింగ్స్ & లైవ్ డయాగ్నోస్టిక్స్' },
   heroDesc: {
     en: 'Real-time TR-069 CWMP stack, dynamic WAN & VLAN slot provisioning, multi-vendor ONT support (Syrotech, Genexis, Huawei, ZTE, TP-Link, Realtek, Netlink), and built-in bandwidth speedtest.',
     te: 'రియల్-టైమ్ TR-069 CWMP స్టాక్, డైనమిక్ వ్యాన్ & వీలాన్ స్లాట్ ప్రొవిజనింగ్, మల్టీ-వెండర్ ONT మద్దతు (సైరోటెక్, జెనెసిస్, హువాయి, ZTE, టిపి-లింక్, రియల్టెక్), మరియు అంతర్నిర్మిత స్పీడ్‌టెస్ట్.'
@@ -48,17 +48,7 @@ export const translations: Translations = {
 
   // Speedtest Section
   speedtestHeading: { en: 'Speed test', te: 'స్పీడ్ టెస్ట్' },
-  speedtestSubheading: { en: 'Measures the speed between your device and this server.', te: 'మీ పరికరం నుంచి ఈ సర్వర్ వరకు ఉన్న స్పీడ్‌ను కొలుస్తుంది.' },
-  startSpeedtest: { en: 'Start Speed Test', te: 'స్పీడ్ టెస్ట్ ప్రారంభించు' },
-  testingPing: { en: 'Testing Ping & Jitter...', te: 'పింగ్ & జిట్టర్ తనిఖీ చేస్తోంది...' },
-  testingDownload: { en: 'Testing Download Throughput...', te: 'డౌన్‌లోడ్ స్పీడ్ పరీక్షిస్తోంది...' },
-  testingUpload: { en: 'Testing Upload Throughput...', te: 'అప్‌లోడ్ స్పీడ్ పరీక్షిస్తోంది...' },
-  testCompleted: { en: 'Speedtest Completed', te: 'స్పీడ్‌టెస్ట్ విజయవంతంగా పూర్తయింది' },
-  pingLabel: { en: 'Latency / Ping', te: 'లేటెన్సీ / పింగ్' },
-  jitterLabel: { en: 'Jitter', te: 'జిట్టర్' },
-  downloadLabel: { en: 'Download Speed', te: 'డౌన్‌లోడ్ స్పీడ్' },
-  uploadLabel: { en: 'Upload Speed', te: 'అప్‌లోడ్ స్పీడ్' },
-  serverLabel: { en: 'Speedtest Node', te: 'స్పీడ్‌టెస్ట్ సర్వర్' },
+  speedtestSubheading: { en: 'Check your internet speed with Ookla.', te: 'మీ ఇంటర్నెట్ స్పీడ్‌ని Ookla తో చూసుకోండి.' },
 
   // Live ACS Capabilities
   featuresHeading: { en: 'What you can do', te: 'ఏమేమి చేయవచ్చు' },

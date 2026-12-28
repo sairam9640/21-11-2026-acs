@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import mongoose from 'mongoose';
 import { Tenant } from '../models/Tenant.js';
 import { Device } from '../models/Device.js';
@@ -55,7 +56,7 @@ async function runLiveVerification() {
         name: 'Existing_Internet_WAN',
         connectionType: 'PPPoE',
         pppoeUsername: 'initial_user@isp.in',
-        pppoePassword: 'InitialPassword123',
+        pppoePassword: randomUUID(),
         vlanEnabled: true,
         vlanId: 100,
         enableWan: true,
@@ -127,7 +128,7 @@ async function runLiveVerification() {
     connectionType: 'PPPoE',
     serviceType: 'INTERNET',
     pppoeUsername: 'gx4410_new_live@isp.in',
-    pppoePasswordEncrypted: 'SecurePass2026',
+    pppoePasswordEncrypted: randomUUID(),
     vlanEnabled: true,
     vlanId: 300,
     enableWan: true,

@@ -1,3 +1,7 @@
+import { Company } from '../models/Company.js';
+import { Tenant } from '../models/Tenant.js';
+import { Brand, BrandError } from '../services/brand.js';
+import { MonthlyReport } from '../services/monthlyReport.js';
 import { NextFunction, Response, Router } from 'express';
 import { authenticateToken } from '../middleware/auth.js';
 import { recordAuditLog } from '../middleware/audit.js';
@@ -18,7 +22,7 @@ const run = (work: (req: AuthenticatedRequest, companyId: string) => Promise<Rec
   try {
     return res.json({ success: true, ...(await work(req, req.user!.companyId!)) });
   } catch (error: any) {
-    const known = error instanceof CompanyError || error instanceof TenantSetupError;
+    const known = error instanceof CompanyError || error instanceof TenantSetupError || error instanceof BrandError;
     if (!known) console.error('[Company]', error);
     return res.status(known ? error.status : 500).json({ success: false, error: known ? error.message : 'Something went wrong on the server. Please try again.' });
   }
@@ -37,12 +41,35 @@ const percent = (value: unknown) => {
   return n;
 };
 
+companyRouter.get('/reports/monthly', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const companyId = req.user!.companyId!;
+    const company = await Company.findById(companyId).select('name').lean();
+    if (!company) return res.status(404).json({ success: false, error: 'Company not found.' });
+    const tenants = await Tenant.find({ companyId }).select('_id').lean();
+    return await MonthlyReport.send(res, tenants.map((t) => t._id), req.query, company.name);
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error.message });
+  }
+});
+companyRouter.get('/brand', run(async (_req, companyId) => ({ brand: await Brand.settings('company', companyId) })));
+companyRouter.put('/brand', run(async (req, companyId) => {
+  await Brand.save('company', companyId, await Brand.check(req.body, companyId));
+  return { brand: await Brand.settings('company', companyId) };
+}));
+companyRouter.get('/operators/:id/brand', run(async (req, companyId) => ({ brand: await Brand.settings('operator', (await CompanyService.operator(companyId, req.params.id))._id) })));
+companyRouter.put('/operators/:id/brand', run(async (req, companyId) => {
+  const { _id } = await CompanyService.operator(companyId, req.params.id);
+  await Brand.save('operator', _id, await Brand.check(req.body, _id));
+  return { brand: await Brand.settings('operator', _id) };
+}));
 companyRouter.get('/overview', run((_req, companyId) => CompanyService.overview(companyId)));
 
 companyRouter.post('/operators', run(async (req, companyId) => {
   await CompanyService.checkRoom(companyId);
   const b = req.body || {};
   if (b.ownerPassword && String(b.ownerPassword).length < 8) throw new CompanyError(400, 'The password must have at least 8 characters.');
+  const look = await Brand.check(b.brand);
   const tenant = await createOperator(
     {
       name: b.name, slug: b.slug, owner: b.owner, address: b.address, gstin: b.gstin, ownerPassword: b.ownerPassword,
@@ -52,6 +79,7 @@ companyRouter.post('/operators', run(async (req, companyId) => {
     req.user!,
     hostOf(req).split(':')[0]
   );
+  await Brand.save('operator', tenant._id, look);
   return { operator: { _id: tenant._id, slug: tenant.slug, displayName: tenant.displayName } };
 }));
 

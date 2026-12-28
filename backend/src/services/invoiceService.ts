@@ -1,3 +1,4 @@
+import { Brand } from './brand.js';
 import { Types } from 'mongoose';
 import type { Response } from 'express';
 import QRCode from 'qrcode';
@@ -256,7 +257,7 @@ export class InvoiceService {
   }
 
   static async payUrl(tenant: any, customerId: any): Promise<string | undefined> {
-    const base = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    const base = await Brand.linkBase(tenant);
     if (!/^https?:\/\//.test(base) || !billingSettings(tenant).payLinks) return undefined;
     if (!(await this.canPayOnline(tenant))) return undefined;
     let link = await PaymentLink.findOne({ tenantId: tenant._id, customerId, expiresAt: { $gt: new Date(Date.now() + 10 * DAY) } }).sort({ createdAt: -1 });

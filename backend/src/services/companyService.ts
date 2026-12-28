@@ -1,3 +1,4 @@
+import { Brand } from './brand.js';
 import bcrypt from 'bcryptjs';
 import { Types } from 'mongoose';
 import { recordAuditLog } from '../middleware/audit.js';
@@ -5,8 +6,10 @@ import { Company, type ICompany } from '../models/Company.js';
 import { Customer } from '../models/Customer.js';
 import { Device } from '../models/Device.js';
 import { Invoice } from '../models/Invoice.js';
+import { opticalLevels } from './opticalLevels.js';
 import { NetworkAlarm } from '../models/NetworkAlarm.js';
 import { Tenant } from '../models/Tenant.js';
+import { Ticket } from '../models/Ticket.js';
 import { User } from '../models/User.js';
 
 export class CompanyError extends Error {
@@ -39,10 +42,33 @@ const countBy = async (model: any, match: any, sum: any = 1): Promise<Map<string
   return new Map(rows.map((r: any) => [String(r._id), r.n]));
 };
 
+/** Online routers whose signal is under the operator's own "weak" limit */
+const weakRouters = async (ids: Types.ObjectId[]): Promise<Map<string, number>> => {
+  const counts = await Promise.all(ids.map(async (id) => {
+    const { warningDbm } = await opticalLevels(id);
+    return [String(id), await Device.countDocuments({ tenantId: id, status: 'online', currentRxPowerDbm: { $lt: warningDbm, $gt: -50 } })] as [string, number];
+  }));
+  return new Map(counts);
+};
+
 const find = async (id: string): Promise<ICompany> => {
   const company = Types.ObjectId.isValid(id) ? await Company.findById(id) : null;
   if (!company) throw new CompanyError(404, 'Company not found.');
   return company;
+};
+
+/** Open complaints, routers with weak signal and open network alarms per operator */
+export const issuesOf = async (ids: Types.ObjectId[]) => {
+  const mine = { tenantId: { $in: ids } };
+  const [complaints, alarms, weak] = await Promise.all([
+    countBy(Ticket, { ...mine, status: { $in: ['open', 'assigned', 'in_progress', 'pending_customer'] } }),
+    countBy(NetworkAlarm, { ...mine, status: 'open' }),
+    weakRouters(ids),
+  ]);
+  return (id: unknown) => {
+    const n = (map: Map<string, number>) => map.get(String(id)) || 0;
+    return { complaints: n(complaints), alarms: n(alarms), weakSignal: n(weak), issues: n(complaints) + n(alarms) + n(weak) };
+  };
 };
 
 export class CompanyService {
@@ -50,7 +76,7 @@ export class CompanyService {
   static async operators(filter: Record<string, unknown>) {
     const tenants = await Tenant.find(filter).sort({ displayName: 1 }).lean();
     const mine = { tenantId: { $in: tenants.map((t) => t._id) } };
-    const [customers, active, routers, online, collected, unpaid, alarms] = await Promise.all([
+    const [customers, active, routers, online, collected, unpaid, alarms, complaints, weakSignal] = await Promise.all([
       countBy(Customer, mine),
       countBy(Customer, { ...mine, status: 'active' }),
       countBy(Device, mine),
@@ -58,6 +84,8 @@ export class CompanyService {
       countBy(Invoice, { ...mine, status: 'PAID', paidAt: { $gte: monthStart() } }, '$totalPayable'),
       countBy(Invoice, { ...mine, status: { $in: ['ISSUED', 'PENDING'] } }, '$totalPayable'),
       countBy(NetworkAlarm, { ...mine, status: 'open' }),
+      countBy(Ticket, { ...mine, status: { $in: ['open', 'assigned', 'in_progress', 'pending_customer'] } }),
+      weakRouters(tenants.map((t) => t._id)),
     ]);
     return tenants.map((t: any) => {
       const n = (map: Map<string, number>) => map.get(String(t._id)) || 0;
@@ -79,6 +107,10 @@ export class CompanyService {
         activeCustomers: n(active),
         routers: n(routers),
         online: n(online),
+        offline: Math.max(0, n(routers) - n(online)),
+        complaints: n(complaints),
+        weakSignal: n(weakSignal),
+        issues: n(complaints) + n(weakSignal) + n(alarms),
         collected: n(collected),
         companyShare: Math.round(n(collected) * (t.companySharePercent || 0)) / 100,
         unpaid: n(unpaid),
@@ -90,13 +122,14 @@ export class CompanyService {
   static async overview(companyId: string) {
     const company = await find(companyId);
     const operators = await this.operators({ companyId: company._id });
-    const total = (key: 'customers' | 'activeCustomers' | 'routers' | 'online' | 'collected' | 'companyShare' | 'unpaid' | 'alarms') =>
+    const total = (key: 'customers' | 'activeCustomers' | 'routers' | 'online' | 'collected' | 'companyShare' | 'unpaid' | 'alarms' | 'offline' | 'complaints' | 'weakSignal' | 'issues') =>
       operators.reduce((sum, o) => sum + o[key], 0);
     return {
       company,
       operators,
       totals: {
-        operators: operators.length, customers: total('customers'), activeCustomers: total('activeCustomers'), routers: total('routers'), online: total('online'),
+        operators: operators.length, customers: total('customers'), activeCustomers: total('activeCustomers'), routers: total('routers'), online: total('online'), offline: total('offline'),
+        complaints: total('complaints'), weakSignal: total('weakSignal'), issues: total('issues'),
         collected: total('collected'), companyShare: total('companyShare'), unpaid: total('unpaid'), alarms: total('alarms'),
       },
     };
@@ -130,6 +163,7 @@ export class CompanyService {
       if (!['active', 'suspended'].includes(input.status)) throw new CompanyError(400, 'Status must be active or suspended.');
       company.status = input.status;
     }
+    const look = await Brand.check(input.brand, company._id);
     try {
       await company.save();
     } catch (err: any) {
@@ -145,6 +179,7 @@ export class CompanyService {
         throw err;
       }
     }
+    await Brand.save('company', company._id, look);
     await audit(actor, id ? 'COMPANY_UPDATED' : 'COMPANY_CREATED', String(company._id), company.name, company.toObject());
     return company;
   }
@@ -155,6 +190,7 @@ export class CompanyService {
     if (operators) throw new CompanyError(409, `${operators} operators belong to this company. Move them first.`);
     await User.deleteMany({ role: 'company_admin', companyId: company._id });
     await company.deleteOne();
+    await Brand.forget(company._id);
     await audit(actor, 'COMPANY_DELETED', id, company.name);
   }
 

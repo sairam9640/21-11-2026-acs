@@ -2,7 +2,9 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { LanguageProvider } from './context/LanguageContext.js';
+import { BrandProvider, useBrand } from './context/BrandContext.js';
 import { FeedbackHost } from './components/ui/Feedback.js';
+import { TwoStepQuestion } from './components/settings/TwoStep.js';
 import { canOpenOperatorPage } from './config/access.js';
 
 const LandingPage = lazy(() => import('./pages/LandingPage.js').then((m) => ({ default: m.LandingPage })));
@@ -162,10 +164,12 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
  */
 const RootRedirect: React.FC = () => {
   const { user, isAuthenticated, isLoading } = useAuth();
+  const { ownSite, ready } = useBrand();
 
-  if (isLoading) return <PageLoader />;
+  if (isLoading || !ready) return <PageLoader />;
 
   if (!isAuthenticated) {
+    if (ownSite) return <Navigate to={ownSite === 'company' ? '/company/login' : '/customer/login'} replace />;
     return <LandingPage />;
   }
 
@@ -187,8 +191,10 @@ export function App() {
   return (
     <AuthProvider>
       <LanguageProvider>
+      <BrandProvider>
         <BrowserRouter>
         <FeedbackHost />
+        <TwoStepQuestion />
         <Suspense fallback={<PageLoader />}>
         <Routes>
           {/* Smart Root Route */}
@@ -819,6 +825,7 @@ export function App() {
         </Routes>
         </Suspense>
       </BrowserRouter>
+      </BrandProvider>
       </LanguageProvider>
     </AuthProvider>
   );

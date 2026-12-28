@@ -3,6 +3,20 @@
 @tailwind utilities;
 
 :root {
+  --brand-50: 238 244 255;
+  --brand-100: 219 231 255;
+  --brand-200: 188 210 255;
+  --brand-300: 143 179 255;
+  --brand-400: 91 139 248;
+  --brand-500: 47 104 238;
+  --brand-600: 26 82 214;
+  --brand-700: 20 66 176;
+  --brand-800: 19 57 141;
+  --brand-900: 20 47 107;
+  --brand-950: 14 31 71;
+}
+
+:root {
   --background: #ffffff;
   --background-secondary: #f5f7fa;
   --surface: #ffffff;
@@ -142,3 +156,8 @@ html {
 
 
 .gis-plain .leaflet-container { background: #dfe1e3; }
+
+/* A layer over the whole window must not take the gap that a list gives to its rows */
+.fixed.inset-0 {
+  margin: 0 !important;
+}

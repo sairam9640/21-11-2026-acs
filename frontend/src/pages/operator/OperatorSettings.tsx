@@ -7,6 +7,7 @@ import { Modal } from '../../components/ui/Modal.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { toast } from '../../components/ui/Feedback.js';
 import { api, must } from '../../services/api.js';
+import { BrandSettings } from '../../components/settings/BrandSettings.js';
 import { OperationsSettings } from '../../components/settings/OperationsSettings.js';
 import { StaffSettings } from '../../components/settings/StaffSettings.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
@@ -115,7 +116,7 @@ export const OperatorSettings: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Settings"
+      title="Company and staff"
       breadcrumbs={[{ label: 'Operator Settings' }]}
     >
       <div className="max-w-4xl space-y-6">
@@ -126,6 +127,7 @@ export const OperatorSettings: React.FC = () => {
           </div>
         )}
 
+        <BrandSettings path="/operator/settings/brand" />
         <OperationsSettings />
         <StaffSettings />
         <div className="space-y-6">

@@ -1,3 +1,4 @@
+import { PlanChange } from './planChange.js';
 import crypto from 'crypto';
 import QRCode from 'qrcode';
 import { IInvoice, Invoice } from '../models/Invoice.js';
@@ -52,20 +53,22 @@ export class CheckoutService {
   }
 
   /** The amount always comes from the ISP's records, never from the request. */
-  static async start(customer: any, wanted: unknown, invoiceId?: unknown) {
+  static async start(customer: any, wanted: unknown, invoiceId?: unknown, changePlanId?: unknown) {
     const gateway = String(wanted || '').toUpperCase();
-    let bill: IInvoice | null;
+    let bill: IInvoice | null = null;
     let amount: number;
-    if (invoiceId) {
+    const newPlan = changePlanId ? await PlanChange.price(customer, changePlanId) : null;
+    if (newPlan) amount = newPlan.price;
+    else if (invoiceId) {
       bill = await Invoice.findOne({ tenantId: customer.tenantId, customerId: customer._id, invoiceId: String(invoiceId), status: { $in: ['ISSUED', 'PENDING'] } });
       if (!bill) throw new InvoiceError('This bill is already paid or was cancelled.', 409);
       amount = bill.totalPayable;
     } else ({ amount, invoice: bill } = await amountDue(customer));
     if (!(amount > 0)) throw new InvoiceError('No payable plan is set on your account. Please contact your ISP.');
 
-    const planName = customer.servicePlan?.name || 'Broadband plan';
-    const validityDays = bill?.validityDays || (await validityOf(customer));
-    const description = bill ? `${bill.invoiceNumber}: ${bill.lineItems?.[0]?.description || planName}` : `Broadband Subscription: ${planName}`;
+    const planName = newPlan?.name || customer.servicePlan?.name || 'Broadband plan';
+    const validityDays = newPlan ? newPlan.billingCycleDays || 30 : bill?.validityDays || (await validityOf(customer));
+    const description = newPlan ? `Change to plan ${planName}` : bill ? `${bill.invoiceNumber}: ${bill.lineItems?.[0]?.description || planName}` : `Broadband Subscription: ${planName}`;
 
     if (gateway !== 'UPI_DIRECT') {
       return PaymentGatewayService.createPaymentOrder({
@@ -76,6 +79,7 @@ export class CheckoutService {
         planName,
         validityDays,
         invoiceId: bill?.invoiceId,
+        changePlanId: newPlan ? String(newPlan._id) : undefined,
         description,
       });
     }
@@ -90,6 +94,7 @@ export class CheckoutService {
       status: 'PENDING',
       amount,
       'metadata.invoiceId': bill?.invoiceId ?? null,
+      'metadata.changePlanId': newPlan ? String(newPlan._id) : null,
       gatewayTransactionId: { $exists: false },
       createdAt: { $gte: new Date(Date.now() - 24 * 3600_000) },
     });
@@ -108,7 +113,7 @@ export class CheckoutService {
         paymentMode: 'UPI',
         status: 'PENDING',
         description,
-        metadata: { planName, validityDays, invoiceId: bill?.invoiceId },
+        metadata: { planName, validityDays, invoiceId: bill?.invoiceId, ...(newPlan ? { changePlanId: String(newPlan._id) } : {}) },
         idempotencyKey: transactionId,
       });
     }

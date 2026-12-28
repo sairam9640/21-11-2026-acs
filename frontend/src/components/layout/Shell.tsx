@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Bell, ChevronRight, Eye, LogOut, Menu, Search, X } from 'lucide-react';
+import { BrandMark, useBrand } from '../../context/BrandContext.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
 import { api } from '../../services/api.js';
 import { canOpenOperatorPage } from '../../config/access.js';
 import { COMPANY_AREAS, CUSTOMER_AREAS, OPERATOR_AREAS, SUPERADMIN_AREAS, pageMatch, type NavArea } from '../../config/navigation.js';
+import { TwoStepButton } from '../settings/TwoStep.js';
 import { AlarmBanner } from './AlarmBanner.js';
 import { QuickSearch } from './QuickSearch.js';
 
@@ -32,6 +34,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
   const navigate = useNavigate();
   const { user, tenant, isImpersonating, exitImpersonation, logout } = useAuth();
   const { lang, setLang, t } = useLanguage();
+  const { brand } = useBrand();
   const te = lang === 'te';
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -91,7 +94,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
     logout();
     navigate(LOGIN[portalType]);
   };
-  const company = portalType === 'superadmin' ? 'AI ISP OS' : portalType === 'company' ? user?.companyName || 'AI ISP OS' : tenant?.displayName || tenant?.name || 'AI ISP OS';
+  const company = portalType === 'superadmin' ? 'AI ISP OS' : portalType === 'company' ? user?.companyName || brand?.name || 'AI ISP OS' : tenant?.displayName || tenant?.name || brand?.name || 'AI ISP OS';
   const initials = (user?.fullName || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const roleKey = user?.role || '';
   const roleName = te && ROLE_TE[roleKey] ? ROLE_TE[roleKey] : roleKey.replace(/_/g, ' ');
@@ -169,7 +172,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
                   key={area.id}
                   to={area.groups[0].pages[0].path}
                   aria-current={on ? 'true' : undefined}
-                  className={`flex flex-col items-center gap-1 rounded-lg px-1 py-2 text-center text-2xs leading-tight transition-colors ${
+                  className={`flex flex-col items-center gap-1 rounded-lg px-0 py-2 text-center text-2xs leading-tight transition-colors ${
                     on ? 'bg-white/[0.13] font-medium text-white' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'
                   }`}
                 >
@@ -338,8 +341,10 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
   );
 };
 
-/** A light pulse on a fibre strand */
-export const Logo: React.FC<{ className?: string }> = ({ className = 'h-8 w-8' }) => (
+/** The operator's or company's logo; without one, a light pulse on a fibre strand */
+export const Logo: React.FC<{ className?: string }> = ({ className = 'h-8 w-8' }) => <BrandMark className={className} fallback={<Pulse className={className} />} />;
+
+const Pulse: React.FC<{ className: string }> = ({ className }) => (
   <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
     <rect width="32" height="32" rx="8" fill="#2f68ee" />
     <path d="M6 20c4.5 0 5-8.5 10-8.5S21.500 20 26 20" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
@@ -380,6 +385,7 @@ const Account: React.FC<{
               {settings.label}
             </Link>
           )}
+          <TwoStepButton className="block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100" />
           <button type="button" onClick={onSignOut} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100">
             <LogOut className="h-4 w-4" />
             {signOutLabel}

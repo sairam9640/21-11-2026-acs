@@ -12,6 +12,8 @@ export class FakeRouter {
   /** Accepts a write but keeps the old value, as some firmware does */
   ignores = new Set<string>();
   spvStatus = 0;
+  /** Rows the router lets the server add, with the settings of a new row */
+  addable: Record<string, Record<string, string>> = {};
   onDiagnostic?: (root: string) => void;
   private runDiagnostic: string | null = null;
   private pendingEvents: string[] = [];
@@ -97,6 +99,13 @@ export class FakeRouter {
       }
       return this.envelope(`<cwmp:SetParameterValuesResponse><Status>${this.spvStatus}</Status></cwmp:SetParameterValuesResponse>`, id);
     }
+    if (xml.includes('<cwmp:AddObject>')) {
+      const table = xml.match(/<ObjectName>([^<]+)</)![1];
+      if (!this.addable[table]) return this.fault(id, 9005, 'Invalid parameter name');
+      const next = 1 + Math.max(0, ...Object.keys(this.values).filter((k) => k.startsWith(table)).map((k) => Number(k.slice(table.length).split('.')[0]) || 0));
+      for (const [name, value] of Object.entries(this.addable[table])) this.values[`${table}${next}.${name}`] = value;
+      return this.envelope(`<cwmp:AddObjectResponse><InstanceNumber>${next}</InstanceNumber><Status>0</Status></cwmp:AddObjectResponse>`, id);
+    }
     if (xml.includes('<cwmp:GetParameterValues>')) {
       const asked = [...xml.matchAll(/<(?:string|xsd:string)>([^<]+)</g)].map((m) => m[1]);
       const names: string[] = [];
@@ -169,3 +178,48 @@ export const tr098 = (over: Record<string, string> = {}): Record<string, string>
     ...over,
   };
 };
+
+/** A router of the newer kind, with one phone and one TV connected */
+export const tr181 = (over: Record<string, string> = {}): Record<string, string> => ({
+  'Device.DeviceInfo.SoftwareVersion': 'V2.0',
+  'Device.DeviceInfo.UpTime': '1000',
+  'Device.ManagementServer.URL': 'http://acs.example.net:7547/cwmp/x',
+  'Device.ManagementServer.ConnectionRequestURL': 'http://10.0.0.3:7547/cr',
+  'Device.ManagementServer.ConnectionRequestUsername': '',
+  'Device.ManagementServer.ConnectionRequestPassword': '',
+  'Device.ManagementServer.PeriodicInformEnable': '1',
+  'Device.ManagementServer.PeriodicInformInterval': '300',
+  'Device.WiFi.SSID.1.SSID': 'HomeNet',
+  'Device.WiFi.SSID.1.Enable': '1',
+  'Device.WiFi.Radio.1.OperatingFrequencyBand': '2.4GHz',
+  'Device.WiFi.AccessPoint.1.Enable': '1',
+  'Device.WiFi.AccessPoint.1.SSIDReference': 'Device.WiFi.SSID.1',
+  'Device.WiFi.AccessPoint.1.Security.ModeEnabled': 'WPA2-Personal',
+  'Device.WiFi.AccessPoint.1.Security.KeyPassphrase': 'secret-1',
+  'Device.WiFi.AccessPoint.1.AssociatedDevice.1.MACAddress': 'AA:00:00:00:00:01',
+  'Device.WiFi.AccessPoint.1.AssociatedDevice.1.SignalStrength': '-55',
+  'Device.WiFi.AccessPoint.1.AssociatedDevice.1.Stats.BytesSent': '1000',
+  'Device.WiFi.AccessPoint.1.AssociatedDevice.1.Stats.BytesReceived': '500',
+  'Device.Hosts.HostNumberOfEntries': '2',
+  'Device.Hosts.Host.1.PhysAddress': 'AA:00:00:00:00:01',
+  'Device.Hosts.Host.1.IPAddress': '192.168.1.5',
+  'Device.Hosts.Host.1.HostName': 'Phone',
+  'Device.Hosts.Host.1.Active': '1',
+  'Device.Hosts.Host.1.InterfaceType': '802.11',
+  'Device.Hosts.Host.1.Layer1Interface': 'Device.WiFi.SSID.1',
+  'Device.Hosts.Host.2.PhysAddress': 'AA:00:00:00:00:02',
+  'Device.Hosts.Host.2.IPAddress': '192.168.1.6',
+  'Device.Hosts.Host.2.HostName': 'TV',
+  'Device.Hosts.Host.2.Active': '0',
+  'Device.Hosts.Host.2.InterfaceType': 'Ethernet',
+  'Device.Hosts.Host.2.Layer1Interface': 'Device.Ethernet.Interface.1',
+  'Device.PPP.Interface.1.Enable': '1',
+  'Device.PPP.Interface.1.Status': 'Up',
+  'Device.PPP.Interface.1.Username': 'old@isp',
+  'Device.PPP.Interface.1.LastChange': '900',
+  'Device.PPP.Interface.1.Stats.BytesReceived': '1000000',
+  'Device.PPP.Interface.1.Stats.BytesSent': '200000',
+  'Device.IP.Interface.1.Enable': '1',
+  'Device.IP.Interface.1.IPv4Address.1.IPAddress': '100.64.0.9',
+  ...over,
+});

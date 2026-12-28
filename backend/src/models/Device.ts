@@ -119,6 +119,10 @@ export interface IDeviceWanProfile {
 }
 
 export interface IDevice extends Document {
+  timers?: any;
+  clientBlockRefused?: boolean;
+  offCare?: any;
+  usageCounters?: any;
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
   deviceIdStr: string; // Internal ACS device ID
@@ -186,6 +190,8 @@ export interface IDevice extends Document {
 
   // Diagnostic Logs
   diagnosticHistory: IDiagnosticLog[];
+  /** Wi-Fi networks around the router, from its own last scan */
+  wifiScan?: any;
   speedTestHistory: ISpeedTestResult[];
 
   // Management State
@@ -451,6 +457,15 @@ const DeviceSchema = new Schema<IDevice>(
 
     connectedClients: [{ type: Schema.Types.Mixed }],
 
+    wifiScan: { type: Schema.Types.Mixed },
+    // Night restart and the times without internet, see routerTimers
+    timers: { type: Schema.Types.Mixed },
+    // The router refused to keep a list of blocked devices
+    clientBlockRefused: { type: Boolean },
+    // What was done about the present outage, see routerOff
+    offCare: { type: Schema.Types.Mixed },
+    // Last byte counters read from the router, see usageHistory
+    usageCounters: { type: Schema.Types.Mixed },
     diagnosticHistory: [
       {
         type: { type: String, default: 'ping' },
@@ -497,6 +512,7 @@ const DeviceSchema = new Schema<IDevice>(
     toJSON: {
       transform: (doc, ret: any) => {
         delete ret.cwmpPassword;
+        delete ret.usageCounters;
         if (ret.wifi24) {
           ret.wifi24.passwordConfigured = Boolean(ret.wifi24.password && !/^\*+$/.test(ret.wifi24.password));
         }

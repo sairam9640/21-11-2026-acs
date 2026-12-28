@@ -34,6 +34,20 @@ describe('Find the problem', () => {
     expect(cause({ device: undefined })).toMatchObject({ code: 'no_router' });
     expect(cause({ customer: { ...customer, servicePlan: { endDate: new Date('2026-12-20') } } })).toMatchObject({ state: 'warn', code: 'plan_over', values: { days: 8 } });
   });
+  it('tells power, fibre, one house and a whole port apart', () => {
+    const off = { liveness: { isOnline: false, offlineReason: 'MISSED_PERIODIC_INFORM', lastInformAgoSeconds: 600 } };
+    const one = { name: 'OLT-1, PON 0/1', off: 1, total: 20 };
+    expect(cause({ ...off, line: { seen: 'dying_gasp', group: one } })).toMatchObject({ id: 'router', code: 'no_power' });
+    const cut = findProblems({ ...base, ...off, line: { seen: 'los', group: one } } as any);
+    expect(cut.cause).toMatchObject({ id: 'router', code: 'no_light' });
+    expect(cut.checks.find((c) => c.id === 'others')).toMatchObject({ state: 'ok', code: 'only_one', values: { working: 19 } });
+    expect(cause({ ...off, line: { seen: 'online', group: one } })).toMatchObject({ code: 'silent_light_ok' });
+    expect(cause({ ...off, line: { seen: 'los', group: { ...one, off: 18 } } })).toMatchObject({ id: 'others', code: 'many', values: { off: 18, total: 20 } });
+    expect(cause({ ...off, line: { alarm: { cause: 'power', affected: 12, name: 'Nagar' } } })).toMatchObject({ code: 'area_power' });
+    expect(cause({ ...off, line: { oltDown: 'OLT-1' } })).toMatchObject({ code: 'olt_down' });
+    // The router works: what the OLT said a minute ago does not matter
+    expect(cause({ line: { seen: 'los', group: { ...one, off: 18 } } })).toBeNull();
+  });
   it('does not call an old reading a fact about now', () => {
     const c = findProblems({ ...base, liveness: { isOnline: false } }).checks;
     expect(c.find((x) => x.id === 'signal')).toMatchObject({ state: 'unknown', code: 'old_reading' });
