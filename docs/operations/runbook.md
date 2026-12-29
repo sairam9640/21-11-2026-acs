@@ -40,12 +40,12 @@ Set `APP_URL` to the public HTTPS address; pay links are built from it. Each ope
 An OLT that does not answer, a fibre cut and a power cut below one box raise an alarm, checked every minute. A reading of every online router is added each hour and kept for about six months; **Fibre map > Signal falling** lists lines that became at least 2 dB weaker. A line needs three older days before it can be judged.
 
 ### 2.5 Speed test server in your own network
-The speed test measures to the ACS server. If that server is far away, or its own line is slower than your plans, results are too low. Put a small machine with a fast line inside your network:
+The speed test on the website runs against Cloudflare's nearest server and needs no setup; `https://speed.cloudflare.com` must stay in `connect-src`. The download test that the router itself runs measures to the ACS server. The machine below is for your own tests inside the network, and is optional. Put a small machine with a fast line inside your network:
 1. Copy the built backend there and run `SPEEDTEST_PORT=8080 npm run speedtest:server`. It needs no database and no secrets.
 2. Put HTTPS in front of it, without buffering (copy the `/api/speedtest/` block of `deploy/nginx/acs.conf`).
 3. On the ACS server set `SPEEDTEST_SERVERS=Hyderabad=https://speed.example.in`, add the same address to `connect-src` in the nginx `Content-Security-Policy`, and restart.
 
-The browser measures to whichever server answers fastest, and falls back to the ACS server.
+The website's speed test does not use this machine yet.
 
 ### Telugu wording
 

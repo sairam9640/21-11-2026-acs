@@ -48,7 +48,7 @@ export const translations: Translations = {
 
   // Speedtest Section
   speedtestHeading: { en: 'Speed test', te: 'స్పీడ్ టెస్ట్' },
-  speedtestSubheading: { en: 'Check your internet speed with Ookla.', te: 'మీ ఇంటర్నెట్ స్పీడ్‌ని Ookla తో చూసుకోండి.' },
+  speedtestSubheading: { en: 'See your download, upload and ping right here.', te: 'మీ డౌన్‌లోడ్, అప్‌లోడ్, పింగ్ ఇక్కడే చూసుకోండి.' },
 
   // Live ACS Capabilities
   featuresHeading: { en: 'What you can do', te: 'ఏమేమి చేయవచ్చు' },
