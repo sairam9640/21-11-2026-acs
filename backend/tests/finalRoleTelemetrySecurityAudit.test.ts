@@ -8,6 +8,9 @@ import { Device } from '../src/models/Device.js';
 import { Customer } from '../src/models/Customer.js';
 import { AuditLog } from '../src/models/AuditLog.js';
 import { generateToken } from '../src/middleware/auth.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('AI ISP OS — Final Role, Telemetry & Security Audit Test Suite', () => {
   let superAdminToken: string;
@@ -51,7 +54,7 @@ describe('AI ISP OS — Final Role, Telemetry & Security Audit Test Suite', () =
       name: 'Tenant Alpha ISP',
       displayName: 'Tenant Alpha',
       slug: slugA,
-      subdomain: `${slugA}.ciniplay.in`,
+      subdomain: `${slugA}.example.net`,
       operatorKey: `opk_${slugA}`,
       owner: { name: 'Alpha Owner', email: 'owner@alpha.com', phone: '+919876540001' },
       status: 'active',
@@ -61,7 +64,7 @@ describe('AI ISP OS — Final Role, Telemetry & Security Audit Test Suite', () =
       name: 'Tenant Beta ISP',
       displayName: 'Tenant Beta',
       slug: slugB,
-      subdomain: `${slugB}.ciniplay.in`,
+      subdomain: `${slugB}.example.net`,
       operatorKey: `opk_${slugB}`,
       owner: { name: 'Beta Owner', email: 'owner@beta.com', phone: '+919876540002' },
       status: 'active',
@@ -190,7 +193,7 @@ describe('AI ISP OS — Final Role, Telemetry & Security Audit Test Suite', () =
     const assignPayload = {
       fullName: 'Kiran Kumar Reddy',
       phone: '+919876543210',
-      email: 'kiran@gmail.com',
+      email: 'kiran@example.com',
       door: 'Flat 302',
       street: 'Hitech City Main Road',
       city: 'Hyderabad',
@@ -202,7 +205,7 @@ describe('AI ISP OS — Final Role, Telemetry & Security Audit Test Suite', () =
       startDate: '2026-08-23',
       endDate: '2026-09-22',
       pppoeUsername: 'kiran.reddy@alpha',
-      pppoePassword: 'SecretPppoePassword123!',
+      pppoePassword: secret1,
       vlanId: 100,
     };
 

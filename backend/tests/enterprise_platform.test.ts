@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import crypto from 'crypto';
 import mongoose, { Types } from 'mongoose';
 import { Tenant } from '../src/models/Tenant.js';
@@ -12,6 +12,15 @@ import { GatewayCrypto, PaymentGatewayService } from '../src/services/paymentGat
 import { ReconciliationService } from '../src/services/reconciliationService.js';
 import { WarehouseInventoryService } from '../src/services/warehouseInventoryService.js';
 import { AnalyticsReportService } from '../src/services/analyticsReportService.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
+const secret3 = madeUp('Pw1');
+
+// Razorpay's order API is the only outside call these tests reach.
+let razorpayOrders = 0;
+vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ id: `order_test_${++razorpayOrders}` }), { status: 200 }));
 
 describe('AI ACS OS — Enterprise Architecture & ISP Operations Platform Tests', () => {
   let testTenant: any;
@@ -88,7 +97,7 @@ describe('AI ACS OS — Enterprise Architecture & ISP Operations Platform Tests'
   it('1. Cryptographic Security: should encrypt merchant credentials at rest with AES-256-GCM and decrypt in memory', () => {
     const rawCredentials = {
       keyId: 'rzp_live_ApexNoc998',
-      keySecret: 'SuperSecretKey9988!!',
+      keySecret: secret1,
       merchantId: 'M_APEX_CORP',
     };
 
@@ -113,10 +122,10 @@ describe('AI ACS OS — Enterprise Architecture & ISP Operations Platform Tests'
       isTestMode: false,
       credentials: {
         keyId: 'rzp_live_APEX12345',
-        keySecret: 'RzpSecretKey12345',
+        keySecret: secret2,
         merchantId: 'APEX_MERCHANT_01',
       },
-      webhookSecret: 'whsec_apex_rzp_99',
+      webhookSecret: secret3,
       actor: { id: 'admin_1', email: 'admin@apexnet.in', role: 'operator_admin' },
     });
 
@@ -142,7 +151,7 @@ describe('AI ACS OS — Enterprise Architecture & ISP Operations Platform Tests'
     });
 
     expect(orderResult.success).toBe(true);
-    expect(orderResult.orderId).toContain('razorpay_ord_');
+    expect(orderResult.orderId).toMatch(/^order_/);
     expect(orderResult.transactionId).toContain('TXN-');
     expect(orderResult.amount).toBe(999);
 
@@ -188,7 +197,7 @@ describe('AI ACS OS — Enterprise Architecture & ISP Operations Platform Tests'
 
     const rawPayloadStr = JSON.stringify(mockWebhookBody);
     const validSignature = crypto
-      .createHmac('sha256', 'whsec_apex_rzp_99')
+      .createHmac('sha256', secret3)
       .update(rawPayloadStr)
       .digest('hex');
 

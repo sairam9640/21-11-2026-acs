@@ -11,7 +11,7 @@
 ## 1. Requirements Implemented
 
 1. **Field Operations & Work Order Lifecycle Engine** (Sections 4–6 in Prompt):
-   - Implemented in [`workOrderService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/workOrderService.ts).
+   - Implemented in [`workOrderService.ts`](/backend/src/services/workOrderService.ts).
    - Governs state transitions across `READY` $\to$ `ASSIGNED` $\to$ `ACCEPTED` $\to$ `SCHEDULED` $\to$ `EN_ROUTE` $\to$ `ON_SITE` $\to$ `IN_PROGRESS` $\to$ `EVIDENCE_SUBMITTED` $\to$ `VERIFICATION` $\to$ `COMPLETED`.
    - Mounted at `POST /api/v1/operator/work-orders`, `PATCH /api/v1/operator/work-orders/:id/transition`, and `POST /api/v1/operator/work-orders/:id/submit-evidence`.
 2. **Material Inventory Reservations & Consumption** (Sections 31–39 in Prompt):

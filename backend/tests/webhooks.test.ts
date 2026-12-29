@@ -1,9 +1,22 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import crypto from 'crypto';
 import { WebhookService } from '../src/services/webhookService.js';
 
 describe('AI ISP OS Part 1.6 — Cryptographic Webhook & Idempotency Tests', () => {
-  const secret = 'whsec_whatsapp_master_secret_2026';
+  const secret = crypto.randomBytes(24).toString('hex');
+  const before = process.env.WHATSAPP_WEBHOOK_SECRET;
+  beforeAll(() => { process.env.WHATSAPP_WEBHOOK_SECRET = secret; });
+  afterAll(() => {
+    if (before === undefined) delete process.env.WHATSAPP_WEBHOOK_SECRET;
+    else process.env.WHATSAPP_WEBHOOK_SECRET = before;
+  });
+
+  it('Rejects every webhook while no secret is set', () => {
+    delete process.env.WHATSAPP_WEBHOOK_SECRET;
+    const signature = crypto.createHmac('sha256', '').update('{}').digest('hex');
+    expect(WebhookService.validateSignature('WHATSAPP', '{}', signature)).toBe(false);
+    process.env.WHATSAPP_WEBHOOK_SECRET = secret;
+  });
 
   it('Should successfully validate valid HMAC-SHA256 signature', () => {
     const rawPayload = JSON.stringify({ event: 'message', from: '+919876543210' });

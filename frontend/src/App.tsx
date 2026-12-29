@@ -1,102 +1,127 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import React, { Suspense, lazy } from 'react';
+import { BrowserRouter, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { LanguageProvider } from './context/LanguageContext.js';
+import { ThemeProvider } from './context/ThemeContext.js';
+import { BrandProvider, useBrand } from './context/BrandContext.js';
+import { FeedbackHost } from './components/ui/Feedback.js';
+import { TwoStepQuestion } from './components/settings/TwoStep.js';
+import { canOpenOperatorPage } from './config/access.js';
 
-import { LandingPage } from './pages/LandingPage.js';
+const LandingPage = lazy(() => import('./pages/LandingPage.js').then((m) => ({ default: m.LandingPage })));
 
 // Super Admin Pages
-import { SuperAdminLogin } from './pages/superadmin/SuperAdminLogin.js';
-import { SuperAdminDashboard } from './pages/superadmin/SuperAdminDashboard.js';
-import { TenantList } from './pages/superadmin/TenantList.js';
-import { TenantDetail } from './pages/superadmin/TenantDetail.js';
-import { UsersAndRoles } from './pages/superadmin/UsersAndRoles.js';
-import { PlansAndRevenue } from './pages/superadmin/PlansAndRevenue.js';
-import { SystemHealth } from './pages/superadmin/SystemHealth.js';
-import { GlobalAudit } from './pages/superadmin/GlobalAudit.js';
-import { SuperAdminSettings } from './pages/superadmin/SuperAdminSettings.js';
-import { PendingOperatorMapping } from './pages/superadmin/PendingOperatorMapping.js';
+const SuperAdminLogin = lazy(() => import('./pages/superadmin/SuperAdminLogin.js').then((m) => ({ default: m.SuperAdminLogin })));
+const SuperAdminDashboard = lazy(() => import('./pages/superadmin/SuperAdminDashboard.js').then((m) => ({ default: m.SuperAdminDashboard })));
+const TenantList = lazy(() => import('./pages/superadmin/TenantList.js').then((m) => ({ default: m.TenantList })));
+const TenantDetail = lazy(() => import('./pages/superadmin/TenantDetail.js').then((m) => ({ default: m.TenantDetail })));
+const UsersAndRoles = lazy(() => import('./pages/superadmin/UsersAndRoles.js').then((m) => ({ default: m.UsersAndRoles })));
+const PlansAndRevenue = lazy(() => import('./pages/superadmin/PlansAndRevenue.js').then((m) => ({ default: m.PlansAndRevenue })));
+const SystemHealth = lazy(() => import('./pages/superadmin/SystemHealth.js').then((m) => ({ default: m.SystemHealth })));
+const GlobalAudit = lazy(() => import('./pages/superadmin/GlobalAudit.js').then((m) => ({ default: m.GlobalAudit })));
+const SuperAdminSettings = lazy(() => import('./pages/superadmin/SuperAdminSettings.js').then((m) => ({ default: m.SuperAdminSettings })));
+const PendingOperatorMapping = lazy(() => import('./pages/superadmin/PendingOperatorMapping.js').then((m) => ({ default: m.PendingOperatorMapping })));
 
 // Operator Pages
-import { OperatorLogin } from './pages/operator/OperatorLogin.js';
-import { OperatorDashboard } from './pages/operator/OperatorDashboard.js';
-import { CustomerList } from './pages/operator/CustomerList.js';
-import { CustomerCreateEdit } from './pages/operator/CustomerCreateEdit.js';
-import { Customer360 } from './pages/operator/Customer360.js';
-import { ONTList } from './pages/operator/ONTList.js';
-import { DeviceDetail } from './pages/operator/DeviceDetail.js';
-import { WanConfigurationPage } from './pages/operator/WanConfigurationPage.js';
-import { FiberGIS } from './pages/operator/FiberGIS.js';
-import { AlertsAndIncidents } from './pages/operator/AlertsAndIncidents.js';
-import { SnmpMonitoringPage } from './pages/operator/SnmpMonitoringPage.js';
-import { OnuFleetPage } from './pages/operator/OnuFleetPage.js';
-import { NocCenterPage } from './pages/operator/NocCenterPage.js';
-import { NocOntProfilePage } from './pages/operator/NocOntProfilePage.js';
-import { AICommandCenter } from './pages/operator/AICommandCenter.js';
-import { ApprovalsWorkbench } from './pages/operator/ApprovalsWorkbench.js';
-import { InventoryManagement } from './pages/operator/InventoryManagement.js';
-import { AutomationRules } from './pages/operator/AutomationRules.js';
-import { OperatorReports } from './pages/operator/OperatorReports.js';
-import { OperatorSettings } from './pages/operator/OperatorSettings.js';
-import { PlanManagement } from './pages/operator/PlanManagement.js';
-import { PaymentGatewaySettings } from './pages/operator/PaymentGatewaySettings.js';
-import { PaymentReconciliation } from './pages/operator/PaymentReconciliation.js';
-import { WarehouseInventory } from './pages/operator/WarehouseInventory.js';
-import { EnterpriseAnalytics } from './pages/operator/EnterpriseAnalytics.js';
-import { WhatsAppChatCenter } from './pages/operator/WhatsAppChatCenter.js';
-import {
-  Tr069Overview,
-  Tr069RemoteActions,
-  Tr069ParameterExplorer,
-  Tr069TaskHistory,
-  Tr069UnmatchedDevices,
-  Tr069CrossCheck,
-  Tr069InformLogs,
-} from './pages/operator/Tr069Pages.js';
-import { FirmwareManagement } from './pages/operator/FirmwareManagement.js';
-import { IptvManagement } from './pages/operator/IptvManagement.js';
-import { HelpSupport } from './pages/operator/HelpSupport.js';
+const OperatorLogin = lazy(() => import('./pages/operator/OperatorLogin.js').then((m) => ({ default: m.OperatorLogin })));
+const OperatorDashboard = lazy(() => import('./pages/operator/OperatorDashboard.js').then((m) => ({ default: m.OperatorDashboard })));
+const CustomerList = lazy(() => import('./pages/operator/CustomerList.js').then((m) => ({ default: m.CustomerList })));
+const CustomerCreateEdit = lazy(() => import('./pages/operator/CustomerCreateEdit.js').then((m) => ({ default: m.CustomerCreateEdit })));
+const Customer360 = lazy(() => import('./pages/operator/Customer360.js').then((m) => ({ default: m.Customer360 })));
+const ONTList = lazy(() => import('./pages/operator/ONTList.js').then((m) => ({ default: m.ONTList })));
+const DeviceDetail = lazy(() => import('./pages/operator/DeviceDetail.js').then((m) => ({ default: m.DeviceDetail })));
+const WanConfigurationPage = lazy(() => import('./pages/operator/WanConfigurationPage.js').then((m) => ({ default: m.WanConfigurationPage })));
+const FiberGIS = lazy(() => import('./pages/operator/FiberGIS.js').then((m) => ({ default: m.FiberGIS })));
+const Complaints = lazy(() => import('./pages/operator/Complaints.js').then((m) => ({ default: m.Complaints })));
+const Technicians = lazy(() => import('./pages/operator/Technicians.js').then((m) => ({ default: m.Technicians })));
+const TechnicianTest = lazy(() => import('./pages/technician/TechnicianTest.js').then((m) => ({ default: m.TechnicianTest })));
+const FindProblems = lazy(() => import('./pages/operator/FindProblems.js').then((m) => ({ default: m.FindProblems })));
+const AlertsAndIncidents = lazy(() => import('./pages/operator/AlertsAndIncidents.js').then((m) => ({ default: m.AlertsAndIncidents })));
+const SnmpMonitoringPage = lazy(() => import('./pages/operator/SnmpMonitoringPage.js').then((m) => ({ default: m.SnmpMonitoringPage })));
+const OnuFleetPage = lazy(() => import('./pages/operator/OnuFleetPage.js').then((m) => ({ default: m.OnuFleetPage })));
+const NocCenterPage = lazy(() => import('./pages/operator/NocCenterPage.js').then((m) => ({ default: m.NocCenterPage })));
+const NocOntProfilePage = lazy(() => import('./pages/operator/NocOntProfilePage.js').then((m) => ({ default: m.NocOntProfilePage })));
+const AICommandCenter = lazy(() => import('./pages/operator/AICommandCenter.js').then((m) => ({ default: m.AICommandCenter })));
+const ApprovalsWorkbench = lazy(() => import('./pages/operator/ApprovalsWorkbench.js').then((m) => ({ default: m.ApprovalsWorkbench })));
+const InventoryManagement = lazy(() => import('./pages/operator/InventoryManagement.js').then((m) => ({ default: m.InventoryManagement })));
+const AutomationRules = lazy(() => import('./pages/operator/AutomationRules.js').then((m) => ({ default: m.AutomationRules })));
+const OperatorReports = lazy(() => import('./pages/operator/OperatorReports.js').then((m) => ({ default: m.OperatorReports })));
+const OperatorSettings = lazy(() => import('./pages/operator/OperatorSettings.js').then((m) => ({ default: m.OperatorSettings })));
+const PlanManagement = lazy(() => import('./pages/operator/PlanManagement.js').then((m) => ({ default: m.PlanManagement })));
+const PaymentGatewaySettings = lazy(() => import('./pages/operator/PaymentGatewaySettings.js').then((m) => ({ default: m.PaymentGatewaySettings })));
+const PaymentReconciliation = lazy(() => import('./pages/operator/PaymentReconciliation.js').then((m) => ({ default: m.PaymentReconciliation })));
+const WarehouseInventory = lazy(() => import('./pages/operator/WarehouseInventory.js').then((m) => ({ default: m.WarehouseInventory })));
+const EnterpriseAnalytics = lazy(() => import('./pages/operator/EnterpriseAnalytics.js').then((m) => ({ default: m.EnterpriseAnalytics })));
+const WhatsAppChatCenter = lazy(() => import('./pages/operator/WhatsAppChatCenter.js').then((m) => ({ default: m.WhatsAppChatCenter })));
+const Tr069Overview = lazy(() => import('./pages/operator/Tr069Pages.js').then((m) => ({ default: m.Tr069Overview })));
+const Tr069RemoteActions = lazy(() => import('./pages/operator/Tr069Pages.js').then((m) => ({ default: m.Tr069RemoteActions })));
+const Tr069ParameterExplorer = lazy(() => import('./pages/operator/Tr069Pages.js').then((m) => ({ default: m.Tr069ParameterExplorer })));
+const Tr069TaskHistory = lazy(() => import('./pages/operator/Tr069Pages.js').then((m) => ({ default: m.Tr069TaskHistory })));
+const Tr069UnmatchedDevices = lazy(() => import('./pages/operator/Tr069Pages.js').then((m) => ({ default: m.Tr069UnmatchedDevices })));
+const Tr069CrossCheck = lazy(() => import('./pages/operator/Tr069Pages.js').then((m) => ({ default: m.Tr069CrossCheck })));
+const Tr069InformLogs = lazy(() => import('./pages/operator/Tr069Pages.js').then((m) => ({ default: m.Tr069InformLogs })));
+const FirmwareManagement = lazy(() => import('./pages/operator/FirmwareManagement.js').then((m) => ({ default: m.FirmwareManagement })));
+const IptvManagement = lazy(() => import('./pages/operator/IptvManagement.js').then((m) => ({ default: m.IptvManagement })));
+const HelpSupport = lazy(() => import('./pages/operator/HelpSupport.js').then((m) => ({ default: m.HelpSupport })));
 
 // Technician Pages
-import { TechnicianLogin } from './pages/technician/TechnicianLogin.js';
-import { TechnicianJobs } from './pages/technician/TechnicianJobs.js';
-import { TechnicianJobDetail } from './pages/technician/TechnicianJobDetail.js';
+const TechnicianLogin = lazy(() => import('./pages/technician/TechnicianLogin.js').then((m) => ({ default: m.TechnicianLogin })));
+const TechnicianJobs = lazy(() => import('./pages/technician/TechnicianJobs.js').then((m) => ({ default: m.TechnicianJobs })));
+const TechnicianJobDetail = lazy(() => import('./pages/technician/TechnicianJobDetail.js').then((m) => ({ default: m.TechnicianJobDetail })));
 
 // Customer Pages
-import { CustomerLogin } from './pages/customer/CustomerLogin.js';
-import { CustomerHome } from './pages/customer/CustomerHome.js';
-import { CustomerWiFi } from './pages/customer/CustomerWiFi.js';
-import { CustomerDevices } from './pages/customer/CustomerDevices.js';
-import { CustomerSupport } from './pages/customer/CustomerSupport.js';
-import { CustomerBilling } from './pages/customer/CustomerBilling.js';
+const CustomerLogin = lazy(() => import('./pages/customer/CustomerLogin.js').then((m) => ({ default: m.CustomerLogin })));
+const CustomerHome = lazy(() => import('./pages/customer/CustomerHome.js').then((m) => ({ default: m.CustomerHome })));
+const CustomerWiFi = lazy(() => import('./pages/customer/CustomerWiFi.js').then((m) => ({ default: m.CustomerWiFi })));
+const CustomerDevices = lazy(() => import('./pages/customer/CustomerDevices.js').then((m) => ({ default: m.CustomerDevices })));
+const CustomerSupport = lazy(() => import('./pages/customer/CustomerSupport.js').then((m) => ({ default: m.CustomerSupport })));
+const CustomerBilling = lazy(() => import('./pages/customer/CustomerBilling.js').then((m) => ({ default: m.CustomerBilling })));
+
+const Radius = lazy(() => import('./pages/operator/Radius.js').then((m) => ({ default: m.Radius })));
+const PayPage = lazy(() => import('./pages/PayPage.js').then((m) => ({ default: m.PayPage })));
+const Invoices = lazy(() => import('./pages/operator/Invoices.js').then((m) => ({ default: m.Invoices })));
+
+const CompanyPages = lazy(() => import('./pages/company/CompanyPages.js').then((m) => ({ default: m.CompanyPages })));
+const Companies = lazy(() => import('./pages/superadmin/Companies.js').then((m) => ({ default: m.Companies })));
+
+const PageLoader: React.FC = () => (
+  <div className="min-h-screen bg-page flex items-center justify-center" role="status" aria-label="Loading">
+    <div className="w-8 h-8 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
+  </div>
+);
+
+const NoAccess: React.FC = () => (
+  <div className="min-h-screen bg-page flex items-center justify-center p-6">
+    <div className="max-w-sm text-center">
+      <h1 className="text-lg font-semibold text-slate-900">You don't have access to this page</h1>
+      <p className="mt-2 text-sm text-slate-500">Ask your operator admin if you need it for your work.</p>
+      <Link to="/operator/dashboard" className="mt-5 inline-block text-sm font-medium text-brand-600 hover:text-brand-700">
+        Go to dashboard
+      </Link>
+    </div>
+  </div>
+);
 
 /**
  * Strict RBAC Route Guard Component
  */
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  allowedRoles: string[];
-  portalType: 'superadmin' | 'operator' | 'technician' | 'customer';
+  /** Not used for operator pages: those follow config/access.ts. */
+  allowedRoles?: string[];
+  portalType: 'superadmin' | 'company' | 'operator' | 'technician' | 'customer';
 }
 
-const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles, portalType }) => {
+const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles = [], portalType }) => {
   const { user, isAuthenticated, isLoading, isImpersonating } = useAuth();
   const location = useLocation();
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center font-sans">
-        <div className="flex flex-col items-center space-y-4">
-          <div className="w-10 h-10 border-2 border-sky-500 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-xs text-[#64748B] font-mono">Verifying cryptographic session...</p>
-        </div>
-      </div>
-    );
-  }
+  if (isLoading) return <PageLoader />;
 
   if (!isAuthenticated) {
     const loginPaths: Record<string, string> = {
       superadmin: '/superadmin/login',
+      company: '/company/login',
       operator: '/operator/login',
       technician: '/tech/login',
       customer: '/customer/login',
@@ -104,20 +129,28 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles,
     return <Navigate to={loginPaths[portalType] || '/operator/login'} state={{ from: location }} replace />;
   }
 
-  // Super Admin impersonating a tenant gets verified operator access
-  if (isImpersonating && portalType === 'operator') {
+  // The platform owner, or a company inside one of its own operators; the server checks which
+  if (isImpersonating && ['super_admin', 'company_admin'].includes(user?.role || '') && portalType === 'operator') {
     return <>{children}</>;
   }
 
   // Check user role against allowed roles
   const userRole = user?.role || '';
-  if (allowedRoles.includes(userRole) || allowedRoles.includes('*')) {
+  const allowed =
+    portalType === 'operator' ? canOpenOperatorPage(userRole, location.pathname) : allowedRoles.includes(userRole);
+  if (allowed) {
     return <>{children}</>;
+  }
+
+  if (portalType === 'operator' && canOpenOperatorPage(userRole, '/operator/dashboard')) {
+    return <NoAccess />;
   }
 
   // If role does not match, route to the user's authoritative home portal
   if (userRole === 'super_admin') {
     return <Navigate to="/superadmin/dashboard" replace />;
+  } else if (userRole === 'company_admin') {
+    return <Navigate to="/company/dashboard" replace />;
   } else if (userRole === 'technician') {
     return <Navigate to="/tech/jobs" replace />;
   } else if (userRole === 'customer') {
@@ -132,22 +165,20 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles,
  */
 const RootRedirect: React.FC = () => {
   const { user, isAuthenticated, isLoading } = useAuth();
+  const { ownSite, ready } = useBrand();
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-sky-500 border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
-  }
+  if (isLoading || !ready) return <PageLoader />;
 
   if (!isAuthenticated) {
+    if (ownSite) return <Navigate to={ownSite === 'company' ? '/company/login' : '/customer/login'} replace />;
     return <LandingPage />;
   }
 
   const role = user?.role;
   if (role === 'super_admin') {
     return <Navigate to="/superadmin/dashboard" replace />;
+  } else if (role === 'company_admin') {
+    return <Navigate to="/company/dashboard" replace />;
   } else if (role === 'technician') {
     return <Navigate to="/tech/jobs" replace />;
   } else if (role === 'customer') {
@@ -161,13 +192,35 @@ export function App() {
   return (
     <AuthProvider>
       <LanguageProvider>
+      <ThemeProvider>
+      <BrandProvider>
         <BrowserRouter>
+        <FeedbackHost />
+        <TwoStepQuestion />
+        <Suspense fallback={<PageLoader />}>
         <Routes>
           {/* Smart Root Route */}
           <Route path="/" element={<RootRedirect />} />
 
           {/* Super Admin Console Logins & Protected Routes */}
           <Route path="/superadmin/login" element={<SuperAdminLogin />} />
+          <Route path="/company/login" element={<SuperAdminLogin key="company" company />} />
+          <Route
+            path="/company/:page"
+            element={
+              <ProtectedRoute allowedRoles={['company_admin']} portalType="company">
+                <CompanyPages />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/superadmin/companies"
+            element={
+              <ProtectedRoute allowedRoles={['super_admin']} portalType="superadmin">
+                <Companies />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/superadmin/dashboard"
             element={
@@ -255,7 +308,7 @@ export function App() {
           <Route
             path="/operator/dashboard"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <OperatorDashboard />
               </ProtectedRoute>
             }
@@ -263,7 +316,7 @@ export function App() {
           <Route
             path="/operator/customers"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <CustomerList />
               </ProtectedRoute>
             }
@@ -271,7 +324,7 @@ export function App() {
           <Route
             path="/operator/customers/new"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <CustomerCreateEdit />
               </ProtectedRoute>
             }
@@ -279,7 +332,7 @@ export function App() {
           <Route
             path="/operator/customers/:id"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <Customer360 />
               </ProtectedRoute>
             }
@@ -287,7 +340,7 @@ export function App() {
           <Route
             path="/operator/devices"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <ONTList />
               </ProtectedRoute>
             }
@@ -295,7 +348,7 @@ export function App() {
           <Route
             path="/operator/fleet"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <ONTList />
               </ProtectedRoute>
             }
@@ -307,7 +360,7 @@ export function App() {
           <Route
             path="/operator/devices/:id"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <DeviceDetail />
               </ProtectedRoute>
             }
@@ -315,7 +368,7 @@ export function App() {
           <Route
             path="/operator/wan"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <WanConfigurationPage />
               </ProtectedRoute>
             }
@@ -323,7 +376,7 @@ export function App() {
           <Route
             path="/operator/tr069/wan"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <WanConfigurationPage />
               </ProtectedRoute>
             }
@@ -331,7 +384,7 @@ export function App() {
           <Route
             path="/operator/tr069/overview"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <Tr069Overview />
               </ProtectedRoute>
             }
@@ -339,7 +392,7 @@ export function App() {
           <Route
             path="/operator/tr069/actions"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <Tr069RemoteActions />
               </ProtectedRoute>
             }
@@ -347,7 +400,7 @@ export function App() {
           <Route
             path="/operator/tr069/parameters"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <Tr069ParameterExplorer />
               </ProtectedRoute>
             }
@@ -355,7 +408,7 @@ export function App() {
           <Route
             path="/operator/tr069/tasks"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <Tr069TaskHistory />
               </ProtectedRoute>
             }
@@ -363,7 +416,7 @@ export function App() {
           <Route
             path="/operator/tr069/unmatched"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <Tr069UnmatchedDevices />
               </ProtectedRoute>
             }
@@ -371,7 +424,7 @@ export function App() {
           <Route
             path="/operator/tr069/cross-check"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <Tr069CrossCheck />
               </ProtectedRoute>
             }
@@ -379,7 +432,7 @@ export function App() {
           <Route
             path="/operator/tr069/informs"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <Tr069InformLogs />
               </ProtectedRoute>
             }
@@ -387,7 +440,7 @@ export function App() {
           <Route
             path="/operator/firmware"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <FirmwareManagement />
               </ProtectedRoute>
             }
@@ -395,7 +448,7 @@ export function App() {
           <Route
             path="/operator/iptv"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <IptvManagement />
               </ProtectedRoute>
             }
@@ -403,7 +456,7 @@ export function App() {
           <Route
             path="/operator/help"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent', 'accountant']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <HelpSupport />
               </ProtectedRoute>
             }
@@ -411,7 +464,7 @@ export function App() {
           <Route
             path="/operator/gis"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <FiberGIS />
               </ProtectedRoute>
             }
@@ -419,7 +472,7 @@ export function App() {
           <Route
             path="/operator/snmp"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <SnmpMonitoringPage />
               </ProtectedRoute>
             }
@@ -427,7 +480,7 @@ export function App() {
           <Route
             path="/operator/onu-fleet"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <OnuFleetPage />
               </ProtectedRoute>
             }
@@ -435,7 +488,7 @@ export function App() {
           <Route
             path="/operator/noc"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="dashboard" />
               </ProtectedRoute>
             }
@@ -443,7 +496,7 @@ export function App() {
           <Route
             path="/operator/noc/olts"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="olts" />
               </ProtectedRoute>
             }
@@ -451,7 +504,7 @@ export function App() {
           <Route
             path="/operator/noc/pon"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="pon" />
               </ProtectedRoute>
             }
@@ -459,7 +512,7 @@ export function App() {
           <Route
             path="/operator/noc/onts"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="onts" />
               </ProtectedRoute>
             }
@@ -467,7 +520,7 @@ export function App() {
           <Route
             path="/operator/noc/ont/:targetId/:ponPort/:onuIndex"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocOntProfilePage />
               </ProtectedRoute>
             }
@@ -475,7 +528,7 @@ export function App() {
           <Route
             path="/operator/noc/optical"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="optical" />
               </ProtectedRoute>
             }
@@ -483,7 +536,7 @@ export function App() {
           <Route
             path="/operator/noc/alerts"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="alerts" />
               </ProtectedRoute>
             }
@@ -491,7 +544,7 @@ export function App() {
           <Route
             path="/operator/noc/history"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="history" />
               </ProtectedRoute>
             }
@@ -499,7 +552,7 @@ export function App() {
           <Route
             path="/operator/noc/reports"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="reports" />
               </ProtectedRoute>
             }
@@ -507,7 +560,7 @@ export function App() {
           <Route
             path="/operator/noc/snmp-config"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="snmp-config" />
               </ProtectedRoute>
             }
@@ -515,7 +568,7 @@ export function App() {
           <Route
             path="/operator/noc/vendors"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="vendors" />
               </ProtectedRoute>
             }
@@ -523,7 +576,7 @@ export function App() {
           <Route
             path="/operator/noc/logs"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <NocCenterPage section="logs" />
               </ProtectedRoute>
             }
@@ -531,7 +584,7 @@ export function App() {
           <Route
             path="/operator/plans"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <PlanManagement />
               </ProtectedRoute>
             }
@@ -539,7 +592,7 @@ export function App() {
           <Route
             path="/operator/approvals"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <ApprovalsWorkbench />
               </ProtectedRoute>
             }
@@ -547,7 +600,7 @@ export function App() {
           <Route
             path="/operator/inventory"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <InventoryManagement />
               </ProtectedRoute>
             }
@@ -555,15 +608,23 @@ export function App() {
           <Route
             path="/operator/automation"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <AutomationRules />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/problems"
+            element={
+              <ProtectedRoute portalType="operator">
+                <FindProblems />
               </ProtectedRoute>
             }
           />
           <Route
             path="/operator/incidents"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <AlertsAndIncidents />
               </ProtectedRoute>
             }
@@ -571,23 +632,23 @@ export function App() {
           <Route
             path="/operator/tickets"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
-                <AlertsAndIncidents />
+              <ProtectedRoute portalType="operator">
+                <Complaints />
               </ProtectedRoute>
             }
           />
           <Route
             path="/operator/technicians"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
-                <TechnicianJobs />
+              <ProtectedRoute portalType="operator">
+                <Technicians />
               </ProtectedRoute>
             }
           />
           <Route
             path="/operator/ai"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <AICommandCenter />
               </ProtectedRoute>
             }
@@ -595,7 +656,7 @@ export function App() {
           <Route
             path="/operator/reports"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <OperatorReports />
               </ProtectedRoute>
             }
@@ -603,15 +664,32 @@ export function App() {
           <Route
             path="/operator/settings"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <OperatorSettings />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/pay/:token" element={<PayPage />} />
+          <Route
+            path="/operator/radius"
+            element={
+              <ProtectedRoute portalType="operator">
+                <Radius />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operator/billing/invoices"
+            element={
+              <ProtectedRoute portalType="operator">
+                <Invoices />
               </ProtectedRoute>
             }
           />
           <Route
             path="/operator/payments/gateways"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'accountant']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <PaymentGatewaySettings />
               </ProtectedRoute>
             }
@@ -619,7 +697,7 @@ export function App() {
           <Route
             path="/operator/payments/reconciliation"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'accountant']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <PaymentReconciliation />
               </ProtectedRoute>
             }
@@ -627,7 +705,7 @@ export function App() {
           <Route
             path="/operator/inventory/warehouse"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'accountant']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <WarehouseInventory />
               </ProtectedRoute>
             }
@@ -635,7 +713,7 @@ export function App() {
           <Route
             path="/operator/analytics"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'accountant']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <EnterpriseAnalytics />
               </ProtectedRoute>
             }
@@ -643,7 +721,7 @@ export function App() {
           <Route
             path="/operator/whatsapp"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent', 'accountant']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <WhatsAppChatCenter />
               </ProtectedRoute>
             }
@@ -651,7 +729,7 @@ export function App() {
           <Route
             path="/operator/whatsapp-chat"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent', 'accountant']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <WhatsAppChatCenter />
               </ProtectedRoute>
             }
@@ -659,7 +737,7 @@ export function App() {
           <Route
             path="/operator/leads"
             element={
-              <ProtectedRoute allowedRoles={['operator_admin', 'noc_operator', 'support_agent']} portalType="operator">
+              <ProtectedRoute portalType="operator">
                 <WhatsAppChatCenter />
               </ProtectedRoute>
             }
@@ -688,7 +766,7 @@ export function App() {
             path="/tech/diagnostics"
             element={
               <ProtectedRoute allowedRoles={['technician', 'operator_admin']} portalType="technician">
-                <TechnicianJobDetail />
+                <TechnicianTest />
               </ProtectedRoute>
             }
           />
@@ -747,7 +825,10 @@ export function App() {
           {/* Catch-all fallback */}
           <Route path="*" element={<RootRedirect />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
+      </BrandProvider>
+      </ThemeProvider>
       </LanguageProvider>
     </AuthProvider>
   );

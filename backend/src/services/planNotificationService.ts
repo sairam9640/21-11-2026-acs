@@ -7,6 +7,7 @@ import {
   DEFAULT_PLAN_TEMPLATES,
 } from '../models/PlanNotificationTemplate.js';
 import { WhatsAppService } from './whatsAppService.js';
+import { amountDue, InvoiceService } from './invoiceService.js';
 import { recordAuditLog } from '../middleware/audit.js';
 
 export interface IPlanEventPayload {
@@ -20,6 +21,8 @@ export interface IPlanEventPayload {
   expiryDate: string;
   remainingDays: number;
   operatorName?: string;
+  /** Where the customer can pay without signing in */
+  paymentLink?: string;
   eventType: PlanNotificationEventType;
   actorId?: string;
   actorEmail?: string;
@@ -35,12 +38,24 @@ export interface IPlanNotificationResult {
   error?: string;
 }
 
+const ASKS_FOR_MONEY: PlanNotificationEventType[] = ['PLAN_EXPIRING_7D', 'PLAN_EXPIRING_3D', 'PLAN_EXPIRING_1D', 'PLAN_EXPIRED'];
+
 export class PlanNotificationService {
   /**
    * Interpolates template tokens with actual event payload values
    */
   static renderTemplate(templateText: string, data: IPlanEventPayload): string {
+    if (data.eventType && ASKS_FOR_MONEY.includes(data.eventType)) {
+      if (!data.paymentLink) {
+        templateText = templateText.split('\n').filter((line) => !/{payment_link}/i.test(line)).join('\n');
+      } else if (!/{payment_link}/i.test(templateText)) {
+        templateText += '\n\n💳 ఇక్కడ కట్టండి / Pay here:\n{payment_link}';
+      }
+    }
+    // Older default texts say a fixed number of days
+    if (data.eventType?.startsWith('PLAN_EXPIRING_')) templateText = templateText.replace(/\(\d+ days\)/gi, '({remaining_days} days)');
     return templateText
+      .replace(/{payment_link}/gi, data.paymentLink || '')
       .replace(/{customer_name}/gi, data.customerName || 'Subscriber')
       .replace(/{customer_id}/gi, String(data.customerId || ''))
       .replace(/{account_number}/gi, data.accountNumber || '')
@@ -58,7 +73,7 @@ export class PlanNotificationService {
    */
   static async emitPlanNotificationEvent(
     payload: IPlanEventPayload,
-    options: { forceRetrigger?: boolean } = {}
+    options: { forceRetrigger?: boolean; daily?: boolean } = {}
   ): Promise<IPlanNotificationResult> {
     const tId = new Types.ObjectId(payload.tenantId);
     const cId = new Types.ObjectId(payload.customerId);
@@ -79,7 +94,7 @@ export class PlanNotificationService {
     // 2. Anti-Spam / Deduplication Check:
     // Generate canonical event key for this subscriber, event type, and expiry date
     const canonicalExpiry = payload.expiryDate || new Date(customer.servicePlan?.endDate || customer.servicePlan?.renewalDate || Date.now()).toISOString().split('T')[0];
-    const eventKey = `${cId.toString()}_${payload.eventType}_${canonicalExpiry}`;
+    const eventKey = `${cId.toString()}_${payload.eventType}_${canonicalExpiry}${options.daily ? `_${payload.remainingDays}` : ''}`;
 
     const existingHistory = customer.servicePlan?.notificationHistory || [];
     const alreadyEmitted = existingHistory.some((h) => h.eventKey === eventKey);
@@ -120,6 +135,10 @@ export class PlanNotificationService {
       };
     }
 
+    if (tenant && ASKS_FOR_MONEY.includes(payload.eventType)) {
+      payload.price = (await amountDue(customer)).amount || payload.price;
+      payload.paymentLink = await InvoiceService.payUrl(tenant, customer._id).catch(() => undefined);
+    }
     const templateString = templateDoc?.templateText || DEFAULT_PLAN_TEMPLATES[payload.eventType]?.template || 'Plan notification for {customer_name}';
     const renderedMessage = this.renderTemplate(templateString, payload);
 
@@ -143,6 +162,10 @@ export class PlanNotificationService {
       },
     });
 
+    if (!waResult.success) {
+      return { success: false, eventKey, renderedMessage, error: 'WhatsApp did not send the message.' };
+    }
+
     // 5. Update Customer's notification history
     await Customer.updateOne(
       { _id: cId, tenantId: tId },
@@ -163,7 +186,7 @@ export class PlanNotificationService {
       await recordAuditLog({
         tenantId: tId,
         actorId: payload.actorId || 'system_event_engine',
-        actorEmail: payload.actorEmail || 'system@ai-ispos.com',
+        actorEmail: payload.actorEmail || 'system',
         actorRole: payload.actorRole || 'SYSTEM',
         action: `PLAN_NOTIFICATION_EMITTED_${payload.eventType}`,
         targetResource: 'CustomerPlanNotification',

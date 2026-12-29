@@ -4,7 +4,7 @@ import dgram from 'dgram';
 import crypto from 'crypto';
 import { Device } from '../models/Device.js';
 import { Tenant } from '../models/Tenant.js';
-import { resolveTenantCwmpCredentials } from '../utils/cwmpCredentials.js';
+import { legacyConnectionRequestPassword, resolveTenantCwmpCredentials } from '../utils/cwmpCredentials.js';
 import { Tr069Spec } from './tr069Spec.js';
 
 interface DigestChallenge {
@@ -350,6 +350,7 @@ export async function triggerGenieAcsConnectionRequest(
 
     addPair(savedUser, savedPass);
     addPair(tenantCreds.connectionRequestUsername, tenantCreds.connectionRequestPassword);
+    addPair(tenant?.slug ? `cpe_${tenant.slug}` : undefined, legacyConnectionRequestPassword(tenant?.slug));
     if (process.env.ALLOW_DEFAULT_CPE_CR_FALLBACK === 'true') {
       addPair(savedUser || tenantCreds.connectionRequestUsername, 'cpe_password');
       addPair('cpe', 'cpe_password');

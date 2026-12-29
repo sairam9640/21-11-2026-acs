@@ -11,7 +11,7 @@
 ## 1. Requirements Implemented
 
 1. **Unified Operations Command Center KPI Engine** (Sections 4–8):
-   - Implemented in [`operationsCenterService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/operationsCenterService.ts).
+   - Implemented in [`operationsCenterService.ts`](/backend/src/services/operationsCenterService.ts).
    - Aggregates multi-domain operational metrics across subscriber counts, ONT fleet online rates, optical health status, open incidents, SLA breach counts, technician dispatches, and pending AI approvals.
    - Mounted at `GET /api/v1/operator/operations-center/kpis`.
 2. **Cross-Module 39 Work Packages (Phases A through I)** (Sections 2–39):

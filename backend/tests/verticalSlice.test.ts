@@ -7,6 +7,9 @@ import { Tenant } from '../src/models/Tenant.js';
 import { Device } from '../src/models/Device.js';
 import { DeviceCapability } from '../src/models/DeviceCapability.js';
 import { AuditLog } from '../src/models/AuditLog.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('AI ISP OS — Section 26 First Vertical Slice End-to-End Test', () => {
   let superAdminToken: string;
@@ -139,7 +142,7 @@ describe('AI ISP OS — Section 26 First Vertical Slice End-to-End Test', () => 
       .send({
         fullName: 'Kiran Rao',
         phone: '+919988776655',
-        email: 'kiran.rao@gmail.com',
+        email: 'kiran.rao@example.com',
         assignedDeviceId: ontDeviceId,
       });
 
@@ -156,7 +159,7 @@ describe('AI ISP OS — Section 26 First Vertical Slice End-to-End Test', () => 
       .send({
         wifi5g: {
           ssid: 'Zenith_Ultra_5G',
-          password: 'SecretPassword@2026',
+          password: secret1,
           channel: 44,
           enabled: true,
         },

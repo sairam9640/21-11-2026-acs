@@ -17,7 +17,7 @@
 3. **Architecture Decision Records (ADRs) & Scaffold Validation** (Sections 2–5, 21):
    - Formalized monorepo boundaries, environment profiles (`local`, `test`, `staging`, `production`), and technology baselines (Express, React, TypeScript, MongoDB, PostGIS/GeoJSON, Redis, Socket.io).
 4. **Master E2E Test Verification** (Section 27 & 41):
-   - Created and certified [`part3VerticalSlice.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/part3VerticalSlice.test.ts).
+   - Created and certified [`part3VerticalSlice.test.ts`](/backend/tests/part3VerticalSlice.test.ts).
 
 ---
 

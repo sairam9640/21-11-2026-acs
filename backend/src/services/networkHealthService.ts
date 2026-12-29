@@ -38,30 +38,32 @@ export class NetworkHealthService {
 
     // 1. Optical RX Power Factor (Weight: 35%)
     let opticalScore = 100;
-    const rx = device.currentRxPowerDbm || -21.0;
-    if (rx >= -24.0 && rx <= -14.0) {
+    const rx = device.currentRxPowerDbm;
+    if (rx == null || rx === 0) {
+      opticalScore = -1;
+    } else if (rx >= -24.0 && rx <= -14.0) {
       opticalScore = 100;
     } else if (rx < -24.0 && rx >= -27.0) {
       opticalScore = 75;
     } else if (rx < -27.0) {
       opticalScore = 30;
     }
-    factors.push({
+    if (opticalScore >= 0) factors.push({
       factor: 'Optical Power',
       weight: 0.35,
       score: opticalScore,
-      description: `RX Power is ${rx.toFixed(1)} dBm (Optimal: -14 to -24 dBm)`,
+      description: `RX Power is ${Number(rx).toFixed(1)} dBm (Optimal: -14 to -24 dBm)`,
     });
 
     // 2. Device Uptime Factor (Weight: 25%)
     let uptimeScore = 100;
-    const uptime = device.uptimeSeconds || 86400;
+    const uptime = Number(device.uptimeSeconds || 0);
     if (uptime < 3600) {
       uptimeScore = 50; // Rebooted recently
     } else if (uptime < 86400) {
       uptimeScore = 80;
     }
-    factors.push({
+    if (uptime > 0) factors.push({
       factor: 'Device Uptime',
       weight: 0.25,
       score: uptimeScore,
@@ -79,18 +81,20 @@ export class NetworkHealthService {
     });
 
     // 4. Hardware Resources Factor (Weight: 15%)
-    const temp = device.temperatureC || 42;
+    const temp = Number(device.temperatureC || 0);
     const tempScore = temp < 55 ? 100 : temp < 70 ? 70 : 30;
-    factors.push({
-      factor: 'Thermal & CPU Health',
+    if (temp > 0) factors.push({
+      factor: 'Temperature',
       weight: 0.15,
       score: tempScore,
       description: `Operating Temperature: ${temp}°C`,
     });
 
     // Compute composite weighted score
+    // Only what the device really reported counts, so the weights are scaled to the factors present.
+    const totalWeight = factors.reduce((acc, curr) => acc + curr.weight, 0);
     const compositeScore = Math.round(
-      factors.reduce((acc, curr) => acc + curr.score * curr.weight, 0)
+      factors.reduce((acc, curr) => acc + curr.score * curr.weight, 0) / totalWeight
     );
 
     let grade: 'A' | 'B' | 'C' | 'D' | 'F' = 'A';

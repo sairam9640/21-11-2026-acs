@@ -4,10 +4,11 @@ import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 
 export const AICommandCenter: React.FC = () => {
-  const [prompt, setPrompt] = useState('Why are 12 customers reporting optical power degradation in Koramangala Sector 4?');
+  const [prompt, setPrompt] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,35 +37,30 @@ export const AICommandCenter: React.FC = () => {
     setIsApproving(false);
 
     if (res.success) {
-      alert('Privileged action authorized and executed.');
+      toast.success(res.result?.message || 'Approval recorded.');
       setResult({ ...result, approvalStatus: 'approved' });
     } else {
-      alert(res.error || 'Failed to approve action');
+      toast.error(res.error || 'Failed to approve action');
     }
   };
 
   return (
     <Shell
       portalType="operator"
-      title="AI Command Center & Diagnostic Orchestrator"
+      title="AI assistant"
       breadcrumbs={[{ label: 'AI Command' }]}
-      primaryAction={
-        <Badge variant="purple" dot>
-          DeepMind Advanced Reasoning Active
-        </Badge>
-      }
     >
       <div className="space-y-6 max-w-4xl mx-auto">
         {/* Prompt Inquiry Card */}
-        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xl space-y-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-card space-y-4">
           <div className="flex items-center space-x-3">
-            <div className="p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[#1677FF]">
+            <div className="p-2.5 rounded-xl bg-brand-50 border border-brand-200 text-brand-600">
               <Bot className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-[#0F172A]">Natural Language Network Diagnostic Query</h3>
-              <p className="text-xs text-[#64748B]">
-                Inquire about optical power drops, fiber break correlations, offline clusters, or Wi-Fi interference.
+              <h3 className="text-sm font-semibold text-slate-900">Ask about your network</h3>
+              <p className="text-xs text-slate-500">
+                Checks your devices, alerts and fiber records for weak signal and offline customers.
               </p>
             </div>
           </div>
@@ -87,37 +83,37 @@ export const AICommandCenter: React.FC = () => {
         {result && (
           <div className="space-y-6 animate-fadeIn">
             {/* Multi-Domain Evidence Panel */}
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 space-y-4">
-              <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                 <div className="flex items-center space-x-2">
-                  <Activity className="w-4 h-4 text-[#1677FF]" />
-                  <h4 className="text-sm font-bold text-[#0F172A]">Telemetry & Topology Evidence Synthesis</h4>
+                  <Activity className="w-4 h-4 text-brand-600" />
+                  <h4 className="text-sm font-semibold text-slate-900">What was found</h4>
                 </div>
-                <Badge variant="info">Confidence Score: {(result.confidenceScore * 100).toFixed(0)}%</Badge>
+                <Badge variant="info">Based on fresh data from {(result.confidenceScore * 100).toFixed(0)}% of the routers</Badge>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg space-y-1">
-                  <span className="text-[#94A3B8]">Affected Scope</span>
-                  <p className="font-semibold text-[#1E293B]">{result.evidence?.affectedScope}</p>
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                  <span className="text-slate-400">Affected Scope</span>
+                  <p className="font-semibold text-slate-800">{result.evidence?.affectedScope}</p>
                 </div>
-                <div className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg space-y-1">
-                  <span className="text-[#94A3B8]">Suspected Infrastructure</span>
-                  <p className="font-semibold text-[#1677FF] font-mono">{result.evidence?.identifiedComponent || 'Splitter SPL-01'}</p>
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                  <span className="text-slate-400">Suspected Infrastructure</span>
+                  <p className="font-semibold text-brand-600 font-mono">{result.evidence?.identifiedComponent || 'Not identified'}</p>
                 </div>
-                <div className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg space-y-1">
-                  <span className="text-[#94A3B8]">Optical Power Profile</span>
-                  <p className="font-semibold text-[#1E293B]">{result.evidence?.opticalTrendSummary}</p>
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                  <span className="text-slate-400">Optical Power Profile</span>
+                  <p className="font-semibold text-slate-800">{result.evidence?.opticalTrendSummary}</p>
                 </div>
               </div>
 
               {/* Step-by-step Reasoning */}
               <div className="space-y-2 pt-2">
-                <span className="text-xs font-bold text-[#334155]">Diagnostic Reasoning Chain:</span>
-                <div className="space-y-1.5 text-xs text-[#334155]">
+                <span className="text-xs font-semibold text-slate-700">How it was worked out</span>
+                <div className="space-y-1.5 text-xs text-slate-700">
                   {result.reasoningSteps?.map((step: string, idx: number) => (
-                    <div key={idx} className="flex items-start space-x-2.5 p-2 bg-[#F8FAFC] rounded-lg">
-                      <span className="w-4 h-4 rounded-full bg-[#DBEAFE] text-[#1677FF] font-bold flex items-center justify-center text-[10px] shrink-0">
+                    <div key={idx} className="flex items-start space-x-2.5 p-2 bg-slate-50 rounded-lg">
+                      <span className="w-4 h-4 rounded-full bg-brand-100 text-brand-600 font-semibold flex items-center justify-center text-2xs shrink-0">
                         {idx + 1}
                       </span>
                       <span>{step}</span>
@@ -128,12 +124,12 @@ export const AICommandCenter: React.FC = () => {
             </div>
 
             {/* Proposed Remediation & Human Approval Gate */}
-            <div className="bg-white border border-[#BFDBFE] rounded-2xl p-6 space-y-4">
+            <div className="bg-white border border-brand-200 rounded-xl p-6 space-y-4">
               <div className="flex items-center justify-between">
-                <h4 className="text-sm font-bold text-[#0F172A]">Recommended Resolution & Workflows</h4>
+                <h4 className="text-sm font-semibold text-slate-900">What to do next</h4>
                 {result.requiresHumanApproval && (
                   <Badge variant={result.approvalStatus === 'approved' ? 'success' : 'warning'} dot>
-                    {result.approvalStatus === 'approved' ? 'Authorized & Executed' : 'Human Approval Required'}
+                    {result.approvalStatus === 'approved' ? 'Approved' : 'Needs approval'}
                   </Badge>
                 )}
               </div>
@@ -142,14 +138,13 @@ export const AICommandCenter: React.FC = () => {
                 {result.recommendedActions?.map((action: any, idx: number) => (
                   <div
                     key={idx}
-                    className="p-4 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl flex items-center justify-between"
+                    className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between"
                   >
                     <div>
                       <div className="flex items-center space-x-2">
-                        <span className="font-semibold text-[#0F172A] text-xs">{action.description}</span>
+                        <span className="font-semibold text-slate-900 text-xs">{action.description}</span>
                         {action.isPrivileged && <Badge variant="warning">Privileged Action</Badge>}
                       </div>
-                      <p className="text-[11px] font-mono text-[#94A3B8] mt-0.5">Action ID: {action.actionType}</p>
                     </div>
 
                     {action.isPrivileged && result.approvalStatus !== 'approved' && (
@@ -160,7 +155,7 @@ export const AICommandCenter: React.FC = () => {
                         onClick={handleApprove}
                       >
                         <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                        <span>Authorize Execution</span>
+                        <span>Approve</span>
                       </Button>
                     )}
                   </div>

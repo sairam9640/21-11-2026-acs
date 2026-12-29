@@ -11,22 +11,22 @@
 ## 1. Requirements Implemented
 
 1. **Typed Event Bus & Dead-Letter Queue (DLQ)** (Section 7):
-   - Implemented in [`eventBusService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/eventBusService.ts).
+   - Implemented in [`eventBusService.ts`](/backend/src/services/eventBusService.ts).
    - Events supported: `CPEInformed`, `CommandCompleted`, `OpticalThresholdCrossed`, `FiberIncidentCandidate`, `TicketCreated`, `JobAssigned`, `AIRecommendationCreated`.
    - Poison message isolation into Dead-Letter Queue (DLQ) with error logging and redrive capabilities.
 
 2. **AI Tool Registry & Strict Safety Boundary** (Section 13 & 25):
-   - Implemented in [`aiToolRegistry.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/aiToolRegistry.ts).
+   - Implemented in [`aiToolRegistry.ts`](/backend/src/services/aiToolRegistry.ts).
    - Deterministic discovery tools: `getDeviceTelemetry`, `traceFiberRoute`, `checkPonAlarms`.
    - Remediation proposal tool (`proposeRemediation`) intercepting privileged actions and routing them to the Approvals Gate for human administrator authorization.
    - Enforces tenant-scoped data retrieval (zero cross-tenant leaks).
 
 3. **External Integration Circuit Breakers** (Section 19):
-   - Implemented in [`circuitBreaker.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/circuitBreaker.ts).
+   - Implemented in [`circuitBreaker.ts`](/backend/src/services/circuitBreaker.ts).
    - Manages state transitions (`CLOSED`, `OPEN`, `HALF_OPEN`) across WhatsApp Cloud API, SMS gateways, and remote ACS RPC endpoints.
 
 4. **Observability & Prometheus Metrics Ingestion** (Section 18):
-   - Implemented in [`metricsService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/metricsService.ts).
+   - Implemented in [`metricsService.ts`](/backend/src/services/metricsService.ts).
    - Exposes standard Prometheus text metrics at `GET /api/v1/metrics` and system health JSON at `GET /api/v1/health`.
 
 5. **Command Idempotency & Durability** (Section 6 & 16):

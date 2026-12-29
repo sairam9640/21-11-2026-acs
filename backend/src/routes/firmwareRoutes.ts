@@ -1,3 +1,5 @@
+import { serverSecret } from '../utils/serverSecret.js';
+import { approvalGate } from '../middleware/approvalGate.js';
 import { Router, Request, Response } from 'express';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
@@ -5,6 +7,7 @@ import { Firmware } from '../models/Firmware.js';
 import { Device } from '../models/Device.js';
 import { DeviceCommand } from '../models/DeviceCommand.js';
 import { FirmwareService } from '../services/firmwareService.js';
+import { escapeRegex } from '../utils/regex.js';
 
 export const firmwareRouter = Router();
 
@@ -37,11 +40,8 @@ firmwareRouter.get('/firmware/download/:firmwareId', async (req: Request, res: R
       }
 
       try {
-        const jwtSecret =
-          process.env.JWT_SECRET ||
-          (process.env.NODE_ENV === 'production' ? '' : 'ai-isp-os-dev-only-secret-key-2026');
         const jwtMod = await import('jsonwebtoken');
-        const decoded: any = jwtMod.default.verify(bearerToken, jwtSecret);
+        const decoded: any = jwtMod.default.verify(bearerToken, serverSecret());
         if (
           decoded.role !== 'super_admin' &&
           (!decoded.tenantId || decoded.tenantId !== firmware.tenantId.toString())
@@ -85,13 +85,13 @@ firmwareRouter.get(
       }
 
       if (req.query.vendor) {
-        query.vendor = new RegExp(`^${(req.query.vendor as string).trim()}$`, 'i');
+        query.vendor = new RegExp(`^${escapeRegex(String(req.query.vendor).trim())}$`, 'i');
       }
       if (req.query.modelName) {
-        query.modelName = new RegExp(`^${(req.query.modelName as string).trim()}$`, 'i');
+        query.modelName = new RegExp(`^${escapeRegex(String(req.query.modelName).trim())}$`, 'i');
       }
 
-      const firmwares = await Firmware.find(query).sort({ createdAt: -1 });
+      const firmwares = await Firmware.find(query).select('-filePath').sort({ createdAt: -1 });
       return res.json({
         success: true,
         count: firmwares.length,
@@ -99,6 +99,26 @@ firmwareRouter.get(
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+);
+
+/**
+ * POST /api/v1/operator/firmware/upload
+ * Receives the firmware file itself (application/octet-stream) and returns an uploadId for registration
+ */
+firmwareRouter.post(
+  '/api/v1/operator/firmware/upload',
+  authenticateToken as any,
+  requireRole(['operator_admin', 'noc_operator']) as any,
+  async (req: Request, res: Response) => {
+    try {
+      const tenantId = (req as any).user.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, error: 'Open an operator account first.' });
+      const upload = await FirmwareService.receiveUpload(tenantId, req);
+      return res.status(201).json({ success: true, ...upload });
+    } catch (err: any) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.statusCode ? err.message : 'Upload failed' });
     }
   }
 );
@@ -122,19 +142,21 @@ firmwareRouter.post(
         targetVersion,
         minVersion,
         fileName,
-        fileSize,
-        filePath,
-        fileMd5,
-        fileSha256,
+        uploadId,
         description,
       } = req.body;
 
-      if (!vendor || !modelName || !targetVersion || !fileName || !fileSize || !filePath) {
+      if (!vendor || !modelName || !targetVersion || !fileName || !uploadId) {
         return res.status(400).json({
           success: false,
-          error: 'Missing required fields: vendor, modelName, targetVersion, fileName, fileSize, filePath',
+          error: 'Vendor, model, version and an uploaded firmware file are required',
         });
       }
+
+      if (!tenantId) return res.status(400).json({ success: false, error: 'Open an operator account first.' });
+      const filePath = FirmwareService.uploadedFilePath(tenantId, String(uploadId));
+      if (!filePath) return res.status(400).json({ success: false, error: 'Upload the firmware file first.' });
+      const { md5: fileMd5, sha256: fileSha256, size: fileSize } = await FirmwareService.computeFileChecksums(filePath);
 
       const firmware = await Firmware.create({
         tenantId,
@@ -155,8 +177,8 @@ firmwareRouter.post(
 
       return res.status(201).json({
         success: true,
-        message: `Firmware ${targetVersion} for ${vendor} ${modelName} registered successfully.`,
-        firmware,
+        message: `Firmware ${targetVersion} for ${vendor} ${modelName} was added.`,
+        firmware: { ...firmware.toObject(), filePath: undefined },
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message });
@@ -172,10 +194,12 @@ firmwareRouter.post(
   '/api/v1/operator/firmware/deploy',
   authenticateToken as any,
   requireRole(['operator_admin', 'noc_operator']) as any,
+  approvalGate as any,
   async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       const { deviceId, firmwareId } = req.body;
+      const tenantId = user.tenantId;
 
       if (!deviceId || !firmwareId) {
         return res.status(400).json({
@@ -193,7 +217,8 @@ firmwareRouter.post(
         deviceId,
         firmwareId,
         user.id,
-        baseUrl
+        baseUrl,
+        tenantId
       );
 
       if (!result.success) {
@@ -215,75 +240,6 @@ firmwareRouter.post(
 );
 
 /**
- * POST /api/v1/operator/firmware/batch-deploy
- * Deploy firmware upgrade to all eligible devices matching vendor and model
- */
-firmwareRouter.post(
-  '/api/v1/operator/firmware/batch-deploy',
-  authenticateToken as any,
-  requireRole(['operator_admin', 'noc_operator']) as any,
-  async (req: Request, res: Response) => {
-    try {
-      const user = (req as any).user;
-      const tenantId = user.tenantId;
-      const { firmwareId } = req.body;
-
-      if (!firmwareId) {
-        return res.status(400).json({ success: false, error: 'firmwareId is required' });
-      }
-
-      const firmware = await Firmware.findById(firmwareId);
-      if (!firmware) {
-        return res.status(404).json({ success: false, error: 'Firmware not found' });
-      }
-
-      // Query online devices for this tenant and model that are not yet on target version
-      const escapedModel = String(firmware.modelName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const devices = await Device.find({
-        tenantId,
-        modelName: new RegExp(escapedModel, 'i'),
-        status: 'online',
-        softwareVersion: { $ne: firmware.targetVersion },
-        opticalStatus: { $ne: 'loss_of_signal' },
-      });
-
-      const host = req.get('host');
-      const protocol = req.protocol;
-      const baseUrl = process.env.ACS_FIRMWARE_BASE_URL || `${protocol}://${host}`;
-
-      const deployed: string[] = [];
-      const skipped: { serialNumber: string; reason: string }[] = [];
-
-      for (const dev of devices) {
-        const queueRes = await FirmwareService.queueFirmwareUpgrade(
-          dev._id,
-          firmware._id,
-          user.id,
-          baseUrl
-        );
-
-        if (queueRes.success) {
-          deployed.push(dev.serialNumber);
-        } else {
-          skipped.push({ serialNumber: dev.serialNumber, reason: queueRes.message });
-        }
-      }
-
-      return res.json({
-        success: true,
-        message: `Batch deployment processed for ${firmware.vendor} ${firmware.modelName}`,
-        deployedCount: deployed.length,
-        skippedCount: skipped.length,
-        deployed,
-        skipped,
-      });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
-    }
-  }
-);
-
-/**
  * GET /api/v1/operator/firmware/device/:deviceId/status
  * Check firmware upgrade status for a specific device
  */
@@ -294,7 +250,7 @@ firmwareRouter.get(
   async (req: Request, res: Response) => {
     try {
       const { deviceId } = req.params;
-      const device = await Device.findById(deviceId);
+      const device = await Device.findOne({ _id: deviceId, tenantId: (req as any).user.tenantId });
       if (!device) {
         return res.status(404).json({ success: false, error: 'Device not found' });
       }

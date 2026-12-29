@@ -1,8 +1,11 @@
+import { buildLightTree } from './lightTree.js';
+import { opticalLevels, opticalStatusOf } from './opticalLevels.js';
 import { Types } from 'mongoose';
 import { SnmpTarget } from '../models/SnmpTarget.js';
 import { Device } from '../models/Device.js';
 import { Customer } from '../models/Customer.js';
 import { OLT, PONPort, FiberNode, FiberSegment } from '../models/FiberTopology.js';
+import { boxOfCustomer, FiberNetwork } from './fiberNetwork.js';
 import { CwmpXmlParser } from './cwmpXmlParser.js';
 
 export interface DiscoveredOntNode {
@@ -11,11 +14,15 @@ export interface DiscoveredOntNode {
   macAddress?: string | null;
   customerName?: string | null;
   customerId?: string | null;
+  fatBoxId?: string | null;
+  fatPortNumber?: number | null;
+  dropCableLengthMeters?: number | null;
   accountNumber?: string | null;
   status: 'online' | 'offline' | 'unknown';
   rawStatus: string;
   offlineReason?: string | null;
   rxPowerDbm: number | null;
+  signal?: 'critical' | 'warning' | 'normal';
   txPowerDbm: number | null;
   distanceMeters: number | null;
   ponPort: string | null;
@@ -25,6 +32,9 @@ export interface DiscoveredOntNode {
   hasGps: boolean;
   source: 'BOTH' | 'ACS_ONLY' | 'OLT_ONLY';
   lastInform?: Date | null;
+  /** Why it is off, when the OLT or the router told */
+  why?: 'power' | 'fibre' | null;
+  since?: Date | null;
 }
 
 /**
@@ -39,7 +49,7 @@ export class GisAutoDiscoveryService {
     const [snmpTargets, devices, customers, existingOlts, existingPons, nodes, segments] = await Promise.all([
       SnmpTarget.find({ tenantId: tId, enabled: { $ne: false } }).lean(),
       Device.find({ tenantId: tId })
-        .select('_id serialNumber macAddress modelName manufacturer status opticalStatus offlineReason lastInform currentRxPowerDbm currentTxPowerDbm ipAddress customerId gpsLocation')
+        .select('_id serialNumber macAddress modelName manufacturer status opticalStatus offlineReason lastInform currentRxPowerDbm currentTxPowerDbm ipAddress customerId gpsLocation ponPortId oltId lastStatusChangeAt')
         .lean(),
       Customer.find({ tenantId: tId })
         .select('_id fullName accountNumber phone status address assignedDeviceId fiberDropInfo')
@@ -62,7 +72,7 @@ export class GisAutoDiscoveryService {
         if (!ip) continue;
 
         let oltDoc = existingOltByIp.get(ip);
-        const onus = Array.isArray(target.onus) ? target.onus : [];
+        const onus = target.onuOpticalSnapshot || [];
         const uniquePons = new Set<string>(onus.map((u: any) => String(u.ponPort || '').trim()).filter(Boolean));
         const oltStatus = target.status === 'online' ? 'online' : target.status === 'offline' ? 'offline' : 'warning';
 
@@ -79,8 +89,8 @@ export class GisAutoDiscoveryService {
                   name: target.name || `OLT ${ip}`,
                   ipAddress: ip,
                   vendor: target.vendor || 'Generic OLT',
-                  modelName: target.modelName || 'OLT',
-                  totalPonPorts: Math.max(uniquePons.size, 8),
+                  modelName: target.systemSummary?.modelName || 'OLT',
+                  totalPonPorts: uniquePons.size,
                   location: { name: target.locationName || 'POP', lat: 0, lng: 0, address: target.locationName || 'Not Configured' },
                 },
                 $set: { status: oltStatus },
@@ -92,6 +102,10 @@ export class GisAutoDiscoveryService {
           }
         } else {
           await OLT.updateOne({ _id: oltDoc._id }, { $set: { status: oltStatus } }).catch(() => {});
+        }
+        if (oltDoc && String(target.oltId || '') !== String(oltDoc._id)) {
+          await SnmpTarget.updateOne({ _id: target._id }, { $set: { oltId: oltDoc._id } });
+          target.oltId = oltDoc._id;
         }
 
         if (oltDoc) {
@@ -132,9 +146,10 @@ export class GisAutoDiscoveryService {
     const oltOnuByKey = new Map<string, any>();
     const allOltOnus: any[] = [];
     for (const target of snmpTargets as any[]) {
-      for (const onu of target.onus || []) {
+      for (const onu of target.onuOpticalSnapshot || []) {
         const entry = {
           oltId: String(target._id),
+          mapOltId: target.oltId ? String(target.oltId) : null,
           oltName: target.name || target.ipAddress,
           oltIp: target.ipAddress,
           ponPort: String(onu.ponPort || 'PON-1'),
@@ -159,6 +174,9 @@ export class GisAutoDiscoveryService {
       }
     }
 
+    const ponByKey = new Map((ponsLatest as any[]).map((p) => [`${p.oltId}#${p.portIdentifier}`, p]));
+    /** Which OLT port a router hangs on is known from the OLT, so it is saved with the router */
+    const moved: any[] = [];
     const matchedOltKeys = new Set<string>();
     const discoveredOnts: DiscoveredOntNode[] = [];
 
@@ -186,9 +204,14 @@ export class GisAutoDiscoveryService {
       const lat = custLat && custLat !== 0 ? custLat : devLat && devLat !== 0 ? devLat : null;
       const lng = custLng && custLng !== 0 ? custLng : devLng && devLng !== 0 ? devLng : null;
 
+      const ponDoc = oltMatch && ponByKey.get(`${oltMatch.mapOltId}#${oltMatch.ponPort}`);
+      if (ponDoc && (String(dev.ponPortId || '') !== String(ponDoc._id) || String(dev.oltId || '') !== String(ponDoc.oltId))) {
+        moved.push({ updateOne: { filter: { _id: dev._id, tenantId: tId }, update: { $set: { ponPortId: ponDoc._id, oltId: ponDoc.oltId } } } });
+      }
+
       const isLos = dev.opticalStatus === 'loss_of_signal' || dev.offlineReason === 'OPTICAL_LOS' || oltMatch?.status === 'los';
       const isOnline = (dev.status === 'online' || oltMatch?.status === 'online') && !isLos;
-      const isOffline = dev.status === 'offline' || oltMatch?.status === 'offline' || isLos;
+      const isOffline = dev.status === 'offline' || ['offline', 'dying_gasp'].includes(oltMatch?.status) || isLos;
 
       discoveredOnts.push({
         id: String(dev._id),
@@ -196,6 +219,9 @@ export class GisAutoDiscoveryService {
         macAddress: dev.macAddress || oltMatch?.macAddress || null,
         customerName: cust?.fullName || null,
         customerId: cust ? String(cust._id) : null,
+        fatBoxId: boxOfCustomer(cust) || null,
+        fatPortNumber: cust?.fiberDropInfo?.fatPortNumber ?? null,
+        dropCableLengthMeters: cust?.fiberDropInfo?.dropCableLengthMeters ?? null,
         accountNumber: cust?.accountNumber || null,
         status: isOnline ? 'online' : isOffline ? 'offline' : 'unknown',
         rawStatus: isLos ? 'loss_of_signal' : dev.status || oltMatch?.status || 'unknown',
@@ -210,8 +236,12 @@ export class GisAutoDiscoveryService {
         hasGps: Boolean(lat && lng && lat !== 0 && lng !== 0),
         source: oltMatch ? 'BOTH' : 'ACS_ONLY',
         lastInform: dev.lastInform || null,
+        why: !isOffline ? null : isLos ? 'fibre' : dev.offlineReason === 'DYING_GASP' || oltMatch?.status === 'dying_gasp' ? 'power' : null,
+        since: dev.lastStatusChangeAt || null,
       });
     }
+
+    if (performSync && moved.length) await Device.bulkWrite(moved, { ordered: false });
 
     // Add OLT-only ONUs not yet in ACS (no duplicates)
     for (const onu of allOltOnus) {
@@ -224,7 +254,7 @@ export class GisAutoDiscoveryService {
         customerName: null,
         customerId: null,
         accountNumber: null,
-        status: onu.status === 'online' ? 'online' : onu.status === 'offline' || onu.status === 'los' ? 'offline' : 'unknown',
+        status: onu.status === 'online' ? 'online' : ['offline', 'los', 'dying_gasp'].includes(onu.status) ? 'offline' : 'unknown',
         rawStatus: onu.status,
         offlineReason: onu.status === 'los' ? 'OPTICAL_LOS' : null,
         rxPowerDbm: onu.rxPowerDbm,
@@ -237,16 +267,23 @@ export class GisAutoDiscoveryService {
         hasGps: false,
         source: 'OLT_ONLY',
         lastInform: null,
+        why: onu.status === 'los' ? 'fibre' : onu.status === 'dying_gasp' ? 'power' : null,
+        since: null,
       });
     }
 
+    const levels = await opticalLevels(tId);
+    for (const ont of discoveredOnts) if (ont.rxPowerDbm != null) ont.signal = opticalStatusOf(ont.rxPowerDbm, levels);
+
     // 4. Automatically arrange OLT -> PON -> ONT Logical Topology Tree + Correlated Probable Faults
     const topologyTree: any[] = [];
-    const faultAlerts: any[] = [];
+    const network = await FiberNetwork.load(tId);
+    const suspectedFaults = (await network.suspectedFaults()).map((f) => ({ ...f, type: f.kind, message: f.text, affectedCount: f.offline }));
+    const faultAlerts: any[] = [...suspectedFaults];
     const oltGroups = new Map<string, DiscoveredOntNode[]>();
 
     for (const ont of discoveredOnts) {
-      const oltKey = ont.oltName || 'Unassigned / Direct TR-069';
+      const oltKey = ont.oltName || 'OLT not known';
       const arr = oltGroups.get(oltKey) || [];
       arr.push(ont);
       oltGroups.set(oltKey, arr);
@@ -255,7 +292,7 @@ export class GisAutoDiscoveryService {
     for (const [oltName, onts] of oltGroups.entries()) {
       const ponMap = new Map<string, DiscoveredOntNode[]>();
       for (const ont of onts) {
-        const pKey = ont.ponPort || 'TR-069 Direct';
+        const pKey = ont.ponPort || 'Port not known';
         const pArr = ponMap.get(pKey) || [];
         pArr.push(ont);
         ponMap.set(pKey, pArr);
@@ -264,19 +301,15 @@ export class GisAutoDiscoveryService {
       const pons = Array.from(ponMap.entries()).map(([ponPort, ponOnts]) => {
         const onlineCount = ponOnts.filter((o) => o.status === 'online').length;
         const offlineCount = ponOnts.filter((o) => o.status === 'offline').length;
-        const probableFault = offlineCount >= 2 && onlineCount === 0
-          ? 'PROBABLE_PON_FIBER_CUT'
-          : offlineCount >= 3
-          ? 'CORRELATED_OUTAGE'
-          : null;
-
+        const probableFault = ponOnts[0].oltName && offlineCount >= 3 && onlineCount === 0 ? 'WHOLE_PORT_DOWN' : null;
         if (probableFault) {
+          const power = ponOnts.filter((o) => o.rawStatus === 'dying_gasp' || o.offlineReason === 'DYING_GASP').length * 2 > offlineCount;
           faultAlerts.push({
             oltName,
             ponPort,
             type: probableFault,
             affectedCount: offlineCount,
-            message: `${offlineCount} ONTs offline on ${oltName} (${ponPort})`,
+            message: `All ${offlineCount} routers on ${oltName} port ${ponPort} are off. ${power ? 'They lost power.' : 'Check the main fibre of this port.'}`,
           });
         }
 
@@ -290,7 +323,8 @@ export class GisAutoDiscoveryService {
         };
       });
 
-      const matchingOltDoc = (oltsLatest as any[]).find((o) => o.name === oltName || o.ipAddress === oltName);
+      const target: any = (snmpTargets as any[]).find((t) => (t.name || t.ipAddress) === oltName);
+      const matchingOltDoc = (oltsLatest as any[]).find((o) => (target ? String(o._id) === String(target.oltId) || o.ipAddress === target.ipAddress : o.name === oltName));
       topologyTree.push({
         oltId: matchingOltDoc ? String(matchingOltDoc._id) : oltName,
         oltName,
@@ -319,6 +353,7 @@ export class GisAutoDiscoveryService {
         faultAlertsCount: faultAlerts.length,
       },
       topologyTree,
+      lightTree: buildLightTree(network, discoveredOnts),
       faultAlerts,
       olts: (oltsLatest as any[]).map((o) => ({
         id: String(o._id),
@@ -342,6 +377,14 @@ export class GisAutoDiscoveryService {
         status: n.status,
         totalCapacity: n.totalCapacity,
         usedCapacity: n.usedCapacity,
+        splitterRatio: n.splitterRatio || null,
+        slackMeters: n.slackMeters || 0,
+        splices: n.splices || [],
+        upstreamNodeId: n.upstreamNodeId ? String(n.upstreamNodeId) : null,
+        upstreamPortNumber: n.upstreamPortNumber || null,
+        ponPortId: n.ponPortId ? String(n.ponPortId) : null,
+        oltId: n.oltId ? String(n.oltId) : null,
+        notes: n.notes || '',
         lat: n.location?.lat || 0,
         lng: n.location?.lng || 0,
         address: n.location?.address || 'Not Configured',
@@ -358,8 +401,10 @@ export class GisAutoDiscoveryService {
         status: s.status,
         fromNodeId: s.fromNodeId,
         toNodeId: s.toNodeId,
+        fromOltId: s.fromOltId ? String(s.fromOltId) : null,
         coordinates: s.coordinates || [],
       })),
+      pons: (ponsLatest as any[]).map((p) => ({ id: String(p._id), oltId: String(p.oltId), portIdentifier: p.portIdentifier })),
       onts: discoveredOnts,
     };
   }

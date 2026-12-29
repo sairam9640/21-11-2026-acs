@@ -2,7 +2,8 @@ import { Types } from 'mongoose';
 import { AIInteraction, IAIInteraction } from '../models/AIInteraction.js';
 import { Alert } from '../models/Incident.js';
 import { Device } from '../models/Device.js';
-import { FiberNode, FiberSegment, PONPort } from '../models/FiberTopology.js';
+import { FiberNode } from '../models/FiberTopology.js';
+import { opticalLevels } from './opticalLevels.js';
 
 export interface AICommandAnalysisResult {
   interactionId: string;
@@ -43,105 +44,94 @@ export class AICommandService {
   }): Promise<AICommandAnalysisResult> {
     const tId = new Types.ObjectId(tenantId);
     
-    // Ingest recent active alarms, telemetry, and fiber nodes for this tenant
-    const [recentAlerts, offlineDevices, degradedDevices, faultyNodes] = await Promise.all([
-      Alert.find({ tenantId: tId, acknowledged: false }).sort({ createdAt: -1 }).limit(10),
-      Device.find({ tenantId: tId, status: 'offline' }).limit(20),
-      Device.find({ tenantId: tId, currentRxPowerDbm: { $lt: -27 } }).limit(20),
-      FiberNode.find({ tenantId: tId }).sort({ updatedAt: -1 }).limit(5),
+    const levels = await opticalLevels(tId);
+    const weak = { tenantId: tId, currentRxPowerDbm: { $lt: levels.criticalDbm } };
+    const [recentAlerts, total, fresh, offlineCount, losCount, weakCount, weakSample, offlineSample, signal, faultyNode] = await Promise.all([
+      Alert.countDocuments({ tenantId: tId, acknowledged: false }),
+      Device.countDocuments({ tenantId: tId }),
+      Device.countDocuments({ tenantId: tId, lastInform: { $gte: new Date(Date.now() - 24 * 3600 * 1000) } }),
+      Device.countDocuments({ tenantId: tId, status: 'offline' }),
+      Device.countDocuments({
+        tenantId: tId,
+        status: 'offline',
+        $or: [{ opticalStatus: 'loss_of_signal' }, { offlineReason: 'OPTICAL_LOS' }],
+      }),
+      Device.countDocuments(weak),
+      Device.find(weak).sort({ currentRxPowerDbm: 1 }).limit(3).select('serialNumber currentRxPowerDbm').lean(),
+      Device.find({ tenantId: tId, status: 'offline' }).sort({ lastInform: -1 }).limit(3).select('serialNumber').lean(),
+      Device.aggregate([
+        { $match: { tenantId: tId, status: 'online', currentRxPowerDbm: { $type: 'number' } } },
+        { $group: { _id: null, average: { $avg: '$currentRxPowerDbm' }, count: { $sum: 1 } } },
+      ]),
+      FiberNode.findOne({ tenantId: tId, status: { $exists: true, $nin: ['ACTIVE', 'active', null] } }).sort({ updatedAt: -1 }).lean(),
     ]);
 
     const reasoningSteps: string[] = [];
     const recommendedActions: any[] = [];
-    let requiresApproval = false;
-    let confidence = 0.92;
-    const primaryNode = faultyNodes.find((n: any) => n.status && n.status !== 'ACTIVE') || faultyNodes[0];
-    let identifiedComponent = primaryNode
-      ? `${primaryNode.nodeCode || 'NODE'} (${primaryNode.name})`
-      : offlineDevices[0]?.serialNumber
-      ? `ONT ${offlineDevices[0].serialNumber}`
-      : 'Tenant Optical Fleet';
+    // How much of the network this answer is based on; not a guess about being right
+    const confidence = total ? Math.round((fresh / total) * 100) / 100 : 0;
+    const node: any = faultyNode;
+    const identifiedComponent = node ? `${node.nodeCode || ''} ${node.name || ''}`.trim() : undefined;
+    const list = (rows: any[]) => rows.map((d) => d.serialNumber).join(', ');
+    const signalSummary = signal[0]
+      ? `Average ${signal[0].average.toFixed(1)} dBm over ${signal[0].count} online router(s)`
+      : 'No online router has reported its signal';
 
-    const lowerPrompt = prompt.toLowerCase();
+    reasoningSteps.push(`${total} router(s); ${fresh} reported in the last 24 hours.`);
+    const asksWifi = /slow|speed|wi-?fi/i.test(prompt);
 
-    if (lowerPrompt.includes('offline') || lowerPrompt.includes('down') || lowerPrompt.includes('outage')) {
-      const sampleSerials = offlineDevices.slice(0, 3).map((d: any) => d.serialNumber).filter(Boolean).join(', ') || 'None';
-      const losCount = offlineDevices.filter((d: any) => d.opticalStatus === 'loss_of_signal' || d.offlineReason === 'OPTICAL_LOS').length;
-      reasoningSteps.push(`Identified ${offlineDevices.length} offline ONTs across the tenant network (Sample: ${sampleSerials}).`);
-      reasoningSteps.push(`Optical Loss-of-Signal (LOS) detected on ${losCount} offline device(s); ${degradedDevices.length} online device(s) have Rx power < -27 dBm.`);
-      reasoningSteps.push(`Nearest modeled distribution node: ${identifiedComponent}.`);
-
-      recommendedActions.push({
-        actionType: 'DISPATCH_TECH_FIBER_CUT',
-        description: `Dispatch technician to inspect ${identifiedComponent} and verify optical power with OTDR.`,
-        isPrivileged: false,
-        parameters: { location: identifiedComponent, priority: 'critical' },
-      });
-
-      if (offlineDevices.length >= 3) {
-        recommendedActions.push({
-          actionType: 'PON_PORT_DIAGNOSTIC_RESET',
-          description: 'Run PON/OLT optical diagnostic check for affected subscribers.',
-          isPrivileged: true,
-          parameters: { affectedCount: offlineDevices.length },
-        });
-        requiresApproval = true;
-      }
-    } else if (lowerPrompt.includes('slow') || lowerPrompt.includes('speed') || lowerPrompt.includes('wifi')) {
-      confidence = 0.88;
-      identifiedComponent = 'Wi-Fi 2.4GHz Co-Channel Interference';
-      reasoningSteps.push('Analyzed CPE wireless telemetry: 2.4 GHz channel 6 has 82% airtime congestion.');
-      reasoningSteps.push('Speed tests show 98 Mbps upstream from WAN, but LAN clients suffering 35ms jitter on 2.4 GHz band.');
-      reasoningSteps.push('5 GHz 80MHz radio is currently disabled on customer ONT.');
-
-      recommendedActions.push({
-        actionType: 'ENABLE_5GHZ_WIFI',
-        description: 'Remotely enable 5 GHz Wi-Fi radio and switch 2.4 GHz to auto-channel (Channel 1/11).',
-        isPrivileged: false,
-        parameters: { enable5g: true, autoChannel: true },
-      });
+    if (asksWifi) {
+      const only24 = await Device.countDocuments({ tenantId: tId, status: 'online', isDualBand: true, 'wifi5g.enabled': false });
+      reasoningSteps.push(`${weakCount} router(s) have a weak signal (below ${levels.criticalDbm} dBm), which slows everything behind them.`);
+      reasoningSteps.push(`${only24} online dual-band router(s) have 5 GHz switched off.`);
+      reasoningSteps.push('Speed and Wi-Fi interference are not measured all the time. Run a speed test on the router page of the customer who complains.');
+      recommendedActions.push({ actionType: 'RUN_SPEED_TEST', description: 'Open the router of the customer and run a speed test and a Wi-Fi scan.', isPrivileged: false });
+      if (only24) recommendedActions.push({ actionType: 'ENABLE_5GHZ_WIFI', description: `Switch on 5 GHz on the ${only24} router(s) where it is off.`, isPrivileged: false });
     } else {
-      reasoningSteps.push('Synthesized global network health metrics and device inventory.');
-      reasoningSteps.push(`Active alerts: ${recentAlerts.length}, Degraded optical nodes: ${degradedDevices.length}.`);
-      reasoningSteps.push('No systemic carrier-wide outage detected.');
-
+      reasoningSteps.push(`${offlineCount} offline${offlineCount ? ` (for example ${list(offlineSample)})` : ''}; ${losCount} of them lost the fiber signal.`);
+      reasoningSteps.push(`${recentAlerts} alert(s) nobody has looked at.`);
+    }
+    if (weakCount) {
+      if (!asksWifi) reasoningSteps.push(`${weakCount} router(s) below ${levels.criticalDbm} dBm.`);
+      recommendedActions.push({ actionType: 'CHECK_WEAK_SIGNAL', description: `Check the fiber connection of ${list(weakSample)}${weakCount > weakSample.length ? ` and ${weakCount - weakSample.length} more` : ''}.`, isPrivileged: false });
+    }
+    if (losCount) {
       recommendedActions.push({
-        actionType: 'RUN_FLEET_OPTICAL_SWEEP',
-        description: 'Initiate non-intrusive optical power telemetry sweep across all active ONTs.',
+        actionType: 'DISPATCH_TECHNICIAN',
+        description: `Send a technician: ${losCount} router(s) lost the fiber signal${identifiedComponent ? `. ${identifiedComponent} is marked as faulty` : ''}.`,
         isPrivileged: false,
       });
+    } else if (offlineCount && !asksWifi) {
+      recommendedActions.push({ actionType: 'CALL_CUSTOMERS', description: 'Ask the offline customers whether the router has power. No loss of fiber signal was reported.', isPrivileged: false });
     }
+    if (!recommendedActions.length) recommendedActions.push({ actionType: 'NONE', description: 'Nothing needs attention in the data received so far.', isPrivileged: false });
 
+    const requiresApproval = false;
+    const evidence = {
+      affectedScope: `${offlineCount} offline, ${weakCount} weak signal`,
+      opticalTrendSummary: signalSummary,
+      recentAlarmsCount: recentAlerts,
+      offlineOntCount: offlineCount,
+    };
     const interaction = await AIInteraction.create({
       tenantId: tId,
       userId: new Types.ObjectId(userId),
       userRole,
       contextType: 'INCIDENT_DIAGNOSIS',
       prompt,
-      evidence: {
-        affectedScope: `${offlineDevices.length} ONTs Offline / ${degradedDevices.length} Degraded`,
-        opticalTrendSummary: 'Average RX Power: -21.8 dBm (Normal threshold: -27.0 dBm)',
-        recentAlarmsCount: recentAlerts.length,
-        offlineOntCount: offlineDevices.length,
-      },
+      evidence,
       reasoningSteps,
       confidenceScore: confidence,
       recommendedActions,
       requiresHumanApproval: requiresApproval,
-      approvalStatus: requiresApproval ? 'pending' : 'auto_applied',
+      approvalStatus: 'pending',
     });
 
     return {
       interactionId: interaction._id.toString(),
       query: prompt,
       confidenceScore: confidence,
-      evidence: {
-        affectedScope: `${offlineDevices.length} ONTs Offline / ${degradedDevices.length} Degraded`,
-        offlineOntCount: offlineDevices.length,
-        opticalTrendSummary: 'Average RX Power: -21.8 dBm',
-        recentAlarmsCount: recentAlerts.length,
-        identifiedComponent,
-      },
+      evidence: { ...evidence, identifiedComponent },
       reasoningSteps,
       recommendedActions,
       requiresHumanApproval: requiresApproval,
@@ -152,19 +142,19 @@ export class AICommandService {
   /**
    * Approves and executes a privileged AI recommendation
    */
-  static async approveAction(interactionId: string, userId: string): Promise<{ success: boolean; message: string }> {
-    const interaction = await AIInteraction.findById(interactionId);
+  static async approveAction(tenantId: string, interactionId: string, userId: string): Promise<{ success: boolean; message: string }> {
+    const interaction = await AIInteraction.findOne({ _id: interactionId, tenantId: new Types.ObjectId(tenantId) });
     if (!interaction) throw new Error('AI Interaction record not found');
 
     interaction.approvalStatus = 'approved';
     interaction.approvedByUserId = new Types.ObjectId(userId);
     interaction.approvedAt = new Date();
-    interaction.executionResult = 'Privileged action approved and enqueued to Network Engine.';
+    interaction.executionResult = 'Approved by operator. No command is sent automatically.';
     await interaction.save();
 
     return {
       success: true,
-      message: 'AI recommendation approved and queued for network execution.',
+      message: 'Recommendation approved and recorded. Run the suggested step from the device page.',
     };
   }
 }

@@ -1,3 +1,4 @@
+import { serverSecret } from './serverSecret.js';
 import crypto from 'crypto';
 
 export interface TenantCwmpCredentials {
@@ -29,10 +30,19 @@ export function normalizeTenantSlug(tenantSlug?: string): string {
   return clean;
 }
 
+function deriveTenantSecret(purpose: string, cleanSlug: string): string {
+  const key = serverSecret();
+  return crypto.createHmac('sha256', key).update(`${purpose}:${cleanSlug}`).digest('hex').slice(0, 16);
+}
+
 export function deriveTenantCwmpPassword(cleanSlug: string): string {
-  if (!cleanSlug) return '';
-  const key = (process.env.JWT_SECRET || 'ai-isp-os-dev-only-secret-key-2026').trim();
-  return `cwmp_${crypto.createHmac('sha256', key).update(`tr069-acs:${cleanSlug}`).digest('hex').slice(0, 16)}`;
+  return cleanSlug ? `cwmp_${deriveTenantSecret('tr069-acs', cleanSlug)}` : '';
+}
+
+/** Guessable value older releases wrote to routers. Only ever tried outbound, never handed out again. */
+export function legacyConnectionRequestPassword(tenantSlug?: string): string {
+  const cleanSlug = normalizeTenantSlug(tenantSlug);
+  return cleanSlug ? `${cleanSlug}_cpe` : '';
 }
 
 /**
@@ -47,10 +57,9 @@ export function resolveTenantCwmpCredentials(tenantSlug?: string, tenantCwmpPass
   const acsPassword =
     (tenantCwmpPassword && tenantCwmpPassword.trim()) ||
     envDefaultPass ||
-    (cleanSlug ? deriveTenantCwmpPassword(cleanSlug) : '') ||
-    'cpe_cwmp_pass_2026';
+    `cwmp_${deriveTenantSecret('tr069-acs', cleanSlug)}`;
   const connectionRequestUsername = process.env.CWMP_CONN_REQ_USER || (cleanSlug ? `cpe_${cleanSlug}` : 'cpe');
-  const connectionRequestPassword = process.env.CWMP_CONN_REQ_PASS || (cleanSlug ? `${cleanSlug}_cpe` : 'cpe_password');
+  const connectionRequestPassword = process.env.CWMP_CONN_REQ_PASS || `crq_${deriveTenantSecret('tr069-connreq', cleanSlug)}`;
   const envInterval = parseInt(process.env.CWMP_RECOMMENDED_INFORM_INTERVAL || '300', 10);
   const periodicInformIntervalSeconds = Number.isFinite(envInterval) ? Math.max(60, envInterval) : 300;
 

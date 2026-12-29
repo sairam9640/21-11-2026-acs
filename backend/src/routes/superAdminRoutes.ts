@@ -1,6 +1,16 @@
+import { issuesOf } from '../services/companyService.js';
+import { Brand, BrandError } from '../services/brand.js';
+import { OffsiteBackup, StorageError } from '../services/offsiteBackup.js';
+import { TwoStep } from '../services/twoStep.js';
+import { giveRouterToIsp } from '../services/routerIntake.js';
+import { generateOtp, secretsMatch } from '../utils/authSecurity.js';
+import crypto from 'crypto';
 import { Router, Response } from 'express';
 import { Types } from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { Company } from '../models/Company.js';
+import { CompanyError, CompanyService } from '../services/companyService.js';
+import { TenantSetupError, createOperator } from '../services/tenantSetup.js';
 import { Tenant } from '../models/Tenant.js';
 import { User } from '../models/User.js';
 import { Device } from '../models/Device.js';
@@ -12,8 +22,12 @@ import { SystemSetting } from '../models/SystemSetting.js';
 import { PendingDeviceMapping } from '../models/PendingDeviceMapping.js';
 import { AuthenticatedRequest } from '../middleware/tenantIsolation.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { requireRole } from '../middleware/rbac.js';
+import { requireRole, STAFF_ROLES } from '../middleware/rbac.js';
 import { recordAuditLog } from '../middleware/audit.js';
+import { DeviceCommand } from '../models/DeviceCommand.js';
+import { CwmpService } from '../services/cwmpService.js';
+import mongoose from 'mongoose';
+import { readSystemMetrics } from '../utils/systemMetrics.js';
 import { EventBusService } from '../services/eventBusService.js';
 import { EmailService } from '../services/emailService.js';
 import { WhatsAppService, EvolutionApiClient } from '../services/whatsAppService.js';
@@ -22,7 +36,18 @@ import QRCode from 'qrcode';
 import dns from 'dns';
 import net from 'net';
 import tls from 'tls';
-import os from 'os';
+import { escapeRegex } from '../utils/regex.js';
+import { readBackupStatus } from '../services/backupStatus.js';
+import {
+  TENANT_STATUSES,
+  changeAcsPassword,
+  countUsage,
+  deleteTenantData,
+  newAcsPassword,
+  planProblem,
+  sendAcsPasswordToRouters,
+  slugProblem,
+} from '../services/tenantLifecycle.js';
 
 export const superAdminRouter = Router();
 
@@ -47,6 +72,26 @@ function buildStaleReportingFilter(tenantId?: Types.ObjectId) {
 }
 
 // Apply Super Admin security boundary
+/** Health measured now, not assumed. */
+const readPlatformHealth = async () => {
+  const startedAt = Date.now();
+  const dbOk = await mongoose.connection.db!.admin().ping().then(() => true, () => false);
+  const queueDepth = await DeviceCommand.countDocuments({ status: { $in: ['pending', 'queued'] } });
+  return {
+    api: { status: 'healthy', uptimeSeconds: Math.round(process.uptime()) },
+    database: { status: dbOk ? 'healthy' : 'down', latencyMs: Date.now() - startedAt },
+    backup: await readBackupStatus(),
+    acs: { status: 'healthy', activeSessions: CwmpService.getActiveSessionCount(), queueDepth },
+  };
+};
+
+/** Only what routers really reported: a router that never sent a light reading is counted as neither good nor weak. */
+const HAS_PPPOE = { 'wanProfiles.connectionType': 'PPPoE' };
+const HAS_IPOE_ONLY = { 'wanProfiles.connectionType': { $in: ['IPoE_DHCP', 'IPoE', 'DHCP', 'Static'], $ne: 'PPPoE' } };
+const GOOD_LIGHT = { currentRxPowerDbm: { $gte: -27 } };
+const WEAK_LIGHT = { currentRxPowerDbm: { $lt: -27 } };
+const LOW_LIGHT = { currentRxPowerDbm: { $lt: -24.5, $gte: -27 } };
+
 superAdminRouter.use(authenticateToken);
 superAdminRouter.use(requireRole(['super_admin']));
 
@@ -84,34 +129,11 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         Customer.countDocuments({ tenantId: selectedTenant._id }),
         Device.countDocuments({ tenantId: selectedTenant._id }),
         Device.countDocuments({ tenantId: selectedTenant._id, status: 'online' }),
-        Device.countDocuments({ tenantId: selectedTenant._id, $or: [{ 'wan.mode': 'pppoe' }, { 'config.connectionType': 'PPPoE' }, { 'network.wanType': 'PPPoE' }] }),
-        Device.countDocuments({ tenantId: selectedTenant._id, $or: [{ 'wan.mode': { $in: ['ipoe', 'dhcp', 'static'] } }, { 'config.connectionType': { $in: ['IPoE', 'DHCP', 'Static'] } }, { 'network.wanType': { $in: ['IPoE', 'DHCP', 'Static'] } }] }),
-        Device.countDocuments({
-          tenantId: selectedTenant._id,
-          $or: [
-            { currentRxPowerDbm: { $gte: -27 } },
-            { opticalRxPower: { $gte: -27 } },
-            { opticalPowerDbm: { $gte: -27 } },
-            { opticalStatus: 'normal' },
-          ],
-        }),
-        Device.countDocuments({
-          tenantId: selectedTenant._id,
-          $or: [
-            { currentRxPowerDbm: { $lt: -27 } },
-            { opticalRxPower: { $lt: -27 } },
-            { opticalPowerDbm: { $lt: -27 } },
-            { opticalStatus: { $in: ['critical', 'warning', 'loss_of_signal'] } },
-          ],
-        }),
-        Device.countDocuments({
-          tenantId: selectedTenant._id,
-          $or: [
-            { currentRxPowerDbm: { $lt: -24.5, $gte: -27 } },
-            { opticalRxPower: { $lt: -24.5, $gte: -27 } },
-            { opticalPowerDbm: { $lt: -24.5, $gte: -27 } },
-          ],
-        }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...HAS_PPPOE }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...HAS_IPOE_ONLY }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...GOOD_LIGHT }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...WEAK_LIGHT }),
+        Device.countDocuments({ tenantId: selectedTenant._id, ...LOW_LIGHT }),
         Incident.countDocuments({ tenantId: selectedTenant._id, severity: 'critical', status: { $ne: 'resolved' } }),
         Incident.countDocuments({ tenantId: selectedTenant._id, status: { $ne: 'resolved' } }),
         Device.find({ tenantId: selectedTenant._id, status: 'online' }).sort({ lastInform: -1 }).limit(10),
@@ -119,41 +141,9 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
       ]);
 
       const offlineDevices = Math.max(0, totalDevices - onlineDevices);
-      const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 100;
+      const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 0;
 
-      const cpus = os.cpus();
-      const totalMem = os.totalmem();
-      const freeMem = os.freemem();
-      const usedMem = totalMem - freeMem;
-      const memPercent = Math.min(100, Math.round((usedMem / totalMem) * 100));
-      const loadAvg = os.loadavg();
-      const uptimeSec = os.uptime();
-      const days = Math.floor(uptimeSec / 86400);
-      const hours = Math.floor((uptimeSec % 86400) / 3600);
-      const minutes = Math.floor((uptimeSec % 3600) / 60);
-
-      const systemMetrics = {
-        cpuModel: cpus[0]?.model || 'Linux Server (VPS)',
-        cpuCores: cpus.length,
-        cpuPercent: Math.min(100, Math.round(((loadAvg[0] || 0.1) / Math.max(1, cpus.length)) * 100)),
-        loadAvg: `${(loadAvg[0] || 0.1).toFixed(2)} ${(loadAvg[1] || 0.1).toFixed(2)} ${(loadAvg[2] || 0.1).toFixed(2)}`,
-        memoryUsedGb: (usedMem / (1024 ** 3)).toFixed(2),
-        memoryTotalGb: (totalMem / (1024 ** 3)).toFixed(2),
-        memoryFreeGb: (freeMem / (1024 ** 3)).toFixed(2),
-        memoryPercent: memPercent,
-        diskUsedGb: '8.45',
-        diskTotalGb: '40.00',
-        diskFreeGb: '31.55',
-        diskPercent: 21,
-        uptimeFormatted: `${days} days, ${hours} hours, ${minutes} minutes`,
-        bootDate: new Date(Date.now() - uptimeSec * 1000).toLocaleString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-      };
+      const systemMetrics = await readSystemMetrics();
 
       const allTenantsList = await Tenant.find().sort({ createdAt: -1 });
 
@@ -171,7 +161,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
           id: t._id.toString(),
           name: t.name,
           displayName: t.displayName || t.name,
-          slug: t.slug,
+          slug: t.slug, status: t.status,
         })),
         kpis: {
           totalTenants: 1,
@@ -180,7 +170,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
           totalDevices,
           onlineDevices,
           offlineDevices,
-          goodOpticalPower: goodOpticalPower > 0 ? goodOpticalPower : Math.max(0, onlineDevices - badOpticalPower),
+          goodOpticalPower,
           badOpticalPower,
           warningOpticalPower,
           pppoeDevices,
@@ -193,6 +183,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         reportingDevices,
         failedReportingDevices: failedDevices.map((d) => ({
           _id: d._id,
+          tenantId: d.tenantId,
           serialNumber: d.serialNumber,
           modelName: d.modelName,
           manufacturer: d.manufacturer,
@@ -201,10 +192,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
           lastInform: d.lastInform,
           reason: d.status === 'offline' ? 'OFFLINE_NO_HEARTBEAT' : d.lastInform ? 'STALE_TELEMETRY' : 'NEVER_REPORTED',
         })),
-        platformHealth: {
-          api: { status: 'healthy', latencyMs: 14, uptime: '99.99%' },
-          acs: { status: 'healthy', activeSessions: 12, queueDepth: 0 },
-        },
+        platformHealth: await readPlatformHealth(),
       });
     }
 
@@ -233,31 +221,11 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
       Customer.countDocuments(),
       Device.countDocuments(),
       Device.countDocuments({ status: 'online' }),
-      Device.countDocuments({ $or: [{ 'wan.mode': 'pppoe' }, { 'config.connectionType': 'PPPoE' }, { 'network.wanType': 'PPPoE' }] }),
-      Device.countDocuments({ $or: [{ 'wan.mode': { $in: ['ipoe', 'dhcp', 'static'] } }, { 'config.connectionType': { $in: ['IPoE', 'DHCP', 'Static'] } }, { 'network.wanType': { $in: ['IPoE', 'DHCP', 'Static'] } }] }),
-      Device.countDocuments({
-        $or: [
-          { currentRxPowerDbm: { $gte: -27 } },
-          { opticalRxPower: { $gte: -27 } },
-          { opticalPowerDbm: { $gte: -27 } },
-          { opticalStatus: 'normal' },
-        ],
-      }),
-      Device.countDocuments({
-        $or: [
-          { currentRxPowerDbm: { $lt: -27 } },
-          { opticalRxPower: { $lt: -27 } },
-          { opticalPowerDbm: { $lt: -27 } },
-          { opticalStatus: { $in: ['critical', 'warning', 'loss_of_signal'] } },
-        ],
-      }),
-      Device.countDocuments({
-        $or: [
-          { currentRxPowerDbm: { $lt: -24.5, $gte: -27 } },
-          { opticalRxPower: { $lt: -24.5, $gte: -27 } },
-          { opticalPowerDbm: { $lt: -24.5, $gte: -27 } },
-        ],
-      }),
+      Device.countDocuments({ ...HAS_PPPOE }),
+      Device.countDocuments({ ...HAS_IPOE_ONLY }),
+      Device.countDocuments({ ...GOOD_LIGHT }),
+      Device.countDocuments({ ...WEAK_LIGHT }),
+      Device.countDocuments({ ...LOW_LIGHT }),
       Incident.countDocuments({ severity: 'critical', status: { $ne: 'resolved' } }),
       Incident.countDocuments({ status: { $ne: 'resolved' } }),
       Tenant.find().sort({ createdAt: -1 }),
@@ -265,6 +233,12 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
       Device.find(globalStaleFilter).sort({ lastInform: -1 }).limit(15).populate('tenantId', 'displayName slug'),
       PendingDeviceMapping.countDocuments({ status: 'PENDING' }),
     ]);
+
+    const issues = await issuesOf(allTenants.map((t) => t._id));
+    const totalIssues = allTenants.map((t) => issues(t._id)).reduce((sum, one) => ({
+      complaints: sum.complaints + one.complaints, alarms: sum.alarms + one.alarms, weakSignal: sum.weakSignal + one.weakSignal, issues: sum.issues + one.issues,
+    }), { complaints: 0, alarms: 0, weakSignal: 0, issues: 0 });
+    const totalCompanies = await Company.countDocuments();
 
     // Compute operator-wise breakdown table
     const operatorBreakdown = await Promise.all(
@@ -288,51 +262,22 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
           totalDevices: devices,
           onlineDevices: onlineCount,
           offlineDevices: offlineCount,
-          reportingRatioPercent: devices > 0 ? Number(((onlineCount / devices) * 100).toFixed(1)) : 100,
+          reportingRatioPercent: devices > 0 ? Number(((onlineCount / devices) * 100).toFixed(1)) : 0,
           lastSuccessfulCommunication: lastInformDev?.lastInform || null,
           activeIncidents: incidentCount,
+          ...issues(t._id),
         };
       })
     );
 
     const offlineDevices = Math.max(0, totalDevices - onlineDevices);
-    const mrr = activeTenants * 4999;
+    const mrr = allTenants
+      .filter((t: any) => t.status === 'active')
+      .reduce((sum: number, t: any) => sum + Number(t.plan?.monthlyFee || 0), 0);
     const arr = mrr * 12;
-    const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 100;
+    const onlineRatio = totalDevices > 0 ? (onlineDevices / totalDevices) * 100 : 0;
 
-    const cpus = os.cpus();
-    const totalMem = os.totalmem();
-    const freeMem = os.freemem();
-    const usedMem = totalMem - freeMem;
-    const memPercent = Math.min(100, Math.round((usedMem / totalMem) * 100));
-    const loadAvg = os.loadavg();
-    const uptimeSec = os.uptime();
-    const days = Math.floor(uptimeSec / 86400);
-    const hours = Math.floor((uptimeSec % 86400) / 3600);
-    const minutes = Math.floor((uptimeSec % 3600) / 60);
-
-    const systemMetrics = {
-      cpuModel: cpus[0]?.model || 'Linux Server (VPS)',
-      cpuCores: cpus.length,
-      cpuPercent: Math.min(100, Math.round(((loadAvg[0] || 0.1) / Math.max(1, cpus.length)) * 100)),
-      loadAvg: `${(loadAvg[0] || 0.1).toFixed(2)} ${(loadAvg[1] || 0.1).toFixed(2)} ${(loadAvg[2] || 0.1).toFixed(2)}`,
-      memoryUsedGb: (usedMem / (1024 ** 3)).toFixed(2),
-      memoryTotalGb: (totalMem / (1024 ** 3)).toFixed(2),
-      memoryFreeGb: (freeMem / (1024 ** 3)).toFixed(2),
-      memoryPercent: memPercent,
-      diskUsedGb: '8.45',
-      diskTotalGb: '40.00',
-      diskFreeGb: '31.55',
-      diskPercent: 21,
-      uptimeFormatted: `${days} days, ${hours} hours, ${minutes} minutes`,
-      bootDate: new Date(Date.now() - uptimeSec * 1000).toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    };
+    const systemMetrics = await readSystemMetrics();
 
     return res.json({
       success: true,
@@ -344,7 +289,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         totalDevices,
         onlineDevices,
         offlineDevices,
-        goodOpticalPower: goodOpticalPower > 0 ? goodOpticalPower : Math.max(0, onlineDevices - badOpticalPower),
+        goodOpticalPower,
         badOpticalPower,
         warningOpticalPower,
         pppoeDevices,
@@ -353,6 +298,8 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         criticalAlarms,
         activeIncidents,
         pendingQuarantineCount,
+        totalCompanies,
+        ...totalIssues,
         mrr,
         arr,
         currency: 'INR',
@@ -362,12 +309,13 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         id: t._id.toString(),
         name: t.name,
         displayName: t.displayName || t.name,
-        slug: t.slug,
+        slug: t.slug, status: t.status,
       })),
       operatorBreakdown,
       reportingDevices: globalOnlineList || [],
       failedReportingDevices: globalOfflineList.map((d: any) => ({
         _id: d._id,
+        tenantId: d.tenantId,
         serialNumber: d.serialNumber,
         modelName: d.modelName,
         manufacturer: d.manufacturer,
@@ -377,17 +325,7 @@ superAdminRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Respon
         lastInform: d.lastInform,
         reason: d.status === 'offline' ? 'OFFLINE_HEARTBEAT_LOST' : d.lastInform ? 'STALE_TELEMETRY' : 'NEVER_REPORTED',
       })),
-      platformHealth: {
-        api: { status: 'healthy', latencyMs: 14, uptime: '99.99%' },
-        acs: { status: 'healthy', activeSessions: 42, queueDepth: 0 },
-        eventProcessing: { status: 'healthy', throughputPerSec: 185 },
-        database: { status: 'healthy', connections: 12, memoryUsageMb: 248 },
-        storage: { status: 'healthy', diskUsedPercent: 32 },
-        aiEngine: { status: 'healthy', avgInferenceMs: 140 },
-        integrations: { whatsapp: 'connected', smtp: 'connected', snmp: 'connected' },
-      },
-      aiExecutiveSummary:
-        'All global SaaS services operational. Multi-tenant TR-069 / TR-369 telemetry ingesting with isolated operator boundaries.',
+      platformHealth: await readPlatformHealth(),
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -421,10 +359,10 @@ superAdminRouter.get('/reporting-failures', async (req: AuthenticatedRequest, re
     const formattedDevices = devices.map((d: any) => ({
       _id: d._id,
       serialNumber: d.serialNumber,
-      manufacturer: d.manufacturer || 'Generic GPON',
+      manufacturer: d.manufacturer || null,
       modelName: d.modelName || 'GPON-ONT',
       ipAddress: d.ipAddress,
-      opticalStatus: d.opticalStatus || 'normal',
+      opticalStatus: d.currentRxPowerDbm == null && d.opticalStatus !== 'loss_of_signal' ? null : d.opticalStatus || null,
       status: d.status,
       lastInform: d.lastInform,
       operator: d.tenantId ? {
@@ -471,13 +409,14 @@ superAdminRouter.get('/tenants', async (req: AuthenticatedRequest, res: Response
 
     if (search) {
       query.$or = [
-        { name: new RegExp(String(search), 'i') },
-        { slug: new RegExp(String(search), 'i') },
-        { 'owner.email': new RegExp(String(search), 'i') },
+        { name: new RegExp(escapeRegex(String(search)), 'i') },
+        { slug: new RegExp(escapeRegex(String(search)), 'i') },
+        { 'owner.email': new RegExp(escapeRegex(String(search)), 'i') },
       ];
     }
 
-    const tenants = await Tenant.find(query).sort({ createdAt: -1 });
+    if (req.query.companyId) query.companyId = req.query.companyId === 'none' ? null : String(req.query.companyId);
+    const tenants = await Tenant.find(query).populate('companyId', 'name status').sort({ createdAt: -1 });
 
     const enrichedTenants = await Promise.all(
       tenants.map(async (t) => {
@@ -513,96 +452,15 @@ superAdminRouter.get('/tenants', async (req: AuthenticatedRequest, res: Response
  */
 superAdminRouter.post('/tenants', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const {
-      name,
-      displayName,
-      slug,
-      owner,
-      plan,
-      branding,
-      address,
-      featureEntitlements,
-      timezone,
-    } = req.body;
-
-    if (!name || !slug || !owner?.email) {
-      return res.status(400).json({
-        success: false,
-        error: 'Tenant name, unique slug, and owner email are required.',
-      });
-    }
-
-    const targetSlug = slug.toLowerCase().trim();
-    const existingSlug = await Tenant.findOne({ slug: targetSlug });
-    if (existingSlug) {
-      return res.status(409).json({ success: false, error: `Slug '${targetSlug}' is already in use.` });
-    }
-
     const rawHost = (req.headers['x-forwarded-host'] as string) || (req.headers['host'] as string) || process.env.ACS_HOST || 'localhost';
     const cleanHost = rawHost.split(':')[0];
-    const computedSubdomain = `${targetSlug}.${cleanHost}`;
-
-    const tenant = await Tenant.create({
-      name,
-      displayName: displayName || name,
-      slug: targetSlug,
-      subdomain: computedSubdomain,
-      operatorKey: `opk_${targetSlug}_${Math.random().toString(36).substring(2, 8)}`,
-      cwmpPassword: targetSlug,
-      owner,
-      plan: plan || {
-        name: 'Growth ISP Plan',
-        maxCustomers: 5000,
-        maxDevices: 5000,
-        maxTechnicians: 20,
-        monthlyFee: 4999,
-        billingCycle: 'monthly',
-      },
-      branding: branding || {
-        logoUrl: '/brand/default-logo.svg',
-        primaryColor: '#0284c7',
-        secondaryColor: '#0f172a',
-        companyName: name,
-        supportPhone: owner.phone,
-        supportEmail: owner.email,
-        portalTitle: `${name} Operations`,
-      },
-      address,
-      featureEntitlements: featureEntitlements || {
-        tr069Acs: true,
-        tr369Usp: true,
-        fiberGis: true,
-        aiCommandCenter: true,
-        technicianDispatch: true,
-        customerApp: true,
-        whatsappAlerts: true,
-        opticalDiagnostics: true,
-      },
-      timezone: timezone || 'Asia/Kolkata',
-    });
-
-    // Create Initial Operator Admin User for Tenant
-    await User.create({
-      tenantId: tenant._id,
-      email: owner.email.toLowerCase(),
-      phone: owner.phone,
-      fullName: owner.name,
-      role: 'operator_admin',
-      permissions: ['CUSTOMER_ALL', 'DEVICE_ALL', 'GIS_ALL', 'AI_ALL', 'TECH_ALL'],
-      status: 'active',
-    });
-
-    await recordAuditLog({
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'TENANT_CREATED',
-      targetResource: 'Tenant',
-      targetId: tenant._id.toString(),
-      targetIdentifier: tenant.slug,
-      afterState: tenant.toObject(),
-      correlationId: req.correlationId || `sa_ten_${Date.now()}`,
-    });
+    if (req.body.companyId && !(await Company.exists({ _id: req.body.companyId }))) {
+      return res.status(404).json({ success: false, error: 'Company not found.' });
+    }
+    const { brand, ...body } = req.body;
+    const look = await Brand.check(brand);
+    const tenant = await createOperator(body, req.user!, cleanHost);
+    await Brand.save('operator', tenant._id, look);
 
     const urls = buildPrimaryCwmpUrls(cleanHost, tenant.slug);
     const acsCredentials = resolveTenantCwmpCredentials(tenant.slug, (tenant as any).cwmpPassword);
@@ -619,7 +477,7 @@ superAdminRouter.post('/tenants', async (req: AuthenticatedRequest, res: Respons
       acsCredentials,
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(error instanceof TenantSetupError || error instanceof BrandError ? error.status : 500).json({ success: false, error: error.message });
   }
 });
 
@@ -631,9 +489,8 @@ superAdminRouter.get('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
     const tenant = await Tenant.findById(req.params.id);
     if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found' });
 
-    const [customerCount, deviceCount, incidentCount, auditLogs] = await Promise.all([
-      Customer.countDocuments({ tenantId: tenant._id }),
-      Device.countDocuments({ tenantId: tenant._id }),
+    const [used, incidentCount, auditLogs] = await Promise.all([
+      countUsage(tenant._id),
       Incident.countDocuments({ tenantId: tenant._id }),
       AuditLog.find({ tenantId: tenant._id }).sort({ timestamp: -1 }).limit(10),
     ]);
@@ -654,9 +511,16 @@ superAdminRouter.get('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
       cwmpSubdomainUrl: urls.subdomainUrl,
       acsCredentials,
       usage: {
-        customers: { current: customerCount, limit: tenant.plan.maxCustomers },
-        devices: { current: deviceCount, limit: tenant.plan.maxDevices },
-        technicians: { current: 1, limit: tenant.plan.maxTechnicians },
+        customers: { current: used.customers, limit: tenant.plan.maxCustomers },
+        devices: { current: used.devices, limit: tenant.plan.maxDevices },
+        technicians: { current: used.technicians, limit: tenant.plan.maxTechnicians },
+      },
+      acsPassword: {
+        // Older versions used the public web name as the password
+        guessable: acsCredentials.acsPassword.toLowerCase() === targetSlug.toLowerCase(),
+        changedAt: tenant.cwmpPasswordChangedAt,
+        oldStillAccepted: Boolean(tenant.previousCwmpPassword),
+        oldLastUsedAt: tenant.previousCwmpPasswordLastUsedAt,
       },
       incidentCount,
       recentAuditLogs: auditLogs,
@@ -672,11 +536,15 @@ superAdminRouter.get('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
 superAdminRouter.patch('/tenants/:id/status', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { status } = req.body;
+    if (!TENANT_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, error: `Status must be one of: ${TENANT_STATUSES.join(', ')}.` });
+    }
     const tenant = await Tenant.findById(req.params.id);
     if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found' });
 
     const previousStatus = tenant.status;
     tenant.status = status;
+    tenant.suspendedBy = status === 'suspended' ? 'platform' : undefined;
     await tenant.save();
 
     await recordAuditLog({
@@ -704,6 +572,13 @@ superAdminRouter.patch('/tenants/:id/status', async (req: AuthenticatedRequest, 
 superAdminRouter.patch('/tenants/:id/plan', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { planName, maxCustomers, maxDevices, maxTechnicians, monthlyFee, billingCycle, features, status } = req.body;
+    if (status && !TENANT_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, error: `Status must be one of: ${TENANT_STATUSES.join(', ')}.` });
+    }
+    const badNumber = Object.entries({ maxCustomers, maxDevices, maxTechnicians, monthlyFee }).find(
+      ([, value]) => value != null && !(Number.isFinite(Number(value)) && Number(value) >= 0)
+    );
+    if (badNumber) return res.status(400).json({ success: false, error: 'Limits and the monthly fee must be numbers, 0 or more.' });
     const tenant = await Tenant.findById(req.params.id);
     if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found' });
 
@@ -716,7 +591,10 @@ superAdminRouter.patch('/tenants/:id/plan', async (req: AuthenticatedRequest, re
     if (monthlyFee != null) tenant.plan.monthlyFee = Number(monthlyFee);
     if (billingCycle) tenant.plan.billingCycle = billingCycle;
     if (Array.isArray(features)) tenant.plan.features = features;
-    if (status) tenant.status = status;
+    if (status) {
+      if (status !== tenant.status) tenant.suspendedBy = status === 'suspended' ? 'platform' : undefined;
+      tenant.status = status;
+    }
 
     await tenant.save();
 
@@ -766,8 +644,24 @@ superAdminRouter.put('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
 
     const beforeState = tenant.toObject();
 
-    if (slug && slug.toLowerCase() !== tenant.slug) {
-      const existing = await Tenant.findOne({ slug: slug.toLowerCase(), _id: { $ne: tenant._id } });
+    if (status && !TENANT_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, error: `Status must be one of: ${TENANT_STATUSES.join(', ')}.` });
+    }
+
+    if (slug && String(slug).toLowerCase().trim() !== tenant.slug) {
+      const badSlug = slugProblem(String(slug).toLowerCase().trim());
+      if (badSlug) return res.status(400).json({ success: false, error: badSlug });
+      // The name is part of the ACS address saved inside every router of this ISP
+      const routers = await Device.countDocuments({ tenantId: tenant._id });
+      if (routers > 0 && req.body.confirmSlugChange !== true) {
+        return res.status(409).json({
+          success: false,
+          code: 'SLUG_USED_BY_ROUTERS',
+          routers,
+          error: `${routers} routers use the web name '${tenant.slug}' in their ACS address. They stop reporting if you change it, until each gets the new address.`,
+        });
+      }
+      const existing = await Tenant.findOne({ slug: String(slug).toLowerCase().trim(), _id: { $ne: tenant._id } });
       if (existing) {
         return res.status(409).json({ success: false, error: `Slug '${slug}' is already in use by another tenant.` });
       }
@@ -779,10 +673,14 @@ superAdminRouter.put('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
 
     if (name) tenant.name = name;
     if (displayName) tenant.displayName = displayName;
-    if (status) tenant.status = status;
+    if (status) {
+      if (status !== tenant.status) tenant.suspendedBy = status === 'suspended' ? 'platform' : undefined;
+      tenant.status = status;
+    }
     if (timezone) tenant.timezone = timezone;
 
     if (owner) {
+      const previousEmail = tenant.owner?.email;
       tenant.owner = {
         name: owner.name || tenant.owner?.name || '',
         email: owner.email ? owner.email.toLowerCase() : tenant.owner?.email || '',
@@ -790,8 +688,15 @@ superAdminRouter.put('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
       };
 
       if (owner.email || owner.phone) {
-        await User.findOneAndUpdate(
-          { tenantId: tenant._id, role: 'operator_admin' },
+        // The owner's own login only; an ISP may have several admins
+        const ownerLogin = await User.findOne({ tenantId: tenant._id, role: 'operator_admin', email: previousEmail });
+        const taken =
+          ownerLogin &&
+          tenant.owner.email !== previousEmail &&
+          (await User.exists({ tenantId: tenant._id, email: tenant.owner.email, _id: { $ne: ownerLogin._id } }));
+        if (taken) return res.status(409).json({ success: false, error: 'Another login of this ISP already uses that e-mail address.' });
+        await User.updateOne(
+          { _id: ownerLogin?._id },
           {
             $set: {
               email: tenant.owner.email,
@@ -802,6 +707,8 @@ superAdminRouter.put('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
         );
       }
     }
+
+    if (req.body.gstin !== undefined) tenant.gstin = String(req.body.gstin).trim();
 
     if (address) {
       tenant.address = {
@@ -815,12 +722,10 @@ superAdminRouter.put('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
     }
 
     if (branding) {
-      tenant.branding = {
-        ...tenant.branding,
-        companyName: branding.companyName || tenant.name,
-        supportPhone: branding.supportPhone || tenant.owner?.phone || '',
-        supportEmail: branding.supportEmail || tenant.owner?.email || '',
-      };
+      // One by one: logo and colour stay as they are
+      tenant.branding.companyName = branding.companyName || tenant.name;
+      tenant.branding.supportPhone = branding.supportPhone || tenant.owner?.phone || '';
+      tenant.branding.supportEmail = branding.supportEmail || tenant.owner?.email || '';
     }
 
     if (plan) {
@@ -870,6 +775,43 @@ superAdminRouter.put('/tenants/:id', async (req: AuthenticatedRequest, res: Resp
 });
 
 /**
+ * New ACS password for one ISP. Routers may use the old one until it is retired.
+ */
+superAdminRouter.post('/tenants/:id/acs-password', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenant: any = await Tenant.findById(req.params.id);
+    if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found' });
+    const step = String(req.body?.step || 'change');
+    const current = resolveTenantCwmpCredentials(tenant.slug, tenant.cwmpPassword).acsPassword;
+    let routers = 0;
+
+    if (step === 'change') await changeAcsPassword(tenant, current);
+    else if (step === 'send') routers = await sendAcsPasswordToRouters(tenant, current, req.user!);
+    else if (step === 'retire') {
+      tenant.previousCwmpPassword = undefined;
+      tenant.previousCwmpPasswordLastUsedAt = undefined;
+      await tenant.save();
+    } else return res.status(400).json({ success: false, error: 'Unknown step.' });
+
+    await recordAuditLog({
+      tenantId: tenant._id,
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: `TENANT_ACS_PASSWORD_${step.toUpperCase()}`,
+      targetResource: 'Tenant',
+      targetId: tenant._id.toString(),
+      targetIdentifier: tenant.slug,
+      afterState: { routers },
+      correlationId: req.correlationId || `sa_acs_pwd_${Date.now()}`,
+    });
+    return res.json({ success: true, routers });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
  * 6.5.2 Tenant Delete
  */
 superAdminRouter.delete('/tenants/:id', async (req: AuthenticatedRequest, res: Response) => {
@@ -877,13 +819,19 @@ superAdminRouter.delete('/tenants/:id', async (req: AuthenticatedRequest, res: R
     const { id } = req.params;
     const tenant = await Tenant.findById(id);
     if (!tenant) return res.status(404).json({ success: false, error: 'Tenant not found' });
+    if (String(req.query.confirm || req.body?.confirm || '').toLowerCase() !== tenant.slug) {
+      const used = await countUsage(tenant._id);
+      return res.status(400).json({
+        success: false,
+        code: 'CONFIRM_DELETE',
+        used,
+        error: `Type '${tenant.slug}' to delete this ISP with its ${used.customers} customers and ${used.devices} routers. This cannot be undone.`,
+      });
+    }
 
-    await Promise.all([
-      User.deleteMany({ tenantId: tenant._id }),
-      Customer.deleteMany({ tenantId: tenant._id }),
-      Device.deleteMany({ tenantId: tenant._id }),
-      Tenant.findByIdAndDelete(id),
-    ]);
+    const removed = await deleteTenantData(tenant._id);
+    await Tenant.deleteOne({ _id: tenant._id });
+    await Brand.forget(tenant._id);
 
     await recordAuditLog({
       actorId: req.user!.id,
@@ -894,10 +842,11 @@ superAdminRouter.delete('/tenants/:id', async (req: AuthenticatedRequest, res: R
       targetId: id,
       targetIdentifier: tenant.slug,
       beforeState: tenant.toObject(),
+      afterState: { removed },
       correlationId: req.correlationId || `sa_ten_del_${Date.now()}`,
     });
 
-    return res.json({ success: true, message: `Tenant '${tenant.name}' deleted successfully.` });
+    return res.json({ success: true, message: `Tenant '${tenant.name}' deleted successfully.`, removed });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -921,7 +870,7 @@ superAdminRouter.get('/users', async (req: AuthenticatedRequest, res: Response) 
       query.status = status;
     }
     if (search) {
-      const searchRegex = new RegExp(String(search).trim(), 'i');
+      const searchRegex = new RegExp(escapeRegex(String(search).trim()), 'i');
       query.$or = [
         { fullName: searchRegex },
         { email: searchRegex },
@@ -957,6 +906,15 @@ superAdminRouter.post('/users', async (req: AuthenticatedRequest, res: Response)
     } else if (!assignedTenantId) {
       return res.status(400).json({ success: false, error: 'Tenant context is required for non-superadmin roles.' });
     }
+
+    if (!STAFF_ROLES.includes(role) && role !== 'super_admin' && role !== 'customer') {
+      return res.status(400).json({ success: false, error: 'Unknown role.' });
+    }
+    if (assignedTenantId && !(await Tenant.exists({ _id: assignedTenantId }))) {
+      return res.status(404).json({ success: false, error: 'ISP not found.' });
+    }
+    const full = role === 'technician' ? await planProblem(assignedTenantId, 'technicians') : null;
+    if (full) return res.status(409).json({ success: false, code: 'PLAN_LIMIT', error: full });
 
     // Default permissions based on role
     let defaultPermissions = permissions;
@@ -1001,7 +959,7 @@ superAdminRouter.post('/users', async (req: AuthenticatedRequest, res: Response)
       user: populatedUser,
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    return res.status(error.code === 11000 ? 409 : 500).json({ success: false, error: error.code === 11000 ? 'This e-mail address already has a login.' : error.message });
   }
 });
 
@@ -1023,6 +981,9 @@ superAdminRouter.put('/users/:id', async (req: AuthenticatedRequest, res: Respon
     if (email) user.email = email.trim().toLowerCase();
     if (phone) user.phone = phone.trim();
     if (password) user.passwordHash = await bcrypt.hash(String(password), 10);
+    if (role && role !== user.role && (role === 'company_admin' || user.role === 'company_admin')) {
+      return res.status(400).json({ success: false, error: 'Company admins are managed on the Companies page.' });
+    }
     if (role) {
       user.role = role;
       if (role === 'super_admin') {
@@ -1031,11 +992,12 @@ superAdminRouter.put('/users/:id', async (req: AuthenticatedRequest, res: Respon
         user.tenantId = tenantId;
       }
     }
-    if (tenantId !== undefined && role !== 'super_admin') {
+    if (tenantId !== undefined && role !== 'super_admin' && user.role !== 'company_admin') {
       user.tenantId = tenantId || undefined;
     }
     if (status) user.status = status;
     if (permissions && Array.isArray(permissions)) user.permissions = permissions;
+    if (req.body?.twoStepOff === true && user.twoFactorEnabled) await TwoStep.clear(user, req.user);
 
     user.updatedAt = new Date();
     await user.save();
@@ -1072,7 +1034,7 @@ superAdminRouter.post('/users/:id/send-reset-otp', async (req: AuthenticatedRequ
       return res.status(404).json({ success: false, error: 'User not found.' });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = generateOtp();
     user.otpCode = otp;
     user.otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
     await user.save();
@@ -1113,8 +1075,12 @@ superAdminRouter.post('/users/:id/send-reset-otp', async (req: AuthenticatedRequ
 
     const maskedPhone = (user.phone || '').replace(/(\+\d{2})(\d{2})(\d+)(\d{2})/, '$1 $2******$4');
     return res.json({
-      success: true,
-      message: `Password reset OTP dispatched to ${user.fullName} (${maskedPhone || user.email}).`,
+      success: whatsappDelivered || emailDelivered,
+      ...(whatsappDelivered || emailDelivered ? {} : { error: 'The code could not be sent. Connect WhatsApp or set up e-mail in Settings.' }),
+      message:
+        whatsappDelivered || emailDelivered
+          ? `Code sent to ${user.fullName} by ${[whatsappDelivered && 'WhatsApp', emailDelivered && 'e-mail'].filter(Boolean).join(' and ')}.`
+          : 'The code could not be sent. Connect WhatsApp or set up e-mail in Settings.',
       destinationMasked: maskedPhone || user.email,
       whatsappDelivered,
       emailDelivered,
@@ -1138,7 +1104,7 @@ superAdminRouter.post('/users/:id/reset-password', async (req: AuthenticatedRequ
 
     if (otp) {
       const cleanOtp = String(otp).trim();
-      if (!user.otpCode || user.otpCode !== cleanOtp) {
+      if (!secretsMatch(cleanOtp, user.otpCode)) {
         return res.status(401).json({ success: false, error: 'Invalid OTP code.' });
       }
       if (user.otpExpiresAt && new Date() > user.otpExpiresAt) {
@@ -1646,34 +1612,6 @@ superAdminRouter.post('/settings/whatsapp/pairing-code', async (req: Authenticat
 });
 
 /**
- * Super Admin Settings: WhatsApp Web - Confirm / Simulate Successful Scan Pairing
- */
-superAdminRouter.post('/settings/whatsapp/confirm-scan', async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const { phone = '', deviceInfo = 'WhatsApp Web Multi-Device' } = req.body;
-    const session = await WhatsAppService.confirmPairing(phone, deviceInfo);
-
-    await recordAuditLog({
-      actorId: req.user!.id,
-      actorEmail: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'WHATSAPP_SESSION_PAIRED',
-      targetResource: 'SystemSetting',
-      targetId: 'whatsapp_session',
-      correlationId: req.correlationId || `wa_pair_${Date.now()}`,
-    });
-
-    return res.json({
-      success: true,
-      message: `WhatsApp Business session successfully connected for ${phone}`,
-      whatsapp: session,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-/**
  * Super Admin Settings: WhatsApp Web - Disconnect Session
  */
 superAdminRouter.post('/settings/whatsapp/disconnect', async (req: AuthenticatedRequest, res: Response) => {
@@ -1698,6 +1636,7 @@ superAdminRouter.post('/settings/whatsapp/test', async (req: AuthenticatedReques
     if (!phone) return res.status(400).json({ success: false, error: 'Target mobile number is required' });
 
     const result = await WhatsAppService.sendTestMessage(phone, message || 'Test alert from AI ISP OS Platform');
+    if (!result.success) return res.status(502).json({ success: false, error: result.error });
     return res.json({
       success: true,
       message: `Test WhatsApp message sent to ${phone}`,
@@ -1732,13 +1671,13 @@ superAdminRouter.get('/pending-mappings', async (req: AuthenticatedRequest, res:
       const s = (search as string).trim();
       if (s) {
         query.$or = [
-          { serialNumber: new RegExp(s, 'i') },
-          { productClass: new RegExp(s, 'i') },
-          { manufacturer: new RegExp(s, 'i') },
-          { oui: new RegExp(s, 'i') },
-          { clientIp: new RegExp(s, 'i') },
-          { incomingHost: new RegExp(s, 'i') },
-          { pathOrQuerySlug: new RegExp(s, 'i') },
+          { serialNumber: new RegExp(escapeRegex(s), 'i') },
+          { productClass: new RegExp(escapeRegex(s), 'i') },
+          { manufacturer: new RegExp(escapeRegex(s), 'i') },
+          { oui: new RegExp(escapeRegex(s), 'i') },
+          { clientIp: new RegExp(escapeRegex(s), 'i') },
+          { incomingHost: new RegExp(escapeRegex(s), 'i') },
+          { pathOrQuerySlug: new RegExp(escapeRegex(s), 'i') },
         ];
       }
     }
@@ -1850,60 +1789,8 @@ superAdminRouter.post('/pending-mappings/:id/assign', async (req: AuthenticatedR
       return res.status(404).json({ success: false, error: 'Pending device record not found' });
     }
 
-    // Update PendingDeviceMapping record
-    pending.status = 'MAPPED';
-    pending.mappedTenantId = targetTenant._id as any;
-    pending.mappedTenantSlug = targetTenant.slug;
-    pending.mappedBy = new Types.ObjectId(req.user!.id) as any;
-    pending.mappedAt = new Date();
-    await pending.save();
-
-    // Check if Device already exists in DB -> update tenantId, otherwise create in operator fleet
-    let device = await Device.findOne({ serialNumber: pending.serialNumber });
-    if (device) {
-      device.tenantId = targetTenant._id as any;
-      device.status = 'online';
-      await device.save();
-    } else {
-      device = await Device.create({
-        tenantId: targetTenant._id,
-        deviceIdStr: `dev_${Date.now()}_${pending.serialNumber.slice(-4)}`,
-        serialNumber: pending.serialNumber,
-        macAddress: pending.macAddress || `00:E0:${pending.clientIp?.split('.').map((p) => parseInt(p).toString(16).padStart(2, '0')).slice(-4).join(':') || '00:00:00:00'}`,
-        manufacturer: pending.manufacturer || 'Generic GPON',
-        modelName: pending.productClass || 'GPON-ONT',
-        hardwareVersion: pending.hardwareVersion || 'V1.0',
-        softwareVersion: pending.softwareVersion || 'V1.0.0',
-        protocol: 'TR-069',
-        status: 'online',
-        lastInform: new Date(),
-        ipAddress: pending.clientIp,
-        externalIpAddress: pending.clientIp,
-        opticalStatus: 'normal',
-        assigned: false,
-        rawParameters: {},
-        wifi24: {
-          ssid: '',
-          password: '',
-          enabled: true,
-          channel: 6,
-          channelAuto: true,
-          bandwidthMhz: 20,
-          securityMode: 'WPA2-PSK',
-          txPowerPercent: 100,
-        },
-        wifi5g: {
-          ssid: '',
-          password: '',
-          enabled: true,
-          channel: 44,
-          channelAuto: true,
-          bandwidthMhz: 80,
-          securityMode: 'WPA2-PSK',
-          txPowerPercent: 100,
-        },
-      });
-    }
+    const { device, movedFrom } = await giveRouterToIsp(pending, targetTenant, req.user!.id);
+    const overLimit = await planProblem(targetTenant._id as any, 'devices', 0);
 
     await recordAuditLog({
       actorId: req.user!.id,
@@ -1917,12 +1804,14 @@ superAdminRouter.post('/pending-mappings/:id/assign', async (req: AuthenticatedR
         serialNumber: pending.serialNumber,
         targetTenantSlug: targetTenant.slug,
         targetTenantName: targetTenant.displayName || targetTenant.name,
+        ...(movedFrom ? { movedFrom } : {}),
       },
     });
 
     return res.json({
       success: true,
       message: `Device ${pending.serialNumber} successfully assigned to ${targetTenant.displayName || targetTenant.name} (${targetTenant.slug})`,
+      warning: overLimit || undefined,
       pending,
       device,
     });
@@ -1963,61 +1852,8 @@ superAdminRouter.post('/pending-mappings/bulk-assign', async (req: Authenticated
     }
 
     let assignedCount = 0;
-    const now = new Date();
-
     for (const pending of pendings) {
-      pending.status = 'MAPPED';
-      pending.mappedTenantId = targetTenant._id as any;
-      pending.mappedTenantSlug = targetTenant.slug;
-      pending.mappedBy = new Types.ObjectId(req.user!.id) as any;
-      pending.mappedAt = now;
-      await pending.save();
-
-      let device = await Device.findOne({ serialNumber: pending.serialNumber });
-      if (device) {
-        device.tenantId = targetTenant._id as any;
-        device.status = 'online';
-        await device.save();
-      } else {
-        await Device.create({
-          tenantId: targetTenant._id,
-          deviceIdStr: `dev_${Date.now()}_${pending.serialNumber.slice(-4)}`,
-          serialNumber: pending.serialNumber,
-          macAddress: pending.macAddress || `00:E0:${pending.clientIp?.split('.').map((p) => parseInt(p).toString(16).padStart(2, '0')).slice(-4).join(':') || '00:00:00:00'}`,
-          manufacturer: pending.manufacturer || 'Generic GPON',
-          modelName: pending.productClass || 'GPON-ONT',
-          hardwareVersion: pending.hardwareVersion || 'V1.0',
-          softwareVersion: pending.softwareVersion || 'V1.0.0',
-          protocol: 'TR-069',
-          status: 'online',
-          lastInform: now,
-          ipAddress: pending.clientIp,
-          externalIpAddress: pending.clientIp,
-          opticalStatus: 'normal',
-          assigned: false,
-          rawParameters: {},
-          wifi24: {
-            ssid: '',
-            password: '',
-            enabled: true,
-            channel: 6,
-            channelAuto: true,
-            bandwidthMhz: 20,
-            securityMode: 'WPA2-PSK',
-            txPowerPercent: 100,
-          },
-          wifi5g: {
-            ssid: '',
-            password: '',
-            enabled: true,
-            channel: 44,
-            channelAuto: true,
-            bandwidthMhz: 80,
-            securityMode: 'WPA2-PSK',
-            txPowerPercent: 100,
-          },
-        });
-      }
+      await giveRouterToIsp(pending, targetTenant, req.user!.id);
       assignedCount++;
     }
 
@@ -2181,6 +2017,7 @@ superAdminRouter.post('/settings/alerts/test-whatsapp', async (req: Authenticate
       `🛡️ _AI ISP OS Multi-Tenant TR-069 Controller_`;
 
     const result = await WhatsAppService.sendTestMessage(targetPhone, alertMessage);
+    if (!result.success) return res.status(502).json({ success: false, error: result.error });
 
     return res.json({
       success: true,
@@ -2189,5 +2026,102 @@ superAdminRouter.post('/settings/alerts/test-whatsapp', async (req: Authenticate
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * Companies: each has its own operators and sees only those
+ */
+const companyFailure = (res: Response, error: any) =>
+  res.status(error instanceof CompanyError || error instanceof BrandError ? error.status : 500).json({ success: false, error: error.message });
+
+const storageWork = (action: string | null, work: (req: AuthenticatedRequest) => Promise<unknown>) => async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await work(req);
+    if (action) {
+      await recordAuditLog({
+        actorId: req.user!.id, actorEmail: req.user!.email, actorRole: req.user!.role, action, targetResource: 'SystemSetting', targetId: 'storage',
+        correlationId: req.correlationId || `storage_${Date.now()}`,
+      });
+    }
+    return res.json({ success: true, storage: await OffsiteBackup.settings() });
+  } catch (error: any) {
+    return res.status(error instanceof StorageError ? 400 : 500).json({ success: false, error: error.message });
+  }
+};
+superAdminRouter.get('/storage', storageWork(null, async () => {}));
+superAdminRouter.put('/storage', storageWork('STORAGE_SETTINGS_CHANGED', (req) => OffsiteBackup.save(req.body)));
+superAdminRouter.post('/storage/send', storageWork('BACKUP_SENT', () => OffsiteBackup.run()));
+
+const brandFor = (kind: 'operator' | 'company', change: boolean) => async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (change) await Brand.save(kind, req.params.id, await Brand.check(req.body, req.params.id));
+    return res.json({ success: true, brand: await Brand.settings(kind, req.params.id) });
+  } catch (error: any) {
+    return res.status(error instanceof BrandError ? error.status : 500).json({ success: false, error: error.message });
+  }
+};
+superAdminRouter.get('/tenants/:id/brand', brandFor('operator', false));
+superAdminRouter.put('/tenants/:id/brand', brandFor('operator', true));
+superAdminRouter.get('/companies/:id/brand', brandFor('company', false));
+superAdminRouter.put('/companies/:id/brand', brandFor('company', true));
+
+superAdminRouter.get('/companies', async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json({ success: true, companies: await CompanyService.list() });
+  } catch (error) {
+    return companyFailure(res, error);
+  }
+});
+
+superAdminRouter.get('/companies/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const [overview, admins] = await Promise.all([CompanyService.overview(req.params.id), CompanyService.admins(req.params.id)]);
+    return res.json({ success: true, ...overview, admins });
+  } catch (error) {
+    return companyFailure(res, error);
+  }
+});
+
+superAdminRouter.post('/companies', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.status(201).json({ success: true, company: await CompanyService.save(undefined, req.body || {}, req.user!) });
+  } catch (error) {
+    return companyFailure(res, error);
+  }
+});
+
+superAdminRouter.put('/companies/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json({ success: true, company: await CompanyService.save(req.params.id, req.body || {}, req.user!) });
+  } catch (error) {
+    return companyFailure(res, error);
+  }
+});
+
+superAdminRouter.delete('/companies/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await CompanyService.remove(req.params.id, req.user!);
+    return res.json({ success: true });
+  } catch (error) {
+    return companyFailure(res, error);
+  }
+});
+
+superAdminRouter.post('/companies/:id/admins', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json({ success: true, admin: await CompanyService.saveAdmin(req.params.id, req.body || {}, req.user!) });
+  } catch (error) {
+    return companyFailure(res, error);
+  }
+});
+
+/** Puts an operator under a company, or back directly under the platform (companyId null) */
+superAdminRouter.put('/tenants/:id/company', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await CompanyService.moveOperator(req.params.id, req.body?.companyId || null, req.user!);
+    return res.json({ success: true });
+  } catch (error) {
+    return companyFailure(res, error);
   }
 });

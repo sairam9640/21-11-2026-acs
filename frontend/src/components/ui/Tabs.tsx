@@ -16,7 +16,7 @@ export interface TabsProps {
 
 export const Tabs: React.FC<TabsProps> = ({ tabs, activeTab, onChange, className = '' }) => {
   return (
-    <div className={`flex border-b border-[#E2E8F0] space-x-1 overflow-x-auto bg-white px-2 rounded-t-[10px] ${className}`}>
+    <div className={`flex gap-5 overflow-x-auto border-b border-slate-200 [scrollbar-width:none] ${className}`}>
       {tabs.map((tab) => {
         const isActive = activeTab === tab.id;
         const Icon = tab.icon;
@@ -24,18 +24,18 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeTab, onChange, className
           <button
             key={tab.id}
             onClick={() => onChange(tab.id)}
-            className={`flex items-center space-x-2 px-4 py-2.5 text-sm font-medium border-b-2 transition whitespace-nowrap ${
+            className={`-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-0.5 py-2.5 text-sm font-medium transition-colors ${
               isActive
-                ? 'border-[#1677FF] text-[#1677FF] font-semibold'
-                : 'border-transparent text-[#64748B] hover:text-[#0F172A] hover:border-[#CBD5E1]'
+                ? 'border-brand-600 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
-            {Icon && <Icon className={`w-4 h-4 ${isActive ? 'text-[#1677FF]' : 'text-[#64748B]'}`} />}
+            {Icon && <Icon className={`w-4 h-4 ${isActive ? 'text-brand-600' : 'text-slate-500'}`} />}
             <span>{tab.label}</span>
             {tab.count !== undefined && (
               <span
                 className={`px-1.5 py-0.5 text-xs rounded-full ${
-                  isActive ? 'bg-[#EFF6FF] text-[#1677FF] font-bold' : 'bg-[#F1F5F9] text-[#64748B]'
+                  isActive ? 'bg-brand-50 text-brand-700' : 'bg-slate-100 text-slate-500'
                 }`}
               >
                 {tab.count}

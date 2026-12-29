@@ -162,8 +162,8 @@ export const WanConfigurationPage: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Enterprise WAN Configuration"
-      subtitle="TR-069 Logical WAN Interfaces, 802.1Q VLAN Tagging & PPPoE / IPoE Provisioning"
+      title="Internet settings"
+      subtitle="Internet connection, VLAN and PPPoE for each router"
       breadcrumbs={[
         { label: 'TR-069 & Devices', href: '/operator/devices' },
         { label: 'WAN Configuration' },
@@ -178,7 +178,7 @@ export const WanConfigurationPage: React.FC = () => {
             isLoading={isRefreshing}
           >
             <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span>Refresh Fleet</span>
+            <span>Refresh</span>
           </Button>
           {selectedDevice && (
             <Button
@@ -196,26 +196,26 @@ export const WanConfigurationPage: React.FC = () => {
     >
       <div className="space-y-6">
         {/* Fleet-wide WAN KPI Overview */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">Managed ONT Fleet</span>
+              <span className="text-xs font-semibold text-slate-500">Routers</span>
               <div className="flex items-baseline space-x-2 mt-1">
-                <span className="text-2xl font-bold text-[#0F172A] tabular-nums">{fleetStats.total}</span>
+                <span className="text-2xl font-semibold text-slate-900 tabular-nums">{fleetStats.total}</span>
                 <span className="text-xs font-semibold text-emerald-700">{fleetStats.onlineCount} Online</span>
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-blue-50 text-[#2563EB] border border-blue-100">
+            <div className="p-3 rounded-xl bg-brand-50 text-brand-600 border border-brand-100">
               <Server className="w-5 h-5" />
             </div>
           </div>
 
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">Active WAN Uplinks</span>
+              <span className="text-xs font-semibold text-slate-500">Active WAN Uplinks</span>
               <div className="flex items-baseline space-x-2 mt-1">
-                <span className="text-2xl font-bold text-[#0F172A] tabular-nums">{fleetStats.connectedWanCount}</span>
-                <span className="text-xs font-semibold text-[#64748B]">IP Assigned</span>
+                <span className="text-2xl font-semibold text-slate-900 tabular-nums">{fleetStats.connectedWanCount}</span>
+                <span className="text-xs font-semibold text-slate-500">IP Assigned</span>
               </div>
             </div>
             <div className="p-3 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
@@ -223,28 +223,28 @@ export const WanConfigurationPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">PPPoE Subscribers</span>
+              <span className="text-xs font-semibold text-slate-500">PPPoE customers</span>
               <div className="flex items-baseline space-x-2 mt-1">
-                <span className="text-2xl font-bold text-[#0F172A] tabular-nums">{fleetStats.pppoeCount}</span>
-                <span className="text-xs font-semibold text-[#2563EB]">Routed L3</span>
+                <span className="text-2xl font-semibold text-slate-900 tabular-nums">{fleetStats.pppoeCount}</span>
+                <span className="text-xs font-semibold text-brand-600">Routed L3</span>
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-sky-50 text-sky-600 border border-sky-100">
+            <div className="p-3 rounded-xl bg-brand-50 text-brand-600 border border-brand-100">
               <Globe className="w-5 h-5" />
             </div>
           </div>
 
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">IPoE / Static / Other</span>
+              <span className="text-xs font-semibold text-slate-500">IPoE / Static / Other</span>
               <div className="flex items-baseline space-x-2 mt-1">
-                <span className="text-2xl font-bold text-[#0F172A] tabular-nums">{fleetStats.ipoeOrStaticCount}</span>
-                <span className="text-xs font-semibold text-[#64748B]">Profiles</span>
+                <span className="text-2xl font-semibold text-slate-900 tabular-nums">{fleetStats.ipoeOrStaticCount}</span>
+                <span className="text-xs font-semibold text-slate-500">Profiles</span>
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-slate-50 text-[#334155] border border-[#E2E8F0]">
+            <div className="p-3 rounded-xl bg-slate-50 text-slate-700 border border-slate-200">
               <Layers className="w-5 h-5" />
             </div>
           </div>
@@ -270,15 +270,15 @@ export const WanConfigurationPage: React.FC = () => {
         )}
 
         {/* Dynamic ONT Fleet Selector Panel */}
-        <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="flex items-center space-x-2.5">
-              <div className="p-2 rounded-xl bg-white border border-[#E2E8F0] text-[#2563EB]">
+              <div className="p-2 rounded-xl bg-white border border-slate-200 text-brand-600">
                 <Wifi className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-[#0F172A]">Select Target ONT for WAN Provisioning</h3>
-                <p className="text-xs text-[#64748B]">
+                <h3 className="text-sm font-semibold text-slate-900">Choose a router</h3>
+                <p className="text-xs text-slate-500">
                   Choose an ONT to inspect live WAN slots, VLANs, PPPoE credentials, and push TR-069 changes
                 </p>
               </div>
@@ -292,11 +292,11 @@ export const WanConfigurationPage: React.FC = () => {
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   placeholder="Search serial, customer, VLAN, PPPoE..."
-                  className="pl-8 pr-3 py-1.5 w-64 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                  className="pl-8 pr-3 py-1.5 w-64 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>
 
-              <div className="inline-flex bg-white border border-[#CBD5E1] rounded-lg p-0.5 text-[11px] font-semibold">
+              <div className="inline-flex bg-white border border-slate-300 rounded-lg p-0.5 text-xs font-semibold">
                 {([
                   { id: 'ALL', label: 'All' },
                   { id: 'ONLINE', label: 'Online' },
@@ -310,8 +310,8 @@ export const WanConfigurationPage: React.FC = () => {
                     onClick={() => setFilterMode(f.id)}
                     className={`px-2.5 py-1 rounded-md transition ${
                       filterMode === f.id
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-[#64748B] hover:text-[#0F172A]'
+                        ? 'bg-brand-600 text-white'
+                        : 'text-slate-500 hover:text-slate-900'
                     }`}
                   >
                     {f.label}
@@ -322,12 +322,12 @@ export const WanConfigurationPage: React.FC = () => {
           </div>
 
           {isLoading ? (
-            <div className="p-8 flex items-center justify-center space-x-2 text-xs text-[#64748B]">
-              <div className="w-5 h-5 border-2 border-[#2563EB] border-t-transparent rounded-full animate-spin" />
+            <div className="p-8 flex items-center justify-center space-x-2 text-xs text-slate-500">
+              <div className="w-5 h-5 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
               <span>Loading ONT inventory...</span>
             </div>
           ) : filteredDevices.length === 0 ? (
-            <div className="p-8 text-center text-xs text-[#64748B]">
+            <div className="p-8 text-center text-xs text-slate-500">
               No ONTs match your search or WAN mode filter.
             </div>
           ) : (
@@ -342,8 +342,8 @@ export const WanConfigurationPage: React.FC = () => {
                     onClick={() => handleSelectDevice(dev._id)}
                     className={`p-3.5 rounded-xl border transition cursor-pointer flex flex-col justify-between gap-2 ${
                       isSelected
-                        ? 'bg-blue-50/70 border-[#2563EB] ring-1 ring-[#2563EB]/30 shadow-xs'
-                        : 'bg-white border-[#E2E8F0] hover:border-slate-300 hover:bg-[#F8FAFC]'
+                        ? 'bg-brand-50/70 border-brand-600 ring-1 ring-brand-600/30 shadow-xs'
+                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -354,32 +354,32 @@ export const WanConfigurationPage: React.FC = () => {
                               isOnline ? 'bg-emerald-500' : 'bg-rose-400'
                             }`}
                           />
-                          <span className="font-mono text-xs font-bold text-[#0F172A] truncate">
+                          <span className="font-mono text-xs font-semibold text-slate-900 truncate">
                             {dev.serialNumber}
                           </span>
                         </div>
-                        <p className="text-[11px] text-[#64748B] truncate mt-0.5">
+                        <p className="text-xs text-slate-500 truncate mt-0.5">
                           {dev.customerId?.fullName
                             ? `${dev.customerId.fullName} (${dev.customerId.accountNumber || 'Sub'})`
                             : `${dev.manufacturer || 'ONT'} ${dev.modelName || ''}`}
                         </p>
                       </div>
 
-                      <Badge variant={isOnline ? 'success' : 'danger'} className="text-[10px] shrink-0">
+                      <Badge variant={isOnline ? 'success' : 'danger'} className="text-2xs shrink-0">
                         {isOnline ? 'ONLINE' : 'OFFLINE'}
                       </Badge>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100 text-[11px] font-mono">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100 text-xs font-mono">
                       <div className="flex items-center space-x-1.5">
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[#0F172A] font-semibold">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-900 font-semibold">
                           {primary?.connectionType || (dev.pppoeUsername ? 'PPPoE' : 'Auto')}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#2563EB] font-semibold tabular-nums">
+                        <span className="px-1.5 py-0.5 rounded bg-brand-50 text-brand-600 font-semibold tabular-nums">
                           {primary?.vlanId ? `VID ${primary.vlanId}` : dev.wanVlan ? `VID ${dev.wanVlan}` : 'Untagged'}
                         </span>
                       </div>
-                      <span className="text-[#334155] truncate max-w-[130px] tabular-nums">
+                      <span className="text-slate-700 truncate max-w-[130px] tabular-nums">
                         {primary?.ipAddress || dev.ipAddress || 'No WAN IP'}
                       </span>
                     </div>
@@ -393,19 +393,19 @@ export const WanConfigurationPage: React.FC = () => {
         {/* Selected ONT Header Bar + Full Enterprise WanManagementSuite */}
         {selectedDevice && (
           <div className="space-y-4">
-            <div className="bg-slate-900 text-white rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+            <div className="bg-slate-900 text-white rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
               <div className="flex items-center space-x-3">
-                <div className="p-2 rounded-xl bg-blue-500/20 border border-blue-400/30 text-sky-300">
+                <div className="p-2 rounded-xl bg-brand-500/20 border border-brand-400/30 text-brand-300">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
                   <div className="flex items-center space-x-2">
-                    <span className="font-mono text-sm font-bold">{selectedDevice.serialNumber}</span>
-                    <span className="text-[11px] px-2 py-0.5 rounded bg-white/10 text-slate-200 font-medium">
+                    <span className="font-mono text-sm font-semibold">{selectedDevice.serialNumber}</span>
+                    <span className="text-xs px-2 py-0.5 rounded bg-[#fff]/10 text-slate-200 font-medium">
                       {selectedDevice.manufacturer || 'ONT'} {selectedDevice.modelName || ''}
                     </span>
                     <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                      className={`text-2xs px-2 py-0.5 rounded-full font-semibold ${
                         selectedDevice.status === 'online'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                           : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
@@ -422,7 +422,7 @@ export const WanConfigurationPage: React.FC = () => {
                     {selectedPrimaryWan?.pppoeUsername && (
                       <>
                         {' '}
-                        • PPPoE: <span className="font-mono text-sky-300">{selectedPrimaryWan.pppoeUsername}</span>
+                        • PPPoE: <span className="font-mono text-brand-300">{selectedPrimaryWan.pppoeUsername}</span>
                       </>
                     )}
                   </p>
@@ -434,9 +434,9 @@ export const WanConfigurationPage: React.FC = () => {
                 variant="secondary"
                 size="sm"
                 onClick={() => navigate(`/operator/devices/${selectedDevice._id}`)}
-                className="bg-white text-slate-900 hover:bg-slate-100 text-xs font-bold"
+                className="bg-white text-slate-900 hover:bg-slate-100 text-xs font-semibold"
               >
-                <span>Open Full ONT Console</span>
+                <span>Open router</span>
                 <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
               </Button>
             </div>

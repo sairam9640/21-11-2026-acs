@@ -1,3 +1,8 @@
+import { OffsiteBackup } from './services/offsiteBackup.js';
+import { publicRouter } from './routes/publicRoutes.js';
+import { payRouter } from './routes/payRoutes.js';
+import { InvoiceService } from './services/invoiceService.js';
+import { PaymentGatewayService } from './services/paymentGatewayService.js';
 import dns from 'dns';
 try {
   dns.setDefaultResultOrder('ipv4first');
@@ -11,11 +16,18 @@ import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import jwt from 'jsonwebtoken';
 import { resolveTenantContext } from './middleware/tenantIsolation.js';
+import { securityHeaders, stripMongoOperators } from './middleware/requestHardening.js';
 import { authRouter } from './routes/authRoutes.js';
+import { companyRouter } from './routes/companyRoutes.js';
+import { RadiusService } from './services/radiusService.js';
 import { superAdminRouter } from './routes/superAdminRoutes.js';
+import { NetworkAlarms } from './services/networkAlarms.js';
+import { RouterOff } from './services/routerOff.js';
+import { RouterTimers } from './services/routerTimers.js';
 import { operatorRouter, reconcileFleetLiveness } from './routes/operatorRoutes.js';
 import { technicianRouter } from './routes/technicianRoutes.js';
 import { customerRouter } from './routes/customerRoutes.js';
+import { serverSecret } from './utils/serverSecret.js';
 import { speedtestRouter } from './routes/speedtestRoutes.js';
 import { MetricsService } from './services/metricsService.js';
 import { WebhookService } from './services/webhookService.js';
@@ -47,15 +59,8 @@ const PORT = process.env.PORT || 4000;
 const CWMP_PORT = process.env.CWMP_PORT ? parseInt(process.env.CWMP_PORT, 10) : 7547;
 const CWMP_ALT_PORT = process.env.CWMP_ALT_PORT ? parseInt(process.env.CWMP_ALT_PORT, 10) : 9090;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ai_isp_os_db';
-const JWT_SECRET = process.env.JWT_SECRET || (
-  process.env.NODE_ENV === 'production'
-    ? (() => { throw new Error('FATAL: JWT_SECRET environment variable must be set in production!'); })()
-    : 'ai-isp-os-dev-only-secret-key-2026'
-);
-const METRICS_BEARER_TOKEN = (
-  process.env.METRICS_BEARER_TOKEN ||
-  (process.env.NODE_ENV === 'production' ? '' : 'metrics_telemetry_secure_token_2026')
-).trim();
+const JWT_SECRET = serverSecret();
+const METRICS_BEARER_TOKEN = (process.env.METRICS_BEARER_TOKEN || '').trim();
 
 // 1. Production CORS Configuration (Strict Origin / Host Verification — Never Reflect Untrusted Origins)
 const parseAllowedOriginEntry = (rawEntry: string): { exactOrigin?: string; hostname: string } | null => {
@@ -138,6 +143,10 @@ const corsOptionsDelegate: cors.CorsOptionsDelegate<Request> = (req, callback) =
   return callback(null, { ...baseConfig, origin: isAllowed });
 };
 
+app.disable('x-powered-by');
+app.use(securityHeaders);
+// Before body parsing, tenant lookup and logging: that work would be counted as network delay.
+app.use(['/api/speedtest', '/api/v1/speedtest'], speedtestRouter);
 app.use(cors(corsOptionsDelegate));
 // Support XML / SOAP TR-069 CPE Informs across all standard content types
 app.use(express.text({ type: ['text/xml', 'application/xml', 'application/soap+xml', 'text/*', '*/xml'], limit: '25mb' }));
@@ -150,11 +159,15 @@ app.use(
   })
 );
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+app.use(stripMongoOperators);
 app.use(resolveTenantContext as any);
 
 // Dedicated TR-069 CWMP Application Engine (Isolated for CPE traffic on CWMP_PORT)
 const cwmpApp = express();
 cwmpApp.set('trust proxy', 1);
+cwmpApp.disable('x-powered-by');
+// Routers download the speed test file from the address they already use for the ACS
+cwmpApp.use('/api/speedtest', speedtestRouter);
 cwmpApp.use(cors(corsOptionsDelegate));
 // Support all vendor SOAP/XML content types, including missing content-type or raw payloads
 cwmpApp.use((req, _res, next) => {
@@ -166,6 +179,7 @@ cwmpApp.use((req, _res, next) => {
 cwmpApp.use(express.text({ type: ['text/xml', 'application/xml', 'application/soap+xml', 'text/*', '*/xml', 'application/octet-stream', '*/*'], limit: '25mb' }));
 cwmpApp.use(express.json({ limit: '25mb' }));
 cwmpApp.use(express.urlencoded({ extended: true, limit: '25mb' }));
+cwmpApp.use(stripMongoOperators);
 cwmpApp.use(resolveTenantContext as any);
 cwmpApp.use(cwmpRouter);
 cwmpApp.use(firmwareRouter);
@@ -261,6 +275,7 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/superadmin', superAdminRouter);
 app.use('/api/superadmin', superAdminRouter); // Direct & backward compatibility alias
+app.use('/api/v1/company', companyRouter);
 app.use('/api/v1/operator', operatorRouter);
 app.use('/api/v1/snmp', snmpRouter);
 app.use('/api/v1/operator/snmp', snmpRouter);
@@ -269,8 +284,8 @@ app.use('/api/v1/operator/noc', nocRouter);
 app.use('/api/v1/mobile', mobileUpdateRouter);
 app.use('/api/v1/technician', technicianRouter);
 app.use('/api/v1/customer', customerRouter);
-app.use('/api/speedtest', speedtestRouter);
-app.use('/api/v1/speedtest', speedtestRouter);
+app.use('/api/v1/pay', payRouter);
+app.use('/api/v1/public', publicRouter);
 
 // Inbound TR-069 CWMP and Firmware routes (Port 4000 fallback)
 app.use(cwmpRouter);
@@ -441,6 +456,13 @@ if (fs.existsSync(frontendDist)) {
 }
 
 // 6. Authorized WebSocket Connection & Room Scoping
+const companyOwns = async (userId: string, tenant: Record<string, unknown>): Promise<boolean> => {
+  const { User } = await import('./models/User.js');
+  const { Tenant } = await import('./models/Tenant.js');
+  const admin = await User.findOne({ _id: userId, role: 'company_admin', status: 'active' }).select('companyId').lean();
+  return Boolean(admin?.companyId && (await Tenant.exists({ ...tenant, companyId: admin.companyId })));
+};
+
 io.on('connection', (socket) => {
   const user = socket.data.user;
 
@@ -456,6 +478,13 @@ io.on('connection', (socket) => {
     if (user.role === 'super_admin') {
       socket.join(`tenant:${cleanSlug}`);
       return socket.emit('joined:tenant', { tenantSlug: cleanSlug });
+    }
+    if (user.role === 'company_admin') {
+      if (await companyOwns(user.userId, { slug: cleanSlug })) {
+        socket.join(`tenant:${cleanSlug}`);
+        return socket.emit('joined:tenant', { tenantSlug: cleanSlug });
+      }
+      return socket.emit('error', { message: 'Forbidden: this operator does not belong to your company' });
     }
     if (!user.tenantId) {
       return socket.emit('error', { message: 'Forbidden: Unauthorized tenant event subscription' });
@@ -481,6 +510,12 @@ io.on('connection', (socket) => {
     if (!cleanDeviceId) return;
     if (user.role === 'super_admin') {
       socket.join(`device:${cleanDeviceId}`);
+      return;
+    }
+    if (user.role === 'company_admin') {
+      const { Device } = await import('./models/Device.js');
+      const device = await Device.findById(cleanDeviceId).select('tenantId').lean().catch(() => null);
+      if (device?.tenantId && (await companyOwns(user.userId, { _id: device.tenantId }))) socket.join(`device:${cleanDeviceId}`);
       return;
     }
     if (!user.tenantId) {
@@ -538,7 +573,10 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   }
   return res.status(statusCode).json({
     success: false,
-    error: err?.message || 'Internal server error occurred.',
+    error:
+      statusCode >= 500 && process.env.NODE_ENV === 'production'
+        ? 'Something went wrong on the server. Please try again.'
+        : err?.message || 'Internal server error occurred.',
     correlationId: (req as any).correlationId,
   });
 });
@@ -566,6 +604,12 @@ export const startServer = async () => {
       const missing = requiredProductionVars.filter((v) => !process.env[v]);
       if (missing.length > 0) {
         throw new Error(`FATAL: Mandatory production security environment variables are missing: ${missing.join(', ')}`);
+      }
+
+      // .env.example is public, so a key copied from it unchanged is known to everyone.
+      const copied = Object.keys(process.env).filter((name) => /(SECRET|KEY|TOKEN|PASSWORD|SALT|PASS)$/.test(name) && /^generate_/.test(process.env[name] || ''));
+      if (copied.length > 0) {
+        console.error(`[SECURITY WARNING] Still set to the public example text: ${copied.join(', ')}. Put your own random values in .env.`);
       }
 
       const recommendedVars = [
@@ -597,6 +641,11 @@ export const startServer = async () => {
     await connectMongoWithRetry(process.env.NODE_ENV === 'test' ? 1 : 60, 3000);
 
     if (process.env.NODE_ENV !== 'test') {
+      const { encryptStoredSecrets } = await import('./services/secretStorage.js');
+      encryptStoredSecrets()
+        .then(({ changed }) => changed && console.log(`[Secrets] Encrypted the passwords in ${changed} older records.`))
+        .catch((err: any) => console.error('[Secrets] Could not encrypt older records, will try at the next start:', err?.message || err));
+
       server.listen(PORT, () => {
         console.log(`AI ISP OS Backend Engine running on http://localhost:${PORT}`);
         // Initialize background WhatsApp Web Baileys multi-device engine
@@ -611,7 +660,7 @@ export const startServer = async () => {
         CwmpService.registerRealtimeEmitter((slug, evt, data) => {
           realtimeEvents.emitToTenant(slug, evt, data);
         });
-        SnmpService.startBackgroundPoller(60_000);
+        SnmpService.startBackgroundPoller(15_000);
         SnmpService.startTrapReceiver();
         StunServerService.start();
 
@@ -633,6 +682,49 @@ export const startServer = async () => {
             console.warn('[Liveness Worker] Background reconciliation error:', err?.message || err);
           }
         }, 120_000);
+        // PPPoE sign-in for the operators' MikroTiks, and lines that no longer match the plan
+        if (process.env.RADIUS_ENABLED !== 'false') {
+          void RadiusService.start();
+          let matching = false;
+          setInterval(() => {
+            if (matching) return;
+            matching = true;
+            void RadiusService.matchSessions().catch((err: any) => console.error('[RADIUS]', err?.message || err)).finally(() => (matching = false));
+          }, 20_000);
+        }
+        // OLT not reachable, fibre cut and power cut alarms
+        NetworkAlarms.onEvent((slug, data) => realtimeEvents.emitToTenant(slug, 'network:alarm', data));
+        setInterval(() => void OffsiteBackup.run().catch((err: any) => console.error('[Backup copy]', err?.message || err)), 30 * 60_000);
+        setInterval(() => void OffsiteBackup.clean().catch((err: any) => console.error('[Old data]', err?.message || err)), 6 * 3_600_000);
+        setInterval(() => void NetworkAlarms.run().catch((err: any) => console.error('[Alarms]', err?.message || err)), 60_000);
+        // One router that stays off, and the times set on single routers
+        setInterval(() => {
+          void RouterOff.run().catch((err: any) => console.error('[Router off]', err?.message || err));
+          void RouterTimers.run().catch((err: any) => console.error('[Timers]', err?.message || err));
+        }, 60_000);
+        // Automatic rules every minute; plan reminders decide themselves whether today is done
+        setInterval(async () => {
+          const { AutomationEngineService } = await import('./services/automationEngineService.js');
+          await AutomationEngineService.runDue().catch((err: any) => console.error('[Automation]', err?.message || err));
+        }, 60_000);
+        setInterval(async () => {
+          const { CustomerPlanService } = await import('./services/customerPlanService.js');
+          await CustomerPlanService.runDailyReminders().catch((err: any) => console.error('[Plan reminders]', err?.message || err));
+        }, 10 * 60_000);
+        // One signal reading an hour per router, for the graph of the last half year
+        setInterval(async () => {
+          const { SignalHistory } = await import('./services/signalHistory.js');
+          await SignalHistory.sample().catch((err: any) => console.error('[Signal history]', err?.message || err));
+        }, 60 * 60_000);
+        setInterval(async () => {
+          const { DailySummary } = await import('./services/dailySummary.js');
+          await DailySummary.run().catch((err: any) => console.error('[Daily summary]', err?.message || err));
+        }, 5 * 60_000);
+        // Bills that are due, invoices that did not go out yet, unpaid reminders, payments without a gateway message
+        setInterval(() => {
+          void InvoiceService.runDue().catch((err: any) => console.error('[Invoices]', err?.message || err));
+          void PaymentGatewayService.checkWaiting().catch((err: any) => console.error('[Payments]', err?.message || err));
+        }, 5 * 60_000);
         // Auto-restore saved operator tenant WhatsApp sessions
         WhatsAppService.initAllTenantSockets().catch((err: any) => {
           console.warn('[WhatsAppService] Background tenant sockets spin-up:', err.message);

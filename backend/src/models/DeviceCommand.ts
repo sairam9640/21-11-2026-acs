@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export type CommandActionType =
   | 'GET_PARAMETERS'
@@ -11,6 +12,8 @@ export type CommandActionType =
   | 'REFRESH_TELEMETRY'
   | 'SET_WIFI_CONFIG'
   | 'SET_WAN_CONFIG'
+  | 'SET_VOICE_CONFIG'
+  | 'READ_ROUTER_SETTINGS'
   | 'SET_PERIODIC_INFORM'
   | 'DELETE_WAN_CONFIG'
   | 'DeleteObject'
@@ -59,6 +62,7 @@ export type CommandStatus =
   | 'canceled'
   | 'cancelled'
   | 'rolled_back'
+  | 'waiting_for_result' // A router test was accepted and is running
   | 'waiting_for_wan_slot'; // AddObject-unsupported firmware: waiting for WAN slot to appear in device GUI
 
 export interface IDeviceCommand extends Document {
@@ -103,6 +107,7 @@ export interface IDeviceCommand extends Document {
   commandKey?: string;
   acknowledgedAt?: Date;
   executionLog?: string[];
+  diagnosticResult?: Record<string, any>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -125,6 +130,8 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
         'REFRESH_TELEMETRY',
         'SET_WIFI_CONFIG',
         'SET_WAN_CONFIG',
+        'SET_VOICE_CONFIG',
+        'READ_ROUTER_SETTINGS',
         'SET_PERIODIC_INFORM',
         'DELETE_WAN_CONFIG',
         'DeleteObject',
@@ -181,6 +188,7 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
         'canceled',
         'cancelled',
         'rolled_back',
+        'waiting_for_result',
         'waiting_for_wan_slot',
       ],
       default: 'pending',
@@ -189,7 +197,7 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
     requestedBy: {
       userId: { type: Schema.Types.Mixed, default: () => new Types.ObjectId() },
       role: { type: String, default: 'operator_admin' },
-      email: { type: String, default: 'operator@ai-ispos.com' },
+      email: { type: String, default: 'system' },
     },
     queuedAt: { type: Date, default: Date.now },
     sentAt: { type: Date },
@@ -219,6 +227,7 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
     commandKey: { type: String, index: true },
     acknowledgedAt: { type: Date },
     executionLog: [{ type: String }],
+    diagnosticResult: { type: Schema.Types.Mixed },
   },
   { timestamps: true }
 );
@@ -226,3 +235,4 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
 DeviceCommandSchema.index({ tenantId: 1, status: 1, queuedAt: -1 });
 
 export const DeviceCommand = model<IDeviceCommand>('DeviceCommand', DeviceCommandSchema);
+protectSecrets(DeviceCommand);

@@ -44,7 +44,7 @@ In accordance with strict verification criteria:
 - **Extracted Serial Number**: `998877665544`
 - **MTP Transport**: `HTTP / WEBSOCKET`
 - **Session State**: `CONNECTED`
-- **Assigned Tenant**: `USP Test Fibernet` (Subdomain: `usptest.ciniplay.in`)
+- **Assigned Tenant**: `USP Test Fibernet` (Subdomain: `usptest.example.net`)
 - **Normalized Record**: Protocol flagged as `TR-369` in MongoDB.
 
 ---
@@ -128,5 +128,5 @@ Test Files  32 passed (32)
 
 To transition TR-369 from `IMPLEMENTED — NOT PHYSICALLY VERIFIED` to `LIVE VERIFIED`:
 1. Connect a physical TR-369 USP-capable CPE (e.g. Nokia XS-2426G, CommScope, or Zyxel running OpenWrt/OB-USP-Agent).
-2. Configure the USP Agent MTP destination URL to `http://ciniplay.in:7547/usp` or `ws://ciniplay.in:7547/usp-ws`.
+2. Configure the USP Agent MTP destination URL to `http://example.net:7547/usp` or `ws://example.net:7547/usp-ws`.
 3. Execute real-device registration, live USP GET, live USP SET, and fresh verification read.

@@ -1,3 +1,4 @@
+import { real } from './invoiceService.js';
 import makeWASocketPkg, {
   useMultiFileAuthState,
   makeCacheableSignalKeyStore,
@@ -28,7 +29,7 @@ const TENANT_AUTH_BASE = process.env.WA_TENANT_AUTH_PATH || path.resolve(process
 
 // Evolution API Configuration
 const EVOLUTION_API_URL = (process.env.EVOLUTION_API_URL || 'http://evolution-api:8080').replace(/\/+$/, '');
-const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || 'evolution_isp_os_wa_2026_key';
+const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || '';
 const EVOLUTION_INSTANCE = process.env.EVOLUTION_INSTANCE_NAME || 'ai-isp-os';
 
 export interface EvolutionConnectResponse {
@@ -935,43 +936,6 @@ export class WhatsAppService {
   }
 
   /**
-   * Manually confirm or pair session (for testing / manual override)
-   */
-  static async confirmPairing(
-    phone?: string,
-    deviceInfo?: string
-  ): Promise<IWhatsAppSettings> {
-    this.currentQrDataUrl = null;
-    this.currentRawQr = null;
-
-    const evoState = await EvolutionApiClient.getConnectionState().catch(() => ({ state: 'close', phone: undefined }));
-    const rawId = this.sock?.user?.id || '';
-    const phoneNum = rawId ? (rawId.split(':')[0] || rawId.split('@')[0]) : '';
-    const activePhone = phone || evoState.phone || (phoneNum ? `+${phoneNum}` : undefined);
-    const isConnected = Boolean(evoState.state === 'open' || this.sock?.user || phone);
-
-    const updated = await SystemSetting.findOneAndUpdate(
-      { key: 'global_config' },
-      {
-        $set: {
-          'whatsapp.status': isConnected ? 'CONNECTED' : 'DISCONNECTED',
-          'whatsapp.connectedPhone': activePhone,
-          'whatsapp.deviceInfo': deviceInfo || (evoState.state === 'open' ? 'Evolution API WhatsApp Engine (Linux VPS)' : 'WhatsApp Web Multi-Device'),
-          'whatsapp.lastConnectedAt': isConnected ? new Date() : undefined,
-          'whatsapp.updatedAt': new Date(),
-        },
-        $unset: {
-          'whatsapp.qrCodeDataUrl': '',
-          'whatsapp.qrCodeRaw': '',
-        },
-      },
-      { new: true, upsert: true }
-    );
-
-    return updated.whatsapp;
-  }
-
-  /**
    * Disconnects active WhatsApp session & clears auth keys
    */
   static async disconnectSession(): Promise<IWhatsAppSettings> {
@@ -1052,12 +1016,12 @@ export class WhatsAppService {
     const session = await this.getSessionConfig();
 
     const formattedMessage =
-      `🔐 *AI ISP OS — Operator Security Authentication*\n\n` +
+      `🔐 *${tenantName}*\n\n` +
       `Hello *${operatorName}*,\n\n` +
       `Your one-time verification code for *${tenantName}* is:\n\n` +
       `👉 *${otpCode}*\n\n` +
       `⏱️ _Valid for 5 minutes. Do NOT share this passcode with anyone._\n` +
-      `🛡️ AI ISP OS Control Plane Security`;
+      `🛡️ ${tenantName}`;
 
     const messageId = `wa_msg_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
     let sentViaRealEngine = false;
@@ -1092,29 +1056,23 @@ export class WhatsAppService {
     }
 
     if (!sentViaRealEngine) {
-      console.log(`[WhatsAppService] Dispatched WhatsApp OTP [${otpCode}] to [${phone}] (Session Status: ${session.status})`);
+      console.log(`[WhatsAppService] Dispatched WhatsApp OTP to [${phone}] (Session Status: ${session.status})`);
     }
 
     // Record notification audit log
     try {
       await NotificationLog.create({
-        channel: 'whatsapp',
-        recipient: phone,
-        subject: 'Operator WhatsApp OTP',
-        content: formattedMessage,
-        status: sentViaRealEngine ? 'delivered' : 'logged',
-        deliveredAt: new Date(),
-        metadata: {
-          operatorName,
-          tenantName,
-          messageId,
-          sentViaRealEngine,
-        },
+        channel: 'WHATSAPP',
+        recipient: { identifier: phone, name: operatorName, type: 'OPERATOR' },
+        templateCode: 'LOGIN_CODE',
+        contentRenderedSanitized: 'Login code',
+        status: sentViaRealEngine ? 'sent' : 'failed',
+        correlationId: messageId,
       });
     } catch (_) {}
 
     return {
-      success: true,
+      success: sentViaRealEngine,
       messageId,
       formattedMessage,
     };
@@ -1126,7 +1084,7 @@ export class WhatsAppService {
   static async sendTestMessage(
     phone: string,
     message: string
-  ): Promise<{ success: boolean; messageId: string }> {
+  ): Promise<{ success: boolean; messageId: string; error?: string }> {
     const session = await this.getSessionConfig();
     const messageId = `wa_test_${Date.now()}`;
     const testContent = `🔔 *AI ISP OS Test Alert*\n\n${message}`;
@@ -1147,14 +1105,12 @@ export class WhatsAppService {
         const jid = this.formatJid(phone);
         await this.sock.sendMessage(jid, { text: testContent });
         console.log(`[WhatsAppService] ✓ Test message dispatched to [${phone}] via real WhatsApp socket.`);
+        return { success: true, messageId };
       } catch (err: any) {
-        console.warn(`[WhatsAppService] Live test send error: ${err.message}`);
+        return { success: false, messageId, error: `WhatsApp did not accept the message: ${err.message}` };
       }
-    } else {
-      console.log(`[WhatsAppService] (Offline Test) Dispatched to [${phone}]: ${message}`);
     }
-
-    return { success: true, messageId };
+    return { success: false, messageId, error: 'WhatsApp is not connected. Scan the QR code in Settings first.' };
   }
 
   /**
@@ -1390,7 +1346,7 @@ export class WhatsAppService {
             await socket.readMessages([msg.key]);
           } catch (_) {}
 
-          console.log(`[WhatsAppService] ✓ Inbound customer WhatsApp message for Tenant [${tenantId}] from [${fromPhone}]: "${messageText.slice(0, 50)}"`);
+          console.log(`[WhatsAppService] ✓ Inbound customer WhatsApp message for Tenant [${tenantId}] from [${fromPhone}]`);
 
           try {
             await WhatsAppBotService.handleInboundMessage({
@@ -1597,30 +1553,6 @@ export class WhatsAppService {
     }
   }
 
-  static async confirmTenantPairing(
-    tenantId: string,
-    phone?: string,
-    deviceInfo?: string
-  ): Promise<any> {
-    const tenant = await Tenant.findById(tenantId);
-    if (!tenant) throw new Error('Tenant not found');
-
-    const targetPhone = phone || tenant.owner?.phone || '';
-    tenant.whatsapp = {
-      status: 'CONNECTED',
-      phone: targetPhone,
-      deviceInfo: deviceInfo || 'Mac OS (Desktop)',
-      pairedAt: new Date(),
-      lastSeen: new Date(),
-      qrCodeDataUrl: undefined,
-      qrCodeRaw: undefined,
-    };
-
-    await tenant.save();
-    console.log(`[WhatsAppService] Operator Tenant [${tenant.slug}] successfully paired WhatsApp number: ${targetPhone}`);
-    return tenant.whatsapp;
-  }
-
   static async disconnectTenantSession(tenantId: string): Promise<any> {
     const session = this.tenantSessions.get(tenantId);
     if (session?.sock) {
@@ -1663,6 +1595,35 @@ export class WhatsAppService {
     return { status: 'DISCONNECTED' };
   }
 
+  /** Sends one text from the operator's own WhatsApp. Never from the platform's or another operator's number. */
+  static async sendFromOperator(
+    tenantId: string,
+    recipientPhone: string,
+    text: string,
+    document?: { data: Buffer; fileName: string; mimetype: string }
+  ): Promise<{ success: boolean; messageId: string; error?: string }> {
+    const messageId = `wa_ten_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
+    let session = this.tenantSessions.get(tenantId);
+    if (!session?.sock?.user && fs.existsSync(path.join(this.getTenantAuthDir(tenantId), 'creds.json'))) {
+      await this.initTenantBaileysSocket(tenantId, false).catch((err) => {
+        console.warn(`[WhatsAppService] Could not reopen the WhatsApp session of tenant ${tenantId}: ${err.message}`);
+      });
+      session = this.tenantSessions.get(tenantId);
+    }
+    if (!session?.sock?.user) {
+      return { success: false, messageId, error: 'WhatsApp is not connected. Link your number in Settings.' };
+    }
+    try {
+      const sent = await session.sock.sendMessage(
+        this.formatJid(recipientPhone),
+        document ? { document: document.data, fileName: document.fileName, mimetype: document.mimetype, caption: text } : { text }
+      );
+      return { success: true, messageId: sent?.key?.id || messageId };
+    } catch (err: any) {
+      return { success: false, messageId, error: `WhatsApp did not accept the message: ${err.message}` };
+    }
+  }
+
   static async sendTenantCustomerNotification(
     tenantId: string,
     recipientPhone: string,
@@ -1670,68 +1631,23 @@ export class WhatsAppService {
   ): Promise<{ success: boolean; messageId: string; error?: string }> {
     const tenant = await Tenant.findById(tenantId);
     const tenantName = tenant?.displayName || tenant?.name || 'Fiber Broadband';
-    const messageId = `wa_ten_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
-
-    const formattedMessage =
+    const text =
       `🌐 *${tenantName} — Customer Notification*\n\n` +
       `${message}\n\n` +
-      `📞 Support: ${tenant?.branding?.supportPhone || tenant?.owner?.phone || 'Customer Care'}`;
-
-    let session = this.tenantSessions.get(tenantId);
-    if (!session?.sock?.user) {
-      const tenantDir = this.getTenantAuthDir(tenantId);
-      const credsPath = path.join(tenantDir, 'creds.json');
-      if (fs.existsSync(credsPath)) {
-        console.log(`[WhatsAppService] Restoring tenant [${tenantId}] socket from disk for message delivery...`);
-        await this.initTenantBaileysSocket(tenantId, false).catch((err) => {
-          console.warn(`[WhatsAppService] Failed to auto-restore tenant socket: ${err.message}`);
-        });
-        session = this.tenantSessions.get(tenantId);
-      }
-    }
-
-    const jid = this.formatJid(recipientPhone);
-    let messageDelivered = false;
-    let failureReason = '';
-
-    // STRICT MULTI-TENANT ISOLATION:
-    // Only dispatch customer messages from the operator's own scanned WhatsApp instance.
-    // Never leak or fallback to Super Admin's phone number or shared platform accounts.
-    if (session?.sock?.user) {
-      try {
-        await session.sock.sendMessage(jid, { text: formattedMessage });
-        messageDelivered = true;
-        console.log(`[WhatsAppService] ✓ Message sent via Operator Tenant [${tenantId}] socket to [${recipientPhone}] (JID: ${jid})`);
-      } catch (err: any) {
-        failureReason = `Operator socket dispatch error: ${err.message}`;
-        console.warn(`[WhatsAppService] Operator socket send failed (${err.message})`);
-      }
-    } else {
-      failureReason = `Operator WhatsApp is not connected for tenant ${tenantId}. Strict tenant isolation is active: not routing via SuperAdmin or other operators.`;
-      console.warn(`[WhatsAppService] ⚠️ ${failureReason}`);
-    }
-
-    try {
-      await NotificationLog.create({
-        tenantId: tenant?._id,
-        channel: 'whatsapp',
-        recipient: recipientPhone,
-        subject: `Notification from ${tenantName}`,
-        content: formattedMessage,
-        status: messageDelivered ? 'delivered' : 'failed',
-        deliveredAt: messageDelivered ? new Date() : undefined,
-        metadata: {
-          tenantId,
-          tenantSlug: tenant?.slug,
-          messageId,
-          sentFromOperatorSession: !!session?.sock?.user,
-          error: messageDelivered ? undefined : failureReason,
-          routedVia: messageDelivered ? `operator_${tenantId}` : 'NONE_OFFLINE',
-        },
-      });
-    } catch (_) {}
-
-    return { success: messageDelivered, messageId, error: messageDelivered ? undefined : failureReason };
+      `📞 Support: ${real(tenant?.branding?.supportPhone) || tenant?.owner?.phone || 'Customer Care'}`;
+    const result = await this.sendFromOperator(tenantId, recipientPhone, text);
+    await NotificationLog.create({
+      tenantId: tenant?._id,
+      channel: 'WHATSAPP',
+      recipient: { identifier: recipientPhone, name: recipientPhone, type: 'CUSTOMER' },
+      templateCode: 'CHAT_REPLY',
+      contentRenderedSanitized: text.replace(/(password[^\S\n]*[:=][^\S\n]*)(\S+)/gi, '$1********'),
+      status: result.success ? 'sent' : 'failed',
+      errorMessage: result.error,
+      externalMessageId: result.messageId,
+      correlationId: result.messageId,
+    }).catch((err) => console.error('[WhatsAppService] Could not record a message:', err.message));
+    return result;
   }
 
   /**
@@ -1797,12 +1713,12 @@ export class WhatsAppService {
       `⚡ *Power Difference (Delta):* ${rxSign}${params.deltaRxDb.toFixed(2)} dB\n` +
       `🕒 *Time Detected:* ${formattedTime} IST\n` +
       `🎯 *Recipient Role:* ${params.recipientRole.toUpperCase()}\n\n` +
-      `🔧 _AI ACS OS Multi-Tenant Optical Telemetry Engine_`;
+      `🔧 _Measured by your router_`;
 
+    let sentViaRealEngine = false;
     try {
       const jid = this.formatJid(params.recipientPhone);
       const session = await this.getSessionConfig();
-      let sentViaRealEngine = false;
 
       // 1. Evolution API
       const isEvoAvailable = await EvolutionApiClient.isAvailable();
@@ -1832,7 +1748,7 @@ export class WhatsAppService {
         },
         templateCode: 'OPTICAL_POWER_ALERT',
         contentRenderedSanitized: alertMessage,
-        status: sentViaRealEngine ? 'delivered' : 'sent',
+        status: sentViaRealEngine ? 'sent' : 'failed',
         externalMessageId: messageId,
         correlationId: messageId,
       });
@@ -1840,7 +1756,7 @@ export class WhatsAppService {
       console.error('[WhatsAppService] Error recording optical alert:', err);
     }
 
-    return { success: true, messageId };
+    return { success: sentViaRealEngine, messageId };
   }
 
   /**
@@ -1871,12 +1787,12 @@ export class WhatsAppService {
       `📊 *Current Restored Power:* ${params.currentRxPowerDbm.toFixed(2)} dBm${params.currentTxPowerDbm !== undefined ? ` (Tx: ${params.currentTxPowerDbm.toFixed(2)} dBm)` : ''}\n` +
       `🕒 *Restored At:* ${formattedTime} IST\n` +
       `🎯 *Recipient Role:* ${params.recipientRole.toUpperCase()}\n\n` +
-      `🛡️ _AI ACS OS Multi-Tenant Optical Telemetry Engine_`;
+      `🛡️ _Measured by your router_`;
 
+    let sentViaRealEngine = false;
     try {
       const jid = this.formatJid(params.recipientPhone);
       const session = await this.getSessionConfig();
-      let sentViaRealEngine = false;
 
       // 1. Evolution API
       const isEvoAvailable = await EvolutionApiClient.isAvailable();
@@ -1906,7 +1822,7 @@ export class WhatsAppService {
         },
         templateCode: 'OPTICAL_POWER_RECOVERY',
         contentRenderedSanitized: recoveryMessage,
-        status: sentViaRealEngine ? 'delivered' : 'sent',
+        status: sentViaRealEngine ? 'sent' : 'failed',
         externalMessageId: messageId,
         correlationId: messageId,
       });
@@ -1914,7 +1830,7 @@ export class WhatsAppService {
       console.error('[WhatsAppService] Error recording optical recovery alert:', err);
     }
 
-    return { success: true, messageId };
+    return { success: sentViaRealEngine, messageId };
   }
 
   /**
@@ -1944,9 +1860,10 @@ export class WhatsAppService {
     try {
       const jid = this.formatJid(params.recipientPhone);
       const session = await this.getSessionConfig();
+      sentViaRealEngine = (await this.sendFromOperator(params.tenantId, params.recipientPhone, params.renderedMessage)).success;
 
       // 1. Evolution API
-      const isEvoAvailable = await EvolutionApiClient.isAvailable();
+      const isEvoAvailable = !sentViaRealEngine && (await EvolutionApiClient.isAvailable());
       if (isEvoAvailable) {
         const evoRes = await EvolutionApiClient.sendText(params.recipientPhone, params.renderedMessage);
         if (evoRes.success) sentViaRealEngine = true;
@@ -1975,7 +1892,7 @@ export class WhatsAppService {
         },
         templateCode: params.eventType,
         contentRenderedSanitized: params.renderedMessage,
-        status: sentViaRealEngine ? 'delivered' : 'sent',
+        status: sentViaRealEngine ? 'sent' : 'failed',
         externalMessageId: messageId,
         correlationId: messageId,
         metadata: {
@@ -1987,7 +1904,7 @@ export class WhatsAppService {
       console.error(`[WhatsAppService] Error recording plan notification log for ${params.eventType}:`, err);
     }
 
-    return { success: true, messageId, sentViaSocket: sentViaRealEngine };
+    return { success: sentViaRealEngine, messageId, sentViaSocket: sentViaRealEngine };
   }
 }
 

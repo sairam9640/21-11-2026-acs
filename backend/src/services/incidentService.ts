@@ -1,7 +1,9 @@
+import { nextNumber } from '../utils/sequence.js';
 import { Types } from 'mongoose';
 import { Incident, Alert, IIncident, IncidentSeverity, IncidentStatus } from '../models/Incident.js';
 import { TechnicianJob } from '../models/TechnicianJob.js';
 import { Customer } from '../models/Customer.js';
+import { User } from '../models/User.js';
 
 export class IncidentService {
   /**
@@ -66,7 +68,7 @@ export class IncidentService {
       const slaMinutes = severity === 'critical' ? 120 : 240; // 2h or 4h SLA
       const slaDeadline = new Date(Date.now() + slaMinutes * 60 * 1000);
 
-      const incidentNumber = `INC-${Date.now().toString().slice(-6)}`;
+      const incidentNumber = await nextNumber(tId, 'INC', (value) => Incident.exists({ tenantId: tId, incidentNumber: value }));
       const incident = await Incident.create({
         tenantId: tId,
         incidentNumber,
@@ -76,7 +78,8 @@ export class IncidentService {
         status: 'active',
         category: sourceType === 'FIBER_CUT' ? 'FIBER_CUT' : 'OPTICAL_DEGRADATION',
         slaDeadline,
-        affectedCustomersCount: severity === 'critical' ? 32 : 1,
+        // Only what is known: one router. Others are added when they are linked.
+        affectedCustomersCount: 1,
       });
 
       alert.incidentId = incident._id;
@@ -104,16 +107,21 @@ export class IncidentService {
     priority: 'low' | 'medium' | 'high' | 'critical';
     scheduledDate?: Date;
   }) {
-    const incident = await Incident.findById(incidentId);
+    const tId = new Types.ObjectId(tenantId);
+    const incident = await Incident.findOne({ _id: incidentId, tenantId: tId });
     if (!incident) throw new Error('Incident not found');
 
+    if (!Types.ObjectId.isValid(technicianUserId)) throw new Error('Choose a technician for this job');
+    const technician = await User.exists({ _id: technicianUserId, tenantId: tId, role: 'technician' });
+    if (!technician) throw new Error('Technician not found in your team');
+
     const customer = incident.affectedCustomerIds?.[0]
-      ? await Customer.findById(incident.affectedCustomerIds[0])
-      : await Customer.findOne({ tenantId: new Types.ObjectId(tenantId) });
+      ? await Customer.findOne({ _id: incident.affectedCustomerIds[0], tenantId: tId })
+      : null;
 
-    if (!customer) throw new Error('Customer reference required for job dispatch');
+    if (!customer) throw new Error('Link a customer to this incident before sending a technician');
 
-    const jobNumber = `JOB-${Date.now().toString().slice(-6)}`;
+    const jobNumber = await nextNumber(tId, 'JOB', (value) => TechnicianJob.exists({ tenantId: tId, jobNumber: value }));
     const job = await TechnicianJob.create({
       tenantId: new Types.ObjectId(tenantId),
       jobNumber,
@@ -127,10 +135,10 @@ export class IncidentService {
       scheduledDate: scheduledDate || new Date(),
       slaDeadline: incident.slaDeadline,
       location: {
-        lat: customer.address?.coordinates?.lat || 12.9352,
-        lng: customer.address?.coordinates?.lng || 77.6245,
-        address: `${customer.address?.street}, ${customer.address?.area}`,
-        area: customer.address?.area || 'Kormangala',
+        lat: customer.address?.coordinates?.lat || 0,
+        lng: customer.address?.coordinates?.lng || 0,
+        address: [customer.address?.street, customer.address?.area].filter(Boolean).join(', '),
+        area: customer.address?.area || '',
       },
       guidedChecklist: [
         { id: 'step1', label: 'Inspect FAT/NAP drop cable continuity', required: true, completed: false },

@@ -10,6 +10,10 @@ import { User } from '../src/models/User';
 import { WhatsAppService } from '../src/services/whatsAppService';
 import { CwmpXmlParser } from '../src/services/cwmpXmlParser';
 import { Types } from 'mongoose';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
 
 describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
   const mockTenantAId = new Types.ObjectId();
@@ -58,7 +62,7 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
 
     vi.spyOn(CwmpService as any, 'resolveTenant').mockResolvedValue({
       _id: mockTenantAId,
-      slug: 'rudra',
+      slug: 'alpha',
     });
 
     vi.spyOn(Device, 'findOne').mockResolvedValue(null);
@@ -70,7 +74,7 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
       customerId: undefined,
     } as any);
 
-    const res = await CwmpService.handleInform(informXml, '192.168.1.100', 'sess_ro_1', 'rudra.app.ciniplay.in');
+    const res = await CwmpService.handleInform(informXml, '192.168.1.100', 'sess_ro_1', 'alpha.app.example.net');
 
     // VERIFY: Customer.create and Customer.update were NEVER invoked
     expect(customerCreateSpy).not.toHaveBeenCalled();
@@ -179,7 +183,7 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
       status: 'pending',
       requestedBy: {
         userId: new Types.ObjectId(),
-        email: 'admin@rudra.in',
+        email: 'admin@alpha.in',
       },
       queuedAt: new Date(Date.now() - 25 * 60 * 1000), // 25 mins old
       save: vi.fn().mockResolvedValue(true),
@@ -220,13 +224,13 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
       action: 'SET_WIFI_CONFIG',
       parameters: {
         tr069ParamValues: [
-          ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID', 'Rudra_Fiber_5G', 'xsd:string']
+          ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID', 'Alpha_Fiber_5G', 'xsd:string']
         ]
       },
       status: 'pending',
       requestedBy: {
         userId: new Types.ObjectId(),
-        email: 'operator_admin@rudra.in',
+        email: 'operator_admin@alpha.in',
       },
       queuedAt: new Date(),
       save: vi.fn().mockResolvedValue(true),
@@ -240,21 +244,21 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
 
     expect(rpcResponse).toBeTruthy();
     expect(rpcResponse).toContain('<cwmp:SetParameterValues>');
-    expect(rpcResponse).toContain('Rudra_Fiber_5G');
+    expect(rpcResponse).toContain('Alpha_Fiber_5G');
     expect(mockAuthSpv.status).toBe('sending');
   });
 
   it('TEST 6: HARDWARE OWNER LOCK & DEDICATED SLUG MATCH: Registered hardware owner resolves with dedicated slug; root access (no slug) returns null for quarantine', async () => {
     vi.spyOn(Tenant, 'findById').mockImplementation((id: any) => {
       if (id.toString() === mockTenantAId.toString()) {
-        return Promise.resolve({ _id: mockTenantAId, slug: 'rudra' } as any);
+        return Promise.resolve({ _id: mockTenantAId, slug: 'alpha' } as any);
       }
       return Promise.resolve(null);
     });
 
     vi.spyOn(Tenant, 'findOne').mockImplementation((query: any) => {
-      if (query.slug === 'rudra') {
-        return Promise.resolve({ _id: mockTenantAId, slug: 'rudra' } as any);
+      if (query.slug === 'alpha') {
+        return Promise.resolve({ _id: mockTenantAId, slug: 'alpha' } as any);
       }
       return Promise.resolve(null);
     });
@@ -271,8 +275,8 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
       return Promise.resolve(null);
     });
 
-    // 1. Valid dedicated slug (/tr069/rudra) resolves to Owner Tenant
-    const resolvedDedicated = await CwmpService.resolveTenant(undefined, 'rudra', {
+    // 1. Valid dedicated slug (/tr069/alpha) resolves to Owner Tenant
+    const resolvedDedicated = await CwmpService.resolveTenant(undefined, 'alpha', {
       serialAliases: [testSerial],
     });
     expect(resolvedDedicated).toBeDefined();
@@ -337,15 +341,15 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
 
     vi.spyOn(Tenant, 'findById').mockImplementation((id: any) => {
       if (id.toString() === mockTenantAId.toString()) {
-        return Promise.resolve({ _id: mockTenantAId, slug: 'rudra' } as any);
+        return Promise.resolve({ _id: mockTenantAId, slug: 'alpha' } as any);
       }
       return Promise.resolve(null);
     });
 
-    // Incoming request uses wrong slug 'vgigafiber' (Tenant B)
+    // Incoming request uses wrong slug 'betafiber' (Tenant B)
     vi.spyOn(Tenant, 'findOne').mockImplementation((query: any) => {
-      if (query.slug === 'vgigafiber' || (query.$or && query.$or.some((o: any) => o.slug === 'vgigafiber'))) {
-        return Promise.resolve({ _id: mockTenantBId, slug: 'vgigafiber' } as any);
+      if (query.slug === 'betafiber' || (query.$or && query.$or.some((o: any) => o.slug === 'betafiber'))) {
+        return Promise.resolve({ _id: mockTenantBId, slug: 'betafiber' } as any);
       }
       return Promise.resolve(null);
     });
@@ -353,7 +357,7 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
     const pendingMappingSpy = vi.spyOn(PendingDeviceMapping, 'findOneAndUpdate').mockResolvedValue({} as any);
 
     // 1. Process Inform
-    const informRes = await CwmpService.handleInform(informXml, '192.168.1.100', undefined, 'vgigafiber', 'conn_mismatch_1');
+    const informRes = await CwmpService.handleInform(informXml, '192.168.1.100', undefined, 'betafiber', 'conn_mismatch_1');
     expect(informRes.responseXml).toContain('<cwmp:InformResponse>');
     expect(pendingMappingSpy).toHaveBeenCalled(); // Quarantined
 
@@ -416,11 +420,11 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
       <ParameterList>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase</Name>
-          <Value>SuperSecretWifiPass123</Value>
+          <Value>${secret2}</Value>
         </ParameterValueStruct>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Password</Name>
-          <Value>UltraSecretPppoePass456</Value>
+          <Value>${secret1}</Value>
         </ParameterValueStruct>
       </ParameterList>
     </cwmp:Inform>
@@ -430,8 +434,8 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
     const maskedXml = CwmpXmlParser.maskSensitiveData(rawSoapWithPassword);
 
     // VERIFY: Plaintext passwords are completely masked
-    expect(maskedXml).not.toContain('SuperSecretWifiPass123');
-    expect(maskedXml).not.toContain('UltraSecretPppoePass456');
+    expect(maskedXml).not.toContain(secret2);
+    expect(maskedXml).not.toContain(secret1);
     expect(maskedXml).toContain('********');
   });
 
@@ -455,7 +459,7 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
       save: vi.fn().mockResolvedValue(true),
     } as any);
 
-    // 1. Ingest SetParameterValuesResponse -> marks commands as 'success'
+    // 1. Ingest SetParameterValuesResponse -> the change is accepted but not yet checked
     const spvResponseXml = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
@@ -467,14 +471,22 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
 </soapenv:Envelope>`;
 
     const updateManySpy = vi.spyOn(DeviceCommand, 'updateMany').mockResolvedValue({ acknowledged: true, modifiedCount: 1 } as any);
+    const sentCmd: any = {
+      _id: new Types.ObjectId(),
+      action: 'SET_WIFI_CONFIG',
+      status: 'sending',
+      affectedParameterPaths: ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID'],
+      save: vi.fn().mockResolvedValue(true),
+    };
+    const findOneSpy = vi.spyOn(DeviceCommand, 'findOne').mockReturnValue({ sort: vi.fn().mockResolvedValue(sentCmd) } as any);
 
-    await CwmpService.handleParameterValuesResponse(spvResponseXml, '192.168.1.100', 'sess_async_1', 'rudra.ciniplay.in', 'rudra', 'conn_async_1');
+    await CwmpService.handleParameterValuesResponse(spvResponseXml, '192.168.1.100', 'sess_async_1', 'alpha.example.net', 'alpha', 'conn_async_1');
 
-    expect(updateManySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        deviceId: mockDeviceId,
-        status: { $in: ['sent', 'sending'] },
-      }),
+    // Only the one change that was sent moves on, and it is checked in the router before it counts as done.
+    expect(findOneSpy).toHaveBeenCalledWith(expect.objectContaining({ deviceId: mockDeviceId, status: { $in: ['sent', 'sending'] } }));
+    expect(['applied_pending_verification', 'verifying']).toContain(sentCmd.status);
+    expect(updateManySpy).not.toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({ $set: expect.objectContaining({ status: 'success' }) })
     );
   });
@@ -517,7 +529,7 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
 
     const updateManySpy = vi.spyOn(DeviceCommand, 'updateMany').mockResolvedValue({ acknowledged: true, modifiedCount: 1 } as any);
 
-    await CwmpService.handleParameterValuesResponse(faultXml, '192.168.1.100', 'sess_fault_1', 'rudra.ciniplay.in', 'rudra', 'conn_fault_1');
+    await CwmpService.handleParameterValuesResponse(faultXml, '192.168.1.100', 'sess_fault_1', 'alpha.example.net', 'alpha', 'conn_fault_1');
 
     expect(updateManySpy).toHaveBeenCalledWith(
       expect.objectContaining({ deviceId: mockDeviceId, status: { $in: ['sent', 'sending'] } }),
@@ -588,8 +600,8 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
     });
     vi.spyOn(Tenant, 'findById').mockResolvedValue({
       _id: mockTenantAId,
-      name: 'Rudra Fiber',
-      displayName: 'Rudra Fiber',
+      name: 'Alpha Fiber',
+      displayName: 'Alpha Fiber',
       owner: { phone: '+919988776655' }
     } as any);
 
@@ -663,7 +675,7 @@ describe('FINAL SECURITY AND TENANT-ISOLATION AUDIT SUITE', () => {
     vi.spyOn(User, 'find').mockResolvedValue([mockOperatorUser] as any);
     vi.spyOn(Tenant, 'findById').mockResolvedValue({
       _id: mockTenantAId,
-      name: 'Rudra Fiber',
+      name: 'Alpha Fiber',
       owner: { phone: '+919988776655' }
     } as any);
 

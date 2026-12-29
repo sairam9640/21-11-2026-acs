@@ -100,7 +100,16 @@ Success Rate: 100%
 - MongoDB (v6.0+)
 - npm / yarn / pnpm
 
-### Installation
+### New server (Docker)
+The database starts empty: there are no demo accounts, operators or customers.
+```bash
+sh deploy/setup-env.sh acs.example.net   # makes .env with its own random keys
+docker compose up -d --build
+grep INITIAL_SETUP_TOKEN .env            # asked once, when the first super admin is made at /superadmin/login
+```
+On a server that already runs, keep its `.env`. It must contain `POSTGRES_PASSWORD`; Docker does not start without it.
+
+### Development
 ```bash
 # Clone the repository
 git clone <repository_url>

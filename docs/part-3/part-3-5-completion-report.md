@@ -11,7 +11,7 @@
 ## 1. Requirements Implemented
 
 1. **Customer Self-Service & Portal Engine** (Sections 4–12 in Prompt):
-   - Implemented in [`customerPortalService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/customerPortalService.ts).
+   - Implemented in [`customerPortalService.ts`](/backend/src/services/customerPortalService.ts).
    - Delivers subscriber home dashboard summary, Wi-Fi password management, and customer-facing knowledge base search.
    - Mounted at `GET /api/v1/customer/dashboard`, `POST /api/v1/customer/wifi/update`, and `GET /api/v1/customer/knowledge-base/search`.
 2. **Master Release Gate Model (G0 through G8)** (Sections 1–3 in PDF):

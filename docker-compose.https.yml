@@ -1,0 +1,24 @@
+# Own domains with automatic https. Use it on a server where nothing else listens on ports 80 and 443:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml
+#   FRONTEND_PORT=127.0.0.1:8081
+# in .env, then: docker compose up -d
+services:
+  https:
+    image: caddy:2-alpine
+    container_name: ai-isp-os-https
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - ai-isp-os-net
+
+volumes:
+  caddy_data:

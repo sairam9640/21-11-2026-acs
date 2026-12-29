@@ -728,7 +728,7 @@ export class NocService {
     const [targets, devices, customers] = await Promise.all([
       SnmpTarget.find(targetFilter),
       Device.find({ tenantId: tId }).lean(),
-      Customer.find({ tenantId: tId }).select('_id accountNumber fullName phone address wanConfig fiberTermination').lean(),
+      Customer.find({ tenantId: tId }).select('_id accountNumber fullName phone address wanConfig').lean(),
     ]);
 
     const custById = new Map<string, any>(customers.map((c: any) => [String(c._id), c]));
@@ -855,10 +855,15 @@ export class NocService {
 
   static async getOrCreateScheduler(tenantId: Types.ObjectId | string) {
     const tId = typeof tenantId === 'string' ? new Types.ObjectId(tenantId) : tenantId;
-    let cfg = await NocSchedulerConfig.findOne({ tenantId: tId });
-    if (!cfg) {
-      cfg = await NocSchedulerConfig.create({ tenantId: tId });
+    const existing = await NocSchedulerConfig.findOne({ tenantId: tId });
+    if (existing) return existing;
+    try {
+      return await NocSchedulerConfig.create({ tenantId: tId });
+    } catch (error: any) {
+      // Another request created it at the same moment.
+      const created = error?.code === 11000 ? await NocSchedulerConfig.findOne({ tenantId: tId }) : null;
+      if (created) return created;
+      throw error;
     }
-    return cfg;
   }
 }

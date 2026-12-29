@@ -51,6 +51,7 @@ import {
   NocSnmpConfigSchedulerView,
   NocVendorProfilesView,
 } from './noc/NocConfigAndReportsViews.js';
+import { formatDbm } from '../../utils/format.js';
 
 export type NocSection =
   | 'dashboard'
@@ -66,7 +67,7 @@ export type NocSection =
   | 'logs';
 
 const NAV_PILLS: Array<{ id: NocSection; label: string; path: string }> = [
-  { id: 'dashboard', label: 'NOC Home', path: '/operator/noc' },
+  { id: 'dashboard', label: 'Network home', path: '/operator/noc' },
   { id: 'olts', label: 'OLTs', path: '/operator/noc/olts' },
   { id: 'pon', label: 'PON Ports', path: '/operator/noc/pon' },
   { id: 'onts', label: 'ONTs', path: '/operator/noc/onts' },
@@ -336,7 +337,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
     <Shell
       portalType="operator"
       title={titleBySection[section]}
-      subtitle="TEEVRA Telecom NOC • Live SNMP / Read-Only SSH / TR-069"
+      subtitle="From the OLTs and routers"
       lastUpdated={lastUpdated}
     >
       <div className="space-y-4">
@@ -348,10 +349,10 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
               <Link
                 key={p.id}
                 to={p.path}
-                className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
                   active
-                    ? 'bg-[#0B4EC9] text-white border-[#0B4EC9] shadow-sm'
-                    : 'bg-white text-slate-700 border-blue-100 hover:bg-blue-50'
+                    ? 'bg-brand-600 text-white border-brand-600 shadow-sm'
+                    : 'bg-white text-slate-700 border-brand-100 hover:bg-brand-50'
                 }`}
               >
                 {p.label}
@@ -362,7 +363,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
 
         {bannerMsg && (
           <div
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold border flex items-center justify-between ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-semibold border flex items-center justify-between ${
               bannerMsg.type === 'ok'
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 : 'bg-rose-50 text-rose-700 border-rose-200'
@@ -381,22 +382,22 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
             {/* Hero Greeting & Live Status */}
             <div className="flex flex-wrap items-start justify-between gap-2 px-0.5">
               <div>
-                <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-tight">
+                <h2 className="text-lg sm:text-xl font-semibold text-slate-900 leading-tight">
                   Welcome, {user?.fullName || 'NOC Operator'}
                 </h2>
                 <p className="text-xs font-semibold text-slate-500">Network Operations Center</p>
               </div>
               <div className="flex flex-col items-end space-y-1">
-                <span className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold">
+                <span className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-semibold">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                   <span>Live Monitoring</span>
                 </span>
-                <div className="flex items-center space-x-1.5 text-[11px] text-slate-500 font-medium">
+                <div className="flex items-center space-x-1.5 text-xs text-slate-500 font-medium">
                   <span>Last Updated: {lastUpdated.toLocaleTimeString()}</span>
                   <button
                     type="button"
                     onClick={loadData}
-                    className="p-1 rounded-md hover:bg-blue-100 text-[#0B4EC9]"
+                    className="p-1 rounded-md hover:bg-brand-100 text-brand-600"
                     title="Refresh Dashboard"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -414,36 +415,36 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   value={custSearch}
                   onChange={(e) => setCustSearch(e.target.value)}
                   placeholder="Search Customer by Number, Name, MAC or Serial..."
-                  className="w-full pl-10 pr-4 py-2.5 rounded-full bg-white border border-blue-100 shadow-2xs text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#0B4EC9]"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-full bg-white border border-brand-100 shadow-2xs text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#0B4EC9] to-[#1D6BE4] text-white text-xs sm:text-sm font-bold shadow-sm hover:opacity-95 transition shrink-0"
+                className="px-5 py-2.5 rounded-xl text-white text-xs sm:text-sm font-semibold shadow-sm hover:opacity-95 transition shrink-0 bg-brand-600"
               >
                 Search
               </button>
             </form>
 
             {/* Real Customer Broadband Details Card */}
-            <div className="bg-white/95 rounded-2xl border border-blue-200/80 shadow-2xs overflow-hidden">
-              <div className="px-4 py-2.5 bg-gradient-to-r from-blue-50 to-white border-b border-blue-100 flex items-center justify-between">
+            <div className="bg-white/95 rounded-xl border border-brand-200/80 shadow-2xs overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-brand-100 flex items-center justify-between bg-slate-50">
                 <div className="flex items-center space-x-2">
-                  <Wifi className="w-4 h-4 text-[#0B4EC9]" />
-                  <h3 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                  <Wifi className="w-4 h-4 text-brand-600" />
+                  <h3 className="text-xs sm:text-sm font-semibold text-slate-900">
                     Customer Broadband Details
                   </h3>
                 </div>
                 {featuredCustomerOnt ? (
                   <Link
                     to={`/operator/noc/ont/${encodeURIComponent(featuredCustomerOnt.targetId)}/${encodeURIComponent(featuredCustomerOnt.ponPort)}/${encodeURIComponent(String(featuredCustomerOnt.ontId))}`}
-                    className="inline-flex items-center space-x-1 text-xs font-bold text-[#0B4EC9] hover:underline"
+                    className="inline-flex items-center space-x-1 text-xs font-semibold text-brand-600 hover:underline"
                   >
                     <span>View All</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
                 ) : (
-                  <Link to="/operator/noc/onts" className="text-xs font-bold text-[#0B4EC9] hover:underline">
+                  <Link to="/operator/noc/onts" className="text-xs font-semibold text-brand-600 hover:underline">
                     View ONTs →
                   </Link>
                 )}
@@ -454,7 +455,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   <div className="sm:col-span-7 space-y-1">
                     <div className="flex">
                       <span className="w-28 text-slate-500 font-medium">Customer / ID :</span>
-                      <span className="font-bold text-slate-900 truncate">
+                      <span className="font-semibold text-slate-900 truncate">
                         {fmtOrUnavailable(
                           featuredCustomerOnt.customerAccountNumber || featuredCustomerOnt.customerId || featuredCustomerOnt.serialNumber
                         )}
@@ -462,7 +463,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                     </div>
                     <div className="flex">
                       <span className="w-28 text-slate-500 font-medium">Name / ONT :</span>
-                      <span className="font-bold text-slate-900 truncate">
+                      <span className="font-semibold text-slate-900 truncate">
                         {featuredCustomerOnt.customerName || featuredCustomerOnt.ontName}
                       </span>
                     </div>
@@ -480,7 +481,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                           featuredCustomerOnt.status === 'online' ? 'bg-emerald-500' : 'bg-rose-500'
                         }`}
                       />
-                      <span className="font-extrabold capitalize text-slate-900">
+                      <span className="font-semibold capitalize text-slate-900">
                         {featuredCustomerOnt.status.replace('_', ' ')}
                       </span>
                       <OpticalPowerBadge
@@ -488,13 +489,13 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                         bucket={featuredCustomerOnt.healthBucket}
                       />
                     </div>
-                    <p className="font-bold text-slate-800 tabular-nums">
+                    <p className="font-semibold text-slate-800 tabular-nums">
                       ↓ {Number(featuredCustomerOnt.rxMbps || 0).toFixed(2)} / ↑{' '}
                       {Number(featuredCustomerOnt.txMbps || 0).toFixed(2)} Mbps
                     </p>
                     <div className="flex items-center space-x-2">
                       <DistanceBadge meters={featuredCustomerOnt.distanceMeters} />
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-xs text-slate-500">
                         MAC: {fmtOrUnavailable(featuredCustomerOnt.macAddress)}
                       </span>
                     </div>
@@ -503,7 +504,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
               ) : (
                 <div className="p-4 text-xs text-slate-500">
                   No ONT / customer record matched your query yet. Add or poll an OLT under{' '}
-                  <Link to="/operator/noc/olts" className="text-[#0B4EC9] font-bold underline">
+                  <Link to="/operator/noc/olts" className="text-brand-600 font-semibold underline">
                     OLT Management
                   </Link>
                   .
@@ -518,7 +519,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   label: 'Total OLTs',
                   val: kpis.totalOlts ?? 0,
                   icon: Server,
-                  iconBg: 'bg-blue-600 text-white',
+                  iconBg: 'bg-brand-600 text-white',
                   to: '/operator/noc/olts',
                 },
                 {
@@ -539,7 +540,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   label: 'Total ONTs',
                   val: kpis.totalOnts ?? 0,
                   icon: Users,
-                  iconBg: 'bg-indigo-500 text-white',
+                  iconBg: 'bg-brand-500 text-white',
                   to: '/operator/noc/onts',
                 },
                 {
@@ -576,19 +577,19 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   <Link
                     key={tile.label}
                     to={tile.to}
-                    className="bg-white rounded-2xl border border-blue-100 p-3 shadow-2xs hover:border-blue-300 hover:shadow-sm transition flex flex-col justify-between"
+                    className="bg-white rounded-xl border border-brand-100 p-3 shadow-2xs hover:border-brand-300 hover:shadow-sm transition flex flex-col justify-between"
                   >
                     <div className="flex items-center justify-between">
                       <span className={`w-7 h-7 rounded-lg flex items-center justify-center ${tile.iconBg}`}>
                         <Icon className="w-4 h-4" />
                       </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[#0B4EC9]" />
+                      <ArrowRight className="w-3.5 h-3.5 text-brand-600" />
                     </div>
                     <div className="mt-2">
-                      <p className="text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums leading-none">
+                      <p className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums leading-none">
                         {Number(tile.val).toLocaleString()}
                       </p>
-                      <p className="text-[11px] font-bold text-slate-500 mt-1">{tile.label}</p>
+                      <p className="text-xs font-semibold text-slate-500 mt-1">{tile.label}</p>
                     </div>
                   </Link>
                 );
@@ -607,10 +608,10 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                 <Link
                   key={String(lbl)}
                   to={String(path)}
-                  className="bg-white/90 rounded-xl border border-blue-100 px-3 py-2 flex items-center justify-between hover:bg-blue-50 transition"
+                  className="bg-white/90 rounded-xl border border-brand-100 px-3 py-2 flex items-center justify-between hover:bg-brand-50 transition"
                 >
                   <span className="font-semibold text-slate-600">{lbl}</span>
-                  <span className="font-extrabold text-[#0B4EC9] tabular-nums">{val}</span>
+                  <span className="font-semibold text-brand-600 tabular-nums">{val}</span>
                 </Link>
               ))}
             </div>
@@ -618,13 +619,13 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
             {/* 2x2 Visualization Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
               {/* OLT Availability Card */}
-              <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                <div className="bg-[#0B3D8F] text-white px-4 py-2.5 flex items-center justify-between">
-                  <span className="text-xs sm:text-sm font-bold flex items-center space-x-2">
-                    <Activity className="w-4 h-4 text-sky-300" />
+              <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                <div className="bg-brand-700 text-white px-4 py-2.5 flex items-center justify-between">
+                  <span className="text-xs sm:text-sm font-semibold flex items-center space-x-2">
+                    <Activity className="w-4 h-4 text-brand-300" />
                     <span>OLT Availability</span>
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500 text-white">
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-700 text-white">
                     {oltAvailPct}%
                   </span>
                 </div>
@@ -646,10 +647,10 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
               </div>
 
               {/* ONT Status Distribution Card */}
-              <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                <div className="bg-[#0B3D8F] text-white px-4 py-2.5 flex items-center justify-between">
-                  <span className="text-xs sm:text-sm font-bold flex items-center space-x-2">
-                    <Router className="w-4 h-4 text-sky-300" />
+              <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                <div className="bg-brand-700 text-white px-4 py-2.5 flex items-center justify-between">
+                  <span className="text-xs sm:text-sm font-semibold flex items-center space-x-2">
+                    <Router className="w-4 h-4 text-brand-300" />
                     <span>ONT Status Distribution</span>
                   </span>
                 </div>
@@ -668,10 +669,10 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
               </div>
 
               {/* Optical Power Distribution */}
-              <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                <div className="bg-[#0B3D8F] text-white px-4 py-2.5 flex items-center justify-between">
-                  <span className="text-xs sm:text-sm font-bold flex items-center space-x-2">
-                    <Signal className="w-4 h-4 text-sky-300" />
+              <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                <div className="bg-brand-700 text-white px-4 py-2.5 flex items-center justify-between">
+                  <span className="text-xs sm:text-sm font-semibold flex items-center space-x-2">
+                    <Signal className="w-4 h-4 text-brand-300" />
                     <span>Optical Power Distribution</span>
                   </span>
                 </div>
@@ -682,7 +683,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                         label: 'Normal',
                         shortLabel: 'Normal RX',
                         value: (charts.opticalPowerDistribution?.[0]?.value ?? 0),
-                        color: '#1D6BE4',
+                        color: '#1A52D6',
                       },
                       {
                         label: 'Warning',
@@ -700,7 +701,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                         label: 'LOS / No Sig',
                         shortLabel: 'LOS',
                         value: kpis.losOnts ?? 0,
-                        color: '#64748B',
+                        color: '#5B6B82',
                       },
                     ]}
                   />
@@ -708,13 +709,13 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
               </div>
 
               {/* Network Events */}
-              <div className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                <div className="bg-[#0B3D8F] text-white px-4 py-2.5 flex items-center justify-between">
-                  <span className="text-xs sm:text-sm font-bold flex items-center space-x-2">
+              <div className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                <div className="bg-brand-700 text-white px-4 py-2.5 flex items-center justify-between">
+                  <span className="text-xs sm:text-sm font-semibold flex items-center space-x-2">
                     <AlertTriangle className="w-4 h-4 text-amber-300" />
                     <span>Network Events</span>
                   </span>
-                  <Link to="/operator/noc/alerts" className="text-[11px] font-bold text-sky-200 hover:text-white">
+                  <Link to="/operator/noc/alerts" className="text-xs font-semibold text-brand-200 hover:text-white">
                     View All →
                   </Link>
                 </div>
@@ -736,7 +737,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                           }`}
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="font-bold text-slate-900 truncate">
+                          <p className="font-semibold text-slate-900 truncate">
                             {new Date(ev.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{' '}
                             — {ev.message}
                           </p>
@@ -750,15 +751,15 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
 
             {/* Quick Access 4-Tile Strip Matching Screenshot */}
             <div className="space-y-2">
-              <div className="flex items-center space-x-1.5 text-xs sm:text-sm font-extrabold text-slate-900">
-                <Zap className="w-4 h-4 text-[#0B4EC9]" />
+              <div className="flex items-center space-x-1.5 text-xs sm:text-sm font-semibold text-slate-900">
+                <Zap className="w-4 h-4 text-brand-600" />
                 <span>Quick Access</span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {[
-                  { label: 'OLT Management', icon: Server, color: 'text-blue-600 bg-blue-50', to: '/operator/noc/olts' },
+                  { label: 'OLT Management', icon: Server, color: 'text-brand-600 bg-brand-50', to: '/operator/noc/olts' },
                   { label: 'PON Monitoring', icon: Radio, color: 'text-emerald-600 bg-emerald-50', to: '/operator/noc/pon' },
-                  { label: 'ONT Monitoring', icon: Layers, color: 'text-indigo-600 bg-indigo-50', to: '/operator/noc/onts' },
+                  { label: 'ONT Monitoring', icon: Layers, color: 'text-brand-600 bg-brand-50', to: '/operator/noc/onts' },
                   { label: 'Alerts & Rules', icon: Bell, color: 'text-amber-600 bg-amber-50', to: '/operator/noc/alerts' },
                 ].map((q) => {
                   const Icon = q.icon;
@@ -766,12 +767,12 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                     <Link
                       key={q.label}
                       to={q.to}
-                      className="bg-white rounded-2xl border border-blue-100 p-3.5 shadow-2xs hover:border-blue-300 transition flex flex-col items-center text-center space-y-2"
+                      className="bg-white rounded-xl border border-brand-100 p-3.5 shadow-2xs hover:border-brand-300 transition flex flex-col items-center text-center space-y-2"
                     >
                       <span className={`w-10 h-10 rounded-xl flex items-center justify-center ${q.color}`}>
                         <Icon className="w-5 h-5" />
                       </span>
-                      <span className="text-xs font-bold text-slate-800 leading-tight">{q.label}</span>
+                      <span className="text-xs font-semibold text-slate-800 leading-tight">{q.label}</span>
                     </Link>
                   );
                 })}
@@ -791,7 +792,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                 <button
                   type="button"
                   onClick={openAddOlt}
-                  className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#0B4EC9] text-white text-xs font-bold shadow-sm hover:bg-[#083B9C]"
+                  className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-brand-600 text-white text-xs font-semibold shadow-sm hover:bg-brand-700"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Add OLT Device</span>
@@ -800,9 +801,9 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
             </div>
 
             {sshPreview && (
-              <div className="bg-slate-900 text-slate-100 rounded-2xl p-4 text-xs font-mono space-y-2">
+              <div className="bg-slate-900 text-slate-100 rounded-xl p-4 text-xs font-mono space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-400">
+                  <span className="font-semibold text-emerald-400">
                     Read-Only SSH Output ({sshPreview.success ? 'Connected' : sshPreview.error || 'Error'})
                   </span>
                   <button type="button" onClick={() => setSshPreview(null)} className="text-slate-400 hover:text-white">
@@ -811,8 +812,8 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                 </div>
                 {(sshPreview.results || []).map((r: any, i: number) => (
                   <div key={i} className="border-t border-slate-800 pt-2">
-                    <p className="text-sky-300">$ {r.command}</p>
-                    <pre className="whitespace-pre-wrap text-[11px] text-slate-300 max-h-40 overflow-y-auto">
+                    <p className="text-brand-300">$ {r.command}</p>
+                    <pre className="whitespace-pre-wrap text-xs text-slate-300 max-h-40 overflow-y-auto">
                       {r.output || r.error || '(empty)'}
                     </pre>
                   </div>
@@ -822,7 +823,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {olts.length === 0 ? (
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-blue-100 p-8 text-center text-xs text-slate-500">
+                <div className="lg:col-span-2 bg-white rounded-xl border border-brand-100 p-8 text-center text-xs text-slate-500">
                   No OLT devices configured yet. Click "Add OLT Device" to onboard an OLT.
                 </div>
               ) : (
@@ -831,17 +832,17 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   const ponCount = o.ponCount ?? (o.interfaces || []).filter((i: any) => i.isPonPort).length;
                   const uplinks = (o.interfaces || []).filter((i: any) => i.isUplinkPort);
                   return (
-                    <div key={o._id} className="bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
-                      <div className="bg-[#0B3D8F] text-white px-4 py-3 flex items-center justify-between gap-2">
+                    <div key={o._id} className="bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
+                      <div className="bg-brand-700 text-white px-4 py-3 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center space-x-2">
-                            <Server className="w-4 h-4 text-sky-300 shrink-0" />
-                            <h3 className="text-sm font-extrabold truncate">{o.name}</h3>
-                            <span className="px-2 py-0.5 rounded bg-white/15 text-[10px] font-bold">
+                            <Server className="w-4 h-4 text-brand-300 shrink-0" />
+                            <h3 className="text-sm font-semibold truncate">{o.name}</h3>
+                            <span className="px-2 py-0.5 rounded bg-[#fff]/15 text-2xs font-semibold">
                               {o.vendor} • {o.oltType || 'EPON'}
                             </span>
                           </div>
-                          <p className="text-[11px] text-blue-200 truncate">
+                          <p className="text-xs text-brand-200 truncate">
                             {o.ipAddress} • SNMP {o.snmpVersion}:{o.snmpPort} •{' '}
                             {o.sshEnabled ? `SSH:${o.sshPort || 22}` : 'SSH Off'} •{' '}
                             {o.locationName || 'Unassigned Location'}
@@ -852,26 +853,26 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
 
                       <div className="p-4 space-y-3 text-xs">
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-                          <div className="p-2 rounded-xl bg-blue-50/60">
-                            <p className="text-[10px] text-slate-500 font-semibold">PON Ports</p>
-                            <p className="text-sm font-extrabold text-slate-900">{ponCount}</p>
+                          <div className="p-2 rounded-xl bg-brand-50/60">
+                            <p className="text-2xs text-slate-500 font-semibold">PON Ports</p>
+                            <p className="text-sm font-semibold text-slate-900">{ponCount}</p>
                           </div>
-                          <div className="p-2 rounded-xl bg-blue-50/60">
-                            <p className="text-[10px] text-slate-500 font-semibold">CPU / Mem</p>
-                            <p className="text-sm font-extrabold text-slate-900">
+                          <div className="p-2 rounded-xl bg-brand-50/60">
+                            <p className="text-2xs text-slate-500 font-semibold">CPU / Mem</p>
+                            <p className="text-sm font-semibold text-slate-900">
                               {o.systemSummary?.cpuPercent != null ? `${o.systemSummary.cpuPercent}%` : 'N/S'} /{' '}
                               {o.systemSummary?.memoryPercent != null ? `${o.systemSummary.memoryPercent}%` : 'N/S'}
                             </p>
                           </div>
-                          <div className="p-2 rounded-xl bg-blue-50/60">
-                            <p className="text-[10px] text-slate-500 font-semibold">Temp</p>
-                            <p className="text-sm font-extrabold text-slate-900">
+                          <div className="p-2 rounded-xl bg-brand-50/60">
+                            <p className="text-2xs text-slate-500 font-semibold">Temp</p>
+                            <p className="text-sm font-semibold text-slate-900">
                               {o.systemSummary?.temperatureC != null ? `${o.systemSummary.temperatureC}°C` : 'N/S'}
                             </p>
                           </div>
-                          <div className="p-2 rounded-xl bg-blue-50/60">
-                            <p className="text-[10px] text-slate-500 font-semibold">ONTs</p>
-                            <p className="text-sm font-extrabold text-emerald-700">
+                          <div className="p-2 rounded-xl bg-brand-50/60">
+                            <p className="text-2xs text-slate-500 font-semibold">ONTs</p>
+                            <p className="text-sm font-semibold text-emerald-700">
                               {o.onlineOntsCount ?? 0}/{o.totalOntsCount ?? 0}
                             </p>
                           </div>
@@ -879,14 +880,14 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
 
                         {uplinks.length > 0 && (
                           <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                            <p className="text-[10px] font-bold text-slate-500 uppercase mb-1.5">
+                            <p className="text-2xs font-semibold text-slate-500 mb-1.5">
                               Optical & Uplink Port Flows
                             </p>
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                               {uplinks.slice(0, 4).map((u: any) => (
-                                <div key={u.ifIndex} className="bg-white rounded-lg p-1.5 border border-slate-200 text-[10px]">
-                                  <span className="font-extrabold text-slate-900">{u.name}</span>
-                                  <p className="text-emerald-700 font-bold tabular-nums">
+                                <div key={u.ifIndex} className="bg-white rounded-lg p-1.5 border border-slate-200 text-2xs">
+                                  <span className="font-semibold text-slate-900">{u.name}</span>
+                                  <p className="text-emerald-700 font-semibold tabular-nums">
                                     ↓{Number(u.rxMbps || 0).toFixed(1)} ↑{Number(u.txMbps || 0).toFixed(1)}M
                                   </p>
                                 </div>
@@ -896,7 +897,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                         )}
 
                         <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
-                          <span className="text-[11px] text-slate-500">
+                          <span className="text-xs text-slate-500">
                             Last Poll: {fmtDateTime(o.lastSuccessfulPollAt || o.lastPolledAt)}
                           </span>
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -904,7 +905,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                               type="button"
                               disabled={busy}
                               onClick={() => runOltAction(o._id, 'snmp')}
-                              className="px-2.5 py-1 rounded-lg bg-blue-50 text-[#0B4EC9] font-bold hover:bg-blue-100"
+                              className="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-600 font-semibold hover:bg-brand-100"
                             >
                               Test SNMP
                             </button>
@@ -912,7 +913,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                               type="button"
                               disabled={busy}
                               onClick={() => runOltAction(o._id, 'ssh')}
-                              className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold hover:bg-slate-200"
+                              className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200"
                             >
                               <Terminal className="w-3 h-3" />
                               <span>SSH</span>
@@ -921,7 +922,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                               type="button"
                               disabled={busy}
                               onClick={() => runOltAction(o._id, 'discover')}
-                              className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold hover:bg-indigo-100"
+                              className="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 font-semibold hover:bg-brand-100"
                             >
                               Discover
                             </button>
@@ -929,13 +930,13 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                               type="button"
                               disabled={busy}
                               onClick={() => runOltAction(o._id, 'poll')}
-                              className="px-2.5 py-1 rounded-lg bg-[#0B4EC9] text-white font-bold hover:bg-[#083B9C]"
+                              className="px-2.5 py-1 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700"
                             >
                               {busy ? 'Working...' : 'Poll Now'}
                             </button>
                             <Link
                               to={`/operator/noc/pon?targetId=${o._id}`}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold hover:bg-emerald-100"
+                              className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-semibold hover:bg-emerald-100"
                             >
                               PONs →
                             </Link>
@@ -981,7 +982,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
         {/* ==================== 3. PON MONITORING ==================== */}
         {section === 'pon' && (
           <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-blue-100 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="bg-white rounded-xl border border-brand-100 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <select
                 value={filterTargetId}
                 onChange={(e) => setFilterTargetId(e.target.value)}
@@ -997,7 +998,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
               <button
                 type="button"
                 onClick={loadData}
-                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-[#0B4EC9] text-white font-bold"
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-brand-600 text-white font-semibold"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 <span>Refresh PON Stats</span>
@@ -1006,7 +1007,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {pons.length === 0 ? (
-                <div className="md:col-span-3 bg-white rounded-2xl border border-blue-100 p-8 text-center text-xs text-slate-500">
+                <div className="md:col-span-3 bg-white rounded-xl border border-brand-100 p-8 text-center text-xs text-slate-500">
                   No discovered PON ports found yet.
                 </div>
               ) : (
@@ -1014,39 +1015,39 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   <Link
                     key={`${p.targetId}-${p.ponPort}`}
                     to={`/operator/noc/onts?targetId=${encodeURIComponent(p.targetId)}&ponPort=${encodeURIComponent(p.ponPort)}`}
-                    className="bg-white rounded-2xl border border-blue-100 p-4 shadow-2xs hover:border-blue-300 transition space-y-2.5 text-xs"
+                    className="bg-white rounded-xl border border-brand-100 p-4 shadow-2xs hover:border-brand-300 transition space-y-2.5 text-xs"
                   >
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="text-[11px] font-semibold text-slate-500">{p.oltName}</p>
-                        <h4 className="text-sm font-extrabold text-[#0B3D8F]">{p.ponPort}</h4>
+                        <p className="text-xs font-semibold text-slate-500">{p.oltName}</p>
+                        <h4 className="text-sm font-semibold text-brand-700">{p.ponPort}</h4>
                       </div>
                       <OntStatusBadge status={p.operStatus === 'up' ? 'online' : 'offline'} />
                     </div>
-                    <div className="grid grid-cols-4 gap-1.5 text-center bg-blue-50/50 rounded-xl p-2">
+                    <div className="grid grid-cols-4 gap-1.5 text-center bg-brand-50/50 rounded-xl p-2">
                       <div>
-                        <p className="text-[10px] text-slate-500">Total</p>
-                        <p className="font-extrabold text-slate-900">{p.totalRegisteredOnts}</p>
+                        <p className="text-2xs text-slate-500">Total</p>
+                        <p className="font-semibold text-slate-900">{p.totalRegisteredOnts}</p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-emerald-600">Online</p>
-                        <p className="font-extrabold text-emerald-700">{p.onlineOnts}</p>
+                        <p className="text-2xs text-emerald-600">Online</p>
+                        <p className="font-semibold text-emerald-700">{p.onlineOnts}</p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-rose-600">Offline</p>
-                        <p className="font-extrabold text-rose-700">{p.offlineOnts}</p>
+                        <p className="text-2xs text-rose-600">Offline</p>
+                        <p className="font-semibold text-rose-700">{p.offlineOnts}</p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-amber-600">LOS / DG</p>
-                        <p className="font-extrabold text-amber-700">{p.losOnts + p.dyingGaspOnts}</p>
+                        <p className="text-2xs text-amber-600">LOS / DG</p>
+                        <p className="font-semibold text-amber-700">{p.losOnts + p.dyingGaspOnts}</p>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between text-[11px] text-slate-600">
+                    <div className="flex items-center justify-between text-xs text-slate-600">
                       <span>
                         Avg / Min RX: <strong>{p.avgRxDbm != null ? `${p.avgRxDbm}` : 'N/A'}</strong> /{' '}
                         <strong>{p.minRxDbm != null ? `${p.minRxDbm}` : 'N/A'} dBm</strong>
                       </span>
-                      <span className="text-[#0B4EC9] font-bold">Open ONTs →</span>
+                      <span className="text-brand-600 font-semibold">Open ONTs →</span>
                     </div>
                   </Link>
                 ))
@@ -1058,7 +1059,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
         {/* ==================== 4 & 5. ONT MONITORING (22 COLUMNS) & OPTICAL POWER ==================== */}
         {(section === 'onts' || section === 'optical') && (
           <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-blue-100 p-3.5 space-y-3 text-xs">
+            <div className="bg-white rounded-xl border border-brand-100 p-3.5 space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                 <input
                   type="text"
@@ -1125,7 +1126,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                 </select>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center space-x-2 font-bold text-slate-700">
+                <label className="inline-flex items-center space-x-2 font-semibold text-slate-700">
                   <input
                     type="checkbox"
                     checked={unmatchedOnly}
@@ -1143,7 +1144,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   <button
                     type="button"
                     onClick={loadData}
-                    className="px-3 py-1 rounded-lg bg-[#0B4EC9] text-white font-bold"
+                    className="px-3 py-1 rounded-lg bg-brand-600 text-white font-semibold"
                   >
                     Refresh
                   </button>
@@ -1157,14 +1158,14 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                 <Link
                   key={row.ontKey}
                   to={`/operator/noc/ont/${encodeURIComponent(row.targetId)}/${encodeURIComponent(row.ponPort)}/${encodeURIComponent(String(row.ontId))}`}
-                  className="bg-white rounded-2xl border border-blue-100 p-3.5 shadow-2xs space-y-2 text-xs"
+                  className="bg-white rounded-xl border border-brand-100 p-3.5 shadow-2xs space-y-2 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-extrabold text-slate-900 truncate">
+                      <p className="font-semibold text-slate-900 truncate">
                         {row.customerName || row.ontName}
                       </p>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="text-xs text-slate-500 truncate">
                         {row.oltName} • {row.ponPort} #{row.ontId} • SN: {fmtOrUnavailable(row.serialNumber)}
                       </p>
                     </div>
@@ -1173,17 +1174,17 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
                     <OpticalPowerBadge value={row.ontRxPowerDbm} bucket={row.healthBucket} />
                     <DistanceBadge meters={row.distanceMeters} />
-                    <span className="text-[11px] font-mono text-slate-600">{fmtOrUnavailable(row.macAddress)}</span>
+                    <span className="text-xs font-mono text-slate-600">{fmtOrUnavailable(row.macAddress)}</span>
                   </div>
                 </Link>
               ))}
             </div>
 
-            {/* Desktop Full 22-Column TEEVRA ONT Table */}
-            <div className="hidden lg:block bg-white rounded-2xl border border-blue-100 shadow-sm overflow-hidden">
+            {/* Desktop Full 22-Column ONT Table */}
+            <div className="hidden lg:block bg-white rounded-xl border border-brand-100 shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-[11px] text-left whitespace-nowrap">
-                  <thead className="bg-[#0B3D8F] text-white uppercase text-[10px]">
+                <table className="w-full text-xs text-left whitespace-nowrap">
+                  <thead className="bg-brand-700 text-white text-2xs">
                     <tr>
                       <th className="px-3 py-2.5">Serial Number</th>
                       <th className="px-3 py-2.5">MAC Address</th>
@@ -1225,16 +1226,16 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                               `/operator/noc/ont/${encodeURIComponent(row.targetId)}/${encodeURIComponent(row.ponPort)}/${encodeURIComponent(String(row.ontId))}`
                             )
                           }
-                          className="hover:bg-blue-50/60 cursor-pointer transition"
+                          className="hover:bg-brand-50/60 cursor-pointer transition"
                         >
-                          <td className="px-3 py-2 font-mono font-bold text-[#0B4EC9]">
+                          <td className="px-3 py-2 font-mono font-semibold text-brand-600">
                             {fmtOrUnavailable(row.serialNumber)}
                           </td>
                           <td className="px-3 py-2 font-mono">{fmtOrUnavailable(row.macAddress)}</td>
-                          <td className="px-3 py-2 font-bold">{row.ontId}</td>
+                          <td className="px-3 py-2 font-semibold">{row.ontId}</td>
                           <td className="px-3 py-2 font-semibold">{fmtOrUnavailable(row.ontName)}</td>
-                          <td className="px-3 py-2 font-bold text-slate-700">{row.ponPort}</td>
-                          <td className="px-3 py-2 font-bold text-slate-900">{fmtOrUnavailable(row.customerName)}</td>
+                          <td className="px-3 py-2 font-semibold text-slate-700">{row.ponPort}</td>
+                          <td className="px-3 py-2 font-semibold text-slate-900">{fmtOrUnavailable(row.customerName)}</td>
                           <td className="px-3 py-2">{fmtOrUnavailable(row.customerAccountNumber || row.customerId)}</td>
                           <td className="px-3 py-2">{fmtOrUnavailable(row.pppoeUsername)}</td>
                           <td className="px-3 py-2">{fmtOrUnavailable(row.ontModel)}</td>
@@ -1249,7 +1250,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                             {row.ontTxPowerDbm != null ? `${row.ontTxPowerDbm} dBm` : 'Unavailable'}
                           </td>
                           <td className="px-3 py-2 tabular-nums">
-                            {row.oltRxPowerDbm != null ? `${row.oltRxPowerDbm} dBm` : 'Not Supported'}
+                            {formatDbm(row.oltRxPowerDbm, 'Not supported')}
                           </td>
                           <td className="px-3 py-2 tabular-nums">
                             {row.oltTxPowerDbm != null ? `${row.oltTxPowerDbm} dBm` : 'Unavailable'}
@@ -1283,18 +1284,18 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   type="button"
                   disabled={ontPage <= 1}
                   onClick={() => setOntPage((p) => Math.max(1, p - 1))}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-blue-200 font-bold disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg bg-white border border-brand-200 font-semibold disabled:opacity-50"
                 >
                   Prev
                 </button>
-                <span className="font-bold text-slate-700">
+                <span className="font-semibold text-slate-700">
                   Page {ontPage} / {ontPagination.totalPages}
                 </span>
                 <button
                   type="button"
                   disabled={ontPage >= ontPagination.totalPages}
                   onClick={() => setOntPage((p) => p + 1)}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-blue-200 font-bold disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg bg-white border border-brand-200 font-semibold disabled:opacity-50"
                 >
                   Next
                 </button>
@@ -1313,13 +1314,13 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
 
         {/* Add / Edit OLT Modal */}
         {showOltModal && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
             <form
               onSubmit={handleSaveOlt}
-              className="bg-white rounded-2xl border border-blue-200 max-w-xl w-full shadow-2xl overflow-hidden text-xs"
+              className="bg-white rounded-xl border border-brand-200 max-w-xl w-full shadow-card overflow-hidden text-xs"
             >
-              <div className="bg-[#0B3D8F] text-white px-5 py-3.5 flex items-center justify-between">
-                <h3 className="text-sm font-extrabold">{editingOlt ? 'Edit OLT Configuration' : 'Onboard New OLT'}</h3>
+              <div className="bg-brand-700 text-white px-5 py-3.5 flex items-center justify-between">
+                <h3 className="text-sm font-semibold">{editingOlt ? 'Edit OLT Configuration' : 'Onboard New OLT'}</h3>
                 <button type="button" onClick={() => setShowOltModal(false)}>
                   <X className="w-4 h-4" />
                 </button>
@@ -1389,7 +1390,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                   className="px-3 py-2 rounded-xl border border-slate-200"
                 />
                 <div className="sm:col-span-2 pt-2 border-t border-slate-100">
-                  <label className="inline-flex items-center space-x-2 font-bold text-slate-800">
+                  <label className="inline-flex items-center space-x-2 font-semibold text-slate-800">
                     <input
                       type="checkbox"
                       checked={oltForm.sshEnabled}
@@ -1434,11 +1435,11 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                 <button
                   type="button"
                   onClick={() => setShowOltModal(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-700"
+                  className="px-4 py-2 rounded-xl border border-slate-200 font-semibold text-slate-700"
                 >
                   Cancel
                 </button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-[#0B4EC9] text-white font-bold">
+                <button type="submit" className="px-5 py-2 rounded-xl bg-brand-600 text-white font-semibold">
                   {editingOlt ? 'Save Changes' : 'Create OLT'}
                 </button>
               </div>
@@ -1449,8 +1450,8 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
         {/* Delete Confirmation Modal */}
         {deleteConfirmOlt && (
           <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3 shadow-2xl border border-rose-200 text-xs">
-              <h4 className="text-sm font-extrabold text-rose-700">Confirm OLT Removal</h4>
+            <div className="bg-white rounded-xl max-w-sm w-full p-5 space-y-3 shadow-card border border-rose-200 text-xs">
+              <h4 className="text-sm font-semibold text-rose-700">Confirm OLT Removal</h4>
               <p className="text-slate-600">
                 Delete <strong>{deleteConfirmOlt.name}</strong> ({deleteConfirmOlt.ipAddress}) from NOC monitoring?
               </p>
@@ -1458,14 +1459,14 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                 <button
                   type="button"
                   onClick={() => setDeleteConfirmOlt(null)}
-                  className="px-3 py-1.5 rounded-xl border font-bold text-slate-600"
+                  className="px-3 py-1.5 rounded-xl border font-semibold text-slate-600"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={confirmDeleteOlt}
-                  className="px-4 py-1.5 rounded-xl bg-rose-600 text-white font-bold"
+                  className="px-4 py-1.5 rounded-xl bg-rose-600 text-white font-semibold"
                 >
                   Delete OLT
                 </button>

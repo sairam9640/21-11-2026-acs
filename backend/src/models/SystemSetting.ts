@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export interface ISmtpSettings {
   enabled: boolean;
@@ -26,7 +27,7 @@ export interface IWhatsAppSettings {
 
 export interface ISuperAdminAlertSettings {
   whatsappEnabled: boolean;
-  recipientPhone?: string; // e.g. "+919949667788"
+  recipientPhone?: string; // e.g. "+919999999999"
   alertOnPendingDevice: boolean;
   cooldownMinutes: number; // default 360 (6 hours per serial)
   updatedAt?: Date;
@@ -46,6 +47,14 @@ export interface ISystemSetting extends Document {
   whatsapp: IWhatsAppSettings;
   superAdminAlerts: ISuperAdminAlertSettings;
   operatorAuth: IOperatorAuthSettings;
+  /** Copies on another server or in a cloud; `password` is the secret key and is stored encrypted */
+  storage?: {
+    keepDays: number;
+    remote: { on: boolean; endpoint: string; region: string; bucket: string; folder: string; keyId: string; password: string; keepDays: number };
+    sent: Array<{ name: string; bytes: number; at: Date }>;
+    error?: string;
+    cleanedAt?: Date;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -92,8 +101,16 @@ const SystemSettingSchema = new Schema<ISystemSetting>(
       primaryMethod: { type: String, enum: ['OTP', 'PASSWORD'], default: 'OTP' },
       updatedAt: { type: Date, default: Date.now },
     },
+    storage: {
+      keepDays: { type: Number, default: 0 },
+      remote: { on: { type: Boolean, default: false }, endpoint: String, region: String, bucket: String, folder: String, keyId: String, password: String, keepDays: { type: Number, default: 365 } },
+      sent: [{ _id: false, name: String, bytes: Number, at: Date }],
+      error: String,
+      cleanedAt: Date,
+    },
   },
   { timestamps: true }
 );
 
 export const SystemSetting = model<ISystemSetting>('SystemSetting', SystemSettingSchema);
+protectSecrets(SystemSetting);

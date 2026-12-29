@@ -1,3 +1,4 @@
+import { opticalLevels } from './opticalLevels.js';
 /**
  * Strict Read-Only SNMP & OLT/Switch NMS Service (Multi-Tenant Isolated)
  *
@@ -58,7 +59,8 @@ import {
   ISnmpOnuOpticalSnapshot,
   SnmpAlarmEventType,
 } from '../models/SnmpTarget.js';
-import { OLT, PONPort, FiberNode } from '../models/FiberTopology.js';
+import { OLT, PONPort } from '../models/FiberTopology.js';
+import { FiberNetwork } from './fiberNetwork.js';
 import { Customer } from '../models/Customer.js';
 import { Device } from '../models/Device.js';
 import { Alert, Incident } from '../models/Incident.js';
@@ -425,6 +427,23 @@ export interface SnmpIngestPayload {
   pollDurationMs?: number;
 }
 
+const POLL_CONCURRENCY = 10;
+
+/** Maps a trap to an alarm type, or null when it does not describe a link or power event. */
+export function classifyTrap(
+  trapOid: string,
+  varbinds: Record<string, unknown>,
+  genericTrap?: number
+): SnmpAlarmEventType | null {
+  const values = Object.values(varbinds).map(String).join(' ');
+  if (/dying[\s_-]*gasp|power[\s_-]*(off|fail|loss|down)/i.test(values)) return 'DYING_GASP';
+  if (trapOid === TRAP_OIDS.linkUp || genericTrap === 3) return 'LINK_UP';
+  if (trapOid === TRAP_OIDS.linkDown || genericTrap === 2) return 'LINK_DOWN';
+  if (/\blos\b|loss of signal/i.test(values)) return 'PON_LOS';
+  if (/\b(link|port|onu|ont|pon)\b.*\b(down|offline|fail\w*)\b/i.test(values)) return 'LINK_DOWN';
+  return null;
+}
+
 export class SnmpService {
   private static pollerTimer: NodeJS.Timeout | null = null;
   private static isPollingCycle = false;
@@ -461,7 +480,7 @@ export class SnmpService {
         target.v3AuthProtocol === 'md5' ? netSnmp.AuthProtocols.md5 : netSnmp.AuthProtocols.sha;
       const privProto =
         target.v3PrivProtocol === 'des' ? netSnmp.PrivProtocols.des : netSnmp.PrivProtocols.aes;
-      const level = target.v3PrivKey
+      const level = target.v3PrivKey && target.v3AuthKey
         ? netSnmp.SecurityLevel.authPriv
         : target.v3AuthKey
         ? netSnmp.SecurityLevel.authNoPriv
@@ -1758,8 +1777,9 @@ export class SnmpService {
     if (normalizedIncomingOnus && normalizedIncomingOnus.length > 0) {
       const losOnus = normalizedIncomingOnus.filter((o) => o.status === 'los');
       const dyingGaspOnus = normalizedIncomingOnus.filter((o) => o.status === 'dying_gasp');
+      const limits = await opticalLevels(target.tenantId);
       const lowSignalOnus = normalizedIncomingOnus.filter(
-        (o) => o.rxPowerDbm !== null && o.rxPowerDbm !== undefined && o.rxPowerDbm < -27.0
+        (o) => o.rxPowerDbm !== null && o.rxPowerDbm !== undefined && o.rxPowerDbm < limits.criticalDbm
       );
 
       // Group LOS by PON port to detect branch/feeder outage
@@ -1907,9 +1927,6 @@ export class SnmpService {
       }
     }
 
-    // 5. Run Multi-Tenant Fiber Splitter / FAT Box Outage Localization across Customer & Device models
-    await this.correlateFiberSplitterOutages(target.tenantId).catch(() => {});
-
     await this.emitTenantEvent(target.tenantId, 'snmp:update', {
       targetId: target._id,
       name: target.name,
@@ -1923,117 +1940,21 @@ export class SnmpService {
     return target;
   }
 
-  /**
-   * Correlates offline / optical-LOS customers grouped by Fiber FAT Box / Splitter / Area
-   * strictly within one tenant so field engineers get immediate area outage localization.
-   */
+  /** Boxes below which every router is off, read from the fibre map. Used by the monitoring page. */
   static async correlateFiberSplitterOutages(tenantId: Types.ObjectId | string) {
-    const tId = new Types.ObjectId(tenantId);
-    const offlineOrCriticalDevices = await Device.find({
-      tenantId: tId,
-      $or: [{ status: 'offline' }, { opticalStatus: 'critical' }],
-    })
-      .select('_id serialNumber customerId currentRxPowerDbm status opticalStatus oltName ponPort')
-      .lean();
-
-    if (offlineOrCriticalDevices.length === 0) return [];
-
-    const custIds = offlineOrCriticalDevices.map((d) => d.customerId).filter(Boolean);
-    const customers = await Customer.find({ _id: { $in: custIds }, tenantId: tId })
-      .select('_id fullName accountNumber fiberTermination address')
-      .lean();
-
-    const custById = new Map(customers.map((c: any) => [String(c._id), c]));
-    interface OutageCluster {
-      groupKey: string;
-      nodeType: 'FAT_BOX' | 'SPLITTER' | 'PON_PORT';
-      nodeName: string;
-      areaLabel: string;
-      customers: Array<{ id: string; name: string; accountNumber: string; serial: string; status: string; rxDbm?: number }>;
-    }
-    const clusters = new Map<string, OutageCluster>();
-
-    for (const rawDev of offlineOrCriticalDevices) {
-      const dev = rawDev as any;
-      const cust: any = dev.customerId ? custById.get(String(dev.customerId)) : null;
-      const ft = cust?.fiberTermination || {};
-      const fatName = ft.fatBoxName || '';
-      const splitterName = ft.splitterName || '';
-      const ponName = ft.ponPortName || dev.ponPort || (dev.ponPortId ? String(dev.ponPortId) : '');
-
-      const groupKey = fatName
-        ? `FAT:${fatName}`
-        : splitterName
-        ? `SPL:${splitterName}`
-        : ponName
-        ? `PON:${dev.oltName || 'OLT'}:${ponName}`
-        : '';
-      if (!groupKey) continue;
-
-      const areaLabel = cust?.address
-        ? [cust.address.street, cust.address.city].filter(Boolean).join(', ')
-        : 'Mapped Fiber Zone';
-
-      const nodeType: 'FAT_BOX' | 'SPLITTER' | 'PON_PORT' = fatName
-        ? 'FAT_BOX'
-        : splitterName
-        ? 'SPLITTER'
-        : 'PON_PORT';
-
-      let existing = clusters.get(groupKey);
-      if (!existing) {
-        existing = {
-          groupKey,
-          nodeType,
-          nodeName: fatName || splitterName || ponName,
-          areaLabel,
-          customers: [],
-        };
-      }
-      existing.customers.push({
-        id: cust ? String(cust._id) : '',
-        name: cust?.fullName || dev.serialNumber,
-        accountNumber: cust?.accountNumber || '—',
-        serial: dev.serialNumber,
-        status: dev.status,
-        rxDbm: dev.currentRxPowerDbm,
-      });
-      clusters.set(groupKey, existing);
-    }
-
-    const outages = Array.from(clusters.values()).filter((c) => c.customers.length >= 2);
-    for (const outage of outages) {
-      const fiveMinsAgo = new Date(Date.now() - 5 * 60 * 1000);
-      const alreadyLogged = await SnmpTrapLog.exists({
-        tenantId: tId,
-        eventType: 'SPLITTER_OUTAGE',
-        splitterOrFatName: outage.nodeName,
-        createdAt: { $gte: fiveMinsAgo },
-      });
-      if (!alreadyLogged) {
-        const nodeDoc: any = await FiberNode.findOne({
-          tenantId: tId,
-          $or: [{ name: outage.nodeName }, { code: outage.nodeName }],
-        }).lean();
-
-        await this.recordSnmpAlarm({
-          tenantId: tId,
-          sourceIp: 'FiberGIS-Correlation',
-          targetName: nodeDoc?.name || outage.nodeName,
-          severity: 'critical',
-          eventType: 'SPLITTER_OUTAGE',
-          splitterOrFatName: outage.nodeName,
-          areaTag: nodeDoc?.location?.address || outage.areaLabel,
-          affectedCount: outage.customers.length,
-          message: `Fiber Cut / Splitter Outage at ${outage.nodeName} (${outage.areaLabel}): ${outage.customers.length} customers down/LOS (${outage.customers
-            .slice(0, 4)
-            .map((c) => c.name)
-            .join(', ')}${outage.customers.length > 4 ? '...' : ''}).`,
-        });
-      }
-    }
-
-    return outages;
+    const faults = await (await FiberNetwork.load(tenantId)).suspectedFaults();
+    const customers: any[] = await Customer.find({ tenantId, _id: { $in: faults.flatMap((f) => f.customerIds) } }).select('fullName accountNumber').lean();
+    return faults.map((f) => ({
+      groupKey: f.nodeId,
+      nodeType: 'FAT_BOX' as const,
+      nodeName: f.nodeName,
+      areaLabel: f.area || f.nodeCode,
+      kind: f.kind,
+      text: f.text,
+      customers: customers
+        .filter((c) => f.customerIds.includes(String(c._id)))
+        .map((c) => ({ id: String(c._id), name: c.fullName, accountNumber: c.accountNumber, serial: '', status: 'offline' })),
+    }));
   }
 
   private static async recordSnmpAlarm(input: {
@@ -2052,6 +1973,22 @@ export class SnmpService {
     rawVarbinds?: Record<string, any>;
   }) {
     const tId = new Types.ObjectId(input.tenantId);
+
+    // Every poll sees the same trouble again; one line per half hour is enough. Traps are single events.
+    if (!input.trapOid) {
+      const same = await SnmpTrapLog.findOneAndUpdate(
+        {
+          tenantId: tId,
+          sourceIp: input.sourceIp,
+          eventType: input.eventType,
+          ...(input.eventType === 'HIGH_ATTENUATION' ? {} : { interfaceName: input.interfaceName ?? null }),
+          createdAt: { $gte: new Date(Date.now() - 30 * 60_000) },
+        },
+        { $set: { message: input.message, affectedCount: input.affectedCount || 1 } },
+        { new: true }
+      );
+      if (same) return same;
+    }
 
     const log = await SnmpTrapLog.create({
       tenantId: tId,
@@ -2310,12 +2247,15 @@ export class SnmpService {
           collectionMode: 'DIRECT_POLL',
         });
         const now = Date.now();
-        for (const t of targets) {
+        const due = targets.filter((t) => {
           const pollMs = Math.max(5_000, (t.pollIntervalSeconds || 15) * 1000);
-          if (!t.lastPolledAt || now - new Date(t.lastPolledAt).getTime() >= pollMs) {
-            await this.pollTargetDirect(t).catch(() => {});
-          }
-        }
+          return !t.lastPolledAt || now - new Date(t.lastPolledAt).getTime() >= pollMs;
+        });
+        // Several at a time, so one unreachable OLT cannot hold up every other tenant.
+        const worker = async () => {
+          for (let t = due.shift(); t; t = due.shift()) await this.pollTargetDirect(t).catch(() => {});
+        };
+        await Promise.all(Array.from({ length: Math.min(POLL_CONCURRENCY, due.length) }, worker));
       } catch (err: any) {
         console.warn('[SnmpService Poller] Cycle warning:', err?.message);
       } finally {
@@ -2349,30 +2289,26 @@ export class SnmpService {
               const sVal = bufferOrValToString(vb.value);
               vbMap[vb.oid] = sVal;
               if (vb.oid === '1.3.6.1.6.3.1.1.4.1.0') trapOid = sVal;
-              if (vb.oid.startsWith('1.3.6.1.2.1.2.2.1.1')) ifIndexVal = sVal;
-              if (vb.oid.startsWith('1.3.6.1.2.1.31.1.1.1.1')) ifIndexVal = sVal;
+              if (vb.oid.startsWith('1.3.6.1.2.1.2.2.1.1.')) ifIndexVal = sVal;
+              if (vb.oid.startsWith('1.3.6.1.2.1.31.1.1.1.1.')) ifIndexVal = sVal;
             }
 
-            const targets = await SnmpTarget.find({ ipAddress: sourceIp, enabled: true });
-            for (const target of targets) {
-              const isDown = trapOid === TRAP_OIDS.linkDown || /down|los|fail|dying/i.test(JSON.stringify(vbMap));
-              const isDyingGasp = /dying|gasp|power/i.test(JSON.stringify(vbMap));
-              const isUp = trapOid === TRAP_OIDS.linkUp;
-              const eventType: SnmpAlarmEventType = isDyingGasp
-                ? 'DYING_GASP'
-                : isDown
-                ? 'LINK_DOWN'
-                : isUp
-                ? 'LINK_UP'
-                : 'PON_LOS';
+            const eventType = classifyTrap(trapOid, vbMap, notification.pdu?.generic);
+            if (!eventType) return;
 
+            let targets = await SnmpTarget.find({ ipAddress: sourceIp, enabled: true });
+            if (new Set(targets.map((t) => String(t.tenantId))).size > 1) {
+              // Tenants can reuse the same private address; the community says whose device this is.
+              targets = targets.filter((t) => t.readOnlyCommunity === notification.pdu?.community);
+            }
+            for (const target of targets) {
               await this.recordSnmpAlarm({
                 tenantId: target.tenantId,
                 targetId: target._id,
                 sourceIp,
                 targetName: target.name,
                 trapOid,
-                severity: isUp ? 'info' : isDyingGasp ? 'major' : 'critical',
+                severity: eventType === 'LINK_UP' ? 'info' : eventType === 'DYING_GASP' ? 'major' : 'critical',
                 eventType,
                 interfaceName: ifIndexVal ? `ifIndex ${ifIndexVal}` : undefined,
                 areaTag: target.locationName,
@@ -2397,7 +2333,7 @@ export class SnmpService {
   static generateLocalAgentScript(target: ISnmpTarget, ingestEndpointUrl: string): string {
     return `#!/usr/bin/env node
 /**
- * Read-Only Local SNMP Collector Agent for ${target.name} (${target.ipAddress})
+ * Read-Only Local SNMP Collector Agent for ${String(target.name).replace(/\*\/|[\r\n]/g, ' ')}
  * Strictly READ-ONLY (SNMP GET / SUBTREE only). Sends encrypted HTTPS snapshots to ACS.
  * Usage:
  *   npm install net-snmp
@@ -2431,7 +2367,7 @@ const COMMUNITY = ${JSON.stringify(target.readOnlyCommunity || 'public')};
 const V3_USER = ${JSON.stringify(target.v3Username || '')};
 const V3_AUTH_PROTO = ${JSON.stringify(target.v3AuthProtocol || 'sha')};
 const V3_AUTH_KEY = ${JSON.stringify(target.v3AuthKey || '')};
-const V3_PRIV_PROTO = ${JSON.stringify(target.v3PrivProtocol || 'des')};
+const V3_PRIV_PROTO = ${JSON.stringify(target.v3PrivProtocol || 'aes')};
 const V3_PRIV_KEY = ${JSON.stringify(target.v3PrivKey || '')};
 const POLL_INTERVAL_MS = ${Math.max(15, Number(target.pollIntervalSeconds || 60)) * 1000};
 const INGEST_URL = ${JSON.stringify(ingestEndpointUrl)};

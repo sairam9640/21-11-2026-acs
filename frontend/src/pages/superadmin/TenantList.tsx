@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
+import { BrandFields, type BrandValue } from '../../components/settings/BrandSettings.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
@@ -22,6 +23,7 @@ import { DataTable, Column } from '../../components/ui/DataTable.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { StatCard } from '../../components/ui/StatCard.js';
+import { confirmDialog, toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 
@@ -54,8 +56,12 @@ interface Tenant {
     name: string;
     maxCustomers: number;
     maxDevices: number;
+    maxTechnicians?: number;
+    monthlyFee?: number;
   };
   createdAt: string;
+  gstin?: string;
+  companyId?: { _id: string; name: string } | null;
 }
 
 export const TenantList: React.FC = () => {
@@ -76,6 +82,7 @@ export const TenantList: React.FC = () => {
   // Delete Modal State
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingTenant, setDeletingTenant] = useState<Tenant | null>(null);
+  const [typedName, setTypedName] = useState('');
 
   const [formData, setFormData] = useState({
     name: '',
@@ -89,9 +96,9 @@ export const TenantList: React.FC = () => {
     supportEmail: '',
     door: '',
     street: '',
-    city: 'Hyderabad',
-    state: 'Telangana',
-    pincode: '500081',
+    city: '',
+    state: '',
+    pincode: '',
     planTier: 'Growth ISP Plan',
     status: 'active' as 'active' | 'trial' | 'suspended',
   });
@@ -136,7 +143,9 @@ export const TenantList: React.FC = () => {
     const computedSlug = formData.slug.toLowerCase().trim();
 
     const res = await api.createTenant({
+      ...({ brand } as any),
       name: formData.name,
+      gstin: formData.gstin.trim(),
       displayName: formData.displayName || formData.name,
       slug: computedSlug,
       owner: {
@@ -171,11 +180,15 @@ export const TenantList: React.FC = () => {
     if (res.success) {
       setIsCreateModalOpen(false);
       resetForm();
-      fetchTenants(true);
+      // The page of the new operator shows the ACS address and password for its routers
+      if (res.tenant?._id) navigate(`/superadmin/tenants/${res.tenant._id}`);
+      else fetchTenants(true);
     } else {
-      alert(res.error || 'Failed to provision ISP Tenant');
+      toast.error(res.error || 'Failed to provision ISP Tenant');
     }
   };
+
+  const [brand, setBrand] = useState<BrandValue>({});
 
   const openEditModal = (t: Tenant) => {
     setEditingTenantId(t._id);
@@ -183,7 +196,7 @@ export const TenantList: React.FC = () => {
       name: t.name || '',
       displayName: t.displayName || t.name || '',
       slug: t.slug || '',
-      gstin: '',
+      gstin: t.gstin || '',
       ownerName: t.owner?.name || '',
       ownerEmail: t.owner?.email || '',
       ownerPhone: t.owner?.phone || '',
@@ -191,10 +204,10 @@ export const TenantList: React.FC = () => {
       supportEmail: t.branding?.supportEmail || t.owner?.email || '',
       door: t.address?.door || '',
       street: t.address?.street || '',
-      city: t.address?.city || 'Hyderabad',
-      state: t.address?.state || 'Telangana',
-      pincode: t.address?.pincode || '500081',
-      planTier: t.plan?.name || 'Growth ISP Plan',
+      city: t.address?.city || '',
+      state: t.address?.state || '',
+      pincode: t.address?.pincode || '',
+      planTier: t.plan?.name || '',
       status: t.status || 'active',
     });
     setIsEditModalOpen(true);
@@ -205,8 +218,10 @@ export const TenantList: React.FC = () => {
     if (!editingTenantId) return;
     setIsSubmitting(true);
 
-    const res = await api.updateTenant(editingTenantId, {
+    const before = tenants.find((t) => t._id === editingTenantId);
+    const changes = {
       name: formData.name,
+      gstin: formData.gstin.trim(),
       displayName: formData.displayName || formData.name,
       slug: formData.slug.toLowerCase().trim(),
       status: formData.status,
@@ -227,13 +242,33 @@ export const TenantList: React.FC = () => {
         supportPhone: formData.supportPhone || formData.ownerPhone,
         supportEmail: formData.supportEmail || formData.ownerEmail,
       },
-      plan: {
-        name: formData.planTier,
-        maxCustomers: formData.planTier.includes('Enterprise') ? 25000 : formData.planTier.includes('Starter') ? 1000 : 5000,
-        maxDevices: formData.planTier.includes('Enterprise') ? 25000 : formData.planTier.includes('Starter') ? 1000 : 5000,
-        monthlyFee: formData.planTier.includes('Enterprise') ? 14999 : formData.planTier.includes('Starter') ? 1999 : 4999,
-      },
-    });
+      // Limits set by hand on the operator's page stay, unless another plan is chosen here
+      ...(formData.planTier && formData.planTier !== before?.plan?.name
+        ? {
+            plan: {
+              ...before?.plan,
+              name: formData.planTier,
+              maxCustomers: formData.planTier.includes('Enterprise') ? 25000 : formData.planTier.includes('Starter') ? 1000 : 5000,
+              maxDevices: formData.planTier.includes('Enterprise') ? 25000 : formData.planTier.includes('Starter') ? 1000 : 5000,
+              monthlyFee: formData.planTier.includes('Enterprise') ? 14999 : formData.planTier.includes('Starter') ? 1999 : 4999,
+            },
+          }
+        : {}),
+    };
+    let res: any = await api.updateTenant(editingTenantId, changes);
+    if (res.code === 'SLUG_USED_BY_ROUTERS') {
+      const sure = await confirmDialog({
+        title: 'Change the web name?',
+        message: `${res.error} You will have to enter the new address in each router.`,
+        confirmLabel: 'Change it anyway',
+        danger: true,
+      });
+      if (!sure) {
+        setIsSubmitting(false);
+        return;
+      }
+      res = await api.updateTenant(editingTenantId, { ...changes, confirmSlugChange: true } as any);
+    }
 
     setIsSubmitting(false);
 
@@ -243,12 +278,13 @@ export const TenantList: React.FC = () => {
       resetForm();
       fetchTenants(true);
     } else {
-      alert(res.error || 'Failed to update ISP Tenant');
+      toast.error(res.error || 'Failed to update ISP Tenant');
     }
   };
 
   const openDeleteModal = (t: Tenant) => {
     setDeletingTenant(t);
+    setTypedName('');
     setIsDeleteModalOpen(true);
   };
 
@@ -256,7 +292,7 @@ export const TenantList: React.FC = () => {
     if (!deletingTenant) return;
     setIsSubmitting(true);
 
-    const res = await api.deleteTenant(deletingTenant._id);
+    const res = await api.deleteTenant(deletingTenant._id, typedName.trim().toLowerCase());
     setIsSubmitting(false);
 
     if (res.success) {
@@ -264,7 +300,7 @@ export const TenantList: React.FC = () => {
       setDeletingTenant(null);
       fetchTenants(true);
     } else {
-      alert(res.error || 'Failed to delete ISP Tenant');
+      toast.error(res.error || 'Failed to delete ISP Tenant');
     }
   };
 
@@ -281,9 +317,9 @@ export const TenantList: React.FC = () => {
       supportEmail: '',
       door: '',
       street: '',
-      city: 'Hyderabad',
-      state: 'Telangana',
-      pincode: '500081',
+      city: '',
+      state: '',
+      pincode: '',
       planTier: 'Growth ISP Plan',
       status: 'active',
     });
@@ -294,22 +330,23 @@ export const TenantList: React.FC = () => {
   const previewCwmpPathUrl = `http://${currentHost}:7547/tr069/${currentSlug}`;
 
   const columns: Column<Tenant>[] = [
+    { header: 'Company', accessor: (t) => t.companyId?.name || <span className="text-slate-500">Direct</span>, sortValue: (t) => t.companyId?.name || '' },
     {
-      header: 'ISP Tenant & Brand',
+      header: 'Operator',
       accessor: (t) => {
         const host = window.location.hostname || 'localhost';
         const displayDomain = t.subdomain || `${t.slug}.${host}`;
         return (
           <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center text-[#1677FF] font-bold">
+            <div className="w-9 h-9 rounded-lg bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-600 font-semibold">
               <Building2 className="w-5 h-5" />
             </div>
             <div>
-              <p className="font-semibold text-[#0F172A]">{t.displayName || t.name}</p>
-              <p className="text-xs text-[#64748B] font-mono flex items-center space-x-1">
-                <Globe className="w-3 h-3 inline text-[#1677FF] mr-1" />
+              <p className="font-semibold text-slate-900">{t.displayName || t.name}</p>
+              <p className="text-xs text-slate-500 font-mono flex items-center space-x-1">
+                <Globe className="w-3 h-3 inline text-brand-600 mr-1" />
                 <span>{displayDomain}</span>
-                <span className="text-[#047857] ml-2 font-bold">(Slug: {t.slug})</span>
+                <span className="text-emerald-700 ml-2 font-semibold">(Slug: {t.slug})</span>
               </p>
             </div>
           </div>
@@ -324,23 +361,23 @@ export const TenantList: React.FC = () => {
       header: 'Owner / WhatsApp',
       accessor: (t) => (
         <div>
-          <p className="text-[#1E293B]">{t.owner?.name}</p>
-          <p className="text-xs text-[#047857] font-mono">{t.owner?.phone}</p>
-          <p className="text-xs text-[#64748B]">{t.owner?.email}</p>
+          <p className="text-slate-800">{t.owner?.name}</p>
+          <p className="text-xs text-emerald-700 font-mono">{t.owner?.phone}</p>
+          <p className="text-xs text-slate-500">{t.owner?.email}</p>
         </div>
       ),
     },
     {
       header: 'City / Region',
       accessor: (t) => (
-        <div className="text-xs text-[#334155]">
+        <div className="text-xs text-slate-700">
           <p>{t.address?.city || 'India'}, {t.address?.state || ''}</p>
-          <p className="text-[#94A3B8] font-mono">{t.address?.pincode || ''}</p>
+          <p className="text-slate-400 font-mono">{t.address?.pincode || ''}</p>
         </div>
       ),
     },
     {
-      header: 'Subscribers & ONTs',
+      header: 'Customers and routers',
       accessor: (t: any) => {
         const subs = t.stats?.subscribers ?? 0;
         const devs = t.stats?.devices ?? 0;
@@ -348,11 +385,11 @@ export const TenantList: React.FC = () => {
         return (
           <div className="space-y-1 text-xs">
             <div className="flex items-center space-x-1.5">
-              <Users className="w-3.5 h-3.5 text-[#1677FF]" />
-              <span className="font-semibold text-[#1E293B]">{subs} Subscribers</span>
+              <Users className="w-3.5 h-3.5 text-brand-600" />
+              <span className="font-semibold text-slate-800">{subs} Subscribers</span>
             </div>
-            <div className="flex items-center space-x-1.5 text-[11px] text-[#64748B] font-mono">
-              <Radio className="w-3 h-3 text-[#047857]" />
+            <div className="flex items-center space-x-1.5 text-xs text-slate-500 font-mono">
+              <Radio className="w-3 h-3 text-emerald-700" />
               <span>{online} / {devs} ONTs Reporting</span>
             </div>
           </div>
@@ -387,7 +424,7 @@ export const TenantList: React.FC = () => {
           <Button
             size="sm"
             variant="outline"
-            className="text-[#B45309] hover:text-[#92400E] border-[#FDE68A] hover:bg-[#FFFBEB]"
+            className="text-amber-700 hover:text-amber-800 border-amber-200 hover:bg-amber-50"
             onClick={(e) => {
               e.stopPropagation();
               openEditModal(t);
@@ -411,16 +448,16 @@ export const TenantList: React.FC = () => {
               });
               navigate('/operator/dashboard');
             }}
-            title="Enter Operator NOC"
+            title="Open as this operator"
           >
-            <ExternalLink className="w-3.5 h-3.5 mr-1 text-[#1677FF]" />
+            <ExternalLink className="w-3.5 h-3.5 mr-1 text-brand-600" />
             <span>NOC</span>
           </Button>
 
           <Button
             size="sm"
             variant="ghost"
-            className="text-[#B91C1C] hover:text-[#991B1B] hover:bg-[#FEF2F2]"
+            className="text-rose-700 hover:text-rose-800 hover:bg-rose-50"
             onClick={(e) => {
               e.stopPropagation();
               openDeleteModal(t);
@@ -437,26 +474,27 @@ export const TenantList: React.FC = () => {
   return (
     <Shell
       portalType="superadmin"
-      title="ISP Tenant & Operator Multi-Tenant Management"
-      breadcrumbs={[{ label: 'Tenants' }]}
+      title="Operators"
+      breadcrumbs={[{ label: 'Operators' }]}
       primaryAction={
         <Button
           onClick={() => {
             resetForm();
+            setBrand({});
             setIsCreateModalOpen(true);
           }}
           variant="primary"
           size="sm"
-          className="bg-[#1877F2] hover:bg-blue-700 text-white font-bold"
+          className="bg-brand-600 hover:bg-brand-700 text-white font-semibold"
         >
           <Plus className="w-4 h-4 mr-1.5" />
-          <span>Provision New ISP Operator</span>
+          <span>New operator</span>
         </Button>
       }
     >
       <div className="space-y-4">
         {/* Top 4 Enterprise KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <StatCard
             title="Total ISP Operators"
             value={tenants.length.toLocaleString()}
@@ -493,7 +531,7 @@ export const TenantList: React.FC = () => {
         </div>
 
         {/* Filters & Search Toolbar */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 border border-[#E2E8F0] rounded-xl">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 border border-slate-200 rounded-xl">
           <form onSubmit={handleSearchSubmit} className="w-full sm:w-80">
             <Input
               placeholder="Search by name, slug, phone, email..."
@@ -504,15 +542,15 @@ export const TenantList: React.FC = () => {
           </form>
 
           <div className="flex items-center space-x-2 w-full sm:w-auto">
-            <span className="text-xs text-[#64748B]">Status:</span>
+            <span className="text-xs text-slate-500">Status:</span>
             {['all', 'active', 'trial', 'suspended'].map((st) => (
               <button
                 key={st}
                 onClick={() => setStatusFilter(st)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition ${
                   statusFilter === st
-                    ? 'bg-sky-600 text-white'
-                    : 'bg-[#F1F5F9] text-[#64748B] hover:text-[#1E293B]'
+                    ? 'bg-brand-600 text-white'
+                    : 'bg-slate-100 text-slate-500 hover:text-slate-800'
                 }`}
               >
                 {st}
@@ -526,8 +564,8 @@ export const TenantList: React.FC = () => {
           isLoading={isLoading && tenants.length === 0}
           hasData={tenants.length > 0}
           isEmpty={tenants.length === 0}
-          emptyTitle="No ISP Tenants Found"
-          emptyMessage="No tenants matched your search criteria. Provision your first operator tenant to get started."
+          emptyTitle="No operators found"
+          emptyMessage="Nothing matches. Create the first operator, or clear the search."
           emptyActionLabel="Provision First ISP Operator"
           onEmptyAction={() => {
             resetForm();
@@ -550,14 +588,14 @@ export const TenantList: React.FC = () => {
       <Modal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        title="Provision New ISP Operator Tenant"
+        title="New operator"
         subtitle="Complete legal registration, routing subdomain, TR-069 ACS URL, and operator admin assignment."
         maxWidth="2xl"
       >
         <form onSubmit={handleCreateTenant} className="space-y-6 max-h-[80vh] overflow-y-auto px-1">
           {/* Section 1: Business Identity */}
           <div className="space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#1677FF] flex items-center space-x-2">
+            <h3 className="text-xs font-semibold text-brand-600 flex items-center space-x-2">
               <Building2 className="w-4 h-4" />
               <span>1. ISP Business Identity & Brand</span>
             </h3>
@@ -566,14 +604,14 @@ export const TenantList: React.FC = () => {
               <Input
                 label="Legal Entity / Company Name"
                 required
-                placeholder="e.g. Rudra Telecom & Broadband Pvt Ltd"
+                placeholder="e.g. Alpha Telecom & Broadband Pvt Ltd"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
               />
               <Input
                 label="Network Brand / Display Name"
                 required
-                placeholder="e.g. Rudra Fiber"
+                placeholder="e.g. Alpha Fiber"
                 value={formData.displayName}
                 onChange={(e) => setFormData({ ...formData, displayName: e.target.value })}
               />
@@ -581,14 +619,14 @@ export const TenantList: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
-                label="Subdomain Slug (e.g. 'rudra')"
+                label="Subdomain Slug (e.g. 'alpha')"
                 required
-                placeholder="rudra"
+                placeholder="alpha"
                 value={formData.slug}
                 onChange={(e) =>
                   setFormData({
                     ...formData,
-                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''),
                   })
                 }
                 helperText="Used for isolated tenant routing and TR-069 ACS URLs."
@@ -602,31 +640,32 @@ export const TenantList: React.FC = () => {
             </div>
 
             {/* Live Subdomain & CWMP URL Preview Box */}
-            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#BFDBFE] space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold text-[#1D4ED8]">
+            <div className="p-4 rounded-xl bg-slate-50 border border-brand-200 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-brand-700">
                 <span className="flex items-center space-x-1.5">
-                  <Zap className="w-4 h-4 text-[#B45309]" />
-                  <span>Deterministic Operator Routing & CWMP Endpoints</span>
+                  <Zap className="w-4 h-4 text-amber-700" />
+                  <span>What goes into this operator's routers</span>
                 </span>
-                <Badge variant="success">Slug Mandatory for All</Badge>
+                
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono pt-1">
-                <div className="p-2.5 rounded-lg bg-white border border-[#E2E8F0]">
-                  <span className="text-[#64748B] text-[10px] block font-sans font-bold">Unified TR-069 CWMP ACS URL (ONT Config):</span>
-                  <span className="text-[#047857] font-bold select-all">{previewCwmpPathUrl}</span>
+                <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <span className="text-slate-500 text-2xs block font-sans font-semibold">Unified TR-069 CWMP ACS URL (ONT Config):</span>
+                  <span className="text-emerald-700 font-semibold select-all">{previewCwmpPathUrl}</span>
                 </div>
-                <div className="p-2.5 rounded-lg bg-white border border-[#E2E8F0]">
-                  <span className="text-[#64748B] text-[10px] block font-sans font-bold">ACS Username / Password (Auto-Set to Slug):</span>
-                  <span className="text-[#1677FF] font-bold select-all">{currentSlug} / {currentSlug}</span>
+                <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <span className="text-slate-500 text-2xs block font-sans font-semibold">ACS username and password for the routers:</span>
+                  <span className="text-brand-600 font-semibold select-all">{currentSlug}</span>
+                  <span className="block font-sans text-slate-600">A strong password is made for you and shown after you create the operator.</span>
                 </div>
               </div>
             </div>
           </div>
 
           {/* Section 2: Owner & Principal Administrator */}
-          <div className="border-t border-[#E2E8F0] pt-5 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#047857] flex items-center space-x-2">
+          <div className="border-t border-slate-200 pt-5 space-y-4">
+            <h3 className="text-xs font-semibold text-emerald-700 flex items-center space-x-2">
               <ShieldCheck className="w-4 h-4" />
               <span>2. Operator Administrator & WhatsApp Auth</span>
             </h3>
@@ -635,7 +674,7 @@ export const TenantList: React.FC = () => {
               <Input
                 label="Admin Full Name"
                 required
-                placeholder="Rudra Sharma"
+                placeholder="Alpha Sharma"
                 value={formData.ownerName}
                 onChange={(e) => setFormData({ ...formData, ownerName: e.target.value })}
               />
@@ -651,7 +690,7 @@ export const TenantList: React.FC = () => {
                 label="Admin Email"
                 type="email"
                 required
-                placeholder="admin@rudrafiber.in"
+                placeholder="admin@alphafiber.in"
                 value={formData.ownerEmail}
                 onChange={(e) => setFormData({ ...formData, ownerEmail: e.target.value })}
               />
@@ -659,8 +698,8 @@ export const TenantList: React.FC = () => {
           </div>
 
           {/* Section 3: Registered Office Address */}
-          <div className="border-t border-[#E2E8F0] pt-5 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#6D28D9] flex items-center space-x-2">
+          <div className="border-t border-slate-200 pt-5 space-y-4">
+            <h3 className="text-xs font-semibold text-violet-700 flex items-center space-x-2">
               <MapPin className="w-4 h-4" />
               <span>3. Registered Office & Operating Address</span>
             </h3>
@@ -705,9 +744,11 @@ export const TenantList: React.FC = () => {
             </div>
           </div>
 
+          <BrandFields value={brand} onChange={setBrand} />
+
           {/* Section 4: SaaS Plan Tier Selection */}
-          <div className="border-t border-[#E2E8F0] pt-5 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#B45309] flex items-center space-x-2">
+          <div className="border-t border-slate-200 pt-5 space-y-4">
+            <h3 className="text-xs font-semibold text-amber-700 flex items-center space-x-2">
               <Radio className="w-4 h-4" />
               <span>4. Subscription Plan Tier</span>
             </h3>
@@ -723,25 +764,25 @@ export const TenantList: React.FC = () => {
                   onClick={() => setFormData({ ...formData, planTier: tier.name })}
                   className={`p-3.5 rounded-xl border cursor-pointer transition ${
                     formData.planTier === tier.name
-                      ? 'bg-[#EFF6FF] border-sky-500 text-[#0F172A]'
-                      : 'bg-white border-[#E2E8F0] text-[#334155] hover:border-[#CBD5E1]'
+                      ? 'bg-brand-50 border-brand-500 text-slate-900'
+                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                   }`}
                 >
                   <p className="font-semibold text-xs">{tier.name}</p>
-                  <p className="text-[11px] text-[#64748B] mt-1">Capacity: {tier.subs}</p>
-                  <p className="text-xs font-bold text-[#1677FF] mt-0.5">{tier.fee}</p>
+                  <p className="text-xs text-slate-500 mt-1">Capacity: {tier.subs}</p>
+                  <p className="text-xs font-semibold text-brand-600 mt-0.5">{tier.fee}</p>
                 </div>
               ))}
             </div>
           </div>
 
           {/* Actions */}
-          <div className="flex justify-end space-x-3 pt-4 border-t border-[#E2E8F0] sticky bottom-0 bg-white py-2">
+          <div className="flex justify-end space-x-3 pt-4 border-t border-slate-200 sticky bottom-0 bg-white py-2">
             <Button type="button" variant="outline" onClick={() => setIsCreateModalOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" variant="primary" isLoading={isSubmitting}>
-              Deploy & Provision Operator
+              Create operator
             </Button>
           </div>
         </form>
@@ -761,7 +802,7 @@ export const TenantList: React.FC = () => {
         <form onSubmit={handleUpdateTenant} className="space-y-6 max-h-[80vh] overflow-y-auto px-1">
           {/* Business Profile */}
           <div className="space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#B45309] flex items-center space-x-2">
+            <h3 className="text-xs font-semibold text-amber-700 flex items-center space-x-2">
               <Building2 className="w-4 h-4" />
               <span>1. ISP Business Identity</span>
             </h3>
@@ -789,14 +830,14 @@ export const TenantList: React.FC = () => {
                 onChange={(e) =>
                   setFormData({
                     ...formData,
-                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''),
                   })
                 }
               />
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[#334155]">Operator Status</label>
+                <label className="block text-xs font-semibold text-slate-700">Operator Status</label>
                 <select
-                  className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500"
                   value={formData.status}
                   onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
                 >
@@ -809,8 +850,8 @@ export const TenantList: React.FC = () => {
           </div>
 
           {/* Administrator / WhatsApp Login */}
-          <div className="border-t border-[#E2E8F0] pt-5 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#047857] flex items-center space-x-2">
+          <div className="border-t border-slate-200 pt-5 space-y-4">
+            <h3 className="text-xs font-semibold text-emerald-700 flex items-center space-x-2">
               <ShieldCheck className="w-4 h-4" />
               <span>2. Operator Administrator Info</span>
             </h3>
@@ -839,8 +880,8 @@ export const TenantList: React.FC = () => {
           </div>
 
           {/* Registered Address */}
-          <div className="border-t border-[#E2E8F0] pt-5 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#6D28D9] flex items-center space-x-2">
+          <div className="border-t border-slate-200 pt-5 space-y-4">
+            <h3 className="text-xs font-semibold text-violet-700 flex items-center space-x-2">
               <MapPin className="w-4 h-4" />
               <span>3. Office & Operating Address</span>
             </h3>
@@ -881,8 +922,8 @@ export const TenantList: React.FC = () => {
           </div>
 
           {/* Subscription Tier */}
-          <div className="border-t border-[#E2E8F0] pt-5 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#1677FF] flex items-center space-x-2">
+          <div className="border-t border-slate-200 pt-5 space-y-4">
+            <h3 className="text-xs font-semibold text-brand-600 flex items-center space-x-2">
               <Radio className="w-4 h-4" />
               <span>4. Subscription Plan Tier</span>
             </h3>
@@ -898,20 +939,20 @@ export const TenantList: React.FC = () => {
                   onClick={() => setFormData({ ...formData, planTier: tier.name })}
                   className={`p-3.5 rounded-xl border cursor-pointer transition ${
                     formData.planTier === tier.name
-                      ? 'bg-[#EFF6FF] border-sky-500 text-[#0F172A]'
-                      : 'bg-white border-[#E2E8F0] text-[#334155] hover:border-[#CBD5E1]'
+                      ? 'bg-brand-50 border-brand-500 text-slate-900'
+                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                   }`}
                 >
                   <p className="font-semibold text-xs">{tier.name}</p>
-                  <p className="text-[11px] text-[#64748B] mt-1">Capacity: {tier.subs}</p>
-                  <p className="text-xs font-bold text-[#1677FF] mt-0.5">{tier.fee}</p>
+                  <p className="text-xs text-slate-500 mt-1">Capacity: {tier.subs}</p>
+                  <p className="text-xs font-semibold text-brand-600 mt-0.5">{tier.fee}</p>
                 </div>
               ))}
             </div>
           </div>
 
           {/* Actions */}
-          <div className="flex justify-end space-x-3 pt-4 border-t border-[#E2E8F0] sticky bottom-0 bg-white py-2">
+          <div className="flex justify-end space-x-3 pt-4 border-t border-slate-200 sticky bottom-0 bg-white py-2">
             <Button
               type="button"
               variant="outline"
@@ -936,21 +977,22 @@ export const TenantList: React.FC = () => {
           setIsDeleteModalOpen(false);
           setDeletingTenant(null);
         }}
-        title="Delete ISP Operator Tenant"
-        subtitle="This action will permanently delete this operator and all associated subscriber and device records."
+        title="Delete operator"
+        subtitle="Everything this operator has is removed. It cannot be undone."
         maxWidth="md"
       >
         <div className="space-y-4">
-          <p className="text-sm text-[#334155]">
+          <p className="text-sm text-slate-700">
             Are you sure you want to permanently delete{' '}
-            <strong className="text-[#0F172A]">{deletingTenant?.displayName || deletingTenant?.name}</strong> (
-            <code className="text-[#B91C1C]">{deletingTenant?.slug}</code>)?
+            <strong className="text-slate-900">{deletingTenant?.displayName || deletingTenant?.name}</strong> (
+            <code className="text-rose-700">{deletingTenant?.slug}</code>)?
           </p>
-          <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs">
-            ⚠️ Warning: All customer accounts, hardware devices, and operator logins for this tenant will be purged.
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+            {(deletingTenant as any)?.stats?.subscribers ?? 0} customers, {(deletingTenant as any)?.stats?.devices ?? 0} routers, all bills, complaints, OLTs and logins will be deleted.
           </div>
+          <Input label={`Type ${deletingTenant?.slug || ''} to confirm`} value={typedName} onChange={(e) => setTypedName(e.target.value)} autoComplete="off" />
 
-          <div className="flex justify-end space-x-3 pt-4 border-t border-[#E2E8F0]">
+          <div className="flex justify-end space-x-3 pt-4 border-t border-slate-200">
             <Button
               type="button"
               variant="outline"
@@ -961,8 +1003,8 @@ export const TenantList: React.FC = () => {
             >
               Cancel
             </Button>
-            <Button type="button" variant="danger" isLoading={isSubmitting} onClick={handleDeleteTenant}>
-              Permanently Delete Tenant
+            <Button type="button" variant="danger" isLoading={isSubmitting} disabled={typedName.trim().toLowerCase() !== deletingTenant?.slug} onClick={handleDeleteTenant}>
+              Delete operator
             </Button>
           </div>
         </div>

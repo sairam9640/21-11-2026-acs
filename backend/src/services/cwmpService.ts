@@ -1,3 +1,8 @@
+import { clientCounts, connectedNow } from '../utils/clientCounts.js';
+import { ClientBlock } from './clientBlock.js';
+import { UsageHistory } from './usageHistory.js';
+import { BLOCK_NOT_POSSIBLE } from './deviceManagementService.js';
+import { opticalLevels, opticalStatusOf } from './opticalLevels.js';
 import { Device, IDevice, IRxPowerRecord, IConnectedClient } from '../models/Device.js';
 import { Customer } from '../models/Customer.js';
 import { Tenant, ITenant } from '../models/Tenant.js';
@@ -7,7 +12,6 @@ import { CwmpVendorProfiles, CpeVendor } from './cwmpVendorProfiles.js';
 import { CwmpXmlParser, escapeXml } from './cwmpXmlParser.js';
 import { Tr069Spec, TR069_EVENT_CODES } from './tr069Spec.js';
 import { RedisService } from './redisService.js';
-import { ZtpService } from './ztpService.js';
 import { MetricsService } from './metricsService.js';
 import { buildPrimaryCwmpUrls, resolveTenantCwmpCredentials } from '../utils/cwmpCredentials.js';
 
@@ -66,6 +70,9 @@ import { User } from '../models/User.js';
 import { buildTr069WanParams } from '../routes/operatorRoutes.js';
 import { triggerGenieAcsConnectionRequest } from './connectionRequestService.js';
 import { validateWanParameters } from './tr098WanDiscoveryService.js';
+import { readRouterVlan, applyRouterVlan, findSameWanConnection, isVlanParameter, isShapeKnown } from './wanVlan.js';
+import { RouterDiagnostics, buildDiagnosticRequest, diagnosticRoot, normalizeRouterTest } from './routerDiagnostics.js';
+import { evaluateChange, isOptionalParameter, isSecretParameter } from './cwmpVerification.js';
 
 export interface CwmpHitLog {
   timestamp: Date;
@@ -93,8 +100,10 @@ export interface ActiveSessionContext {
   clientIp: string;
   tenantId: string;
   tenantSlug: string;
-  stage: 'INFORM_ACKED' | 'MISMATCH_BLOCKED' | 'GPN_SENT' | 'WAN_SLOT_GPN_SENT' | 'BASELINE_SENT' | 'OPTICAL_SENT' | 'HOST_SUBTREE_GPV_SENT' | 'HOST_SUBTREE_HOSTS_ONLY_SENT' | 'ADD_OBJECT_SENT' | 'SPV_SENT' | 'SPA_SENT' | 'CUSTOM_RPC_SENT' | 'VERIFICATION_GPV_SENT' | 'AUTO_MGMT_SPV_SENT' | 'AUTO_MGMT_PERIODIC_ONLY_SENT' | 'COMPLETED';
+  stage: 'INFORM_ACKED' | 'MISMATCH_BLOCKED' | 'GPN_SENT' | 'WAN_SLOT_GPN_SENT' | 'BASELINE_SENT' | 'OPTICAL_SENT' | 'HOST_SUBTREE_GPV_SENT' | 'HOST_SUBTREE_HOSTS_ONLY_SENT' | 'ADD_OBJECT_SENT' | 'ROW_ADD_SENT' | 'SPV_SENT' | 'SPA_SENT' | 'CUSTOM_RPC_SENT' | 'VERIFICATION_GPV_SENT' | 'DIAGNOSTIC_SENT' | 'DIAGNOSTIC_RESULT_GPV_SENT' | 'SETTINGS_READ_SENT' | 'AUTO_MGMT_SPV_SENT' | 'AUTO_MGMT_PERIODIC_ONLY_SENT' | 'COMPLETED';
   activeOpticalCandidate?: string;
+  /** Both families of setting names were asked for in this connection */
+  otherRootTried?: boolean;
   supportedOpticalPath?: string;
   lastQueriedPaths?: string[];
   dynamicHostsSynced?: boolean;
@@ -270,6 +279,13 @@ export class CwmpService {
    * Builds non-disruptive ManagementServer SetParameterValues RPC to auto-configure
    * PeriodicInformEnable=true, PeriodicInformInterval=300s, and server-managed ConnectionRequest credentials.
    */
+  /** What the router itself reported decides which family of names it uses, not its brand. */
+  private static treeRootOf(session: any, device: any): 'Device.' | 'InternetGatewayDevice.' {
+    const keys = Object.keys(device?.rawParameters || {});
+    if (keys.some((k) => k.startsWith('InternetGatewayDevice.'))) return 'InternetGatewayDevice.';
+    return session?.vendor === 'TR181_STANDARD' || keys.some((k) => k.startsWith('Device.')) ? 'Device.' : 'InternetGatewayDevice.';
+  }
+
   private static buildAutoManagementBaselineSpv(
     device: any,
     session: ActiveSessionContext,
@@ -412,8 +428,143 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
     }
   }
 
+  private static buildSetParameterValuesXml(params: Array<{ name: string; value: any; type: string }>, key: string, ns: string): string {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${ns}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
+  <soapenv:Body>
+    <cwmp:SetParameterValues>
+      <ParameterList soapenv:arrayType="cwmp:ParameterValueStruct[${params.length}]">
+${params.map((p) => `        <ParameterValueStruct>
+          <Name>${escapeXml(p.name)}</Name>
+          <Value xsi:type="${p.type}">${escapeXml(p.value)}</Value>
+        </ParameterValueStruct>`).join('\n')}
+      </ParameterList>
+      <ParameterKey>${key}</ParameterKey>
+    </cwmp:SetParameterValues>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+  }
+
+  /** "Unknown setting" and "read-only" are about the model. "Bad value" is about one request and must not be remembered. */
+  private static isPermanentRefusal(code: any): boolean {
+    return ['9005', '9008'].includes(String(code || '').trim());
+  }
+
+  /** What to read to check a change, plus the live state of the connection it touched. */
+  private static pathsToReadBack(cmd: any, device: any): string[] {
+    const paths: string[] = (cmd.affectedParameterPaths || []).filter((p: string) => !isSecretParameter(p));
+    if (paths.length === 0) return [];
+    const known = (device?.rawParameters || {}) as Record<string, any>;
+    const base = paths.map((p) => p.match(/^(.*\.(?:WANPPPConnection|WANIPConnection|PPP\.Interface)\.\d+)\./i)?.[1]).find(Boolean);
+    for (const leaf of ['ConnectionStatus', 'ExternalIPAddress', 'LastConnectionError']) {
+      const p = `${base}.${leaf}`;
+      if (base && known[p] !== undefined && !paths.includes(p)) paths.push(p);
+    }
+    return paths;
+  }
+
+  private static async readBackLatestChange(device: any, session: any): Promise<string | null> {
+    const cmd = await DeviceCommand.findOne({ deviceId: device._id, status: 'applied_pending_verification' }).sort({ sentAt: -1 });
+    if (cmd) return this.readBackChange(device, session, cmd);
+    if (session) session.stage = 'COMPLETED';
+    return null;
+  }
+
+  /** Asks the router for the values that were just changed. */
+  private static async readBackChange(device: any, session: any, cmd: any): Promise<string | null> {
+    const paths = this.pathsToReadBack(cmd, device);
+    if (paths.length === 0) {
+      const outcome = evaluateChange(cmd.verificationTargetValues || {}, () => undefined, { askedDirectly: true });
+      if (outcome) await this.finishChange(cmd, device, outcome);
+      return null;
+    }
+    if (!session) return null;
+    session.stage = 'VERIFICATION_GPV_SENT';
+    session.lastQueriedPaths = [...paths];
+    cmd.status = 'verifying';
+    await cmd.save();
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <soapenv:Header>
+    <cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID>
+  </soapenv:Header>
+  <soapenv:Body>
+    <cwmp:GetParameterValues>
+      <ParameterNames soapenv:arrayType="xsd:string[${paths.length}]">
+${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
+      </ParameterNames>
+    </cwmp:GetParameterValues>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+  }
+
+  private static async finishChange(
+    cmd: any,
+    device: any,
+    outcome: { status: 'verified' | 'success' | 'verification_failed'; readBackValues: Record<string, any>; mismatches: string[]; message?: string }
+  ): Promise<void> {
+    cmd.status = outcome.status;
+    cmd.completedAt = new Date();
+    if (outcome.status !== 'success') cmd.verifiedAt = new Date();
+    cmd.verificationResult = {
+      verified: outcome.status === 'verified',
+      readBackValues: outcome.readBackValues,
+      mismatches: outcome.mismatches,
+    };
+    cmd.errorMessage = outcome.message;
+    await cmd.save();
+    if (outcome.status === 'verification_failed') {
+      await this.undoUnconfirmedChange(device, cmd);
+    } else if (device?.pendingConfig) {
+      device.pendingConfig.status = 'APPLIED';
+      device.pendingConfig.appliedAt = new Date();
+      await this.saveDeviceResilient(device);
+    }
+    console.log(`[CWMP_STRUCTURED_LOG] ${JSON.stringify({
+      event: 'CWMP_CHANGE_RESULT',
+      taskId: String(cmd._id),
+      serialNumber: device?.serialNumber,
+      taskStatus: outcome.status,
+      mismatches: outcome.mismatches,
+    })}`);
+  }
+
+  /**
+   * The screens show a new Wi-Fi name or password as soon as it is saved. If the router never took it, put the
+   * previous value back so staff do not read a password to a customer that does not work.
+   */
+  private static async undoUnconfirmedChange(device: any, cmd: any): Promise<void> {
+    try {
+      if (!device) return;
+      let changed = false;
+      const wanted = cmd.parameters || {};
+      const before = cmd.previousState || {};
+      if (cmd.action === 'SET_WIFI_CONFIG') {
+        for (const band of ['wifi24', 'wifi5g'] as const) {
+          for (const field of ['ssid', 'password', 'channel', 'enabled']) {
+            const asked = wanted[band]?.[field];
+            const old = before[band]?.[field];
+            if (asked !== undefined && old !== undefined && device[band] && String(device[band][field]) === String(asked).trim()) {
+              device[band][field] = old;
+              device.markModified?.(band);
+              changed = true;
+            }
+          }
+        }
+      }
+      if (device.pendingConfig && device.pendingConfig.status !== 'APPLIED' && /^SET_/.test(String(cmd.action))) {
+        device.pendingConfig.status = 'FAILED';
+        changed = true;
+      }
+      if (changed) await this.saveDeviceResilient(device);
+    } catch (err: any) {
+      console.warn(`[CWMP ACS] Could not restore the previous value on ${device?.serialNumber}: ${err.message}`);
+    }
+  }
+
   private static isWriteOnlySecretParam(path: string): boolean {
-    return /(?:password|passphrase|presharedkey|wpakey|wpapsk|sharedkey|wepkey)/i.test(path);
+    return isSecretParameter(path);
   }
 
   private static isOpticalRxPath(path: string): boolean {
@@ -482,7 +633,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
     // 3. Priority 3: ALL Wi-Fi Interfaces (prioritize primary instances 1, 2, 3, 5 first so dual-band radios are always included)
     const allWifiParams = names
       .filter((n) =>
-        /(?:LANDevice\.\d+\.WLANConfiguration\.\d+\.(?:SSID|Enable|Status|Channel|Standard|OperatingStandards|OperatingChannelBandwidth|X_CT[-_]COM_ChannelWidth|X_HW_ChannelWidth|ChannelWidth|PossibleChannels|BeaconType|TotalAssociations|X_TP_Band|X_RFBand|RFBand|Band|X_CT[-_]COM_RFBand|X_HW_RFBand|X_ZTE[-_]COM_RFBand|X_ALU_COM_RFBand|X_SYROTECH_Band|X_REALTEK_Band|X_ZTE[-_]COM_Band|X_BROADCOM_COM_Band|X_GENEXIS_Band|X_HW_WorkMode|OperatingFrequencyBand|SupportedFrequencyBands|PreSharedKey\.\d+\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|WPA\.PreSharedKey|WPAKey|WPAPsk|SharedKey)|Device\.WiFi\.(?:SSID|Radio|AccessPoint)\.\d+\.(?:SSID|Channel|Enable|Status|LowerLayers|SSIDReference|OperatingFrequencyBand|SupportedFrequencyBands|OperatingStandards|OperatingChannelBandwidth|PossibleChannels|AssociatedDeviceNumberOfEntries|Security\.ModeEnabled|Security\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)))$/i.test(n) &&
+        /(?:LANDevice\.\d+\.WLANConfiguration\.\d+\.(?:SSID|BSSID|Enable|Status|Channel|AutoChannelEnable|Standard|OperatingStandards|OperatingChannelBandwidth|X_CT[-_]COM_ChannelWidth|X_HW_ChannelWidth|ChannelWidth|PossibleChannels|BeaconType|TotalAssociations|X_TP_Band|X_RFBand|RFBand|Band|X_CT[-_]COM_RFBand|X_HW_RFBand|X_ZTE[-_]COM_RFBand|X_ALU_COM_RFBand|X_SYROTECH_Band|X_REALTEK_Band|X_ZTE[-_]COM_Band|X_BROADCOM_COM_Band|X_GENEXIS_Band|X_HW_WorkMode|OperatingFrequencyBand|SupportedFrequencyBands|PreSharedKey\.\d+\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)|WPA\.PreSharedKey|WPAKey|WPAPsk|SharedKey)|Device\.WiFi\.(?:SSID|Radio|AccessPoint)\.\d+\.(?:SSID|BSSID|Channel|AutoChannelEnable|Enable|Status|LowerLayers|SSIDReference|OperatingFrequencyBand|SupportedFrequencyBands|OperatingStandards|OperatingChannelBandwidth|PossibleChannels|AssociatedDeviceNumberOfEntries|Security\.ModeEnabled|Security\.(?:X_[A-Z0-9_-]+_)?(?:KeyPassphrase|PreSharedKey)))$/i.test(n) &&
         !n.endsWith('.')
       )
       .sort((a, b) => {
@@ -512,6 +663,11 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       !n.endsWith('.')
     );
     for (const hp of hostParams) pushConfirmed(hp, maxBatchSize);
+    // 6. Byte counters, for the data-use graph
+    const counters = names.filter((n) =>
+      /(?:WAN(?:PPP|IP)Connection\.\d+\.Stats\.(?:Ethernet)?Bytes(?:Received|Sent)|Device\.PPP\.Interface\.\d+\.(?:LastChange|Stats\.Bytes(?:Received|Sent))|AssociatedDevice\.\d+\.(?:Stats\.)?(?:X_[\w-]+_)?(?:Total)?Bytes(?:Received|Sent)|Device\.Hosts\.AccessControl\.\d+\.(?:PhysAddress|AccessPolicy|Enable))$/.test(n)
+    );
+    for (const c of counters.slice(0, 80)) pushConfirmed(c, maxBatchSize + 80);
 
     return { paths: confirmedParams, opticalRxCandidates, opticalTxCandidates, opticalCompanionCandidates };
   }
@@ -787,7 +943,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
     let bestPppUser = '';
     let bestPppIp = '';
     let bestPppStatus = '';
-    let bestVlanRaw = '';
+    let bestVlan: ReturnType<typeof readRouterVlan> | undefined;
     for (const [k, v] of pMap.entries()) {
       const m = k.match(/((?:InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WANPPPConnection\.\d+)|(?:Device\.PPP\.Interface\.\d+))\.Username$/i);
       if (m && v && String(v).trim()) {
@@ -803,15 +959,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
           bestPppUser = String(v).trim();
           if (ipVal && ipVal !== '0.0.0.0') bestPppIp = ipVal;
           if (statusVal) bestPppStatus = statusVal;
-          const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i);
-          const slotNum = slotMatch ? slotMatch[1] : '1';
-          bestVlanRaw =
-            pMap.get(`${prefix}.X_HW_VLAN`) ||
-            pMap.get(`${prefix}.X_CT-COM_VlanID`) ||
-            pMap.get(`${prefix}.VLANID`) ||
-            pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`) ||
-            pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`) ||
-            bestVlanRaw;
+          bestVlan = readRouterVlan(prefix, pMap);
         }
       }
     }
@@ -850,20 +998,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       if (!isNaN(pi) && pi > 0) data.periodicInformInterval = pi;
     }
 
-    const vlanRaw = bestVlanRaw || this.getFirstParam(pMap, [
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_VLAN',
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.X_HW_VLAN',
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_ZTE-COM_VLAN',
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_TPLINK_VlanID',
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_ALU_COM_VlanID',
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_BROADCOM_COM_VLAN',
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.X_CT-COM_VlanID',
-      'Device.Ethernet.VLANTermination.1.VLANID',
-    ]);
-    if (vlanRaw) {
-      const v = parseInt(vlanRaw, 10);
-      if (!isNaN(v)) data.vlanId = v;
-    }
+    if (bestVlan?.vlanId) data.vlanId = bestVlan.vlanId;
 
     // Optical Power extraction (exact paths + dynamic fallback for Syrotech / Realtek / OEM extensions)
     let rawRx = this.getFirstParam(pMap, [
@@ -1061,8 +1196,6 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         pMap.get(`${prefix}.RemoteIPAddress`) ||
         '';
       const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i) || prefix.match(/Device\.PPP\.Interface\.(\d+)/i);
-      const wanDevMatch = prefix.match(/WANDevice\.(\d+)\./i);
-      const wanDevNum = wanDevMatch ? wanDevMatch[1] : '1';
       const slotNum = slotMatch ? slotMatch[1] : '1';
 
       if (isTr181Ppp && (!extIp || extIp === '0.0.0.0')) {
@@ -1078,29 +1211,8 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         }
       }
 
-      let vlanRaw = pMap.get(`${prefix}.X_CT-COM_VlanID`) ||
-                      pMap.get(`${prefix}.X_CT_COM_VlanID`) ||
-                      pMap.get(`${prefix}.X_HW_VLAN`) ||
-                      pMap.get(`${prefix}.X_ZTE-COM_VLAN`) ||
-                      pMap.get(`${prefix}.VLANID`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.VLANID`);
-      if (!vlanRaw && isTr181Ppp) {
-        const lowerLayer = pMap.get(`${prefix}.LowerLayers`) || '';
-        const vlanTermMatch = lowerLayer.match(/Device\.Ethernet\.VLANTermination\.(\d+)/i);
-        if (vlanTermMatch) {
-          vlanRaw = pMap.get(`Device.Ethernet.VLANTermination.${vlanTermMatch[1]}.VLANID`);
-        }
-      }
-      const vlan = vlanRaw ? parseInt(String(vlanRaw), 10) : undefined;
-      const rawEponMode = pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`) ??
-                          pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`) ??
-                          pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`) ??
-                          pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`);
-      const isExplicitUntag = rawEponMode !== undefined && (/^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)) || (String(rawEponMode) === '0' && !vlan));
-      const isVlanTagMode = isExplicitUntag ? false : (rawEponMode !== undefined && String(rawEponMode) === '1') || Boolean(vlan && vlan > 0);
+      const routerVlan = readRouterVlan(prefix, pMap);
+      const vlan = routerVlan.vlanId;
 
       const rawConnStatus = pMap.get(`${prefix}.ConnectionStatus`) || pMap.get(`${prefix}.Status`) || '';
       const status =
@@ -1137,8 +1249,9 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         ...(pppPass ? { pppoePasswordEncrypted: pppPass } : {}),
         ipAddress: extIp || null,
         vlanId: vlan,
-        vlanMode: isVlanTagMode ? 'TAG' : 'UNTAG',
-        vlanEnabled: isVlanTagMode && Boolean(vlan),
+        ...(routerVlan.reported ? { vlanMode: routerVlan.mode } : {}),
+        vlanEnabled: routerVlan.mode === 'TAG',
+        vlanReported: routerVlan.reported,
         status,
         serviceType: resolvedService,
         serviceUsage: {
@@ -1163,22 +1276,8 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i);
       const slotNum = slotMatch ? slotMatch[1] : '1';
 
-      const vlanRaw = pMap.get(`${prefix}.X_CT-COM_VlanID`) ||
-                      pMap.get(`${prefix}.X_CT_COM_VlanID`) ||
-                      pMap.get(`${prefix}.X_HW_VLAN`) ||
-                      pMap.get(`${prefix}.X_ZTE-COM_VLAN`) ||
-                      pMap.get(`${prefix}.VLANID`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANLinkConfig.VLANIDMark`) ||
-                      pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.VLANID`);
-      const vlan = vlanRaw ? parseInt(String(vlanRaw), 10) : undefined;
-      const rawEponMode = pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.Mode`) ??
-                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANEponLinkConfig.Mode`) ??
-                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.Mode`) ??
-                          pMap.get(`InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${slotNum}.X_CT_COM_WANGponLinkConfig.Mode`);
-      const isExplicitUntag = rawEponMode !== undefined && (/^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)) || (String(rawEponMode) === '0' && !vlan));
-      const isVlanTagMode = isExplicitUntag ? false : (rawEponMode !== undefined && String(rawEponMode) === '1') || Boolean(vlan && vlan > 0);
+      const routerVlan = readRouterVlan(prefix, pMap);
+      const vlan = routerVlan.vlanId;
 
       const connType = pMap.get(`${prefix}.ConnectionType`) || '';
       const isBridged = connType === 'IP_Bridged' || /bridge/i.test(rawName);
@@ -1208,8 +1307,9 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         cpeObjectPath: `${prefix}.`,
         ipAddress: extIp || null,
         vlanId: vlan,
-        vlanMode: isVlanTagMode ? 'TAG' : 'UNTAG',
-        vlanEnabled: isVlanTagMode && Boolean(vlan),
+        ...(routerVlan.reported ? { vlanMode: routerVlan.mode } : {}),
+        vlanEnabled: routerVlan.mode === 'TAG',
+        vlanReported: routerVlan.reported,
         status,
         serviceType: resolvedService,
         serviceUsage: {
@@ -1241,7 +1341,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
 
     if (connectedClients.length > 0) {
       data.connectedClients = connectedClients as any;
-      data.lanHostCount = Math.max(data.lanHostCount || 0, connectedClients.length);
+      data.lanHostCount = connectedNow(connectedClients).length;
     }
 
     return data;
@@ -1277,7 +1377,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       }
     }
 
-    // 2. Strict Dedicated Endpoint Resolution: Dedicated URL path slug (/tr069/:slug) or Subdomain (:slug.ciniplay.in)
+    // 2. Strict Dedicated Endpoint Resolution: Dedicated URL path slug (/tr069/:slug) or Subdomain (:slug.example.net)
     let incomingSlug: string | undefined;
     if (pathOrQuerySlug) {
       incomingSlug = pathOrQuerySlug.toLowerCase().trim();
@@ -1312,7 +1412,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       if (tenant) return tenant;
     }
 
-    // If dedicated subdomain or custom domain (e.g. operator1.ciniplay.in:7547), check active tenant domain
+    // If dedicated subdomain or custom domain (e.g. operator1.example.net:7547), check active tenant domain
     if (hostHeader) {
       const hostClean = hostHeader.split(':')[0].toLowerCase().trim();
       const isIpAddress = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostClean);
@@ -1411,12 +1511,13 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       if (sourcePath) device.opticalTelemetrySourcePath = sourcePath;
 
       const previousStatus = device.opticalStatus;
-      const newStatus = currentRx < -27.0 ? 'critical' : currentRx < -24.5 ? 'warning' : 'normal';
+      const levels = await opticalLevels(device.tenantId);
+      const newStatus = opticalStatusOf(currentRx, levels);
       device.opticalStatus = newStatus;
 
       // 3. 0.5 or 1.0 dB Change Detection & Critical/Warning Alert Generation
-      if (lastHist && (Math.abs(deltaRx) >= 0.5 || currentRx < -27.0)) {
-        const severity = (Math.abs(deltaRx) >= 1.0 || currentRx < -27.0) ? 'critical' : 'warning';
+      if (lastHist && (Math.abs(deltaRx) >= 0.5 || currentRx < levels.criticalDbm)) {
+        const severity = (Math.abs(deltaRx) >= 1.0 || currentRx < levels.criticalDbm) ? 'critical' : 'warning';
         
         // Find associated customer
         let customer = null;
@@ -1437,7 +1538,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
           sourceName: customerName,
           message: `Optical power shift of ${deltaRx > 0 ? '+' : ''}${deltaRx} dB detected on ${device.serialNumber} (${customerName}). Old Rx: ${lastHist.valueDbm.toFixed(2)} dBm, New Rx: ${currentRx.toFixed(2)} dBm${currentTx !== undefined ? ` (Tx: ${currentTx.toFixed(2)} dBm)` : ''}.`,
           valueRecorded: currentRx,
-          thresholdDbm: -27.0,
+          thresholdDbm: levels.criticalDbm,
           acknowledged: false,
           firstSeenAt: new Date(),
           lastSeenAt: new Date(),
@@ -1500,8 +1601,8 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       }
 
       // 4. AUTOMATIC RECOVERY ALERT: When optical power returns to normal range (-10 dBm to -24.5 dBm)
-      const wasDegraded = previousStatus === 'critical' || previousStatus === 'warning' || (lastHist && lastHist.valueDbm < -27.0);
-      const isNowNormal = currentRx >= -24.5 && currentRx <= -10.0;
+      const wasDegraded = previousStatus === 'critical' || previousStatus === 'warning' || (lastHist && lastHist.valueDbm < levels.criticalDbm);
+      const isNowNormal = currentRx >= levels.warningDbm && currentRx <= -8.0;
 
       if (wasDegraded && isNowNormal) {
         // Auto-acknowledge previous open optical alerts for this device
@@ -1730,8 +1831,8 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
       vendor: detectedVendor,
       manufacturer: vendorName,
       modelName: model,
-      firmwareVersion: informData.softwareVersion || 'V1.0.0',
-      hardwareVersion: informData.hardwareVersion || 'V1.0',
+      firmwareVersion: informData.softwareVersion || '',
+      hardwareVersion: informData.hardwareVersion || '',
       clientIp,
       tenantId: isTenantMismatch ? '' : (tenant ? tenant._id.toString() : ''),
       tenantSlug: isTenantMismatch ? 'quarantine_mismatch' : tenantSlug,
@@ -1748,8 +1849,8 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
     const rxPower = informData.opticalRxPower;
     const txPower = informData.opticalTxPower;
     const opticalStatus = rxPower !== undefined
-      ? (rxPower < -27.0 ? 'critical' : rxPower < -24.5 ? 'warning' : 'normal')
-      : 'normal';
+      ? opticalStatusOf(rxPower, await opticalLevels(tenant?._id))
+      : undefined;
 
     let hitStatus: 'PROVISIONED' | 'DISCOVERED' | 'HEARTBEAT' = 'DISCOVERED';
 
@@ -1782,7 +1883,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         // Clear stale loss_of_signal on live Inform when Inform itself didn't report Rx power;
         // the follow-up OPTICAL_SENT GPV will re-evaluate actual optical Rx power.
         if (rxPower === undefined && device.opticalStatus === 'loss_of_signal') {
-          device.opticalStatus = 'normal';
+          device.opticalStatus = undefined;
         }
         if (prevStatus !== 'online' || !device.lastStatusChangeAt) {
           device.lastStatusChangeAt = new Date();
@@ -1872,11 +1973,6 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
             ssid: informData.wifiSsid24 || '',
             password: informData.wifiPass24 || '',
             enabled: true,
-            channel: 6,
-            channelAuto: true,
-            bandwidthMhz: 20,
-            securityMode: 'WPA2-PSK',
-            txPowerPercent: 100,
           };
         } else {
           if (informData.wifiSsid24) device.wifi24.ssid = informData.wifiSsid24;
@@ -1889,11 +1985,6 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
               ssid: informData.wifiSsid5g || '',
               password: informData.wifiPass5g || '',
               enabled: true,
-              channel: 44,
-              channelAuto: true,
-              bandwidthMhz: 80,
-              securityMode: 'WPA2-PSK',
-              txPowerPercent: 100,
             };
           } else {
             if (informData.wifiSsid5g) device.wifi5g.ssid = informData.wifiSsid5g;
@@ -1910,16 +2001,16 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
             device.wanProfiles = incoming;
           } else {
             for (const inc of incoming) {
-              const existing = device.wanProfiles.find((p: any) =>
-                (inc.cpeObjectPath && p.cpeObjectPath && p.cpeObjectPath === inc.cpeObjectPath) ||
-                (inc.name && p.name && p.name === inc.name) ||
-                (inc.pppoeUsername && p.pppoeUsername && p.pppoeUsername === inc.pppoeUsername) ||
-                (!p.cpeObjectPath && !p.pppoeUsername && p.connectionType === inc.connectionType)
-              );
+              const existing: any = findSameWanConnection(device.wanProfiles as any[], inc);
               if (existing) {
                 if (inc.status) existing.status = inc.status;
                 if (inc.ipAddress) existing.ipAddress = inc.ipAddress;
-                if (inc.vlanId) existing.vlanId = inc.vlanId;
+                // The router's own answer replaces ours, including "no VLAN any more".
+                if (inc.vlanReported) {
+                  existing.vlanId = inc.vlanId;
+                  existing.vlanMode = inc.vlanMode;
+                  existing.vlanEnabled = inc.vlanEnabled;
+                }
                 if (inc.pppoeUsername) existing.pppoeUsername = inc.pppoeUsername;
                 if (inc.serviceType) existing.serviceType = inc.serviceType;
                 if (inc.cpeObjectPath) existing.cpeObjectPath = inc.cpeObjectPath;
@@ -1929,9 +2020,6 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
               }
             }
           }
-        } else if (device.wanProfiles && device.wanProfiles.length > 0) {
-          if (informData.vlanId !== undefined) device.wanProfiles[0].vlanId = informData.vlanId;
-          if (informData.pppoeUsername) device.wanProfiles[0].pppoeUsername = informData.pppoeUsername;
         }
 
         const informClients = CwmpVendorProfiles.extractAndMergeConnectedClients(device.rawParameters || {}, {
@@ -1946,15 +2034,11 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         if (informClients.length > 0) {
           device.connectedClients = informClients as any;
           device.markModified('connectedClients');
-          device.wifiClients24 = informClients.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length;
-          device.wifiClients5 = informClients.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length;
-          device.lanClients = informClients.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length;
-          device.totalClientsConnected = informClients.length;
-          device.lanHostCount = Math.max(informData.lanHostCount || 0, informClients.length);
+          Object.assign(device, clientCounts(informClients));
         } else if (informData.connectedClients && informData.connectedClients.length > 0) {
           device.connectedClients = informData.connectedClients;
           device.markModified('connectedClients');
-          device.lanHostCount = informData.connectedClients.length;
+          Object.assign(device, clientCounts(informData.connectedClients));
         }
 
         // Process Continuous Optical Telemetry, Deduplication, History (20 Limit), and Critical/Recovery Alerts
@@ -2003,56 +2087,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
 
         if ((informData.events || []).includes(TR069_EVENT_CODES.DIAGNOSTICS_COMPLETE)) {
           console.log(`[CWMP ACS] 8 DIAGNOSTICS COMPLETE received for ${device.serialNumber}`);
-          await DeviceCommand.updateMany(
-            { deviceId: device._id, action: 'RUN_DIAGNOSTICS', status: { $in: ['sending', 'sent', 'applied_pending_verification'] } },
-            { $set: { status: 'success', completedAt: new Date(), result: 'Diagnostics completed (8 DIAGNOSTICS COMPLETE)' } }
-          );
-          // Automatically queue targeted GPV to pull actual CPE diagnostic & NeighboringWiFi results into MongoDB
-          const devRawKeys = Object.keys((device as any).rawParameters || {});
-          const isTr181Diag = device.protocol === 'TR-369' || devRawKeys.some((k) => k.startsWith('Device.'));
-          const diagResultPaths = isTr181Diag
-            ? [
-                'Device.IP.Diagnostics.IPPing.DiagnosticsState',
-                'Device.IP.Diagnostics.IPPing.SuccessCount',
-                'Device.IP.Diagnostics.IPPing.FailureCount',
-                'Device.IP.Diagnostics.IPPing.AverageResponseTime',
-                'Device.IP.Diagnostics.IPPing.MinimumResponseTime',
-                'Device.IP.Diagnostics.IPPing.MaximumResponseTime',
-                'Device.IP.Diagnostics.DownloadDiagnostics.DiagnosticsState',
-                'Device.IP.Diagnostics.DownloadDiagnostics.TestBytesReceived',
-                'Device.IP.Diagnostics.DownloadDiagnostics.TotalBytesReceived',
-                'Device.IP.Diagnostics.DownloadDiagnostics.BOMTime',
-                'Device.IP.Diagnostics.DownloadDiagnostics.EOMTime',
-                'Device.WiFi.NeighboringWiFiDiagnostic.DiagnosticsState',
-                'Device.WiFi.NeighboringWiFiDiagnostic.ResultNumberOfEntries',
-                'Device.WiFi.NeighboringWiFiDiagnostic.Result.',
-              ]
-            : [
-                'InternetGatewayDevice.IPPingDiagnostics.DiagnosticsState',
-                'InternetGatewayDevice.IPPingDiagnostics.Host',
-                'InternetGatewayDevice.IPPingDiagnostics.SuccessCount',
-                'InternetGatewayDevice.IPPingDiagnostics.FailureCount',
-                'InternetGatewayDevice.IPPingDiagnostics.AverageResponseTime',
-                'InternetGatewayDevice.IPPingDiagnostics.MinimumResponseTime',
-                'InternetGatewayDevice.IPPingDiagnostics.MaximumResponseTime',
-                'InternetGatewayDevice.DownloadDiagnostics.DiagnosticsState',
-                'InternetGatewayDevice.DownloadDiagnostics.TestBytesReceived',
-                'InternetGatewayDevice.DownloadDiagnostics.TotalBytesReceived',
-                'InternetGatewayDevice.DownloadDiagnostics.BOMTime',
-                'InternetGatewayDevice.DownloadDiagnostics.EOMTime',
-              ];
-          await DeviceCommand.create({
-            tenantId: device.tenantId,
-            deviceId: device._id,
-            serialNumber: device.serialNumber,
-            action: 'GET_PARAMETERS',
-            rpcMethod: 'GetParameterValues',
-            status: 'pending',
-            parameters: { parameterNames: diagResultPaths },
-            payload: { parameterNames: diagResultPaths },
-            queuedAt: new Date(),
-            correlationId: `diag_fetch_${Date.now()}`,
-          }).catch(() => {});
+          await RouterDiagnostics.announced(device._id);
         }
 
         // Zero-Touch Auto-Provisioning is strictly disabled to protect existing live connections.
@@ -2075,24 +2110,27 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         });
         const initialWanProfiles: any[] = ((informData as any).wanProfiles && (informData as any).wanProfiles.length > 0)
           ? (informData as any).wanProfiles
-          : [{
+          : informData.pppoeUsername
+          ? [{
               name: 'WAN_PPPoE',
               connectionType: 'PPPoE',
               serviceType: 'INTERNET',
-              status: 'Connected',
-              vlanId: informData.vlanId || 100,
-              pppoeUsername: informData.pppoeUsername || '',
-            }];
+              // Until the router lists its connections, this is all we know. Nothing is assumed about the VLAN.
+              status: 'Connecting',
+              ...(informData.vlanId ? { vlanId: informData.vlanId, vlanEnabled: true } : {}),
+              pppoeUsername: informData.pppoeUsername,
+            }]
+          : [];
 
         const deviceData: any = {
           tenantId: tenant._id,
           deviceIdStr: `dev_${Date.now()}_${rawSerial.slice(-4)}`,
           serialNumber: rawSerial,
-          macAddress: informData.macAddress || `00:E0:${clientIp.split('.').map((p: string) => parseInt(p).toString(16).padStart(2, '0')).slice(-4).join(':')}`,
+          ...(informData.macAddress ? { macAddress: informData.macAddress } : {}),
           manufacturer: vendorName,
           modelName: model,
-          hardwareVersion: informData.hardwareVersion || 'V1.0',
-          softwareVersion: informData.softwareVersion || 'V1.0.0',
+          hardwareVersion: informData.hardwareVersion || '',
+          softwareVersion: informData.softwareVersion || '',
           protocol: 'TR-069',
           status: 'online',
           lastInform: new Date(),
@@ -2124,11 +2162,6 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
             ssid: informData.wifiSsid24 || '',
             password: informData.wifiPass24 || '',
             enabled: true,
-            channel: 6,
-            channelAuto: true,
-            bandwidthMhz: 20,
-            securityMode: 'WPA2-PSK',
-            txPowerPercent: 100,
           },
           ...(initialDualBand || informData.wifiSsid5g
             ? {
@@ -2136,11 +2169,6 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
                   ssid: informData.wifiSsid5g || '',
                   password: informData.wifiPass5g || '',
                   enabled: true,
-                  channel: 44,
-                  channelAuto: true,
-                  bandwidthMhz: 80,
-                  securityMode: 'WPA2-PSK',
-                  txPowerPercent: 100,
                 },
               }
             : {}),
@@ -2149,11 +2177,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
 
         if (initialClients.length > 0) {
           deviceData.connectedClients = initialClients;
-          deviceData.wifiClients24 = initialClients.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length;
-          deviceData.wifiClients5 = initialClients.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length;
-          deviceData.lanClients = initialClients.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length;
-          deviceData.totalClientsConnected = initialClients.length;
-          deviceData.lanHostCount = Math.max(informData.lanHostCount || 0, initialClients.length);
+          Object.assign(deviceData, clientCounts(initialClients));
         }
 
         if (rxPower !== undefined) deviceData.currentRxPowerDbm = rxPower;
@@ -2161,7 +2185,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         if (informData.opticalBiasCurrent !== undefined) deviceData.biasCurrentMa = informData.opticalBiasCurrent;
         if (informData.opticalVoltage !== undefined) deviceData.opticalVoltageV = informData.opticalVoltage;
         if (informData.temperatureC !== undefined) deviceData.temperatureC = informData.temperatureC;
-        if (informData.lanHostCount !== undefined) deviceData.lanHostCount = informData.lanHostCount;
+        if (informData.lanHostCount !== undefined && !initialClients.length) deviceData.lanHostCount = informData.lanHostCount;
 
         let newDevice: any;
         try {
@@ -2212,19 +2236,11 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
               ssid: informData.wifiSsid24 || '',
               password: informData.wifiPass24 || '',
               enabled: true,
-              channel: 6,
-              bandwidthMhz: 20,
-              securityMode: 'WPA2-PSK',
-              txPowerPercent: 100,
             },
             wifi5g: {
               ssid: informData.wifiSsid5g || '',
               password: informData.wifiPass5g || '',
               enabled: true,
-              channel: 44,
-              bandwidthMhz: 80,
-              securityMode: 'WPA2-PSK',
-              txPowerPercent: 100,
             },
             wan: {
               pppoeUsername: informData.pppoeUsername,
@@ -2371,21 +2387,14 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
         }).sort({ queuedAt: -1, createdAt: -1 });
 
         if (verifyingCmd && verifyingCmd.affectedParameterPaths && verifyingCmd.affectedParameterPaths.length > 0) {
-          const verifyPaths = verifyingCmd.affectedParameterPaths.filter((p: string) => !CwmpService.isWriteOnlySecretParam(p));
+          const verifyPaths = this.pathsToReadBack(verifyingCmd, dev);
           if (verifyPaths.length === 0) {
-            verifyingCmd.status = 'verified';
-            verifyingCmd.verifiedAt = new Date();
-            verifyingCmd.completedAt = new Date();
-            verifyingCmd.verificationResult = {
-              verified: true,
-              readBackValues: { writeOnlySecretApplied: true },
-              mismatches: [],
-            };
-            await verifyingCmd.save();
+            await this.finishChange(verifyingCmd, dev, evaluateChange(verifyingCmd.verificationTargetValues || {}, () => undefined, { askedDirectly: true })!);
           } else {
             verifyingCmd.status = 'verifying';
             await verifyingCmd.save();
             session.stage = 'VERIFICATION_GPV_SENT';
+            session.lastQueriedPaths = [...verifyPaths];
 
             console.log(`[CWMP_STRUCTURED_LOG] ${JSON.stringify({
               event: 'CWMP_DISPATCH_RECONNECT_VERIFICATION_GPV',
@@ -2402,7 +2411,7 @@ ${params.map(([name, value, type]) => `        <ParameterValueStruct>
 
             const stringElements = verifyPaths.map((p: string) => `        <string>${p}</string>`).join('\n');
             const verifyGpvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:GetParameterValues>
@@ -2419,23 +2428,39 @@ ${stringElements}
 
         // Reap abandoned commands stuck in 'sending'/'sent'/'verifying' beyond 15 minutes so they never strand forever
         const staleInFlightCutoff = new Date(Date.now() - 900_000);
-        await DeviceCommand.updateMany(
-          {
-            deviceId: dev._id,
-            status: { $in: ['sending', 'sent', 'verifying'] },
-            $or: [
-              { sentAt: { $lte: staleInFlightCutoff } },
-              { sentAt: { $exists: false }, queuedAt: { $lte: staleInFlightCutoff } },
-            ],
-          },
-          {
-            $set: {
-              status: 'expired',
-              errorMessage: 'EXPIRED: Command stayed in-flight (> 15 mins) without CPE completion.',
-              completedAt: new Date(),
-            },
-          }
-        ).catch(() => {});
+        const abandoned = await DeviceCommand.find({
+          deviceId: dev._id,
+          status: { $in: ['sending', 'sent'] },
+          $or: [
+            { sentAt: { $lte: staleInFlightCutoff } },
+            { sentAt: { $exists: false }, queuedAt: { $lte: staleInFlightCutoff } },
+          ],
+        }).catch(() => [] as any[]);
+        for (const old of abandoned || []) {
+          old.status = 'expired';
+          old.errorMessage = 'EXPIRED: The router did not answer this change within 15 minutes.';
+          old.completedAt = new Date();
+          await old.save();
+          await this.undoUnconfirmedChange(dev, old);
+        }
+
+        // A test the router was asked to run may be finished: read its result.
+        const diagnosticPath = await RouterDiagnostics.nextRead(dev._id);
+        if (diagnosticPath) {
+          session.stage = 'DIAGNOSTIC_RESULT_GPV_SENT';
+          session.lastQueriedPaths = [diagnosticPath];
+          return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID></soapenv:Header>
+  <soapenv:Body>
+    <cwmp:GetParameterValues>
+      <ParameterNames soapenv:arrayType="xsd:string[1]">
+        <string>${escapeXml(diagnosticPath)}</string>
+      </ParameterNames>
+    </cwmp:GetParameterValues>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+        }
 
         // Priority 1: High-priority configuration & diagnostic commands (SET_WIFI_CONFIG, SET_WAN_CONFIG, REBOOT_DEVICE, etc.)
         let pendingCmd = await DeviceCommand.findOne({
@@ -2484,6 +2509,7 @@ ${stringElements}
             pendingCmd.status = 'expired';
             pendingCmd.errorMessage = `EXPIRED: Command dropped because it remained uncollected for ${Math.round(cmdAgeSeconds)}s (> 15 mins).`;
             await pendingCmd.save();
+            await this.undoUnconfirmedChange(dev, pendingCmd);
             return null;
           }
 
@@ -2502,7 +2528,7 @@ ${stringElements}
             pendingCmd.sentAt = new Date();
             await pendingCmd.save();
             const rebootXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID></soapenv:Header>
   <soapenv:Body><cwmp:Reboot><CommandKey>${pendingCmd._id}</CommandKey></cwmp:Reboot></soapenv:Body>
 </soapenv:Envelope>`;
@@ -2525,7 +2551,7 @@ ${stringElements}
             pendingCmd.sentAt = new Date();
             await pendingCmd.save();
             const resetXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">5</cwmp:ID></soapenv:Header>
   <soapenv:Body><cwmp:FactoryReset/></soapenv:Body>
 </soapenv:Envelope>`;
@@ -2542,7 +2568,7 @@ ${stringElements}
             const pPath = (pendingCmd as any).parameters?.parameterPath || 'InternetGatewayDevice.WANDevice.1.';
             const nextLvl = (pendingCmd as any).parameters?.nextLevel !== undefined ? (pendingCmd as any).parameters.nextLevel : 0;
             const gpnXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header>
     <cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID>
   </soapenv:Header>
@@ -2614,81 +2640,51 @@ ${stringElements}
 
           const sessionNs = Tr069Spec.resolveCwmpNamespace(session.cwmpNamespace, session.cwmpNamespace);
 
+          // Read one part of the router again (phone settings, one internet connection) for its settings page
+          if (cmdAction === 'READ_ROUTER_SETTINGS') {
+            const wanted = String((pendingCmd as any).parameters?.path || '');
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            pendingCmd.cwmpRequestId = '4';
+            await pendingCmd.save();
+            session.stage = 'SETTINGS_READ_SENT';
+            session.lastQueriedPaths = [wanted];
+            return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${sessionNs}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID></soapenv:Header>
+  <soapenv:Body>
+    <cwmp:GetParameterValues>
+      <ParameterNames soapenv:arrayType="xsd:string[1]">
+        <string>${escapeXml(wanted)}</string>
+      </ParameterNames>
+    </cwmp:GetParameterValues>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+          }
+
           // Handle TR-069 On-Demand Diagnostics (Ping / TraceRoute / Speedtest / WiFi Survey)
           if (cmdAction === 'RUN_DIAGNOSTICS') {
+            const diagParams = (pendingCmd as any).parameters || {};
+            const diagType = normalizeRouterTest(diagParams.diagnosticType || diagParams.type);
+            const raw = (dev.rawParameters || {}) as Record<string, any>;
+            const root = diagType ? diagParams.useRoot || diagnosticRoot(diagType, Object.keys(raw)) : '';
+            const request = diagType ? buildDiagnosticRequest(diagType, root, diagParams, raw) : { error: 'Routers cannot run this kind of test.' };
+            if ('error' in request) {
+              pendingCmd.status = 'failed';
+              pendingCmd.errorMessage = request.error;
+              pendingCmd.completedAt = new Date();
+              await pendingCmd.save();
+              return null;
+            }
             pendingCmd.status = 'sending';
             pendingCmd.sentAt = new Date();
             pendingCmd.cwmpRequestId = '3';
+            pendingCmd.parameters = { ...diagParams, diagnosticType: diagType, diagnosticRoot: root };
+            pendingCmd.markModified?.('parameters');
             await pendingCmd.save();
-
-            const diagParams = (pendingCmd as any).parameters || {};
-            const diagType = String(diagParams.diagnosticType || diagParams.type || 'PING').toUpperCase();
-            const host = String(diagParams.host || diagParams.targetHost || '8.8.8.8');
-            const count = diagParams.count || 4;
-            const timeout = diagParams.timeout || 2000;
-
-            const isTr181 = session.modelName?.toUpperCase().includes('TR181') ||
-              (dev.rawParameters && Object.keys(dev.rawParameters).some(k => k.startsWith('Device.')));
-
-            const devRawList = Object.keys(dev.rawParameters || {});
-            let paramList: Array<[string, any, string]> = [];
-            if (diagType === 'WIFI_SURVEY' || diagType === 'NEIGHBOR_WIFI') {
-              const neighborRoot = devRawList.some((k) => k.includes('Device.WiFi.NeighboringWiFiDiagnostic'))
-                ? 'Device.WiFi.NeighboringWiFiDiagnostic.'
-                : devRawList.some((k) => k.includes('LANDevice.1.WiFi.NeighboringWiFiDiagnostic'))
-                ? 'InternetGatewayDevice.LANDevice.1.WiFi.NeighboringWiFiDiagnostic.'
-                : (isTr181 ? 'Device.WiFi.NeighboringWiFiDiagnostic.' : 'InternetGatewayDevice.LANDevice.1.WiFi.NeighboringWiFiDiagnostic.');
-              paramList = [[`${neighborRoot}DiagnosticsState`, 'Requested', 'xsd:string']];
-            } else if (diagType === 'SPEEDTEST') {
-              const dlRoot = isTr181 ? 'Device.IP.Diagnostics.DownloadDiagnostics.' : 'InternetGatewayDevice.DownloadDiagnostics.';
-              const testUrlBase = (process.env.ACS_FIRMWARE_BASE_URL || process.env.APP_URL || 'http://127.0.0.1:4000').replace(/\/$/, '');
-              const testUrl = (pendingCmd as any).parameters?.downloadUrl || `${testUrlBase}/api/speedtest/download?bytes=10485760`;
-              paramList = [
-                [`${dlRoot}DiagnosticsState`, 'Requested', 'xsd:string'],
-                [`${dlRoot}DownloadURL`, testUrl, 'xsd:string'],
-              ];
-            } else if (diagType === 'TRACEROUTE') {
-              const root = isTr181 ? 'Device.IP.Diagnostics.TraceRoute.' : 'InternetGatewayDevice.TraceRouteDiagnostics.';
-              paramList = [
-                [`${root}DiagnosticsState`, 'Requested', 'xsd:string'],
-                [`${root}Host`, host, 'xsd:string'],
-                [`${root}Timeout`, timeout, 'xsd:unsignedInt'],
-              ];
-            } else {
-              // PING
-              const root = isTr181 ? 'Device.IP.Diagnostics.IPPing.' : 'InternetGatewayDevice.IPPingDiagnostics.';
-              paramList = [
-                [`${root}DiagnosticsState`, 'Requested', 'xsd:string'],
-                [`${root}Host`, host, 'xsd:string'],
-                [`${root}NumberOfRepetitions`, count, 'xsd:unsignedInt'],
-                [`${root}Timeout`, timeout, 'xsd:unsignedInt'],
-              ];
-            }
-
-            const paramElements = paramList
-              .map(([p, v, t]) => `        <ParameterValueStruct>
-          <Name>${escapeXml(p)}</Name>
-          <Value xsi:type="${escapeXml(t)}">${escapeXml(String(v))}</Value>
-        </ParameterValueStruct>`)
-              .join('\n');
-
-            const spvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${sessionNs}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <soapenv:Header>
-    <cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID>
-  </soapenv:Header>
-  <soapenv:Body>
-    <cwmp:SetParameterValues>
-      <ParameterList soapenc:arrayType="cwmp:ParameterValueStruct[${paramList.length}]">
-${paramElements}
-      </ParameterList>
-      <ParameterKey>DIAG-${pendingCmd._id}</ParameterKey>
-    </cwmp:SetParameterValues>
-  </soapenv:Body>
-</soapenv:Envelope>`;
-
-            console.log(`[Native CWMP OUT] Dispatched TR-069 <cwmp:SetParameterValues> for ${diagType} Diagnostics on ${session.serialNumber} (Host: ${host})`);
-            return spvXml;
+            session.stage = 'DIAGNOSTIC_SENT';
+            console.log(`[Native CWMP OUT] Asked ${session.serialNumber} to run ${diagType}`);
+            return this.buildSetParameterValuesXml(request, `DIAG-${pendingCmd._id}`.slice(0, 32), sessionNs);
           }
 
           // TR-069 v1.0–v1.3 RPC Dispatchers (GetRPCMethods, ScheduleInform, GetQueuedTransfers, GetAllQueuedTransfers, ScheduleDownload, CancelTransfer, ChangeDUState, Upload, Attributes, Vouchers, Options)
@@ -2841,15 +2837,39 @@ ${paramElements}
             return Tr069Spec.buildSetVouchers(vouchers, '16', sessionNs);
           }
 
-          // Handle BLOCK_CLIENT / UNBLOCK_CLIENT commands safely if CPE has no writable TR-069 MAC ACL params
-          if (cmdAction === 'BLOCK_CLIENT' || cmdAction === 'UNBLOCK_CLIENT') {
+          // Left in the queue by an older version: sending it would shut out every device in the house
+          if (cmdAction === 'BLOCK_CLIENT' && (pendingCmd as any).parameters?.addRow) {
+            pendingCmd.status = 'sending';
+            pendingCmd.sentAt = new Date();
+            await pendingCmd.save();
+            session.stage = 'ROW_ADD_SENT';
+            return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${sessionNs}">
+  <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">18</cwmp:ID></soapenv:Header>
+  <soapenv:Body>
+    <cwmp:AddObject>
+      <ObjectName>${escapeXml((pendingCmd as any).parameters.addRow)}</ObjectName>
+      <ParameterKey>${pendingCmd._id}</ParameterKey>
+    </cwmp:AddObject>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+          }
+          if (cmdAction === 'BLOCK_CLIENT' && !(pendingCmd as any).parameters?.tr069ParamValues?.length) {
+            pendingCmd.status = 'failed';
+            pendingCmd.completedAt = new Date();
+            pendingCmd.errorMessage = BLOCK_NOT_POSSIBLE;
+            await pendingCmd.save();
+            pendingCmd = null;
+          }
+
+          if (pendingCmd && cmdAction === 'UNBLOCK_CLIENT') {
             const clientMac = String((pendingCmd as any).parameters?.mac || '').trim();
             const existingParamWrites = (pendingCmd as any).parameters?.tr069ParamValues;
             if (!Array.isArray(existingParamWrites) || existingParamWrites.length === 0) {
               if (clientMac && Array.isArray(dev.connectedClients)) {
                 const targetClient = dev.connectedClients.find((c: any) => (c.mac || '').toLowerCase() === clientMac.toLowerCase());
                 if (targetClient) {
-                  targetClient.isBlocked = cmdAction === 'BLOCK_CLIENT';
+                  targetClient.isBlocked = false;
                   dev.markModified('connectedClients');
                   await this.saveDeviceResilient(dev).catch(() => {});
                 }
@@ -2998,12 +3018,12 @@ ${stringElements}
             if (pendingCmd.parameters) {
               (pendingCmd.parameters as any).addObjectAttempted = true;
               (pendingCmd.parameters as any).targetObjectName = targetObjectName;
-              pendingCmd.markModified('parameters');
+              pendingCmd.markModified?.('parameters');
             }
             await pendingCmd.save();
 
             const addObjectXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:AddObject>
@@ -3053,44 +3073,36 @@ ${stringElements}
 
             // Validate against SupportedParameterCache (never block LinkConfig/VLAN writes unless full WAN tree proved absent)
             let validParams: Array<{ name: string; value: any; type: string }> = [];
+            const skipped: Array<{ path: string; reason: string }> = validation.omittedOptional.map((p) => ({
+              path: p.replace(/ \(read-only\)$/, ''),
+              reason: /read-only/.test(p) ? 'read-only on this router' : 'not available on this router',
+            }));
+            const skip = (path: string, reason: string) => {
+              skipped.push({ path, reason });
+              console.warn(`[CWMP ACS] Not sending '${path}': ${reason}.`);
+            };
             const rawKeys = Object.keys(dev.rawParameters || {});
             const hasDiscoveredWanTree = rawKeys.some((k) => /WANConnectionDevice\.\d+\.(?:X_CT[-_]COM_WAN(?:Epon|Gpon)?LinkConfig|WAN(?:PPP|IP)Connection\.\d+\.)/i.test(k));
 
             for (const [vName, vVal, vType] of validation.validParams) {
               let targetName = vName;
 
-              if (hasDiscoveredWanTree) {
-                if (targetName.includes('X_CT-COM_WANEponLinkConfig.Mode') && !rawKeys.some(k => k.includes('X_CT-COM_WANEponLinkConfig.Mode'))) {
-                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
-                  continue;
-                }
-                if (targetName.includes('X_CT-COM_WANEponLinkConfig') && !rawKeys.some(k => k.includes('X_CT-COM_WANEponLinkConfig'))) {
-                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
-                  continue;
-                }
-                if (targetName.includes('X_CT-COM_WANGponLinkConfig.Mode') && !rawKeys.some(k => k.includes('X_CT-COM_WANGponLinkConfig.Mode'))) {
-                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
-                  continue;
-                }
-                if (targetName.includes('X_CT-COM_WANGponLinkConfig') && !rawKeys.some(k => k.includes('X_CT-COM_WANGponLinkConfig'))) {
-                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
-                  continue;
-                }
-                if (targetName.endsWith('.VLANID') && !rawKeys.some(k => k.includes(targetName))) {
-                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' (not in device parameter tree) before SetParameterValues dispatch.`);
-                  continue;
-                }
+              // A VLAN setting is only left out when no connection on this router has ever shown it. A connection
+              // that was just created is not in the list yet, so its sibling connections are the evidence.
+              if (hasDiscoveredWanTree && isVlanParameter(targetName) && !isShapeKnown(rawKeys, targetName)) {
+                skip(targetName, 'this router does not have this VLAN setting');
+                continue;
               }
 
               // Suppress ConnectionType if targeted on WANPPPConnection (as it causes Fault 9003 on Genexis/Broadcom/CTC ONTs)
               if (/WANPPPConnection\.\d+\.ConnectionType$/i.test(targetName)) {
-                console.warn(`[CWMP ACS] 🛡️ Suppressed read-only parameter '${targetName}' before SetParameterValues dispatch.`);
+                skip(targetName, 'read-only on this connection type');
                 continue;
               }
 
               // Only suppress ServiceList on WANPPPConnection when not confirmed in CPE's rawParameters tree
               if (/WANPPPConnection\.\d+\..*ServiceList$/i.test(targetName) && !rawKeys.some(k => k.toLowerCase() === targetName.toLowerCase())) {
-                console.warn(`[CWMP ACS] 🛡️ Suppressed unconfirmed parameter '${targetName}' on WANPPPConnection before SetParameterValues dispatch.`);
+                skip(targetName, 'not available on this router');
                 continue;
               }
 
@@ -3105,14 +3117,16 @@ ${stringElements}
                 }
               }
 
-              const isCoreParam = /Username|Password|NATEnabled$/i.test(targetName);
-              if (!isCoreParam) {
+              // Only extras are ever left out because of an earlier refusal, and only for this same model.
+              if (isOptionalParameter(targetName) && !rawKeys.includes(targetName)) {
                 const cached = await SupportedParameterCache.findOne({
+                  vendor: session.vendor,
+                  modelName: session.modelName,
                   parameterPath: targetName,
-                  status: 'UNSUPPORTED'
+                  status: 'UNSUPPORTED',
                 });
                 if (cached) {
-                  console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${targetName}' before SetParameterValues dispatch.`);
+                  skip(targetName, 'this model refused it before');
                   continue;
                 }
               }
@@ -3186,7 +3200,7 @@ ${stringElements}
               if (pendingCmd.parameters) {
                 (pendingCmd.parameters as any).addObjectAttempted = true;
                 (pendingCmd.parameters as any).targetObjectName = targetObjectName;
-                pendingCmd.markModified('parameters');
+                pendingCmd.markModified?.('parameters');
                 await pendingCmd.save();
               }
               const addObjectXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -3243,22 +3257,20 @@ Session ID: ${session.sessionId}
 RPC sent: SetParameterValues
             `);
 
-            const spvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${sessionNs}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
-  <soapenv:Body>
-    <cwmp:SetParameterValues>
-      <ParameterList soapenv:arrayType="cwmp:ParameterValueStruct[${validParams.length}]">
-${validParams.map((p: any) => `        <ParameterValueStruct>
-          <Name>${escapeXml(p.name)}</Name>
-          <Value xsi:type="${p.type}">${escapeXml(p.value)}</Value>
-        </ParameterValueStruct>`).join('\n')}
-      </ParameterList>
-      <ParameterKey>${pendingCmd._id}</ParameterKey>
-    </cwmp:SetParameterValues>
-  </soapenv:Body>
-</soapenv:Envelope>`;
+            const spvXml = this.buildSetParameterValuesXml(validParams, String(pendingCmd._id), sessionNs);
             session.stage = 'SPV_SENT';
+            const wantedProfile = (pendingCmd.parameters as any)?.profile;
+            const wantedVlan = wantedProfile && wantedProfile.vlanMode !== 'UNTAG' && wantedProfile.vlanMode !== 'TRANSPARENT' && wantedProfile.vlanEnabled !== false
+              ? Number(wantedProfile.vlanId)
+              : 0;
+            const vlanNotSent = wantedVlan > 0 && !validParams.some((p) => isVlanParameter(p.name));
+            pendingCmd.parameters = {
+              ...(pendingCmd.parameters as any),
+              sentParameters: validParams,
+              skippedParameters: skipped,
+              ...(vlanNotSent ? { vlanNotSent: wantedVlan } : {}),
+            };
+            pendingCmd.markModified?.('parameters');
             const selectedDataModel = validParams.some((p: any) => p.name.startsWith('Device.')) ? 'TR-181' : 'TR-098';
             pendingCmd.cwmpRequestId = '3';
             pendingCmd.dataModel = selectedDataModel;
@@ -3300,9 +3312,9 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
       if (!hasCompletedDiscovery && session.stage !== 'GPN_SENT' && (Date.now() - lastGpnTs) >= 120_000) {
         session.stage = 'GPN_SENT';
         this.recentGpnAt.set(session.serialNumber, Date.now());
-        const rootPath = session.vendor === 'TR181_STANDARD' ? 'Device.' : 'InternetGatewayDevice.';
+        const rootPath = this.treeRootOf(session, dev);
         const gpnXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:GetParameterNames>
@@ -3813,7 +3825,7 @@ ${stringElements}
               $set: {
                 status: 'success',
                 completedAt: new Date(),
-                result: `Discovered ${names.length} parameter paths from CPE.`,
+                diagnosticResult: { names: names.slice(0, 500), total: names.length },
               },
             }
           );
@@ -4030,7 +4042,7 @@ ${stringElements}
 
       // Trigger immediate GPV discovery to refresh device rawParameters and purge deleted slot
       const gpvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">6</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:GetParameterValues>
@@ -4059,6 +4071,13 @@ ${stringElements}
         timestamp: new Date(),
       }).catch(() => {});
 
+      if (session?.stage === 'ROW_ADD_SENT') {
+        const instance = xml.match(/<InstanceNumber>\s*(\d+)\s*<\/InstanceNumber>/i)?.[1];
+        if (instance) await ClientBlock.rowAdded(device, instance);
+        else await ClientBlock.rowRefused(device, 9002);
+        session.stage = 'INFORM_ACKED';
+        return this.checkPendingRpcOrPoll(clientIp, session.sessionId, undefined, undefined, connectionKey);
+      }
       // Locate the in-flight command that triggered AddObject
       const pendingCmd = await DeviceCommand.findOne({ 
         deviceId: device._id, 
@@ -4105,11 +4124,11 @@ ${stringElements}
           console.log(`[Native CWMP IN] Step 1 AddObject allocated slot ${instanceNum}. Now dispatching Step 2 AddObject for ${nextTargetObjectName} on ${device.serialNumber}`);
           (pendingCmd.parameters as any).targetObjectName = nextTargetObjectName;
           (pendingCmd.parameters as any).allocatedSlot = instanceNum;
-          pendingCmd.markModified('parameters');
+          pendingCmd.markModified?.('parameters');
           await pendingCmd.save();
 
           const addConnObjectXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:AddObject>
@@ -4162,7 +4181,7 @@ ${stringElements}
           targetProfile = profile || {
             name: profileName || 'WAN Connection',
             connectionType: isPpp ? 'PPPoE' : 'IP_Routed',
-            vlanId: profileVlan || 100,
+            ...(profileVlan ? { vlanId: Number(profileVlan), vlanEnabled: true } : { vlanEnabled: false }),
             enableWan: true,
           };
           device.wanProfiles = device.wanProfiles || [];
@@ -4262,7 +4281,7 @@ ${stringElements}
 
         for (const vp of vlanParams) {
           // Suppress candidate .VLANID if not in rawKeys to avoid Fault 9005
-          if (rawKeys.length > 0 && vp.name.endsWith('.VLANID') && !rawKeys.some(k => k.includes(vp.name))) {
+          if (rawKeys.length > 0 && vp.name.endsWith('.VLANID') && !isShapeKnown(rawKeys, vp.name)) {
             console.warn(`[CWMP ACS] 🛡️ Suppressed unsupported parameter '${vp.name}' (not in device tree) after AddObject.`);
             continue;
           }
@@ -4318,7 +4337,12 @@ ${orderedParams.map((p: any) => `        <ParameterValueStruct>
         }, {});
         if (pendingCmd.parameters) {
           (pendingCmd.parameters as any).resolvedCpePath = resolvedCpePath;
-          pendingCmd.markModified('parameters');
+          (pendingCmd.parameters as any).sentParameters = orderedParams;
+          const newVlan = targetProfile.vlanEnabled !== false && targetProfile.vlanMode !== 'UNTAG' ? Number(targetProfile.vlanId) : 0;
+          if (newVlan > 0 && !orderedParams.some((p) => isVlanParameter(p.name))) {
+            (pendingCmd.parameters as any).vlanNotSent = newVlan;
+          }
+          pendingCmd.markModified?.('parameters');
         }
         await pendingCmd.save();
 
@@ -4406,94 +4430,56 @@ ${orderedParams.map((p: any) => `        <ParameterValueStruct>
         'GET_PARAMETERS',
         'SUMMON_LIVE_POLL',
         'REFRESH_TELEMETRY',
+        'READ_ROUTER_SETTINGS',
       ];
-      await DeviceCommand.updateMany(
-        {
-          deviceId: device._id,
-          action: { $nin: spvExcludedActions },
-          status: { $in: ['sent', 'sending'] },
-          $or: [
-            { cwmpRequestId: cwmpId },
-            { cwmpRequestId: { $in: [null, ''] } },
-            { cwmpRequestId: { $exists: false } },
-          ],
-        },
-        { $set: { status: spvStatus === 1 ? 'applied_pending_verification' : 'success', completedAt: new Date() } }
-      );
-
-      // Reconcile WAN profiles: mark any in-flight provisioning profiles as Connected
-      if (Array.isArray(device.wanProfiles)) {
-        let updatedWan = false;
-        for (const wp of device.wanProfiles) {
-          if (wp.status === 'Provisioning' || (wp as any).status === 'Connecting') {
-            wp.status = 'Connected';
-            delete (wp as any).lastError;
-            updatedWan = true;
-          }
-        }
-        if (updatedWan) {
-          device.markModified('wanProfiles');
-          await this.saveDeviceResilient(device);
-        }
-      }
-
-      const recentCutoff = new Date(Date.now() - 120_000);
-      const inFlightCommands = await DeviceCommand.find({
+      // Only the one change that was sent gets this answer. Changes still waiting in the queue are not touched.
+      const answered = await DeviceCommand.findOne({
         deviceId: device._id,
+        action: { $nin: spvExcludedActions },
+        status: { $in: ['sent', 'sending'] },
         $or: [
-          { cwmpRequestId: cwmpId, status: { $in: ['sent', 'sending', 'applied_pending_verification', 'applied', 'success'] } },
-          { queuedAt: { $gte: recentCutoff }, status: { $in: ['sent', 'sending', 'applied_pending_verification', 'applied', 'success'] } },
+          { cwmpRequestId: cwmpId },
+          { cwmpRequestId: { $in: [null, ''] } },
+          { cwmpRequestId: { $exists: false } },
         ],
-        action: { $nin: spvExcludedActions.concat(['CUSTOM_RPC']) },
-      });
+      }).sort({ sentAt: -1, queuedAt: -1 });
+      if (!answered) return null;
 
-      for (const cmd of inFlightCommands) {
-        cmd.cwmpRequestId = cwmpId;
-        cmd.cwmpResponseStatus = spvStatus;
-        cmd.cwmpResponseTimestamp = new Date();
-        cmd.completedAt = new Date();
-        await cmd.save();
-
-        console.log(`[CWMP_STRUCTURED_LOG] ${JSON.stringify({
-          event: 'CWMP_SPV_RESPONSE_SUCCESS',
-          taskId: cmd._id.toString(),
-          deviceId: device._id.toString(),
-          serialNumber: device.serialNumber,
-          dataModel: cmd.dataModel,
-          parameterPaths: cmd.affectedParameterPaths,
-          rpcMethod: 'SetParameterValuesResponse',
-          cwmpRequestId: cwmpId,
-          spvResponseStatus: spvStatus,
-          retryNumber: cmd.retryCount || 0,
-          taskStatus: cmd.status,
-        })}`);
+      answered.cwmpRequestId = cwmpId;
+      answered.cwmpResponseStatus = spvStatus;
+      answered.cwmpResponseTimestamp = new Date();
+      if (answered.action === 'RUN_DIAGNOSTICS') {
+        await RouterDiagnostics.accepted(answered, device.serialNumber);
+        if (session) session.stage = 'COMPLETED';
+        return null;
       }
+      answered.status = 'applied_pending_verification';
+      if (spvStatus === 1) answered.errorMessage = 'The router saved this change and will use it after a restart.';
+      await answered.save();
+      console.log(`[CWMP_STRUCTURED_LOG] ${JSON.stringify({
+        event: 'CWMP_SPV_RESPONSE_SUCCESS',
+        taskId: answered._id.toString(),
+        deviceId: device._id.toString(),
+        serialNumber: device.serialNumber,
+        parameterPaths: answered.affectedParameterPaths,
+        cwmpRequestId: cwmpId,
+        spvResponseStatus: spvStatus,
+        taskStatus: answered.status,
+      })}`);
+      // Status 1 means "saved, not in use yet": reading now would show the old value.
+      if (spvStatus === 1) return null;
 
-      if (device.pendingConfig) {
-        device.pendingConfig.status = 'APPLIED';
-        device.pendingConfig.appliedAt = new Date();
-      }
-      await this.saveDeviceResilient(device);
-
-      // Check if this was a WAN connection command -> Dispatch SetParameterAttributes (SPA) for Notification
-      const wanCmd = inFlightCommands.find((c: any) =>
-        c.action === 'SET_WAN_CONFIG' ||
-        (Array.isArray(c.affectedParameterPaths) && c.affectedParameterPaths.some((p: string) => p.includes('WANConnectionDevice.')))
-      );
-
-      if (wanCmd && session) {
-        const storedPath = (wanCmd.parameters as any)?.resolvedCpePath ||
-          (wanCmd.affectedParameterPaths && wanCmd.affectedParameterPaths[0] ?
-            wanCmd.affectedParameterPaths[0].substring(0, wanCmd.affectedParameterPaths[0].lastIndexOf('.') + 1) : '');
-
-        const targetBasePath = storedPath || 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.';
-        const notifyParams = [
-          `${targetBasePath}ConnectionStatus`,
-          `${targetBasePath}ExternalIPAddress`,
-        ];
-
+      // Ask the router to report this connection's status and IP by itself from now on.
+      const wanBase =
+        answered.action === 'SET_WAN_CONFIG'
+          ? (answered.affectedParameterPaths || [])
+              .map((p: string) => p.match(/^(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.WAN(?:PPP|IP)Connection\.\d+\.)/i)?.[1])
+              .find(Boolean)
+          : undefined;
+      if (wanBase && session) {
+        const notifyParams = [`${wanBase}ConnectionStatus`, `${wanBase}ExternalIPAddress`];
         const spaXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">5</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:SetParameterAttributes>
@@ -4508,7 +4494,6 @@ ${notifyParams.map((p) => `        <SetParameterAttributesStruct>
     </cwmp:SetParameterAttributes>
   </soapenv:Body>
 </soapenv:Envelope>`;
-
         session.stage = 'SPA_SENT';
         CwmpSessionLog.create({
           tenantId: tenant?._id,
@@ -4522,62 +4507,10 @@ ${notifyParams.map((p) => `        <SetParameterAttributesStruct>
           rawXml: spaXml,
           timestamp: new Date(),
         }).catch(() => {});
-
-        console.log(`[Native CWMP OUT] Dispatched SetParameterAttributes for Notify on ${device.serialNumber} (CWMP ID: 5)`);
         return spaXml;
       }
 
-      // Check if we can immediately dispatch verification GPV within current session
-      const pathsToVerify: string[] = [];
-      for (const cmd of inFlightCommands) {
-        if (Array.isArray(cmd.affectedParameterPaths)) {
-          for (const p of cmd.affectedParameterPaths) {
-            if (!CwmpService.isWriteOnlySecretParam(p) && !pathsToVerify.includes(p)) {
-              pathsToVerify.push(p);
-            }
-          }
-        }
-      }
-
-      if (pathsToVerify.length === 0 && inFlightCommands.length > 0) {
-        for (const cmd of inFlightCommands) {
-          if (Array.isArray(cmd.affectedParameterPaths) && cmd.affectedParameterPaths.length > 0) {
-            cmd.status = 'verified';
-            cmd.verifiedAt = new Date();
-            cmd.completedAt = new Date();
-            cmd.verificationResult = { verified: true, readBackValues: { writeOnlySecretApplied: true }, mismatches: [] };
-            await cmd.save();
-          }
-        }
-      }
-
-      if (pathsToVerify.length > 0 && session) {
-        session.stage = 'VERIFICATION_GPV_SENT';
-        session.lastQueriedPaths = [...pathsToVerify];
-        for (const cmd of inFlightCommands) {
-          cmd.status = 'verifying';
-          await cmd.save();
-        }
-
-        const stringElements = pathsToVerify.map((p) => `        <string>${p}</string>`).join('\n');
-        const verifyGpvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
-  <soapenv:Header>
-    <cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID>
-  </soapenv:Header>
-  <soapenv:Body>
-    <cwmp:GetParameterValues>
-      <ParameterNames soapenv:arrayType="xsd:string[${pathsToVerify.length}]">
-${stringElements}
-      </ParameterNames>
-    </cwmp:GetParameterValues>
-  </soapenv:Body>
-</soapenv:Envelope>`;
-        console.log(`[Native CWMP OUT] Dispatched Immediate Verification GPV for ${device.serialNumber} (${pathsToVerify.length} params)`);
-        return verifyGpvXml;
-      }
-
-      return null;
+      return this.readBackChange(device, session, answered);
     }
 
     // 3. Handle SetParameterAttributesResponse from CPE
@@ -4596,72 +4529,7 @@ ${stringElements}
         timestamp: new Date(),
       }).catch(() => {});
 
-      await DeviceCommand.updateMany(
-        { deviceId: device._id, status: { $in: ['sent', 'sending', 'queued', 'pending', 'applied_pending_verification'] } },
-        { $set: { status: 'success', completedAt: new Date() } }
-      );
-
-      const recentCutoffSpa = new Date(Date.now() - 120_000);
-      const inFlightCommands = await DeviceCommand.find({
-        deviceId: device._id,
-        queuedAt: { $gte: recentCutoffSpa },
-        status: { $in: ['sent', 'sending', 'applied_pending_verification', 'applied', 'success'] },
-        action: { $nin: ['SUMMON_LIVE_POLL', 'GET_PARAMETERS', 'REFRESH_TELEMETRY', 'GetParameterNames', 'GetParameterValues', 'CUSTOM_RPC'] },
-      });
-
-      const pathsToVerify: string[] = [];
-      for (const cmd of inFlightCommands) {
-        if (Array.isArray(cmd.affectedParameterPaths)) {
-          for (const p of cmd.affectedParameterPaths) {
-            if (!CwmpService.isWriteOnlySecretParam(p) && !pathsToVerify.includes(p)) {
-              pathsToVerify.push(p);
-            }
-          }
-        }
-      }
-
-      if (pathsToVerify.length === 0 && inFlightCommands.length > 0) {
-        for (const cmd of inFlightCommands) {
-          if (Array.isArray(cmd.affectedParameterPaths) && cmd.affectedParameterPaths.length > 0) {
-            cmd.status = 'verified';
-            cmd.verifiedAt = new Date();
-            cmd.completedAt = new Date();
-            cmd.verificationResult = { verified: true, readBackValues: { writeOnlySecretApplied: true }, mismatches: [] };
-            await cmd.save();
-          }
-        }
-      }
-
-      if (pathsToVerify.length > 0 && session) {
-        session.stage = 'VERIFICATION_GPV_SENT';
-        session.lastQueriedPaths = [...pathsToVerify];
-        for (const cmd of inFlightCommands) {
-          cmd.status = 'verifying';
-          await cmd.save();
-        }
-
-        const stringElements = pathsToVerify.map((p) => `        <string>${p}</string>`).join('\n');
-        const verifyGpvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
-  <soapenv:Header>
-    <cwmp:ID soapenv:mustUnderstand="1">4</cwmp:ID>
-  </soapenv:Header>
-  <soapenv:Body>
-    <cwmp:GetParameterValues>
-      <ParameterNames soapenv:arrayType="xsd:string[${pathsToVerify.length}]">
-${stringElements}
-      </ParameterNames>
-    </cwmp:GetParameterValues>
-  </soapenv:Body>
-</soapenv:Envelope>`;
-        console.log(`[Native CWMP OUT] Dispatched Post-SPA Verification GPV for ${device.serialNumber} (${pathsToVerify.length} params)`);
-        return verifyGpvXml;
-      }
-
-      if (session) {
-        session.stage = 'COMPLETED';
-      }
-      return null;
+      return this.readBackLatestChange(device, session);
     }
 
     // 4. Handle RebootResponse / FactoryResetResponse from CPE
@@ -4791,7 +4659,7 @@ ${stringElements}
         const pName = m[1].trim();
         const isWritable = m[2].trim() === '1' || m[2].trim() === 'true';
         SupportedParameterCache.findOneAndUpdate(
-          { vendor: session?.vendor || 'GENEXIS', modelName: session?.modelName || 'Platinum-4410', parameterPath: pName },
+          { vendor: session?.vendor || 'UNKNOWN', modelName: session?.modelName || device.modelName, parameterPath: pName },
           { $set: { status: 'SUPPORTED', writable: isWritable, lastSeenAt: new Date() } },
           { upsert: true }
         ).catch(() => {});
@@ -4834,10 +4702,9 @@ ${stringElements}
         for (const item of spvFaultList) {
           const itemMeta = Tr069Spec.describeFault(item.faultCode);
           summaries.push(`Fault ${item.faultCode} (${itemMeta.description}): ${item.faultString} [${item.parameterName}]`);
-          const isCoreParam = /Username|Password|NATEnabled$/i.test(item.parameterName);
-          if (!isCoreParam) {
+          if (session?.stage === 'SPV_SENT' && this.isPermanentRefusal(item.faultCode) && isOptionalParameter(item.parameterName)) {
             SupportedParameterCache.findOneAndUpdate(
-              { vendor: session?.vendor || 'GENEXIS', modelName: session?.modelName || 'Platinum-4410', parameterPath: item.parameterName },
+              { vendor: session?.vendor || 'UNKNOWN', modelName: session?.modelName || device.modelName, parameterPath: item.parameterName },
               { $set: { status: 'UNSUPPORTED', writable: false, lastSeenAt: new Date() } },
               { upsert: true }
             ).catch(() => {});
@@ -4847,14 +4714,36 @@ ${stringElements}
         console.warn(`[CWMP ACS] 🛑 Extracted ${spvFaultList.length} SetParameterValuesFault(s): ${detailedErrorMsg}`);
       }
       let extractedFaultParam = '';
+      if (session?.stage === 'SETTINGS_READ_SENT') {
+        await DeviceCommand.updateMany(
+          { deviceId: device._id, action: 'READ_ROUTER_SETTINGS', status: 'sending' },
+          { $set: { status: 'failed', completedAt: new Date(), faultCode: Number(fault.faultCode) || undefined, errorMessage: detailedErrorMsg } }
+        );
+        session.stage = 'COMPLETED';
+        return null;
+      }
+      if (session?.stage === 'ROW_ADD_SENT') {
+        await ClientBlock.rowRefused(device, fault.faultCode);
+        session.stage = 'COMPLETED';
+        return null;
+      }
+      if (session?.stage === 'DIAGNOSTIC_SENT') {
+        await RouterDiagnostics.refused(device, fault.faultCode, detailedErrorMsg);
+        session.stage = 'COMPLETED';
+        return null;
+      }
+      if (session?.stage === 'DIAGNOSTIC_RESULT_GPV_SENT') {
+        await RouterDiagnostics.resultRefused(device._id, detailedErrorMsg);
+        session.stage = 'COMPLETED';
+        return null;
+      }
       const failedParamMatch = xml.match(/<ParameterName>([^<]+)<\/ParameterName>/i);
       if (failedParamMatch && failedParamMatch[1]) {
         extractedFaultParam = failedParamMatch[1].trim();
         detailedErrorMsg = `Fault ${fault.faultCode}: ${fault.faultString} (Parameter: ${extractedFaultParam})`;
-        const isCore = /Username|Password|NATEnabled|Enable|ConnectionType|WANPPPConnection|WANIPConnection/i.test(extractedFaultParam);
-        if (!isCore) {
+        if (spvFaultList.length === 0 && session?.stage === 'SPV_SENT' && this.isPermanentRefusal(fault.faultCode) && isOptionalParameter(extractedFaultParam)) {
           SupportedParameterCache.findOneAndUpdate(
-            { vendor: session?.vendor || 'GENEXIS', modelName: session?.modelName || 'Platinum-4410', parameterPath: extractedFaultParam },
+            { vendor: session?.vendor || 'UNKNOWN', modelName: session?.modelName || device.modelName, parameterPath: extractedFaultParam },
             { $set: { status: 'UNSUPPORTED', writable: false, lastSeenAt: new Date() } },
             { upsert: true }
           ).catch(() => {});
@@ -4869,6 +4758,34 @@ Fault String: ${fault.faultString}
 Detailed: ${detailedErrorMsg}
 Timestamp: ${new Date().toISOString()}
       `);
+
+      // The change itself was accepted; only the extra request after it was refused. Go on and check the change.
+      if (session?.stage === 'SPA_SENT') return this.readBackLatestChange(device, session);
+      if (session?.stage === 'VERIFICATION_GPV_SENT') {
+        const checking = await DeviceCommand.findOne({ deviceId: device._id, status: 'verifying' }).sort({ sentAt: -1 });
+        if (checking) {
+          await this.finishChange(checking, device, {
+            status: 'success',
+            readBackValues: {},
+            mismatches: [],
+            message: 'The router accepted the change but does not allow reading it back.',
+          });
+        }
+        session.stage = 'COMPLETED';
+        return null;
+      }
+
+      // The router does not have a setting someone asked for by name: tell them, and do not ask again
+      const askedCmd = await DeviceCommand.findOne({ deviceId: device._id, action: 'GetParameterValues', status: { $in: ['sent', 'sending'] } }).sort({ sentAt: -1 });
+      const askedNames: string[] = (askedCmd?.parameters as any)?.parameterNames || [];
+      if (askedCmd && askedNames.length && askedNames.join() === (session?.lastQueriedPaths || []).join()) {
+        askedCmd.status = 'failed';
+        askedCmd.completedAt = new Date();
+        askedCmd.faultCode = Number(fault.faultCode) || undefined;
+        askedCmd.errorMessage = 'This router does not have that setting.';
+        await askedCmd.save();
+        return null;
+      }
 
       // If AddObject was rejected with Fault 9003 (firmware doesn't support dynamic WAN object creation)
       // → Flag device as addObjectNotSupported and transition to Poll-Then-Provision mode
@@ -4913,49 +4830,17 @@ Timestamp: ${new Date().toISOString()}
           return null;
         }
 
-        // Non-9003 AddObject fault → fallback to SPV on intended slot
-        session.stage = 'SPV_SENT';
+        // The router refused to create the connection. Writing to some other connection instead would change the wrong one.
         if (pendingCmd) {
-          let rawParams = (pendingCmd as any).parameters?.tr069ParamValues || (pendingCmd as any).payload?.parameterValues;
-          if (Array.isArray(rawParams) && rawParams.length > 0) {
-            const validParams = rawParams.map(([name, value, type]) => {
-              // Never fallback PPPoE parameters to Slot 1 (Management TR069)
-              const adjustedName = (name.includes('WANPPPConnection') && name.includes('WANConnectionDevice.1.'))
-                ? name.replace('WANConnectionDevice.1.', 'WANConnectionDevice.2.')
-                : name;
-              return {
-                name: adjustedName,
-                value,
-                type: type || 'xsd:string',
-              };
-            });
-
-            const spvXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">3</cwmp:ID></soapenv:Header>
-  <soapenv:Body>
-    <cwmp:SetParameterValues>
-      <ParameterList soapenv:arrayType="cwmp:ParameterValueStruct[${validParams.length}]">
-${validParams.map((p: any) => `        <ParameterValueStruct>
-          <Name>${escapeXml(p.name)}</Name>
-          <Value xsi:type="${p.type}">${escapeXml(p.value)}</Value>
-        </ParameterValueStruct>`).join('\n')}
-      </ParameterList>
-      <ParameterKey>${pendingCmd._id}</ParameterKey>
-    </cwmp:SetParameterValues>
-  </soapenv:Body>
-</soapenv:Envelope>`;
-            pendingCmd.cwmpRequestId = '3';
-            pendingCmd.status = 'sending';
-            pendingCmd.affectedParameterPaths = validParams.map((p: any) => p.name);
-            pendingCmd.verificationTargetValues = validParams.reduce((acc: any, p: any) => {
-              acc[p.name] = p.value;
-              return acc;
-            }, {});
-            await pendingCmd.save();
-            return spvXml;
-          }
+          pendingCmd.status = 'failed';
+          pendingCmd.faultCode = Number(fault.faultCode) || undefined;
+          pendingCmd.faultString = fault.faultString;
+          pendingCmd.errorMessage = `The router refused to create a new WAN connection. ${detailedErrorMsg}`;
+          pendingCmd.completedAt = new Date();
+          await pendingCmd.save();
+          await this.undoUnconfirmedChange(device, pendingCmd);
         }
+        session.stage = 'COMPLETED';
         return null;
       }
 
@@ -4992,14 +4877,27 @@ ${validParams.map((p: any) => `        <ParameterValueStruct>
         console.warn(
           `[CWMP ACS] Baseline GPV batch (ID: ${incomingCwmpId}) rejected with Fault ${fault.faultCode} on ${session?.serialNumber || device.serialNumber} (${session?.modelName || device.modelName}). Dispatching GPN discovery fallback.`
         );
-        if (session) session.stage = 'GPN_SENT';
+        // The list of names itself was refused: try the other family of names once, then leave the router alone.
+        // Asking for the same thing again would go on for as long as the router answers.
+        const listRefused = session?.stage === 'GPN_SENT';
+        if (listRefused && session?.otherRootTried) {
+          session.stage = 'COMPLETED';
+          device.lastParameterSyncStatus = `FAULT_${fault.faultCode}`;
+          await this.saveDeviceResilient(device);
+          await this.clearConnectionSession(connectionKey).catch(() => {});
+          return null;
+        }
+        if (session) {
+          session.stage = 'GPN_SENT';
+          if (listRefused) session.otherRootTried = true;
+        }
         device.lastParameterSyncStatus = `FAULT_${fault.faultCode}_DISCOVERY_FALLBACK`;
         await this.saveDeviceResilient(device);
 
-        const isTr181 = session?.vendor === 'TR181_STANDARD';
-        const gpnRoot = isTr181 ? 'Device.' : 'InternetGatewayDevice.';
+        const usual = this.treeRootOf(session, device);
+        const gpnRoot = !listRefused ? usual : usual === 'Device.' ? 'InternetGatewayDevice.' : 'Device.';
         const gpnXml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header><cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID></soapenv:Header>
   <soapenv:Body>
     <cwmp:GetParameterNames>
@@ -5113,6 +5011,32 @@ ${fallbackParams.map((p) => `        <ParameterValueStruct>
           taskStatus: 'failed',
         })}`);
 
+        // One refused extra (for example MTU or DNS) makes the router reject the whole change, PPPoE and VLAN included.
+        // Leave out just the refused extras and send the rest again.
+        if (session?.stage === 'SPV_SENT') {
+          const refused = new Set(
+            [...spvFaultList.map((f: any) => String(f.parameterName || '').trim()), extractedFaultParam].filter(Boolean)
+          );
+          const sentCmd = await DeviceCommand.findOne({ deviceId: device._id, status: { $in: ['sent', 'sending'] } }).sort({ sentAt: -1 });
+          const sent: any[] = (sentCmd?.parameters as any)?.sentParameters || [];
+          const rest = sent.filter((p) => !refused.has(p.name));
+          if (sentCmd && refused.size > 0 && rest.length > 0 && rest.length < sent.length && [...refused].every((p) => isOptionalParameter(p))) {
+            const skippedBefore = (sentCmd.parameters as any)?.skippedParameters || [];
+            sentCmd.parameters = {
+              ...(sentCmd.parameters as any),
+              sentParameters: rest,
+              skippedParameters: [...skippedBefore, ...[...refused].map((path) => ({ path, reason: 'the router refused it' }))],
+            };
+            sentCmd.markModified('parameters');
+            sentCmd.affectedParameterPaths = rest.map((p) => p.name);
+            sentCmd.verificationTargetValues = Object.fromEntries(rest.map((p) => [p.name, p.value]));
+            sentCmd.sentAt = new Date();
+            await sentCmd.save();
+            console.warn(`[CWMP ACS] ${device.serialNumber} refused ${[...refused].join(', ')}; sending the remaining ${rest.length} settings.`);
+            return this.buildSetParameterValuesXml(rest, String(sentCmd._id), Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace));
+          }
+        }
+
         const isFault9005 = String(fault.faultCode) === '9005' || /9005/i.test(xml);
         const resolvedFaultCode = isFault9005 ? 9005 : Number(fault.faultCode || 9002);
         const cmdUpdatePayload: any = {
@@ -5129,11 +5053,13 @@ ${fallbackParams.map((p) => `        <ParameterValueStruct>
           cmdUpdatePayload.retryable = false;
         }
 
+        const refusedCmd = await DeviceCommand.findOne({ deviceId: device._id, status: { $in: ['sent', 'sending'] } }).sort({ sentAt: -1 });
         await DeviceCommand.updateMany(
           { deviceId: device._id, status: { $in: ['sent', 'sending'] } },
           { $set: cmdUpdatePayload }
         );
-        if (device.pendingConfig && device.pendingConfig.status === 'APPLYING') {
+        if (refusedCmd) await this.undoUnconfirmedChange(device, refusedCmd);
+        if (device.pendingConfig && ['APPLYING', 'PENDING_PUSH'].includes(device.pendingConfig.status as string)) {
           device.pendingConfig.status = 'FAILED';
           device.pendingConfig.failedAt = new Date();
           device.pendingConfig.errorMessage = detailedErrorMsg;
@@ -5206,7 +5132,7 @@ ${fallbackParams.map((p) => `        <ParameterValueStruct>
           const stringElements = remainingNonOptical.map((p) => `        <string>${p}</string>`).join('\n');
           console.log(`[CWMP ACS -> CPE] Dispatching non-optical fallback GPV (${remainingNonOptical.length} params) for ${session.serialNumber}`);
           return `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header>
     <cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID>
   </soapenv:Header>
@@ -5232,7 +5158,7 @@ ${stringElements}
         const hostsOnlyElements = hostsOnlyPaths.map((p) => `        <string>${p}</string>`).join('\n');
         console.log(`[CWMP ACS -> CPE] Subtree GPV Fault ${fault.faultCode} on ${session.serialNumber}; retrying minimal Hosts subtree GPV.`);
         return `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="${Tr069Spec.resolveCwmpNamespace(session?.cwmpNamespace)}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <soapenv:Header>
     <cwmp:ID soapenv:mustUnderstand="1">2</cwmp:ID>
   </soapenv:Header>
@@ -5354,7 +5280,6 @@ ${hostsOnlyElements}
     let pppoePass = '';
     let pppStatus = '';
     let pppIp = '';
-    let rawVlan = '';
     let bestPppScore = -1;
 
     for (const [k, v] of pMap.entries()) {
@@ -5379,18 +5304,6 @@ ${hostsOnlyElements}
           pppoePass = this.pickNonMaskedSecret(pMap, [`${prefix}.Password`, `${prefix}.X_CT-COM_Password`, `${prefix}.X_HW_Password`]) || '';
           pppStatus = statusVal || pppStatus;
           if (ipVal && ipVal !== '0.0.0.0') pppIp = ipVal;
-          const wanDevMatch = prefix.match(/WANDevice\.(\d+)\./i);
-          const wanDevNum = wanDevMatch ? wanDevMatch[1] : '1';
-          const slotMatch = prefix.match(/WANConnectionDevice\.(\d+)\./i);
-          const slotNum = slotMatch ? slotMatch[1] : '1';
-          rawVlan =
-            pMap.get(`${prefix}.X_HW_VLAN`) ||
-            pMap.get(`${prefix}.X_CT-COM_VlanID`) ||
-            pMap.get(`${prefix}.X_CT_COM_VlanID`) ||
-            pMap.get(`${prefix}.VLANID`) ||
-            pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANEponLinkConfig.VLANIDMark`) ||
-            pMap.get(`InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}.X_CT-COM_WANGponLinkConfig.VLANIDMark`) ||
-            rawVlan;
         }
       }
     }
@@ -5434,23 +5347,8 @@ ${hostsOnlyElements}
         'Device.IP.Interface.1.IPv4Address.1.IPAddress',
       ]) || '';
     }
-    if (!rawVlan) {
-      rawVlan = this.getFirstParam(pMap, [
-        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_VLAN',
-        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_CT-COM_VlanID',
-        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.X_ZTE-COM_VLAN',
-        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.X_CT-COM_VlanID',
-        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.VLANID',
-        'Device.Ethernet.VLANTermination.1.VLANID',
-      ]) || '';
-    }
-
     if (pppoeUser) (device as any).pppoeUsername = pppoeUser;
     if (pppIp && pppIp !== '0.0.0.0') device.externalIpAddress = pppIp;
-    if (rawVlan) {
-      const v = parseInt(rawVlan, 10);
-      if (!isNaN(v) && v > 0) (device as any).wanVlan = v;
-    }
     const gpvAliasAddr = this.getFirstParam(pMap, [
       'Device.ManagementServer.AliasBasedAddressing',
       'InternetGatewayDevice.ManagementServer.AliasBasedAddressing',
@@ -5566,11 +5464,8 @@ ${hostsOnlyElements}
         ssid: ssid24 || '',
         password: pass24 || '',
         enabled: true,
-        channel: chan24 ? parseInt(chan24, 10) || 6 : 6,
-        channelAuto: true,
-        bandwidthMhz: 20,
-        securityMode: (beacon24 as any) || 'WPA2-PSK',
-        txPowerPercent: 100,
+        ...(Number(chan24) > 0 ? { channel: Number(chan24) } : {}),
+        ...(beacon24 ? { securityMode: beacon24 as any } : {}),
       };
     } else {
       if (ssid24) device.wifi24.ssid = ssid24;
@@ -5591,11 +5486,8 @@ ${hostsOnlyElements}
           ssid: ssid5g || '',
           password: (pass5g && pass5g.trim() && !/^\*+$/.test(pass5g.trim())) ? pass5g.trim() : '',
           enabled: true,
-          channel: chan5g ? parseInt(chan5g, 10) || 44 : 44,
-          channelAuto: true,
-          bandwidthMhz: 80,
-          securityMode: (beacon5g as any) || 'WPA2-PSK',
-          txPowerPercent: 100,
+          ...(Number(chan5g) > 0 ? { channel: Number(chan5g) } : {}),
+          ...(beacon5g ? { securityMode: beacon5g as any } : {}),
         };
       } else {
         if (ssid5g) device.wifi5g.ssid = ssid5g;
@@ -5692,8 +5584,6 @@ ${hostsOnlyElements}
       const slotNum = wanSlotMatch ? wanSlotMatch[2] : (slotMatch ? slotMatch[1] : '1');
       const slotBase = `InternetGatewayDevice.WANDevice.${wanDevNum}.WANConnectionDevice.${slotNum}`;
 
-      // Resolve VLAN ID from live pMap, rawParameters, or slot link config (supports X_CT-COM_, X_CT_COM_, and TR-181 LowerLayers)
-      let connVlan: number | null = null;
       const getSlotOrConn = (keys: string[]) => {
         for (const k of keys) {
           const val = pMap.get(k) ?? storedRawMap[k];
@@ -5701,63 +5591,18 @@ ${hostsOnlyElements}
         }
         return undefined;
       };
-      let vlanRaw = getSlotOrConn([
-        `${prefix}.X_CT-COM_VlanID`,
-        `${prefix}.X_CT_COM_VlanID`,
-        `${prefix}.X_CT-COM_VLAN`,
-        `${prefix}.X_HW_VLAN`,
-        `${prefix}.X_ZTE-COM_VLANID`,
-        `${prefix}.X_ZTE-COM_VLAN`,
-        `${prefix}.X_BROADCOM_COM_VlanMuxID`,
-        `${prefix}.X_TPLINK_VlanID`,
-        `${prefix}.VLANID`,
-        `${slotBase}.X_CT-COM_WANEponLinkConfig.VLANIDMark`,
-        `${slotBase}.X_CT_COM_WANEponLinkConfig.VLANIDMark`,
-        `${slotBase}.X_CT-COM_WANGponLinkConfig.VLANIDMark`,
-        `${slotBase}.X_CT_COM_WANGponLinkConfig.VLANIDMark`,
-        `${slotBase}.X_CT-COM_WANLinkConfig.VLANIDMark`,
-        `${slotBase}.X_CT_COM_WANLinkConfig.VLANIDMark`,
-        `${slotBase}.VLANID`,
-      ]);
-      if (vlanRaw === undefined && isTr181Ppp) {
-        const lowerLayer = getConnField([`${prefix}.LowerLayers`]);
-        const vlanTermMatch = lowerLayer.match(/Device\.Ethernet\.VLANTermination\.(\d+)/i);
-        if (vlanTermMatch) {
-          vlanRaw = pMap.get(`Device.Ethernet.VLANTermination.${vlanTermMatch[1]}.VLANID`) ??
-            storedRawMap[`Device.Ethernet.VLANTermination.${vlanTermMatch[1]}.VLANID`];
-        }
-      }
-      if (vlanRaw === undefined) {
-        const dynamicKey = [...pMapKeys, ...Object.keys(storedRawMap)].find(
-          (k) =>
-            (k.startsWith(`${slotBase}.`) || k.startsWith(`${prefix}.`)) &&
-            !/multicast/i.test(k) &&
-            /(?:^|\.)(?:X_[A-Z0-9_-]+_)?(?:VLANIDMark|VlanID|VLANID|VlanId|VlanMuxID|VLAN)(?:Mark)?$/i.test(k) &&
-            (pMap.get(k) ?? storedRawMap[k]) !== undefined &&
-            (pMap.get(k) ?? storedRawMap[k]) !== ''
-        );
-        if (dynamicKey) vlanRaw = pMap.get(dynamicKey) ?? storedRawMap[dynamicKey];
-      }
-      if (vlanRaw !== undefined && vlanRaw !== '') {
-        const v = parseInt(String(vlanRaw), 10);
-        if (!isNaN(v) && v >= 1 && v <= 4094) connVlan = v;
-      }
-      if (!connVlan && connName) {
-        const m = connName.match(/VID_(\d+)/i);
-        if (m) {
-          const nv = parseInt(m[1], 10);
-          if (!isNaN(nv) && nv >= 1 && nv <= 4094) connVlan = nv;
-        }
-      }
-      const existingProfile = (device.wanProfiles || []).find((p: any) => p.cpeObjectPath === `${prefix}.` || p.name === connName);
-      if (!connVlan && existingProfile?.vlanId) {
-        const ev = Number(existingProfile.vlanId);
-        if (!isNaN(ev) && ev >= 1 && ev <= 4094) connVlan = ev;
-      }
-      if (!connVlan && isPpp && (device as any).wanVlan) {
-        const dv = Number((device as any).wanVlan);
-        if (!isNaN(dv) && dv >= 1 && dv <= 4094) connVlan = dv;
-      }
+      // What the router says about this connection. If it says nothing, keep only what was saved for this same connection.
+      const existingProfile = findSameWanConnection(device.wanProfiles as any[], {
+        cpeObjectPath: `${prefix}.`,
+        name: connName,
+        pppoeUsername: connUser,
+      });
+      const routerVlan = readRouterVlan(prefix, pMap, storedRawMap);
+      const connVlan: number | undefined =
+        routerVlan.vlanId ??
+        (!routerVlan.reported && Number(existingProfile?.vlanId) >= 1 && Number(existingProfile?.vlanId) <= 4094
+          ? Number(existingProfile.vlanId)
+          : undefined);
 
       // Resolve mode (Bridge vs Route) and VLAN mode (TAG vs UNTAG)
       const rawConnType = pMap.get(`${prefix}.ConnectionType`) || storedRawMap[`${prefix}.ConnectionType`] || '';
@@ -5765,22 +5610,7 @@ ${hostsOnlyElements}
       const resolvedMode = isBridged ? 'Bridge' : 'Route';
       const resolvedConnectionType = isPpp ? 'PPPoE' : isBridged ? 'Bridge' : (/static/i.test(connAddressing) ? 'Static' : 'IPoE_DHCP');
 
-      const rawEponMode = getSlotOrConn([
-        `${slotBase}.X_CT-COM_WANEponLinkConfig.Mode`,
-        `${slotBase}.X_CT_COM_WANEponLinkConfig.Mode`,
-        `${slotBase}.X_CT-COM_WANGponLinkConfig.Mode`,
-        `${slotBase}.X_CT_COM_WANGponLinkConfig.Mode`,
-        `${prefix}.X_CT-COM_VLANEnabled`,
-        `${prefix}.VLANEnabled`,
-      ]);
-      const explicitUntag =
-        rawEponMode !== undefined &&
-        (/^(?:2|false|untag|transparent)$/i.test(String(rawEponMode)) || (String(rawEponMode) === '0' && !connVlan));
-      const isVlanTagMode = explicitUntag
-        ? false
-        : (rawEponMode !== undefined && (/^(?:1|true|tag)$/i.test(String(rawEponMode)))) ||
-          Boolean(connVlan && connVlan >= 1 && connVlan <= 4094) ||
-          existingProfile?.vlanMode === 'TAG';
+      const isVlanTagMode = routerVlan.reported ? routerVlan.mode === 'TAG' : Boolean(connVlan);
 
       // Resolve service type cleanly (never misclassify compound TR069,INTERNET or OTHER/IPTV)
       const serviceList = getSlotOrConn([
@@ -5846,7 +5676,8 @@ ${hostsOnlyElements}
         mode: resolvedMode,
         linkMode: isPpp ? 'PPP' : 'IP',
         vlanId: connVlan || undefined,
-        vlanMode: isVlanTagMode ? 'TAG' : 'UNTAG',
+        ...(routerVlan.reported || connVlan ? { vlanMode: isVlanTagMode ? 'TAG' : 'UNTAG' } : {}),
+        vlanReported: routerVlan.reported,
         vlanEnabled: isVlanTagMode && Boolean(connVlan),
         ipAssignment: /static/i.test(connAddressing) ? 'Static' : 'DHCP',
         natEnabled: connNat !== undefined ? (connNat !== '0' && connNat !== 'false') : !isBridged,
@@ -5876,10 +5707,12 @@ ${hostsOnlyElements}
         // Full synchronization: accurately match and update all live fields from CPE
         let modified = false;
         const validDiscoveredPaths = new Set(discoveredWanProfiles.map(p => p.cpeObjectPath).filter(Boolean));
+        // Checking one change reads one connection; that says nothing about the others, so nothing may be removed.
         const isFullWanDiscoverySweep =
-          discoveredWanProfiles.length > 1 ||
+          session?.stage !== 'VERIFICATION_GPV_SENT' &&
+          (discoveredWanProfiles.length > 1 ||
           pMapKeys.some(k => /WANDevice\.\d+\.WANConnectionDevice\.1\.WAN(?:PPP|IP)Connection\.1\.(?:ConnectionStatus|Name|Enable)$/i.test(k)) ||
-          pMapKeys.some(k => /^Device\.PPP\.Interface\.1\./i.test(k));
+          pMapKeys.some(k => /^Device\.PPP\.Interface\.1\./i.test(k)));
 
         // Purge obsolete profiles ONLY on full WAN discovery sweeps (never during partial/single-slot GPV updates)
         if (validDiscoveredPaths.size > 0 && isFullWanDiscoverySweep) {
@@ -5895,16 +5728,7 @@ ${hostsOnlyElements}
         }
 
         for (const incoming of discoveredWanProfiles) {
-          const existing = (device.wanProfiles as any[]).find((p: any) =>
-            // 1. Exact CPE path match (most reliable)
-            (incoming.cpeObjectPath && p.cpeObjectPath && p.cpeObjectPath === incoming.cpeObjectPath) ||
-            // 2. Profile name match
-            (incoming.name && incoming.name !== 'Internet_TR069' && incoming.name !== 'WAN_PPPoE' && p.name === incoming.name) ||
-            // 3. PPPoE username match
-            (incoming.pppoeUsername && p.pppoeUsername && p.pppoeUsername === incoming.pppoeUsername) ||
-            // 4. Enrich empty placeholder: same connection type
-            (incoming.connectionType === p.connectionType && !p.cpeObjectPath && !p.pppoeUsername && incoming.connectionType === 'PPPoE')
-          );
+          const existing = findSameWanConnection(device.wanProfiles as any[], incoming);
 
           if (existing) {
             // Update live telemetry and configuration fields directly from CPE
@@ -5922,18 +5746,10 @@ ${hostsOnlyElements}
             if (incoming.subnetMask) existing.subnetMask = incoming.subnetMask;
             if (incoming.pppoeUsername) existing.pppoeUsername = incoming.pppoeUsername;
             if (incoming.pppoePasswordEncrypted) existing.pppoePasswordEncrypted = incoming.pppoePasswordEncrypted;
-            if (incoming.vlanId && incoming.vlanMode === 'TAG') {
+            if (incoming.vlanReported) {
               existing.vlanId = incoming.vlanId;
-              existing.vlanMode = 'TAG';
-              existing.vlanEnabled = true;
-            } else if (incoming.vlanMode === 'UNTAG') {
-              existing.vlanMode = 'UNTAG';
-              existing.vlanEnabled = false;
-              existing.vlanId = undefined;
-            } else {
-              if (incoming.vlanId) existing.vlanId = incoming.vlanId;
-              if (incoming.vlanMode) existing.vlanMode = incoming.vlanMode;
-              if (incoming.vlanEnabled !== undefined) existing.vlanEnabled = incoming.vlanEnabled;
+              existing.vlanMode = incoming.vlanMode;
+              existing.vlanEnabled = incoming.vlanEnabled;
             }
             if (incoming.mode) existing.mode = incoming.mode;
             if (incoming.ipAssignment) existing.ipAssignment = incoming.ipAssignment;
@@ -5958,8 +5774,7 @@ ${hostsOnlyElements}
         }
         if (modified) device.markModified('wanProfiles');
       }
-    } else if (!device.wanProfiles || device.wanProfiles.length === 0) {
-      const parsedFallbackVlan = rawVlan ? parseInt(rawVlan, 10) : undefined;
+    } else if (pppoeUser && (!device.wanProfiles || device.wanProfiles.length === 0)) {
       device.wanProfiles = [{
         name: 'WAN_PPPoE',
         connectionType: 'PPPoE',
@@ -5968,7 +5783,6 @@ ${hostsOnlyElements}
         pppoeUsername: pppoeUser || '',
         ...(pppoePass ? { pppoePasswordEncrypted: pppoePass } : {}),
         ipAddress: pppIp || '',
-        ...(parsedFallbackVlan && !isNaN(parsedFallbackVlan) && parsedFallbackVlan > 0 ? { vlanId: parsedFallbackVlan } : {}),
       } as any];
     }
 
@@ -5996,6 +5810,8 @@ ${hostsOnlyElements}
       }
       if (primaryPpp?.vlanId && Number(primaryPpp.vlanId) > 0) {
         (device as any).wanVlan = Number(primaryPpp.vlanId);
+      } else if (primaryPpp?.vlanMode === 'UNTAG') {
+        (device as any).wanVlan = undefined;
       }
     }
 
@@ -6023,8 +5839,7 @@ ${hostsOnlyElements}
           pMap.get(`Device.WiFi.Radio.${rIdx}.Channel`);
         const sBeacon =
           pMap.get(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${wIdx}.BeaconType`) ||
-          pMap.get(`Device.WiFi.AccessPoint.${apIdx}.Security.ModeEnabled`) ||
-          'WPA2-PSK';
+          pMap.get(`Device.WiFi.AccessPoint.${apIdx}.Security.ModeEnabled`);
         const sEnable =
           (pMap.get(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${wIdx}.Enable`) ?? pMap.get(`Device.WiFi.SSID.${wIdx}.Enable`)) !== '0';
         const detectedSsidBand = CwmpVendorProfiles.determineWifiBand(mergedRawForBand, wIdx, sName);
@@ -6035,7 +5850,8 @@ ${hostsOnlyElements}
         discoveredSsids.push({
           instance: wIdx,
           ssid: sName,
-          password: sKey,
+          // Routers hide saved passwords: keep the one that was set from here for this same network
+          password: sKey || (device.additionalSsids || []).find((s: any) => s.instance === wIdx && s.ssid === sName)?.password || '',
           channel: sChan ? parseInt(sChan, 10) : (schemaBand === '5GHz' ? 44 : 6),
           bandwidthMhz: schemaBand === '5GHz' ? 80 : 20,
           securityMode: sBeacon,
@@ -6073,12 +5889,9 @@ ${hostsOnlyElements}
     if (parsedClients.length > 0 || explicitHostCount !== undefined) {
       device.connectedClients = parsedClients as any;
       device.markModified('connectedClients');
-      device.wifiClients24 = parsedClients.filter((c) => c.connected && (c.band === '2.4GHz' || c.interfaceType === '2.4GHz')).length;
-      device.wifiClients5 = parsedClients.filter((c) => c.connected && (c.band === '5GHz' || c.interfaceType === '5GHz')).length;
-      device.lanClients = parsedClients.filter((c) => c.connected && (c.band === 'Ethernet' || c.interfaceType === 'Ethernet')).length;
-      const liveConnectedCount = parsedClients.filter((c) => c.connected).length;
-      device.totalClientsConnected = explicitHostCount !== undefined ? Math.max(explicitHostCount, liveConnectedCount) : liveConnectedCount;
-      device.lanHostCount = explicitHostCount !== undefined ? explicitHostCount : liveConnectedCount;
+      Object.assign(device, clientCounts(parsedClients));
+      // Until the list itself has been read, the router's own number is all there is
+      if (!parsedClients.length && explicitHostCount !== undefined) device.lanHostCount = explicitHostCount;
     }
 
     // If CPE reports HostNumberOfEntries > max cached Hosts.Host.<N>.* index, queue newly added Host table rows automatically
@@ -6139,77 +5952,9 @@ ${hostsOnlyElements}
       }
     }
 
-    // Extract CPE IPPingDiagnostics / NeighboringWiFiDiagnostic results when returned in GPV
-    const pingState = pMap.get('InternetGatewayDevice.IPPingDiagnostics.DiagnosticsState') || pMap.get('Device.IP.Diagnostics.IPPing.DiagnosticsState');
-    if (pingState && /complete/i.test(String(pingState))) {
-      const okCnt = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.SuccessCount') ?? pMap.get('Device.IP.Diagnostics.IPPing.SuccessCount') ?? 0);
-      const failCnt = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.FailureCount') ?? pMap.get('Device.IP.Diagnostics.IPPing.FailureCount') ?? 0);
-      const avgMs = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.AverageResponseTime') ?? pMap.get('Device.IP.Diagnostics.IPPing.AverageResponseTime') ?? 0);
-      const minMs = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.MinimumResponseTime') ?? pMap.get('Device.IP.Diagnostics.IPPing.MinimumResponseTime') ?? 0);
-      const maxMs = Number(pMap.get('InternetGatewayDevice.IPPingDiagnostics.MaximumResponseTime') ?? pMap.get('Device.IP.Diagnostics.IPPing.MaximumResponseTime') ?? 0);
-      const pHost = pMap.get('InternetGatewayDevice.IPPingDiagnostics.Host') || pMap.get('Device.IP.Diagnostics.IPPing.Host') || '8.8.8.8';
-      const cpePingEntry = {
-        type: 'ping',
-        targetHost: String(pHost),
-        success: okCnt > 0,
-        latencyAvgMs: avgMs,
-        rawOutput: `[CPE TR-069 IPPingDiagnostics] Host=${pHost} | Sent=${okCnt + failCnt} Received=${okCnt} Lost=${failCnt} | RTT min/avg/max=${minMs}/${avgMs}/${maxMs} ms`,
-        executedAt: new Date(),
-      };
-      if (!Array.isArray(device.diagnosticHistory)) device.diagnosticHistory = [];
-      device.diagnosticHistory.unshift(cpePingEntry as any);
-      if (device.diagnosticHistory.length > 20) device.diagnosticHistory.pop();
-    }
-
-    const dlState = pMap.get('InternetGatewayDevice.DownloadDiagnostics.DiagnosticsState') || pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.DiagnosticsState');
-    if (dlState && /complete/i.test(String(dlState))) {
-      const bytes = Number(
-        pMap.get('InternetGatewayDevice.DownloadDiagnostics.TestBytesReceived') ??
-        pMap.get('InternetGatewayDevice.DownloadDiagnostics.TotalBytesReceived') ??
-        pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.TestBytesReceived') ??
-        pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.TotalBytesReceived') ??
-        0
-      );
-      const bomStr = String(pMap.get('InternetGatewayDevice.DownloadDiagnostics.BOMTime') || pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.BOMTime') || '');
-      const eomStr = String(pMap.get('InternetGatewayDevice.DownloadDiagnostics.EOMTime') || pMap.get('Device.IP.Diagnostics.DownloadDiagnostics.EOMTime') || '');
-      const durationSec = Math.max(0.001, (Date.parse(eomStr) - Date.parse(bomStr)) / 1000 || 0);
-      const mbps = bytes > 0 && Number.isFinite(durationSec) && durationSec > 0
-        ? Number(((bytes * 8) / (durationSec * 1_000_000)).toFixed(2))
-        : 0;
-      const cpeSpeedEntry = {
-        type: 'speedtest',
-        targetHost: 'TR-143 DownloadDiagnostics',
-        success: mbps > 0,
-        latencyAvgMs: 0,
-        rawOutput: `[CPE TR-143 DownloadDiagnostics] Download=${mbps} Mbps | Bytes=${bytes} | Duration=${durationSec.toFixed(2)}s`,
-        executedAt: new Date(),
-      };
-      if (!Array.isArray(device.diagnosticHistory)) device.diagnosticHistory = [];
-      device.diagnosticHistory.unshift(cpeSpeedEntry as any);
-      if (device.diagnosticHistory.length > 20) device.diagnosticHistory.pop();
-    }
-
-    const neighborResultKeys = Object.keys(mergedRawForBand).filter((k) => /NeighboringWiFiDiagnostic\.Result\.(\d+)\./i.test(k));
-    if (neighborResultKeys.length > 0) {
-      const nbIndices = Array.from(new Set(neighborResultKeys.map((k) => {
-        const m = k.match(/NeighboringWiFiDiagnostic\.Result\.(\d+)\./i);
-        return m ? parseInt(m[1], 10) : null;
-      }).filter((v): v is number => v !== null))).sort((a, b) => a - b);
-      const realNeighbors = nbIndices.map((nIdx) => {
-        const pfx = neighborResultKeys.find((k) => k.includes(`Result.${nIdx}.`))?.replace(/Result\.\d+\..*$/, `Result.${nIdx}.`) || '';
-        const ssid = String(mergedRawForBand[`${pfx}SSID`] || '').trim();
-        const bssid = String(mergedRawForBand[`${pfx}BSSID`] || '').trim();
-        const chan = Number(mergedRawForBand[`${pfx}Channel`] || 0);
-        const rssi = Number(mergedRawForBand[`${pfx}SignalStrength`] || -75);
-        const band = String(mergedRawForBand[`${pfx}OperatingFrequencyBand`] || (chan >= 36 ? '5.0 GHz' : '2.4 GHz'));
-        const bw = Number(String(mergedRawForBand[`${pfx}OperatingChannelBandwidth`] || '20').replace(/[^\d]/g, '')) || 20;
-        const sec = String(mergedRawForBand[`${pfx}SecurityModeEnabled`] || 'WPA2-Personal');
-        return ssid ? { channel: chan, ssid, bssid, band, widthMhz: bw, rssiDbm: rssi, security: sec, isOwnNetwork: false } : null;
-      }).filter(Boolean);
-      if (realNeighbors.length > 0) {
-        (device as any).neighborWiFiSurvey = realNeighbors;
-      }
-    }
+    // Results of tests the router ran
+    await RouterDiagnostics.collect(device, pMap);
+    await UsageHistory.fromRouter(device, Object.fromEntries(pMap)).catch((error: any) => console.error('[Data use]', error.message));
 
     device.lastParameterSyncStatus = 'PARTIAL_SUCCESS';
 
@@ -6335,8 +6080,7 @@ ${hostsOnlyElements}
       device.currentRxPowerDbm = normalizedRx.normalizedValue;
       device.opticalTelemetrySourcePath = activeCandidate;
       device.opticalStatus =
-        normalizedRx.normalizedValue < -27.0 ? 'critical' :
-        normalizedRx.normalizedValue < -24.5 ? 'warning' : 'normal';
+        opticalStatusOf(normalizedRx.normalizedValue, await opticalLevels(device.tenantId));
 
       // Process Continuous Optical Telemetry, Deduplication, History (20 Limit), and Critical/Recovery Alerts
       await CwmpService.processOpticalTelemetryChange(
@@ -6407,12 +6151,20 @@ ${hostsOnlyElements}
         session.stage === 'OPTICAL_SENT' ||
         session.stage === 'HOST_SUBTREE_GPV_SENT' ||
         session.stage === 'HOST_SUBTREE_HOSTS_ONLY_SENT' ||
+        session.stage === 'SETTINGS_READ_SENT' ||
         session.stage === 'VERIFICATION_GPV_SENT')
     ) {
       session.stage = 'COMPLETED';
       await this.updateSession(session, connectionKey).catch(() => {});
     }
     await device.save();
+
+    if (prevStageBeforeCompletion === 'SETTINGS_READ_SENT') {
+      await DeviceCommand.updateMany(
+        { deviceId: device._id, action: 'READ_ROUTER_SETTINGS', status: 'sending' },
+        { $set: { status: 'success', completedAt: new Date() } }
+      );
+    }
 
     // Post-Change Verification Evaluation
     const pendingVerificationCommands = await DeviceCommand.find({
@@ -6422,107 +6174,35 @@ ${hostsOnlyElements}
     });
 
     for (const vCmd of pendingVerificationCommands) {
-      const targets = vCmd.verificationTargetValues || {};
-      const mismatches: string[] = [];
-      const readBackValues: Record<string, any> = {};
-      let verifiableParamCount = 0;
-
-      for (const [targetPath, expectedVal] of Object.entries(targets)) {
-        // Secrets on CPEs are write-only — CPE never returns plaintext in GPV
-        if (CwmpService.isWriteOnlySecretParam(targetPath)) continue;
-
-        verifiableParamCount++;
-
-        // Primary lookup: exact path match in the GPV response
-        let actualVal: string | undefined = pMap.get(targetPath) ?? rawMap[targetPath] ?? device.rawParameters?.[targetPath];
-
-        // Bug 5 fix: If exact match not found, try a suffix-based lookup in pMap.
-        // Handles the case where CPE reports WLANConfiguration.2 but we targeted WLANConfiguration.5,
-        // or any minor path variation from vendor quirks.
-        if (actualVal === undefined || actualVal === '') {
-          const targetSuffix = targetPath.split('.').slice(-2).join('.'); // e.g. "WLANConfiguration.1.SSID" → "1.SSID"
-          for (const [k, v] of pMap.entries()) {
-            if (k !== targetPath && k.endsWith(`.${targetSuffix}`) && v !== undefined && v !== '') {
-              actualVal = v;
-              console.log(`[CWMP_VERIFICATION] Suffix fallback matched '${targetPath}' via '${k}' = '${v}'`);
-              break;
-            }
-          }
-        }
-
-        readBackValues[targetPath] = actualVal;
-
-        if (actualVal === undefined || actualVal === null || actualVal === '') {
-          // Parameter was not returned in this GPV response — treat as inconclusive, not failed.
-          // This happens when the verification GPV did not include this path (e.g. password-only change).
-          // Do not add to mismatches — the change may have been applied but not verifiable by read-back.
-          console.log(`[CWMP_VERIFICATION] Parameter '${targetPath}' not in GPV response — inconclusive (expected: '${expectedVal}')`);
-        } else {
-          const expNorm = String(expectedVal).toLowerCase().trim();
-          const actNorm = String(actualVal).toLowerCase().trim();
-          const isBoolMatch = (expNorm === 'true' && (actNorm === '1' || actNorm === 'true')) ||
-                              (expNorm === 'false' && (actNorm === '0' || actNorm === 'false'));
-          if (expNorm !== actNorm && !isBoolMatch) {
-            mismatches.push(`${targetPath} (expected: '${expectedVal}', received: '${actualVal}')`);
-          }
-        }
-      }
-
-      if (verifiableParamCount > 0) {
-        if (mismatches.length === 0 && Object.keys(readBackValues).length > 0) {
-          vCmd.status = 'verified';
-          vCmd.verifiedAt = new Date();
-          vCmd.completedAt = new Date();
-          vCmd.verificationResult = {
-            verified: true,
-            readBackValues,
-            mismatches: [],
-          };
-          await vCmd.save();
-
-          console.log(`[CWMP_STRUCTURED_LOG] ${JSON.stringify({
-            event: 'CWMP_VERIFICATION_SUCCESS',
-            taskId: vCmd._id.toString(),
-            deviceId: device._id.toString(),
-            serialNumber: device.serialNumber,
-            dataModel: vCmd.dataModel,
-            verificationResult: 'VERIFIED',
-            readBackValues,
-            retryNumber: vCmd.retryCount || 0,
-            taskStatus: 'verified',
-          })}`);
-        } else if (mismatches.length > 0) {
-          vCmd.status = 'verification_failed';
-          vCmd.verifiedAt = new Date();
-          vCmd.completedAt = new Date();
-          vCmd.verificationResult = {
-            verified: false,
-            readBackValues,
-            mismatches,
-          };
-          vCmd.errorMessage = `VERIFICATION_MISMATCH: ${mismatches.join('; ')}`;
-          await vCmd.save();
-
-          console.warn(`[CWMP_STRUCTURED_LOG] ${JSON.stringify({
-            event: 'CWMP_VERIFICATION_FAILED',
-            taskId: vCmd._id.toString(),
-            deviceId: device._id.toString(),
-            serialNumber: device.serialNumber,
-            mismatches,
-            taskStatus: 'verification_failed',
-          })}`);
-        }
-      } else if (Object.keys(targets).length > 0) {
-        vCmd.status = 'verified';
-        vCmd.verifiedAt = new Date();
-        vCmd.completedAt = new Date();
-        vCmd.verificationResult = {
-          verified: true,
-          readBackValues: { writeOnlySecretApplied: true },
-          mismatches: [],
-        };
+      const vlanNotSent = Number((vCmd.parameters as any)?.vlanNotSent) || 0;
+      const outcome = evaluateChange(vCmd.verificationTargetValues || {}, (p) => pMap.get(p) ?? rawMap[p], {
+        askedDirectly: prevStageBeforeCompletion === 'VERIFICATION_GPV_SENT' && vCmd.status === 'verifying',
+        vlanNotSent: vlanNotSent
+          ? `VLAN ${vlanNotSent} was not set: this router did not show any VLAN setting to the server`
+          : undefined,
+      });
+      if (!outcome) continue;
+      // Some routers restart the connection first and show the new value a little later: look once more before saying it failed.
+      const looks = Number((vCmd.parameters as any)?.verificationLooks) || 0;
+      if (outcome.status === 'verification_failed' && !vlanNotSent && looks < 1) {
+        vCmd.parameters = { ...(vCmd.parameters as any), verificationLooks: looks + 1 };
+        vCmd.markModified('parameters');
+        vCmd.status = 'applied_pending_verification';
         await vCmd.save();
+        triggerGenieAcsConnectionRequest(device.serialNumber).catch(() => {});
+        continue;
       }
+      await this.finishChange(vCmd, device, outcome);
+    }
+
+    // A setting someone asked for by name is answered once exactly those names came back
+    for (const asked of await DeviceCommand.find({ deviceId: device._id, action: 'GetParameterValues', status: { $in: ['sent', 'sending'] } })) {
+      const names: string[] = (asked.parameters as any)?.parameterNames || [];
+      const got = Object.keys(rawMap);
+      if (!names.length || !names.every((n) => got.some((g) => (n.endsWith('.') ? g.startsWith(n) : g === n)))) continue;
+      asked.status = 'success';
+      asked.completedAt = new Date();
+      await asked.save();
     }
 
     // Mark SUMMON_LIVE_POLL and any telemetry polling commands as success
@@ -6632,6 +6312,10 @@ ${subtreeElems}
     return Tr069Spec.buildInformResponse(cwmpId, cwmpNamespace, holdRequests);
   }
 
+  static getActiveSessionCount(): number {
+    return this.sessionsById.size;
+  }
+
   static getStats(tenantSlug?: string, reqHost?: string, allowGlobal: boolean = false, tenantCwmpPassword?: string) {
     const cleanSlug = (tenantSlug || '').trim().toLowerCase();
     const hasScopedTenant = Boolean(cleanSlug && cleanSlug !== 'default' && cleanSlug !== 'global');
@@ -6675,106 +6359,5 @@ ${subtreeElems}
       recentHits: hits,
       serverStatus: 'LISTENING',
     };
-  }
-
-  /**
-   * Automatically reconciles all pending/unassigned CPEs into the active Fleet Inventory
-   */
-  static async syncAllPendingDevicesToFleet(overrideTenantId?: string): Promise<number> {
-    try {
-      const pendingItems = await PendingDeviceMapping.find({
-        $or: [{ status: 'PENDING' }, { mappedTenantId: null }],
-      });
-
-      let targetTenant: any = null;
-      if (overrideTenantId) {
-        targetTenant = await Tenant.findById(overrideTenantId);
-      }
-      if (!targetTenant && process.env.DEFAULT_TENANT_SLUG) {
-        targetTenant = await Tenant.findOne({ slug: process.env.DEFAULT_TENANT_SLUG.trim().toLowerCase(), status: 'active' });
-      }
-      if (!targetTenant) {
-        const activeTenants = await Tenant.find({ status: 'active' }).limit(2);
-        if (activeTenants.length === 1) targetTenant = activeTenants[0];
-      }
-
-      let syncedCount = 0;
-      for (const p of pendingItems) {
-        const serial = p.serialNumber;
-        const serialAliases = CwmpXmlParser.getSerialNumberAliases(serial);
-        let tenant = await this.resolveTenant(p.incomingHost, p.pathOrQuerySlug, {
-          serialAliases,
-          macAddress: p.macAddress,
-        });
-
-        if (!tenant) {
-          tenant = targetTenant;
-        }
-
-        if (tenant) {
-          let existingDevice = await Device.findOne({ serialNumber: { $in: serialAliases } });
-          if (!existingDevice) {
-            existingDevice = await Device.create({
-              tenantId: tenant._id,
-              deviceIdStr: `dev_${Date.now()}_${serial.slice(-4)}`,
-              serialNumber: serial,
-              macAddress: p.macAddress || `00:E0:${p.clientIp?.split('.').map((x) => parseInt(x).toString(16).padStart(2, '0')).slice(-4).join(':') || '00:00:00:00'}`,
-              manufacturer: p.manufacturer || 'Generic GPON',
-              modelName: p.productClass || 'GPON-ONT',
-              hardwareVersion: p.hardwareVersion || 'V1.0',
-              softwareVersion: p.softwareVersion || 'V1.0.0',
-              protocol: 'TR-069',
-              status: 'online',
-              lastInform: p.lastSeenAt || new Date(),
-              ipAddress: p.clientIp,
-              externalIpAddress: p.clientIp,
-              opticalStatus: 'normal',
-              assigned: false,
-              rawParameters: {},
-              wanProfiles: [{
-                name: 'Internet_TR069',
-                connectionType: 'PPPoE',
-                serviceType: 'INTERNET',
-                status: 'Connected',
-              }],
-              wifi24: {
-                ssid: '',
-                password: '',
-                enabled: true,
-                channel: 6,
-                channelAuto: true,
-                bandwidthMhz: 20,
-                securityMode: 'WPA2-PSK',
-                txPowerPercent: 100,
-              },
-              wifi5g: {
-                ssid: '',
-                password: '',
-                enabled: true,
-                channel: 44,
-                channelAuto: true,
-                bandwidthMhz: 80,
-                securityMode: 'WPA2-PSK',
-                txPowerPercent: 100,
-              },
-            });
-          } else {
-            existingDevice.tenantId = tenant._id;
-            await existingDevice.save();
-          }
-
-          p.status = 'MAPPED';
-          p.mappedTenantId = tenant._id as any;
-          p.mappedTenantSlug = tenant.slug;
-          p.mappedAt = new Date();
-          await p.save();
-          syncedCount++;
-        }
-      }
-      return syncedCount;
-    } catch (err: any) {
-      console.error('[CWMP] Error syncing pending devices to fleet:', err);
-      return 0;
-    }
   }
 }

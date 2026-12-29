@@ -1,7 +1,8 @@
+import { nextNumber } from '../utils/sequence.js';
 import { Types } from 'mongoose';
 import { Customer } from '../models/Customer.js';
-import { Device } from '../models/Device.js';
 import { EventBusService } from './eventBusService.js';
+import { WorkOrder } from '../models/WorkOrder.js';
 
 export type WorkOrderStatus =
   | 'READY'
@@ -49,8 +50,6 @@ export interface WorkOrderRecord {
 }
 
 export class WorkOrderService {
-  private static workOrders: Map<string, WorkOrderRecord> = new Map();
-
   /**
    * Creates a new field work order
    */
@@ -81,7 +80,7 @@ export class WorkOrderService {
     }
 
     const workOrderId = `wo_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-    const orderNumber = `WO-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const orderNumber = await nextNumber(tId, 'WO', (value) => WorkOrder.exists({ tenantId: tId.toString(), orderNumber: value }));
 
     const workOrder: WorkOrderRecord = {
       workOrderId,
@@ -96,7 +95,7 @@ export class WorkOrderService {
       createdAt: new Date(),
     };
 
-    this.workOrders.set(workOrderId, workOrder);
+    await WorkOrder.create(workOrder);
 
     await EventBusService.publish({
       eventType: 'CommandCompleted',
@@ -122,15 +121,14 @@ export class WorkOrderService {
     newStatus: WorkOrderStatus;
     assignedTechnicianId?: string;
   }): Promise<WorkOrderRecord> {
-    const wo = this.workOrders.get(workOrderId);
-    if (!wo || wo.tenantId !== tenantId.toString()) {
-      throw new Error('Work order not found within tenant context');
-    }
+    const wo = await WorkOrder.findOne({ workOrderId: String(workOrderId), tenantId: tenantId.toString() });
+    if (!wo) throw new Error('Work order not found within tenant context');
 
     wo.status = newStatus;
     if (assignedTechnicianId) {
       wo.assignedTechnicianId = assignedTechnicianId;
     }
+    await wo.save();
 
     await EventBusService.publish({
       eventType: 'CommandCompleted',
@@ -139,7 +137,7 @@ export class WorkOrderService {
       payload: { workOrderId, status: newStatus },
     });
 
-    return wo;
+    return wo.toObject() as WorkOrderRecord;
   }
 
   /**
@@ -150,7 +148,7 @@ export class WorkOrderService {
     workOrderId,
     measuredRxPowerDbm,
     photoUrls = [],
-    customerSignOff = true,
+    customerSignOff = false,
     materialsConsumed = [],
   }: {
     tenantId: Types.ObjectId | string;
@@ -160,10 +158,8 @@ export class WorkOrderService {
     customerSignOff?: boolean;
     materialsConsumed?: { itemCode: string; quantity: number }[];
   }): Promise<WorkOrderRecord> {
-    const wo = this.workOrders.get(workOrderId);
-    if (!wo || wo.tenantId !== tenantId.toString()) {
-      throw new Error('Work order not found within tenant context');
-    }
+    const wo = await WorkOrder.findOne({ workOrderId: String(workOrderId), tenantId: tenantId.toString() });
+    if (!wo) throw new Error('Work order not found within tenant context');
 
     wo.evidence = {
       measuredRxPowerDbm,
@@ -173,25 +169,22 @@ export class WorkOrderService {
     wo.materialsConsumed = materialsConsumed;
 
     // Optical Verification Gate
+    if (!Number.isFinite(Number(measuredRxPowerDbm))) throw new Error('Enter the measured optical power');
     if (measuredRxPowerDbm > -12.0 || measuredRxPowerDbm < -27.0) {
       wo.status = 'VERIFICATION';
+      await wo.save();
       throw new Error(`Optical RX power ${measuredRxPowerDbm} dBm is outside acceptable range (-12.0 to -27.0 dBm)`);
     }
 
     wo.status = 'COMPLETED';
     wo.completedAt = new Date();
+    await wo.save();
 
     // Auto-activate Customer & Device
     const customer = await Customer.findOne({ _id: new Types.ObjectId(wo.customerId), tenantId: new Types.ObjectId(tenantId) });
     if (customer) {
       customer.status = 'active';
       await customer.save();
-      if (customer.assignedDeviceId) {
-        await Device.findByIdAndUpdate(customer.assignedDeviceId, {
-          status: 'online',
-          currentRxPowerDbm: measuredRxPowerDbm,
-        });
-      }
     }
 
     await EventBusService.publish({
@@ -201,6 +194,6 @@ export class WorkOrderService {
       payload: { workOrderId, status: 'COMPLETED', measuredRxPowerDbm },
     });
 
-    return wo;
+    return wo.toObject() as WorkOrderRecord;
   }
 }

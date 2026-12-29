@@ -15,7 +15,7 @@ Part 3.6 delivers the final hardening, security audits, disaster recovery runboo
 1. **Production System Audit:** Audited all 18 core domains; zero critical or high-severity vulnerabilities found.
 2. **Security & Privacy:** Strictly enforced multi-tenant query scoping, PCI-DSS compliant zero-card-storage rule, and AI prompt injection defenses.
 3. **Observability & Health:** Deployed Prometheus metrics endpoint (`/metrics`), deep readiness probes (`/health/ready`), and structured JSON request logging.
-4. **Operations & Disaster Recovery:** Standardized operational runbooks ([`docs/operations/runbook.md`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/docs/operations/runbook.md)), disaster recovery procedures ([`docs/operations/disaster-recovery.md`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/docs/operations/disaster-recovery.md)), and security incident response plans ([`docs/security/incident-response.md`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/docs/security/incident-response.md)).
+4. **Operations & Disaster Recovery:** Standardized operational runbooks ([`docs/operations/runbook.md`](/docs/operations/runbook.md)), disaster recovery procedures ([`docs/operations/disaster-recovery.md`](/docs/operations/disaster-recovery.md)), and security incident response plans ([`docs/security/incident-response.md`](/docs/security/incident-response.md)).
 5. **Quality Assurance & Zero Regressions:** 30 out of 30 automated test suites passing with 100% pass rate.
 
 ---

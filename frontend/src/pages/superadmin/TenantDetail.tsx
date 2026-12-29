@@ -6,6 +6,7 @@ import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
+import { confirmDialog, toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 
@@ -63,7 +64,7 @@ export const TenantDetail: React.FC = () => {
     if (res.success) {
       fetchDetail();
     } else {
-      alert(res.error || 'Failed to update status');
+      toast.error(res.error || 'Failed to update status');
     }
   };
 
@@ -93,12 +94,50 @@ export const TenantDetail: React.FC = () => {
         }, 1500);
         fetchDetail();
       } else {
-        alert(res.error || 'Failed to update plan');
+        toast.error(res.error || 'Failed to update plan');
       }
     } catch (err: any) {
       setIsSavingPlan(false);
-      alert(err.message || 'Error updating plan');
+      toast.error(err.message || 'Error updating plan');
     }
+  };
+
+  const acs = data?.acsPassword || {};
+  const [acsBusy, setAcsBusy] = useState<string | null>(null);
+
+  const acsStep = async (step: 'change' | 'send' | 'retire') => {
+    if (!id) return;
+    const ask = {
+      change: {
+        title: 'Make a new ACS password?',
+        message: 'Routers keep working: the old password is accepted until you stop it yourself.',
+        confirmLabel: 'Make new password',
+      },
+      send: {
+        title: 'Send the new password to the routers?',
+        message: 'Every router of this operator gets it at its next check-in. Try it on one router by hand first if you can.',
+        confirmLabel: 'Send to routers',
+      },
+      retire: {
+        title: 'Stop the old password?',
+        message: acs.oldLastUsedAt
+          ? `A router used the old password on ${new Date(acs.oldLastUsedAt).toLocaleString()}. Any router still using it stops reporting.`
+          : 'No router has used the old password since the change. Routers that are switched off now may still have it.',
+        confirmLabel: 'Stop old password',
+        danger: true,
+      },
+    }[step];
+    if (!(await confirmDialog(ask))) return;
+    setAcsBusy(step);
+    const res: any = await api.changeAcsPassword(id, step);
+    setAcsBusy(null);
+    if (!res.success) return toast.error(res.error || 'Could not change the ACS password');
+    toast.success({
+      change: 'New password made. The old one still works.',
+      send: `Waiting to go to ${res.routers} routers.`,
+      retire: 'The old password no longer works.',
+    }[step]);
+    fetchDetail();
   };
 
   const tenant = data?.tenant;
@@ -107,17 +146,17 @@ export const TenantDetail: React.FC = () => {
   return (
     <Shell
       portalType="superadmin"
-      title={tenant ? `${tenant.displayName} Control Profile` : 'Tenant Detail'}
-      breadcrumbs={[{ label: 'Tenants', href: '/superadmin/tenants' }, { label: tenant?.displayName || 'Detail' }]}
+      title={tenant ? `${tenant.displayName}` : 'Operator'}
+      breadcrumbs={[{ label: 'Operators', href: '/superadmin/tenants' }, { label: tenant?.displayName || 'Detail' }]}
       primaryAction={
         <div className="flex items-center space-x-2">
           <Button
             variant="outline"
             size="sm"
             onClick={() => setIsPlanModalOpen(true)}
-            className="border-purple-300 text-purple-700 hover:bg-purple-50 font-bold"
+            className="border-violet-300 text-violet-700 hover:bg-violet-50 font-semibold"
           >
-            <Sparkles className="w-3.5 h-3.5 mr-1 text-purple-600" />
+            <Sparkles className="w-3.5 h-3.5 mr-1 text-violet-600" />
             <span>Upgrade / Downgrade Plan</span>
           </Button>
           <Button
@@ -131,7 +170,7 @@ export const TenantDetail: React.FC = () => {
             }}
           >
             <ExternalLink className="w-3.5 h-3.5 mr-1" />
-            <span>Impersonate NOC</span>
+            <span>Open as this operator</span>
           </Button>
           <Button
             variant={tenant?.status === 'active' ? 'danger' : 'success'}
@@ -148,61 +187,61 @@ export const TenantDetail: React.FC = () => {
         {tenant && (
           <div className="space-y-6">
             {/* Header Card */}
-            <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div className="flex items-center space-x-4">
-                <div className="w-14 h-14 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center font-bold text-[#1677FF] text-xl">
+                <div className="w-14 h-14 rounded-xl bg-brand-50 border border-brand-200 flex items-center justify-center font-semibold text-brand-600 text-xl">
                   {tenant.displayName?.charAt(0)}
                 </div>
                 <div>
                   <div className="flex items-center space-x-2">
-                    <h2 className="text-lg font-bold text-[#0F172A]">{tenant.displayName}</h2>
+                    <h2 className="text-lg font-semibold text-slate-900">{tenant.displayName}</h2>
                     <Badge variant={tenant.status === 'active' ? 'success' : 'warning'} dot>
                       {tenant.status}
                     </Badge>
                   </div>
-                  <p className="text-xs font-mono text-[#64748B] mt-1">https://{tenant.subdomain}</p>
+                  <p className="text-xs font-mono text-slate-500 mt-1">https://{tenant.subdomain}</p>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
                 <div>
-                  <span className="text-[#94A3B8] block">Plan Tier</span>
+                  <span className="text-slate-400 block">Plan Tier</span>
                   <div className="flex items-center space-x-1.5 mt-0.5">
-                    <p className="font-bold text-[#1E293B]">{tenant.plan?.name || 'Enterprise'}</p>
+                    <p className="font-semibold text-slate-800">{tenant.plan?.name || 'Enterprise'}</p>
                     <button
                       onClick={() => setIsPlanModalOpen(true)}
-                      className="text-[10px] text-purple-600 hover:text-purple-800 font-bold underline cursor-pointer"
+                      className="text-2xs text-violet-600 hover:text-violet-800 font-semibold underline cursor-pointer"
                     >
                       Change
                     </button>
                   </div>
                 </div>
                 <div>
-                  <span className="text-[#94A3B8]">Monthly Billing</span>
-                  <p className="font-semibold text-[#1E293B]">₹{(tenant.plan?.monthlyFee || 4999).toLocaleString()}</p>
+                  <span className="text-slate-400">Monthly Billing</span>
+                  <p className="font-semibold text-slate-800">₹{(tenant.plan?.monthlyFee || 4999).toLocaleString()}</p>
                 </div>
                 <div>
-                  <span className="text-[#94A3B8]">Owner Contact</span>
-                  <p className="font-semibold text-[#1E293B]">{tenant.owner?.email}</p>
+                  <span className="text-slate-400">Owner Contact</span>
+                  <p className="font-semibold text-slate-800">{tenant.owner?.email}</p>
                 </div>
               </div>
             </div>
 
             {/* Plan Usage Bars */}
-            <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 space-y-4">
-              <h3 className="text-sm font-bold text-[#0F172A]">Subscription Quotas & Fleet Capacity</h3>
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <h3 className="text-sm font-semibold text-slate-900">Plan and limits</h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {/* Customers Bar */}
-                <div className="p-4 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl space-y-2">
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#64748B]">Subscribers</span>
-                    <span className="font-semibold text-[#1E293B]">
+                    <span className="text-slate-500">Customers</span>
+                    <span className="font-semibold text-slate-800">
                       {usage.customers?.current || 0} / {usage.customers?.limit || 5000}
                     </span>
                   </div>
-                  <div className="w-full h-2 bg-[#F1F5F9] rounded-full overflow-hidden">
+                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-sky-500 rounded-full transition-all"
+                      className="h-full bg-brand-500 rounded-full transition-all"
                       style={{
                         width: `${Math.min(
                           100,
@@ -214,14 +253,14 @@ export const TenantDetail: React.FC = () => {
                 </div>
 
                 {/* Devices Bar */}
-                <div className="p-4 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl space-y-2">
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#64748B]">ONT Devices</span>
-                    <span className="font-semibold text-[#1E293B]">
+                    <span className="text-slate-500">ONT Devices</span>
+                    <span className="font-semibold text-slate-800">
                       {usage.devices?.current || 0} / {usage.devices?.limit || 5000}
                     </span>
                   </div>
-                  <div className="w-full h-2 bg-[#F1F5F9] rounded-full overflow-hidden">
+                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-emerald-500 rounded-full transition-all"
                       style={{
@@ -235,16 +274,16 @@ export const TenantDetail: React.FC = () => {
                 </div>
 
                 {/* Technicians Bar */}
-                <div className="p-4 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl space-y-2">
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#64748B]">Field Technicians</span>
-                    <span className="font-semibold text-[#1E293B]">
+                    <span className="text-slate-500">Field Technicians</span>
+                    <span className="font-semibold text-slate-800">
                       {usage.technicians?.current || 0} / {usage.technicians?.limit || 20}
                     </span>
                   </div>
-                  <div className="w-full h-2 bg-[#F1F5F9] rounded-full overflow-hidden">
+                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-purple-500 rounded-full transition-all"
+                      className="h-full bg-violet-500 rounded-full transition-all"
                       style={{
                         width: `${Math.min(
                           100,
@@ -258,56 +297,75 @@ export const TenantDetail: React.FC = () => {
             </div>
 
             {/* CWMP ACS Provisioning Config */}
-            <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 space-y-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-bold text-[#0F172A] flex items-center space-x-2">
-                    <Radio className="w-4 h-4 text-[#047857]" />
+                  <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
+                    <Radio className="w-4 h-4 text-emerald-700" />
                     <span>TR-069 CWMP & ACS Gateway Endpoint</span>
                   </h3>
-                  <p className="text-xs text-[#64748B] mt-0.5">Configure this direct URL on customer ONT / CPE hardware for cloud management</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Put this address in the customers' routers</p>
                 </div>
                 <Badge variant="success" dot>Live Gateway</Badge>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
-                <div className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl">
-                  <span className="text-[#94A3B8] block text-[11px] mb-1 font-sans font-bold">Unified TR-069 CWMP ACS URL (ONT Config)</span>
-                  <span className="text-[#047857] font-bold select-all text-sm">{data?.cwmpPathUrl || `http://${window.location.hostname || 'yourdomain.com'}:7547/tr069/${tenant.slug || 'operator'}`}</span>
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                  <span className="text-slate-400 block text-xs mb-1 font-sans font-semibold">Unified TR-069 CWMP ACS URL (ONT Config)</span>
+                  <span className="text-emerald-700 font-semibold select-all text-sm">{data?.cwmpPathUrl || `http://${window.location.hostname || 'yourdomain.com'}:7547/tr069/${tenant.slug || 'operator'}`}</span>
                 </div>
-                <div className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl">
-                  <span className="text-[#94A3B8] block text-[11px] mb-1 font-sans font-bold">ACS Username / ACS Password (Slug)</span>
-                  <span className="text-[#1677FF] font-bold select-all text-sm">{data?.acsCredentials?.acsUsername || tenant.slug} / {data?.acsCredentials?.acsPassword || tenant.slug}</span>
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                  <span className="text-slate-400 block text-xs mb-1 font-sans font-semibold">ACS username / ACS password</span>
+                  <span className="text-brand-600 font-semibold select-all text-sm">{data?.acsCredentials?.acsUsername} / {data?.acsCredentials?.acsPassword}</span>
                 </div>
-                <div className="p-3.5 bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl">
-                  <span className="text-[#047857] block text-[11px] mb-1 font-sans font-bold">Auto-Pushed CPE Conn Request Credentials</span>
-                  <span className="text-[#065F46] font-bold select-all text-sm">
-                    {data?.acsCredentials?.connectionRequestUsername || `cpe_${tenant.slug}`} / {data?.acsCredentials?.connectionRequestPassword || `${tenant.slug}_cpe`} (300s Inform)
+                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl">
+                  <span className="text-emerald-700 block text-xs mb-1 font-sans font-semibold">Login used to call the routers</span>
+                  <span className="text-emerald-800 font-semibold select-all text-sm">
+                    {data?.acsCredentials?.connectionRequestUsername} / {data?.acsCredentials?.connectionRequestPassword}
                   </span>
                 </div>
-                <div className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl">
-                  <span className="text-[#94A3B8] block text-[11px] mb-1 font-sans font-bold">Operator Key (Auth Token)</span>
-                  <span className="text-[#1677FF] font-bold select-all text-sm">{tenant.operatorKey}</span>
-                </div>
+              </div>
+
+              {acs.guessable && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  The ACS password is the same as the web name, so anyone can guess it. Make a new one.
+                </p>
+              )}
+              {acs.oldStillAccepted && (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                  The old password is still accepted.{' '}
+                  {acs.oldLastUsedAt
+                    ? `A router last used it on ${new Date(acs.oldLastUsedAt).toLocaleString()}.`
+                    : 'No router has used it since the change.'}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" isLoading={acsBusy === 'change'} onClick={() => acsStep('change')}>New ACS password</Button>
+                {acs.oldStillAccepted && (
+                  <>
+                    <Button size="sm" variant="secondary" isLoading={acsBusy === 'send'} onClick={() => acsStep('send')}>Send it to the routers</Button>
+                    <Button size="sm" variant="danger" isLoading={acsBusy === 'retire'} onClick={() => acsStep('retire')}>Stop the old password</Button>
+                  </>
+                )}
               </div>
             </div>
 
             {/* Audit Trail for this Tenant */}
-            <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 space-y-3">
-              <h3 className="text-sm font-bold text-[#0F172A]">Recent Security & Governance Audits</h3>
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+              <h3 className="text-sm font-semibold text-slate-900">Recent activity</h3>
               <div className="space-y-2 text-xs">
                 {(data?.recentAuditLogs || []).map((log: any) => (
                   <div
                     key={log._id}
-                    className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg flex items-center justify-between"
+                    className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between"
                   >
                     <div>
-                      <span className="font-mono text-[#1677FF]">{log.action}</span>
-                      <p className="text-[#64748B] mt-0.5">By {log.actorEmail}</p>
+                      <span className="font-mono text-brand-600">{log.action}</span>
+                      <p className="text-slate-500 mt-0.5">By {log.actorEmail}</p>
                     </div>
                     <div className="text-right">
                       <Badge variant={log.result === 'SUCCESS' ? 'success' : 'danger'}>{log.result}</Badge>
-                      <p className="text-[10px] text-[#94A3B8] mt-0.5">
+                      <p className="text-2xs text-slate-400 mt-0.5">
                         {new Date(log.timestamp).toLocaleString()}
                       </p>
                     </div>
@@ -327,29 +385,29 @@ export const TenantDetail: React.FC = () => {
       >
         <form onSubmit={handleSavePlan} className="space-y-4">
           {planSuccessMsg && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-bold flex items-center space-x-2">
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold flex items-center space-x-2">
               <Check className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{planSuccessMsg}</span>
             </div>
           )}
 
           <div>
-            <label className="text-xs font-bold text-slate-700 block mb-1.5">Preset Platform Tiers</label>
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">Preset Platform Tiers</label>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <button
                 type="button"
                 onClick={() => handleApplyPreset('Starter Tier', 1000, 1999)}
                 className={`p-2.5 rounded-xl border text-left transition-all ${
                   planForm.planName === 'Starter Tier'
-                    ? 'border-purple-600 bg-purple-50 text-purple-900 font-bold'
+                    ? 'border-violet-600 bg-violet-50 text-violet-900 font-semibold'
                     : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
                 }`}
               >
                 <div className="flex justify-between items-center">
                   <span>Starter</span>
-                  <span className="font-mono font-bold">₹1,999/m</span>
+                  <span className="font-mono font-semibold">₹1,999/m</span>
                 </div>
-                <span className="text-[10px] text-slate-500 block">1,000 ONT Devices</span>
+                <span className="text-2xs text-slate-500 block">1,000 ONT Devices</span>
               </button>
 
               <button
@@ -357,15 +415,15 @@ export const TenantDetail: React.FC = () => {
                 onClick={() => handleApplyPreset('Growth Tier', 5000, 4999)}
                 className={`p-2.5 rounded-xl border text-left transition-all ${
                   planForm.planName === 'Growth Tier'
-                    ? 'border-purple-600 bg-purple-50 text-purple-900 font-bold'
+                    ? 'border-violet-600 bg-violet-50 text-violet-900 font-semibold'
                     : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
                 }`}
               >
                 <div className="flex justify-between items-center">
                   <span>Growth</span>
-                  <span className="font-mono font-bold">₹4,999/m</span>
+                  <span className="font-mono font-semibold">₹4,999/m</span>
                 </div>
-                <span className="text-[10px] text-slate-500 block">5,000 ONT Devices</span>
+                <span className="text-2xs text-slate-500 block">5,000 ONT Devices</span>
               </button>
 
               <button
@@ -373,15 +431,15 @@ export const TenantDetail: React.FC = () => {
                 onClick={() => handleApplyPreset('Enterprise Pro', 25000, 14999)}
                 className={`p-2.5 rounded-xl border text-left transition-all ${
                   planForm.planName === 'Enterprise Pro'
-                    ? 'border-purple-600 bg-purple-50 text-purple-900 font-bold'
+                    ? 'border-violet-600 bg-violet-50 text-violet-900 font-semibold'
                     : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
                 }`}
               >
                 <div className="flex justify-between items-center">
                   <span>Enterprise</span>
-                  <span className="font-mono font-bold">₹14,999/m</span>
+                  <span className="font-mono font-semibold">₹14,999/m</span>
                 </div>
-                <span className="text-[10px] text-slate-500 block">25,000 ONT Devices</span>
+                <span className="text-2xs text-slate-500 block">25,000 ONT Devices</span>
               </button>
 
               <button
@@ -389,15 +447,15 @@ export const TenantDetail: React.FC = () => {
                 onClick={() => handleApplyPreset('Carrier Unlimited', 100000, 39999)}
                 className={`p-2.5 rounded-xl border text-left transition-all ${
                   planForm.planName === 'Carrier Unlimited'
-                    ? 'border-purple-600 bg-purple-50 text-purple-900 font-bold'
+                    ? 'border-violet-600 bg-violet-50 text-violet-900 font-semibold'
                     : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
                 }`}
               >
                 <div className="flex justify-between items-center">
                   <span>Carrier Pro</span>
-                  <span className="font-mono font-bold">₹39,999/m</span>
+                  <span className="font-mono font-semibold">₹39,999/m</span>
                 </div>
-                <span className="text-[10px] text-slate-500 block">100,000 ONT Devices</span>
+                <span className="text-2xs text-slate-500 block">100,000 ONT Devices</span>
               </button>
             </div>
           </div>
@@ -409,7 +467,7 @@ export const TenantDetail: React.FC = () => {
                 type="text"
                 value={planForm.planName}
                 onChange={(e) => setPlanForm({ ...planForm, planName: e.target.value })}
-                className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500"
                 required
               />
             </div>
@@ -421,18 +479,18 @@ export const TenantDetail: React.FC = () => {
                   type="number"
                   value={planForm.maxDevices}
                   onChange={(e) => setPlanForm({ ...planForm, maxDevices: parseInt(e.target.value, 10) || 1000 })}
-                  className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500"
                   required
                 />
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">Max Subscribers</label>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">Customer limit</label>
                 <input
                   type="number"
                   value={planForm.maxCustomers}
                   onChange={(e) => setPlanForm({ ...planForm, maxCustomers: parseInt(e.target.value, 10) || 1000 })}
-                  className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500"
                   required
                 />
               </div>
@@ -445,7 +503,7 @@ export const TenantDetail: React.FC = () => {
                   type="number"
                   value={planForm.monthlyFee}
                   onChange={(e) => setPlanForm({ ...planForm, monthlyFee: parseInt(e.target.value, 10) || 0 })}
-                  className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500"
                   required
                 />
               </div>
@@ -455,7 +513,7 @@ export const TenantDetail: React.FC = () => {
                 <select
                   value={planForm.billingCycle}
                   onChange={(e) => setPlanForm({ ...planForm, billingCycle: e.target.value as any })}
-                  className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white"
+                  className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500 bg-white"
                 >
                   <option value="monthly">Monthly</option>
                   <option value="quarterly">Quarterly</option>
@@ -478,7 +536,7 @@ export const TenantDetail: React.FC = () => {
               type="submit"
               size="sm"
               isLoading={isSavingPlan}
-              className="bg-purple-600 hover:bg-purple-500 text-white font-bold"
+              className="bg-violet-600 hover:bg-violet-500 text-white font-semibold"
             >
               Save & Apply Plan Changes
             </Button>

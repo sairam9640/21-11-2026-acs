@@ -5,10 +5,13 @@ import { CwmpVendorProfiles } from '../src/services/cwmpVendorProfiles.js';
 import { UspService } from '../src/services/uspService.js';
 import { Device } from '../src/models/Device.js';
 import { Tenant } from '../src/models/Tenant.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing', () => {
-  let tenantRudraId: Types.ObjectId;
-  let tenantVgigaId: Types.ObjectId;
+  let tenantAlphaId: Types.ObjectId;
+  let tenantBetaId: Types.ObjectId;
 
   beforeAll(async () => {
     const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ai_isp_os_test_db';
@@ -16,46 +19,46 @@ describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing',
       await mongoose.connect(mongoUri);
     }
 
-    await Tenant.deleteMany({ slug: { $in: ['rudra_test', 'vgigafiber_test'] } });
+    await Tenant.deleteMany({ slug: { $in: ['alpha_test', 'betafiber_test'] } });
     await Device.deleteMany({ serialNumber: { $in: ['HGU44953BC5ECC0', 'USP998877665544', 'GENEXIS92907060'] } });
 
-    const tenantRudra = await Tenant.create({
-      name: 'Rudra Fibernet Test',
-      displayName: 'Rudra',
-      slug: 'rudra_test',
-      subdomain: 'rudra.ciniplay.in',
-      operatorKey: 'op_rudra_test',
+    const tenantAlpha = await Tenant.create({
+      name: 'Alpha Fibernet Test',
+      displayName: 'Alpha',
+      slug: 'alpha_test',
+      subdomain: 'alpha.example.net',
+      operatorKey: 'op_alpha_test',
       status: 'active',
-      owner: { name: 'Rudra Admin', email: 'rudra@test.com', phone: '+919999999991' },
+      owner: { name: 'Alpha Admin', email: 'alpha@test.com', phone: '+919999999991' },
       plan: { name: 'Standard', maxCustomers: 1000, maxDevices: 1000, maxTechnicians: 10, monthlyFee: 5000, currency: 'INR', billingCycle: 'monthly', features: [] },
-      branding: { logoUrl: '', primaryColor: '#2563eb', secondaryColor: '#0f172a', companyName: 'Rudra', supportPhone: '', supportEmail: '', portalTitle: 'Rudra Portal' },
+      branding: { logoUrl: '', primaryColor: '#2563eb', secondaryColor: '#0f172a', companyName: 'Alpha', supportPhone: '', supportEmail: '', portalTitle: 'Alpha Portal' },
       featureEntitlements: { tr069Acs: true, tr369Usp: true, fiberGis: true, aiCommandCenter: true, technicianDispatch: true, customerApp: true, whatsappAlerts: true, opticalDiagnostics: true },
       opticalThresholds: { warningDbm: -24.5, criticalDbm: -27.0 },
       timezone: 'Asia/Kolkata',
       locale: 'en-IN',
     });
-    tenantRudraId = tenantRudra._id;
+    tenantAlphaId = tenantAlpha._id;
 
-    const tenantVgiga = await Tenant.create({
-      name: 'V Giga Fiber Test',
+    const tenantBeta = await Tenant.create({
+      name: 'Beta Fiber Test',
       displayName: 'V GIGA FIBER',
-      slug: 'vgigafiber_test',
-      subdomain: 'vgigafiber.ciniplay.in',
-      operatorKey: 'op_vgiga_test',
+      slug: 'betafiber_test',
+      subdomain: 'betafiber.example.net',
+      operatorKey: 'op_beta_test',
       status: 'active',
-      owner: { name: 'VGiga Admin', email: 'vgiga@test.com', phone: '+919999999992' },
+      owner: { name: 'Beta Admin', email: 'beta@test.com', phone: '+919999999992' },
       plan: { name: 'Enterprise', maxCustomers: 5000, maxDevices: 5000, maxTechnicians: 50, monthlyFee: 15000, currency: 'INR', billingCycle: 'monthly', features: [] },
-      branding: { logoUrl: '', primaryColor: '#10b981', secondaryColor: '#0f172a', companyName: 'V Giga', supportPhone: '', supportEmail: '', portalTitle: 'VGiga Portal' },
+      branding: { logoUrl: '', primaryColor: '#10b981', secondaryColor: '#0f172a', companyName: 'Beta', supportPhone: '', supportEmail: '', portalTitle: 'Beta Portal' },
       featureEntitlements: { tr069Acs: true, tr369Usp: true, fiberGis: true, aiCommandCenter: true, technicianDispatch: true, customerApp: true, whatsappAlerts: true, opticalDiagnostics: true },
       opticalThresholds: { warningDbm: -24.5, criticalDbm: -27.0 },
       timezone: 'Asia/Kolkata',
       locale: 'en-IN',
     });
-    tenantVgigaId = tenantVgiga._id;
+    tenantBetaId = tenantBeta._id;
   });
 
   afterAll(async () => {
-    await Tenant.deleteMany({ slug: { $in: ['rudra_test', 'vgigafiber_test'] } });
+    await Tenant.deleteMany({ slug: { $in: ['alpha_test', 'betafiber_test'] } });
     await Device.deleteMany({ serialNumber: { $in: ['HGU44953BC5ECC0', 'USP998877665544', 'GENEXIS92907060'] } });
   });
 
@@ -101,11 +104,11 @@ describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing',
               </ParameterValueStruct>
               <ParameterValueStruct>
                 <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID</Name>
-                <Value>Rudra-Fiber-2.4G</Value>
+                <Value>Alpha-Fiber-2.4G</Value>
               </ParameterValueStruct>
               <ParameterValueStruct>
                 <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.SSID</Name>
-                <Value>Rudra-Fiber-5G</Value>
+                <Value>Alpha-Fiber-5G</Value>
               </ParameterValueStruct>
               <ParameterValueStruct>
                 <Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress</Name>
@@ -113,7 +116,7 @@ describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing',
               </ParameterValueStruct>
               <ParameterValueStruct>
                 <Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username</Name>
-                <Value>user@rudra.net</Value>
+                <Value>user@alpha.net</Value>
               </ParameterValueStruct>
               <ParameterValueStruct>
                 <Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_VLAN</Name>
@@ -136,25 +139,25 @@ describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing',
     expect(parsed.opticalBiasCurrent).toBe(14.5);
     expect(parsed.opticalVoltage).toBe(3.3);
     expect(parsed.temperatureC).toBe(45);
-    expect(parsed.wifiSsid24).toBe('Rudra-Fiber-2.4G');
-    expect(parsed.wifiSsid5g).toBe('Rudra-Fiber-5G');
+    expect(parsed.wifiSsid24).toBe('Alpha-Fiber-2.4G');
+    expect(parsed.wifiSsid5g).toBe('Alpha-Fiber-5G');
     expect(parsed.wanIp).toBe('192.168.22.183');
-    expect(parsed.pppoeUsername).toBe('user@rudra.net');
+    expect(parsed.pppoeUsername).toBe('user@alpha.net');
     expect(parsed.vlanId).toBe(100);
   });
 
   it('2. Subdomain & path routing correctly resolves tenant from Host header or URL slug', async () => {
-    // 1. Root domain -> Rudra
-    const rootTenant = await CwmpService.resolveTenant('ciniplay.in:7547');
+    // 1. Root domain -> Alpha
+    const rootTenant = await CwmpService.resolveTenant('example.net:7547');
     expect(rootTenant).toBeDefined();
 
-    // 2. Subdomain header -> V Giga Fiber
-    const vGigaTenant = await CwmpService.resolveTenant('vgigafiber.ciniplay.in:7547');
-    expect(vGigaTenant?.slug).toBe('vgigafiber_test');
+    // 2. Subdomain header -> Beta Fiber
+    const betaTenant = await CwmpService.resolveTenant('betafiber.example.net:7547');
+    expect(betaTenant?.slug).toBe('betafiber_test');
 
-    // 3. Path parameter slug -> V Giga Fiber
-    const pathTenant = await CwmpService.resolveTenant(undefined, 'vgigafiber_test');
-    expect(pathTenant?.slug).toBe('vgigafiber_test');
+    // 3. Path parameter slug -> Beta Fiber
+    const pathTenant = await CwmpService.resolveTenant(undefined, 'betafiber_test');
+    expect(pathTenant?.slug).toBe('betafiber_test');
   });
 
   it('3. TR-369 / USP Service normalizes Device:2 data model into unified ONT schema', () => {
@@ -168,10 +171,10 @@ describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing',
       { path: 'Device.Optical.Interface.1.TxBiasCurrent', value: '12.8' },
       { path: 'Device.Optical.Interface.1.Voltage', value: '3.3' },
       { path: 'Device.DeviceInfo.TemperatureStatus.TemperatureSensor.1.Value', value: '42' },
-      { path: 'Device.WiFi.SSID.1.SSID', value: 'VGiga-Ultra-2.4G' },
-      { path: 'Device.WiFi.SSID.2.SSID', value: 'VGiga-Ultra-5G' },
+      { path: 'Device.WiFi.SSID.1.SSID', value: 'Beta-Ultra-2.4G' },
+      { path: 'Device.WiFi.SSID.2.SSID', value: 'Beta-Ultra-5G' },
       { path: 'Device.IP.Interface.1.IPv4Address.1.IPAddress', value: '100.64.20.15' },
-      { path: 'Device.PPP.Interface.1.Username', value: 'vgiga_cust_101@vgiga' },
+      { path: 'Device.PPP.Interface.1.Username', value: 'beta_cust_101@beta' },
       { path: 'Device.Ethernet.VLANTermination.1.VLANID', value: '200' },
     ];
 
@@ -239,7 +242,7 @@ describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing',
         </soapenv:Body>
       </soapenv:Envelope>
     `;
-    const informRes = await CwmpService.handleInform(informXml, testIp, 'vgigafiber.ciniplay.in:7547');
+    const informRes = await CwmpService.handleInform(informXml, testIp, 'betafiber.example.net:7547');
     expect(informRes.sessionId).toBeDefined();
 
     // 2. Step 1 Empty POST -> Generates GetParameterNames root discovery
@@ -287,15 +290,15 @@ describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing',
             <ParameterList>
               <ParameterValueStruct>
                 <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID</Name>
-                <Value>VGiga-Fiber-2.4G</Value>
+                <Value>Beta-Fiber-2.4G</Value>
               </ParameterValueStruct>
               <ParameterValueStruct>
                 <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase</Name>
-                <Value>secretWifiKey123</Value>
+                <Value>${secret1}</Value>
               </ParameterValueStruct>
               <ParameterValueStruct>
                 <Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username</Name>
-                <Value>cust8450@vgiga.net</Value>
+                <Value>cust8450@beta.net</Value>
               </ParameterValueStruct>
               <ParameterValueStruct>
                 <Name>InternetGatewayDevice.LANDevice.1.Hosts.HostNumberOfEntries</Name>
@@ -310,9 +313,9 @@ describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing',
 
     // Verify baseline data is in MongoDB
     const devBeforeOptical = await Device.findOne({ serialNumber: testSerial });
-    expect(devBeforeOptical?.wifi24?.ssid).toBe('VGiga-Fiber-2.4G');
-    expect(devBeforeOptical?.wifi24?.password).toBe('secretWifiKey123');
-    expect(devBeforeOptical?.wanProfiles?.[0]?.pppoeUsername).toBe('cust8450@vgiga.net');
+    expect(devBeforeOptical?.wifi24?.ssid).toBe('Beta-Fiber-2.4G');
+    expect(devBeforeOptical?.wifi24?.password).toBe(secret1);
+    expect(devBeforeOptical?.wanProfiles?.[0]?.pppoeUsername).toBe('cust8450@beta.net');
     expect(devBeforeOptical?.lanHostCount).toBe(5);
 
     // 5. Simulated Real CPE Fault 9005 on invalid optical candidate
@@ -336,9 +339,9 @@ describe('ONT Inspection, Multi-Vendor Parameter Discovery & Subdomain Routing',
 
     // Verify: Wi-Fi/WAN data in DB was NOT lost or overwritten with null
     const devAfterFault = await Device.findOne({ serialNumber: testSerial });
-    expect(devAfterFault?.wifi24?.ssid).toBe('VGiga-Fiber-2.4G');
-    expect(devAfterFault?.wifi24?.password).toBe('secretWifiKey123');
-    expect(devAfterFault?.wanProfiles?.[0]?.pppoeUsername).toBe('cust8450@vgiga.net');
+    expect(devAfterFault?.wifi24?.ssid).toBe('Beta-Fiber-2.4G');
+    expect(devAfterFault?.wifi24?.password).toBe(secret1);
+    expect(devAfterFault?.wanProfiles?.[0]?.pppoeUsername).toBe('cust8450@beta.net');
     expect(devAfterFault?.lanHostCount).toBe(5);
 
     // Cleanup

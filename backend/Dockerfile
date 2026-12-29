@@ -15,12 +15,13 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 
 # Install real network diagnostic utilities (iputils ping, traceroute, bind-tools dig/nslookup)
-RUN apk add --no-cache iputils traceroute bind-tools && \
+# and the fonts for Telugu and Hindi names on invoices
+RUN apk add --no-cache iputils traceroute bind-tools fontconfig font-noto-telugu font-noto-devanagari && \
     chmod u+s /bin/ping /usr/bin/traceroute 2>/dev/null || true
 
 # Create runtime directories and npm cache with node ownership BEFORE installing node_modules
 # (avoids recursive chown copy-up across ~15k files on Docker overlay2)
-RUN mkdir -p /app/uploads/firmware /app/data /home/node/.npm && \
+RUN mkdir -p /app/uploads/firmware /app/uploads/mobile /app/data /home/node/.npm && \
     chown -R node:node /app /home/node/.npm
 
 USER node

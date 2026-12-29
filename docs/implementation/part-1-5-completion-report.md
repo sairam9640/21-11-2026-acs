@@ -22,9 +22,9 @@
    - Non-silent AI Command Center with human approval gates.
    - Canonical reporting and tamper-evident audit logs with masked secrets.
 3. **Machine-Readable Implementation Tracking Matrix** (Section 18):
-   - Comprehensive status tracking across all requirements in [`part-1-5-requirements.md`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/docs/implementation/part-1-5-requirements.md).
+   - Comprehensive status tracking across all requirements in [`part-1-5-requirements.md`](/docs/implementation/part-1-5-requirements.md).
 4. **Master E2E Integration Test Suite** (Section 14 & 21):
-   - Complete end-to-end integration test in [`backend/tests/masterE2E.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/masterE2E.test.ts) covering Super Admin tenant provisioning, Operator GIS topology, subscriber onboarding, optical telemetry evaluation, AI tool safety & approval gates, field technician workflows, messaging, and Prometheus metrics.
+   - Complete end-to-end integration test in [`backend/tests/masterE2E.test.ts`](/backend/tests/masterE2E.test.ts) covering Super Admin tenant provisioning, Operator GIS topology, subscriber onboarding, optical telemetry evaluation, AI tool safety & approval gates, field technician workflows, messaging, and Prometheus metrics.
 
 ---
 

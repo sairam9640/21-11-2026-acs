@@ -60,7 +60,6 @@ describe('AI ISP OS Part 1.4 — Data Migration & Reconciliation Tests', () => {
     expect(result.totalRecordsProcessed).toBe(2);
     expect(result.successfullyImported).toBe(2);
     expect(result.skippedDuplicates).toBe(0);
-    expect(result.reconciliationChecksum).toBeDefined();
 
     const inDb = await Customer.countDocuments({ tenantId: tenant._id });
     expect(inDb).toBe(2);

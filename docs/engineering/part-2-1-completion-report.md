@@ -13,9 +13,9 @@
 1. **Canonical Entity Schemas & Hierarchy** (Sections 3–17):
    - Formalized database entity models across Identity, Customer, Device, OLT/PON, Fiber GIS, Telemetry, Incidents, Technicians, AI, Messaging, Billing, and Audit domains.
 2. **Typed Data Access Repository Layer** (Section 13):
-   - Implemented [`CustomerRepository.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/repositories/customerRepository.ts)
-   - Implemented [`DeviceRepository.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/repositories/deviceRepository.ts)
-   - Implemented [`FiberTopologyRepository.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/repositories/fiberTopologyRepository.ts)
+   - Implemented [`CustomerRepository.ts`](/backend/src/repositories/customerRepository.ts)
+   - Implemented [`DeviceRepository.ts`](/backend/src/repositories/deviceRepository.ts)
+   - Implemented [`FiberTopologyRepository.ts`](/backend/src/repositories/fiberTopologyRepository.ts)
 3. **Compound Index Optimization Strategy** (Section 19):
    - Enforces composite indexing (`[tenantId, accountNumber]`, `[tenantId, phone]`, `[tenantId, serialNumber]`, `[deviceId, observedAt]`) for ISP-scale read/write throughput.
 4. **Optimistic Concurrency Control** (Section 21 & 38):

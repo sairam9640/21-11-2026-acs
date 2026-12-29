@@ -24,7 +24,7 @@ This document defines the authoritative TR-069 (TR-098 and TR-181) parameter res
 
 ## 2. Inbound Subdomain Tenant Matching
 
-1. **Host Header Inspection**: `*.ciniplay.in:7547` -> extracts tenant slug (e.g. `vgigafiber.ciniplay.in` -> `vgigafiber`).
+1. **Host Header Inspection**: `*.example.net:7547` -> extracts tenant slug (e.g. `betafiber.example.net` -> `betafiber`).
 2. **Explicit Path Parameter**: `/cwmp/:tenantSlug`, `/inform/:tenantSlug`, `/tr069/:tenantSlug`.
 3. **Query Parameter**: `?tenant=:slug` or `?slug=:slug`.
-4. **Fallback**: Root domain `ciniplay.in:7547` -> primary ISP tenant (`RUDR4 FIBERNET` / `rudra` / `g`).
+4. **Fallback**: Root domain `example.net:7547` -> primary ISP tenant (`RUDR4 FIBERNET` / `alpha` / `g`).

@@ -12,7 +12,7 @@
 Document 05 (Part 1.5) establishes the **master synthesization, engineering governance, non-negotiable product rules, machine-readable implementation tracking, and multi-phase exit gate verification** for AI ISP OS.
 
 ### Codebase Architecture Map
-The AI ISP OS platform at `C:\Users\meese\.gemini\antigravity\scratch\ai-isp-os` is structured cleanly into decoupled, typed layers:
+The AI ISP OS platform at `/` is structured cleanly into decoupled, typed layers:
 
 ```
 ai-isp-os/
@@ -66,4 +66,4 @@ ai-isp-os/
 
 ## 4. Machine-Readable Implementation Tracking (Section 18)
 
-A comprehensive JSON/Markdown implementation tracking matrix is established in [`docs/implementation/part-1-5-requirements.md`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/docs/implementation/part-1-5-requirements.md) tracking every requirement ID with its phase, status (`DONE`), and file references.
+A comprehensive JSON/Markdown implementation tracking matrix is established in [`docs/implementation/part-1-5-requirements.md`](/docs/implementation/part-1-5-requirements.md) tracking every requirement ID with its phase, status (`DONE`), and file references.

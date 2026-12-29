@@ -302,20 +302,23 @@ cwmpRouter.post('/usp', async (req: Request, res: Response) => {
  */
 cwmpRouter.get('/api/v1/operator/cwmp/status', authenticateToken as any, async (req: Request, res: Response) => {
   try {
-    const authReq = req as any;
-    const isSuperAdmin = authReq.user?.role === 'super_admin';
-    let tenantSlug = (req.headers['x-tenant-slug'] as string) || authReq.user?.tenantSlug || '';
-    let tenantCwmpPassword: string | undefined;
-    if (authReq.user?.tenantId) {
-      const t = await Tenant.findById(authReq.user.tenantId).select('slug cwmpPassword').lean();
-      if (t?.slug && !tenantSlug) tenantSlug = t.slug;
-      if ((t as any)?.cwmpPassword) tenantCwmpPassword = (t as any).cwmpPassword;
-    } else if (tenantSlug) {
-      const t = await Tenant.findOne({ slug: tenantSlug.toLowerCase() }).select('cwmpPassword').lean();
-      if ((t as any)?.cwmpPassword) tenantCwmpPassword = (t as any).cwmpPassword;
+    const user = (req as any).user;
+    const isSuperAdmin = user?.role === 'super_admin';
+    if (!isSuperAdmin && (!user?.tenantId || ['customer', 'technician'].includes(user.role))) {
+      return res.status(403).json({ success: false, error: 'You do not have access to the ACS settings.' });
     }
+
+    // Staff always see their own ISP. Only the super admin may choose one.
+    const requestedSlug = String(req.headers['x-tenant-slug'] || '').trim().toLowerCase();
+    const tenant: any = isSuperAdmin
+      ? requestedSlug && (await Tenant.findOne({ slug: requestedSlug }).select('slug cwmpPassword').lean())
+      : await Tenant.findById(user.tenantId).select('slug cwmpPassword').lean();
+    const tenantSlug = tenant?.slug || '';
     const hostHeader = (req.headers['x-forwarded-host'] as string) || (req.headers['host'] as string) || process.env.ACS_HOST || 'localhost';
-    const stats = CwmpService.getStats(tenantSlug, hostHeader, isSuperAdmin && !tenantSlug, tenantCwmpPassword);
+    const stats = CwmpService.getStats(tenantSlug, hostHeader, isSuperAdmin && !tenantSlug, tenant?.cwmpPassword);
+    if (!isSuperAdmin && !['operator_admin', 'noc_operator'].includes(user.role)) {
+      delete (stats as any).authCredentials;
+    }
     return res.json(stats);
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });

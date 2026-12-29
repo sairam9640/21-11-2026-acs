@@ -84,7 +84,7 @@ export interface IPONPort extends Document {
   portNumber: number;
   portIdentifier: string; // e.g. "0/1/3"
   splitRatio: string; // e.g. "1:64"
-  txPowerDbm: number; // e.g. +4.5 dBm
+  txPowerDbm?: number; // only when the OLT reported it or someone typed it
   maxOnts: number;
   connectedOntsCount: number;
   onlineOntsCount: number;
@@ -107,7 +107,7 @@ const PONPortSchema = new Schema<IPONPort>(
       },
     },
     splitRatio: { type: String, default: '1:64' },
-    txPowerDbm: { type: Number, default: 4.5 },
+    txPowerDbm: { type: Number },
     maxOnts: { type: Number, default: 64 },
     connectedOntsCount: { type: Number, default: 0 },
     onlineOntsCount: { type: Number, default: 0 },
@@ -158,6 +158,9 @@ export interface IFiberNode extends Document {
   usedCapacity: number;
   upstreamNodeId?: Types.ObjectId;
   upstreamPortNumber?: number;
+  splitterRatio?: number; // 8 = 1:8. A FAT box can have a splitter inside
+  slackMeters?: number; // cable coiled up in this box
+  splices?: Array<{ fromCableId: Types.ObjectId; fromCore: number; toCableId: Types.ObjectId; toCore: number }>;
   ponPortId?: Types.ObjectId;
   oltId?: Types.ObjectId;
   qrCodeToken?: string;
@@ -200,6 +203,17 @@ const FiberNodeSchema = new Schema<IFiberNode>(
     usedCapacity: { type: Number, default: 0 },
     upstreamNodeId: { type: Schema.Types.ObjectId, ref: 'FiberNode', index: true },
     upstreamPortNumber: { type: Number },
+    splitterRatio: { type: Number, enum: [2, 4, 8, 16, 32, 64] },
+    slackMeters: { type: Number, default: 0, min: 0 },
+    splices: [
+      {
+        _id: false,
+        fromCableId: { type: Schema.Types.ObjectId, ref: 'FiberSegment', required: true },
+        fromCore: { type: Number, required: true, min: 1 },
+        toCableId: { type: Schema.Types.ObjectId, ref: 'FiberSegment', required: true },
+        toCore: { type: Number, required: true, min: 1 },
+      },
+    ],
     ponPortId: { type: Schema.Types.ObjectId, ref: 'PONPort', index: true },
     oltId: { type: Schema.Types.ObjectId, ref: 'OLT', index: true },
     qrCodeToken: { type: String },
@@ -246,6 +260,7 @@ export interface IFiberSegment extends Document {
   liveCores: number;
   darkCores: number;
   fromNodeId?: Types.ObjectId;
+  fromOltId?: Types.ObjectId; // a feeder that starts at the OLT itself
   toNodeId?: Types.ObjectId;
   lengthMeters: number;
   attenuationDbPerKm: number;
@@ -273,6 +288,7 @@ const FiberSegmentSchema = new Schema<IFiberSegment>(
     liveCores: { type: Number, default: 0 },
     darkCores: { type: Number, default: 24 },
     fromNodeId: { type: Schema.Types.ObjectId, ref: 'FiberNode', index: true },
+    fromOltId: { type: Schema.Types.ObjectId, ref: 'OLT' },
     toNodeId: { type: Schema.Types.ObjectId, ref: 'FiberNode', index: true },
     lengthMeters: { type: Number, default: 0 },
     attenuationDbPerKm: { type: Number, default: 0.35 },

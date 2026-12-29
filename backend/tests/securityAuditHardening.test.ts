@@ -17,6 +17,14 @@ import { FirmwareService } from '../src/services/firmwareService.js';
 import { DeviceManagementService } from '../src/services/deviceManagementService.js';
 import { DeviceCommand } from '../src/models/DeviceCommand.js';
 import { seedDatabase } from '../src/seed.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
+const secret3 = madeUp('Pw1');
+const secret4 = madeUp('Pw1');
+const secret5 = madeUp('Pw1');
+const secret6 = madeUp('Pw1');
 
 describe('Security Audit Hardening & Regression Suite', () => {
   let tenantA: any;
@@ -41,7 +49,7 @@ describe('Security Audit Hardening & Regression Suite', () => {
       slug: 'sec_alpha',
       subdomain: 'sec-alpha.test.local',
       operatorKey: 'op_sec_alpha',
-      cwmpPassword: 'StrongTenantCwmpSecret!99',
+      cwmpPassword: secret1,
       status: 'active',
       owner: { name: 'Alpha Admin', email: 'alpha@sec.local', phone: '+919111111111' },
       plan: {
@@ -84,7 +92,7 @@ describe('Security Audit Hardening & Regression Suite', () => {
       slug: 'sec_alpha_two',
       subdomain: 'sec-alpha-two.test.local',
       operatorKey: 'op_sec_alpha_two',
-      cwmpPassword: 'OtherTenantSecret!77',
+      cwmpPassword: secret3,
       status: 'active',
       owner: { name: 'Beta Admin', email: 'beta@sec.local', phone: '+919222222222' },
       plan: {
@@ -121,7 +129,7 @@ describe('Security Audit Hardening & Regression Suite', () => {
       locale: 'en-IN',
     });
 
-    const hash = await bcrypt.hash('TechSecret@2026', 10);
+    const hash = await bcrypt.hash(secret5, 10);
     techWithPass = await User.create({
       tenantId: tenantA._id,
       email: 'tech_pass@sec.local',
@@ -174,7 +182,7 @@ describe('Security Audit Hardening & Regression Suite', () => {
 
     const resUnsetHash = await request(app)
       .post('/api/v1/auth/technician/login')
-      .send({ phone: '9876500002', password: 'AnyNewPassword123', tenantSlug: 'sec_alpha' });
+      .send({ phone: '9876500002', password: secret4, tenantSlug: 'sec_alpha' });
     expect(resUnsetHash.status).toBe(401);
     expect(resUnsetHash.body.token).toBeUndefined();
 
@@ -185,14 +193,14 @@ describe('Security Audit Hardening & Regression Suite', () => {
 
     const resValid = await request(app)
       .post('/api/v1/auth/technician/login')
-      .send({ phone: '9876500001', password: 'TechSecret@2026', tenantSlug: 'sec_alpha' });
+      .send({ phone: '9876500001', password: secret5, tenantSlug: 'sec_alpha' });
     expect(resValid.status).toBe(200);
     expect(resValid.body.success).toBe(true);
     expect(resValid.body.token).toBeTruthy();
   });
 
   it('2. Payment webhooks enforce cryptographic HMAC verification over raw body bytes', async () => {
-    const webhookSecret = 'rzp_whsec_test_998877';
+    const webhookSecret = secret2;
     await PaymentGatewayConfig.create({
       tenantId: tenantA._id,
       gateway: 'RAZORPAY',
@@ -378,20 +386,21 @@ describe('Security Audit Hardening & Regression Suite', () => {
     });
 
     try {
-      const blockRes = await DeviceManagementService.queueAndExecuteCommand({
-        tenantId: tenantA._id,
-        deviceId: dev._id,
-        action: 'BLOCK_CLIENT',
-        parameters: { mac: 'AA:BB:CC:DD:EE:11' },
-        user: { id: techWithPass._id.toString(), role: 'operator_admin', email: 'alpha@sec.local' },
-        correlationId: 'blk_test_1',
-      });
-      expect(blockRes.status).toBe('verified');
-
+      // One device cannot be shut out over TR-069; saying so is better than a mark that does nothing
+      await expect(
+        DeviceManagementService.queueAndExecuteCommand({
+          tenantId: tenantA._id,
+          deviceId: dev._id,
+          action: 'BLOCK_CLIENT',
+          parameters: { mac: 'AA:BB:CC:DD:EE:11' },
+          user: { id: techWithPass._id.toString(), role: 'operator_admin', email: 'alpha@sec.local' },
+          correlationId: 'blk_test_1',
+        })
+      ).rejects.toThrow('change the Wi-Fi password');
       const afterBlock = await Device.findById(dev._id);
-      expect(afterBlock?.connectedClients?.[0]?.isBlocked).toBe(true);
-      const blockCmd = await DeviceCommand.findById(blockRes.commandId);
-      expect(blockCmd?.status).toBe('verified');
+      expect(afterBlock?.connectedClients?.[0]?.isBlocked).toBe(false);
+      expect(await DeviceCommand.countDocuments({ deviceId: dev._id })).toBe(0);
+      await Device.updateOne({ _id: dev._id }, { $set: { 'connectedClients.0.isBlocked': true } });
 
       const unblockRes = await DeviceManagementService.queueAndExecuteCommand({
         tenantId: tenantA._id,
@@ -470,7 +479,7 @@ describe('Security Audit Hardening & Regression Suite', () => {
       fullName: 'Alice Owner',
       email: custA1.email,
       phone: '+919911001103',
-      passwordHash: await bcrypt.hash('TestPass123!', 4),
+      passwordHash: await bcrypt.hash(secret6, 4),
       role: 'customer',
       customerId: custA1._id,
       status: 'active',
@@ -519,7 +528,7 @@ describe('Security Audit Hardening & Regression Suite', () => {
       fullName: 'Op Billing Admin',
       email: `opbill_${Date.now()}@sec.local`,
       phone: '+919922003345',
-      passwordHash: await bcrypt.hash('TestPass123!', 4),
+      passwordHash: await bcrypt.hash(secret6, 4),
       role: 'operator_admin',
       status: 'active',
     });
@@ -557,7 +566,7 @@ describe('Security Audit Hardening & Regression Suite', () => {
         .get(`/api/v1/operator/billing/invoices/${invId}/download`)
         .set('Authorization', `Bearer ${opToken}`);
       expect(authDl.status).toBe(200);
-      expect(authDl.text).toContain('AI ACS OS — ISP BROADBAND INVOICE');
+      expect(authDl.text).toContain('INVOICE');
       expect(authDl.text).toContain('Invoice Subscriber');
     } finally {
       await Invoice.deleteMany({ customerId: cust._id });

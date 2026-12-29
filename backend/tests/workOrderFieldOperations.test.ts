@@ -106,9 +106,8 @@ describe('AI ISP OS Part 3.4 — Field Operations & Work Orders Tests', () => {
     const updatedCustomer = await Customer.findById(customer._id);
     expect(updatedCustomer?.status).toBe('active');
 
-    // Verify Device is now Online
+    // The meter reading stays on the work order: the device record holds only what the ONT reports
     const updatedDevice = await Device.findById(device._id);
-    expect(updatedDevice?.status).toBe('online');
-    expect(updatedDevice?.currentRxPowerDbm).toBe(-21.4);
+    expect(updatedDevice?.status).toBe(device.status);
   });
 });

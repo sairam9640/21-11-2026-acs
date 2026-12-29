@@ -64,7 +64,7 @@ describe('AI ISP OS Part 3.3 — Customer Lifecycle, Billing & Subscriptions Tes
     expect(generatedInvoice.status).toBe('ISSUED');
   });
 
-  it('BillingEngineService should settle payment and automatically reactivate suspended customer and ONT', async () => {
+  it('BillingEngineService should settle payment and automatically reactivate suspended customer', async () => {
     const paidInvoice = await BillingEngineService.settleInvoicePayment({
       tenantId: tenant._id,
       invoiceId: generatedInvoice.invoiceId,
@@ -80,9 +80,9 @@ describe('AI ISP OS Part 3.3 — Customer Lifecycle, Billing & Subscriptions Tes
     const updatedCustomer = await Customer.findById(customer._id);
     expect(updatedCustomer?.status).toBe('active');
 
-    // Verify Device Online Status
+    // A payment does not make the ONT reachable: only its own inform can mark it online
     const updatedDevice = await Device.findById(device._id);
-    expect(updatedDevice?.status).toBe('online');
+    expect(updatedDevice?.status).toBe(device.status);
   });
 
   it('BillingEngineService should retrieve customer invoice history', async () => {

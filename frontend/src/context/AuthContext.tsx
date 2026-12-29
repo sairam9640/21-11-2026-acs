@@ -7,6 +7,8 @@ export interface UserContext {
   fullName: string;
   role: string;
   permissions: string[];
+  companyName?: string;
+  companyId?: string;
 }
 
 export interface TenantContext {
@@ -59,11 +61,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (token) {
         api.setToken(token);
-        const res = await api.getMe();
+        let res = await api.getMe();
+        // A server that is restarting says nothing about this sign-in: wait for it instead of signing the person out.
+        for (let i = 0; i < 20 && !res.success && (!res.status || res.status >= 500 || res.status === 429); i++) {
+          await new Promise((done) => setTimeout(done, 3000));
+          res = await api.getMe();
+        }
         if (res.success && res.user) {
-          setUser(res.user);
+          setUser({ ...res.user, companyName: res.company?.name });
           if (res.tenant) setTenant(res.tenant);
-        } else {
+        } else if (res.status === 401 || res.status === 403 || res.status === 404) {
           api.setToken(null);
         }
       }
@@ -72,12 +79,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initAuth();
   }, []);
 
+  useEffect(() => {
+    const onExpired = () => logout();
+    window.addEventListener('auth:expired', onExpired);
+    return () => window.removeEventListener('auth:expired', onExpired);
+  }, []);
+
   const login = (token: string, newUser: UserContext, newTenant?: TenantContext) => {
     api.setToken(token);
     setUser(newUser);
     if (newTenant) {
       setTenant(newTenant);
       api.setTenantSlug(newTenant.slug);
+    } else {
+      // The operator of an earlier sign-in must not stay selected
+      setTenant(null);
+      api.setTenantSlug(null);
     }
   };
 
@@ -120,6 +137,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setImpersonatedTenant(null);
     setIsImpersonating(false);
     api.setImpersonation(false, null);
+    api.setTenantSlug(null);
   };
 
   return (

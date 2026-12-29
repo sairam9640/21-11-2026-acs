@@ -1,6 +1,9 @@
+import { serverSecret } from '../utils/serverSecret.js';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { Readable, Transform } from 'stream';
+import { pipeline } from 'stream/promises';
 import { Response } from 'express';
 import { Types } from 'mongoose';
 import { Firmware, IFirmware } from '../models/Firmware.js';
@@ -16,14 +19,47 @@ export interface FirmwareUpgradeValidationResult {
   firmware?: IFirmware;
 }
 
+const FIRMWARE_DIR = path.resolve(process.env.FIRMWARE_DIR || path.join(process.cwd(), 'uploads', 'firmware'));
+const MAX_FIRMWARE_BYTES = 128 * 1024 * 1024;
+
+const uploadError = (message: string, statusCode: number) => Object.assign(new Error(message), { statusCode });
+
 export class FirmwareService {
-  private static getDownloadSigningSecret(): string {
-    const explicitSecret = (process.env.FIRMWARE_DOWNLOAD_SECRET || process.env.JWT_SECRET || '').trim();
-    if (explicitSecret) return explicitSecret;
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('FATAL: FIRMWARE_DOWNLOAD_SECRET or JWT_SECRET must be set in production.');
+  /**
+   * Stores an uploaded firmware file under the operator's own folder, with a name the server chooses.
+   */
+  static async receiveUpload(tenantId: string, source: Readable): Promise<{ uploadId: string; size: number }> {
+    if (!Types.ObjectId.isValid(tenantId)) throw uploadError('Invalid operator', 400);
+    const dir = path.join(FIRMWARE_DIR, String(tenantId));
+    await fs.promises.mkdir(dir, { recursive: true });
+    const uploadId = crypto.randomUUID();
+    const target = path.join(dir, `${uploadId}.bin`);
+    let size = 0;
+    const limiter = new Transform({
+      transform(chunk, _enc, cb) {
+        size += chunk.length;
+        cb(size > MAX_FIRMWARE_BYTES ? uploadError('Firmware file is larger than 128 MB', 413) : null, chunk);
+      },
+    });
+    try {
+      await pipeline(source, limiter, fs.createWriteStream(target, { flags: 'wx' }));
+      if (size === 0) throw uploadError('The firmware file is empty', 400);
+    } catch (err) {
+      await fs.promises.rm(target, { force: true });
+      throw err;
     }
-    return 'ai-isp-os-dev-only-secret-key-2026';
+    return { uploadId, size };
+  }
+
+  /** Path of a file this operator uploaded, or null. Never accepts a path from the client. */
+  static uploadedFilePath(tenantId: string, uploadId: string): string | null {
+    if (!/^[0-9a-f-]{36}$/i.test(uploadId) || !Types.ObjectId.isValid(tenantId)) return null;
+    const filePath = path.join(FIRMWARE_DIR, String(tenantId), `${uploadId}.bin`);
+    return fs.existsSync(filePath) ? filePath : null;
+  }
+
+  private static getDownloadSigningSecret(): string {
+    return (process.env.FIRMWARE_DOWNLOAD_SECRET || '').trim() || serverSecret();
   }
 
   /**
@@ -91,15 +127,16 @@ export class FirmwareService {
    */
   static async validateUpgradeSafety(
     deviceId: string | Types.ObjectId,
-    firmwareId: string | Types.ObjectId
+    firmwareId: string | Types.ObjectId,
+    tenantId?: string | Types.ObjectId
   ): Promise<FirmwareUpgradeValidationResult> {
-    const device = await Device.findById(deviceId);
+    const device = await Device.findOne({ _id: deviceId, ...(tenantId ? { tenantId } : {}) });
     if (!device) {
       return { allowed: false, reason: 'Device not found in inventory' };
     }
 
     const firmware = await Firmware.findById(firmwareId);
-    if (!firmware) {
+    if (!firmware || String(firmware.tenantId) !== String(device.tenantId)) {
       return { allowed: false, reason: 'Firmware package not found' };
     }
 
@@ -180,9 +217,10 @@ export class FirmwareService {
     deviceId: string | Types.ObjectId,
     firmwareId: string | Types.ObjectId,
     operatorId?: string | Types.ObjectId,
-    acsDownloadBaseUrl?: string
+    acsDownloadBaseUrl?: string,
+    tenantId?: string | Types.ObjectId
   ): Promise<{ success: boolean; command?: IDeviceCommand; message: string }> {
-    const validation = await this.validateUpgradeSafety(deviceId, firmwareId);
+    const validation = await this.validateUpgradeSafety(deviceId, firmwareId, tenantId);
     if (!validation.allowed || !validation.device || !validation.firmware) {
       return { success: false, message: validation.reason || 'Upgrade safety check failed' };
     }
@@ -216,7 +254,7 @@ export class FirmwareService {
       requestedBy: {
         userId: (operatorId as any) || new Types.ObjectId(),
         role: 'operator_admin',
-        email: 'operator@acs.isp.net',
+        email: 'system',
       },
       correlationId: `corr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       rollbackOnFailure: false,
@@ -244,19 +282,23 @@ export class FirmwareService {
    */
   static streamFirmwareBinary(reqRangeHeader: string | undefined, firmware: IFirmware, res: Response): void {
     const filePath = firmware.filePath;
+    if (!fs.existsSync(filePath)) {
+      res.status(404).send('Firmware file is missing on the server');
+      return;
+    }
     const stat = fs.statSync(filePath);
     const fileSize = stat.size;
 
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Content-Disposition', `attachment; filename="${firmware.fileName}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${String(firmware.fileName).replace(/[^\w.\-]/g, '_')}"`);
 
     if (reqRangeHeader) {
       const parts = reqRangeHeader.replace(/bytes=/, '').split('-');
       const start = parseInt(parts[0], 10);
       const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
 
-      if (start >= fileSize || end >= fileSize) {
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= fileSize || end >= fileSize) {
         res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
         return;
       }

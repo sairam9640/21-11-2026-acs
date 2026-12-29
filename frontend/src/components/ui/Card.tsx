@@ -6,13 +6,8 @@ export interface CardProps {
   onClick?: () => void;
 }
 
-export const Card: React.FC<CardProps> = ({ children, className = '', onClick }) => {
-  return (
-    <div
-      onClick={onClick}
-      className={`bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(15,23,42,0.05)] ${className}`}
-    >
-      {children}
-    </div>
-  );
-};
+export const Card: React.FC<CardProps> = ({ children, className = '', onClick }) => (
+  <div onClick={onClick} className={`rounded-xl border border-slate-200 bg-white shadow-card ${className}`}>
+    {children}
+  </div>
+);

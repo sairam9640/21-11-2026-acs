@@ -24,7 +24,7 @@ describe('AI ISP OS — Gmail SMTP Email OTP & WhatsApp Operator Auth Tests', ()
       name: 'Apex Fiber Tests',
       displayName: 'Apex Fiber',
       slug: 'apex-auth-test',
-      subdomain: 'apex-auth-test.ciniplay.in',
+      subdomain: 'apex-auth-test.example.net',
       operatorKey: 'opk_apex_test',
       status: 'active',
       owner: { name: 'Vikram NOC', email: 'admin@apex-test.in', phone: '+919845000001' },
@@ -205,16 +205,12 @@ describe('AI ISP OS — Gmail SMTP Email OTP & WhatsApp Operator Auth Tests', ()
       expect(res.body.status).toBe('SCAN_QR_REQUIRED');
     });
 
-    it('Should confirm WhatsApp pairing and transition status to CONNECTED', async () => {
+    it('Should not let anyone mark WhatsApp connected without a real scan', async () => {
       const res = await request(app)
         .post('/api/v1/superadmin/settings/whatsapp/confirm-scan')
         .set('Authorization', `Bearer ${superAdminToken}`)
-        .send({ phone: '+919988776655', deviceInfo: 'WhatsApp Business 2.24' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.whatsapp.status).toBe('CONNECTED');
-      expect(res.body.whatsapp.connectedPhone).toBe('+919988776655');
+        .send({ phone: '+919988776655' });
+      expect(res.status).toBe(404);
     });
   });
 

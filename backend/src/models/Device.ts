@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export interface IRxPowerRecord {
   valueDbm: number;
@@ -20,11 +21,17 @@ export interface ISpeedTestResult {
 }
 
 export interface IDiagnosticLog {
-  type: 'ping' | 'traceroute' | 'speedtest' | 'loopback';
+  type: 'ping' | 'traceroute' | 'speedtest' | 'loopback' | 'dns' | 'wifi_survey';
+  source?: 'router' | 'server';
   targetHost: string;
   success: boolean;
   rawOutput: string;
   latencyAvgMs?: number;
+  latencyMinMs?: number;
+  latencyMaxMs?: number;
+  packetsSent?: number;
+  packetsReceived?: number;
+  downloadMbps?: number;
   hops?: string[];
   executedAt: Date;
 }
@@ -51,11 +58,11 @@ export interface IDeviceWifiBand {
   ssid: string;
   password?: string;
   enabled: boolean;
-  channel: number;
-  channelAuto: boolean;
-  bandwidthMhz: number; // 20, 40, 80, 160
-  securityMode: 'WPA2-PSK' | 'WPA3-SAE' | 'WPA/WPA2-PSK' | 'Open';
-  txPowerPercent: number;
+  channel?: number;
+  channelAuto?: boolean;
+  bandwidthMhz?: number; // 20, 40, 80, 160
+  securityMode?: 'WPA2-PSK' | 'WPA3-SAE' | 'WPA/WPA2-PSK' | 'Open';
+  txPowerPercent?: number;
 }
 
 export interface IDeviceWanProfile {
@@ -112,11 +119,15 @@ export interface IDeviceWanProfile {
 }
 
 export interface IDevice extends Document {
+  timers?: any;
+  clientBlockRefused?: boolean;
+  offCare?: any;
+  usageCounters?: any;
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
   deviceIdStr: string; // Internal ACS device ID
   serialNumber: string;
-  macAddress: string;
+  macAddress?: string;
   manufacturer: string;
   modelName: string;
   hardwareVersion: string;
@@ -159,7 +170,7 @@ export interface IDevice extends Document {
   opticalHealthTrend?: 'improving' | 'degrading' | 'stable';
   biasCurrentMa?: number;
   opticalVoltageV?: number;
-  opticalStatus: 'normal' | 'warning' | 'critical' | 'loss_of_signal';
+  opticalStatus?: 'normal' | 'warning' | 'critical' | 'loss_of_signal';
   rxPowerHistory: IRxPowerRecord[];
 
   // Hardware metrics — authoritative TR-069 sourced only
@@ -179,6 +190,8 @@ export interface IDevice extends Document {
 
   // Diagnostic Logs
   diagnosticHistory: IDiagnosticLog[];
+  /** Wi-Fi networks around the router, from its own last scan */
+  wifiScan?: any;
   speedTestHistory: ISpeedTestResult[];
 
   // Management State
@@ -317,22 +330,22 @@ const DeviceSchema = new Schema<IDevice>(
       ssid: { type: String },
       password: { type: String },
       enabled: { type: Boolean, default: true },
-      channel: { type: Number, default: 6 },
-      channelAuto: { type: Boolean, default: true },
-      bandwidthMhz: { type: Number, default: 20 },
-      securityMode: { type: String, default: 'WPA2-PSK' },
-      txPowerPercent: { type: Number, default: 100 },
+      channel: { type: Number },
+      channelAuto: { type: Boolean },
+      bandwidthMhz: { type: Number },
+      securityMode: { type: String },
+      txPowerPercent: { type: Number },
     },
 
     wifi5g: {
       ssid: { type: String },
       password: { type: String },
       enabled: { type: Boolean, default: true },
-      channel: { type: Number, default: 36 },
-      channelAuto: { type: Boolean, default: true },
-      bandwidthMhz: { type: Number, default: 80 },
-      securityMode: { type: String, default: 'WPA2-PSK' },
-      txPowerPercent: { type: Number, default: 100 },
+      channel: { type: Number },
+      channelAuto: { type: Boolean },
+      bandwidthMhz: { type: Number },
+      securityMode: { type: String },
+      txPowerPercent: { type: Number },
     },
 
     additionalSsids: [
@@ -344,7 +357,7 @@ const DeviceSchema = new Schema<IDevice>(
         enabled: { type: Boolean, default: true },
         channel: { type: Number },
         bandwidthMhz: { type: Number },
-        securityMode: { type: String, default: 'WPA2-PSK' },
+        securityMode: { type: String },
       },
     ],
 
@@ -416,7 +429,6 @@ const DeviceSchema = new Schema<IDevice>(
     opticalStatus: {
       type: String,
       enum: ['normal', 'warning', 'critical', 'loss_of_signal'],
-      default: 'normal',
       index: true,
     },
     rxPowerHistory: [
@@ -445,13 +457,28 @@ const DeviceSchema = new Schema<IDevice>(
 
     connectedClients: [{ type: Schema.Types.Mixed }],
 
+    wifiScan: { type: Schema.Types.Mixed },
+    // Night restart and the times without internet, see routerTimers
+    timers: { type: Schema.Types.Mixed },
+    // The router refused to keep a list of blocked devices
+    clientBlockRefused: { type: Boolean },
+    // What was done about the present outage, see routerOff
+    offCare: { type: Schema.Types.Mixed },
+    // Last byte counters read from the router, see usageHistory
+    usageCounters: { type: Schema.Types.Mixed },
     diagnosticHistory: [
       {
         type: { type: String, default: 'ping' },
-        targetHost: { type: String, default: '8.8.8.8' },
-        success: { type: Boolean, default: true },
-        rawOutput: { type: String, default: '64 bytes from 8.8.8.8: icmp_seq=1 ttl=118 time=12.4 ms' },
-        latencyAvgMs: { type: Number, default: 12.4 },
+        source: { type: String, enum: ['router', 'server'] },
+        targetHost: { type: String },
+        success: { type: Boolean },
+        rawOutput: { type: String },
+        latencyAvgMs: { type: Number },
+        latencyMinMs: { type: Number },
+        latencyMaxMs: { type: Number },
+        packetsSent: { type: Number },
+        packetsReceived: { type: Number },
+        downloadMbps: { type: Number },
         hops: [{ type: String }],
         executedAt: { type: Date, default: Date.now },
       },
@@ -485,6 +512,7 @@ const DeviceSchema = new Schema<IDevice>(
     toJSON: {
       transform: (doc, ret: any) => {
         delete ret.cwmpPassword;
+        delete ret.usageCounters;
         if (ret.wifi24) {
           ret.wifi24.passwordConfigured = Boolean(ret.wifi24.password && !/^\*+$/.test(ret.wifi24.password));
         }
@@ -510,3 +538,4 @@ DeviceSchema.index({ tenantId: 1, macAddress: 1 });
 DeviceSchema.index({ tenantId: 1, status: 1, opticalStatus: 1 });
 
 export const Device = model<IDevice>('Device', DeviceSchema);
+protectSecrets(Device);

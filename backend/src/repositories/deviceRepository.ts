@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { Device, IDevice } from '../models/Device.js';
 import { DeviceCommand, IDeviceCommand, CommandStatus } from '../models/DeviceCommand.js';
+import { escapeRegex } from '../utils/regex.js';
 
 export class DeviceRepository {
   /**
@@ -50,7 +51,7 @@ export class DeviceRepository {
     if (ponPortId) query.ponPortId = new Types.ObjectId(ponPortId);
 
     if (search) {
-      const searchRegex = new RegExp(search, 'i');
+      const searchRegex = new RegExp(escapeRegex(search), 'i');
       query.$or = [{ serialNumber: searchRegex }, { macAddress: searchRegex }, { deviceIdStr: searchRegex }];
     }
 

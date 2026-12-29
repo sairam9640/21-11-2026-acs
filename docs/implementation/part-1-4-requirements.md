@@ -18,7 +18,7 @@
 - **Integration:** CSV/JSON bulk parser
 - **Realtime:** Emits migration progress percentage via WebSocket
 - **Audit:** Records migration batch ID, record count, actor, and checksum
-- **Test:** [`backend/tests/dataMigration.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/dataMigration.test.ts)
+- **Test:** [`backend/tests/dataMigration.test.ts`](/backend/tests/dataMigration.test.ts)
 - **Acceptance Criteria:** Imports customers, devices, and OLT associations with deduplication and checksum reconciliation.
 
 ---
@@ -34,7 +34,7 @@
 - **Integration:** TR-069 CWMP / TR-369 USP simulator
 - **Realtime:** Realtime session log streaming
 - **Audit:** Records certification test results per vendor/model profile
-- **Test:** [`backend/tests/deviceLab.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/deviceLab.test.ts)
+- **Test:** [`backend/tests/deviceLab.test.ts`](/backend/tests/deviceLab.test.ts)
 - **Acceptance Criteria:** Simulates TR-069 session lifecycle (Inform $\to$ GetParameterValues $\to$ SetParameterValues $\to$ Reboot $\to$ 2-phase verify).
 
 ---
@@ -50,7 +50,7 @@
 - **Integration:** Automated diagnostic scripts & OTDR triggers
 - **Realtime:** Step completion events
 - **Audit:** Records runbook execution timeline, actor, and recovery results
-- **Test:** [`backend/tests/runbooks.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/runbooks.test.ts)
+- **Test:** [`backend/tests/runbooks.test.ts`](/backend/tests/runbooks.test.ts)
 - **Acceptance Criteria:** Provides step-by-step guidance for 11 critical production incident categories.
 
 ---

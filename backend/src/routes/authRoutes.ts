@@ -1,9 +1,10 @@
+import { TwoStep, TwoStepError } from '../services/twoStep.js';
 import { Router, Response } from 'express';
 import mongoose from 'mongoose';
-import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
 import { Customer } from '../models/Customer.js';
+import { Company } from '../models/Company.js';
 import { Tenant } from '../models/Tenant.js';
 import { generateToken, authenticateToken } from '../middleware/auth.js';
 import { AuthenticatedRequest } from '../middleware/tenantIsolation.js';
@@ -11,8 +12,23 @@ import { recordAuditLog } from '../middleware/audit.js';
 import { EmailService } from '../services/emailService.js';
 import { WhatsAppService } from '../services/whatsAppService.js';
 import { SystemSetting } from '../models/SystemSetting.js';
+import {
+  authIpLimiter,
+  clearLoginAttempts,
+  consumeLoginAttempt,
+  consumeOtpRequest,
+  generateOtp,
+  isOtpValid,
+  secretsMatch,
+  TOO_MANY_ATTEMPTS,
+} from '../utils/authSecurity.js';
 
 export const authRouter = Router();
+
+/** Both sign in on the same page; what they may open is decided on every request. */
+const PLATFORM_ROLES = ['super_admin', 'company_admin'];
+
+authRouter.use(authIpLimiter);
 
 // Guard all auth routes when MongoDB is temporarily reconnecting so clients receive 503 instead of 500
 authRouter.use((_req, res, next) => {
@@ -21,6 +37,15 @@ authRouter.use((_req, res, next) => {
       success: false,
       error: 'Database connection is initializing. Please retry in a few seconds.',
     });
+  }
+  return next();
+});
+
+// Every sign-in field is a plain value. An object or list here is never a real sign-in.
+authRouter.use((req, res, next) => {
+  const isPlain = (v: unknown) => v === null || typeof v !== 'object';
+  if (req.body && !Object.values(req.body).every(isPlain)) {
+    return res.status(400).json({ success: false, error: 'Invalid sign-in details.' });
   }
   return next();
 });
@@ -60,11 +85,16 @@ authRouter.post('/superadmin/register-initial', async (req: AuthenticatedRequest
 
   try {
     const requiredSetupToken = (process.env.INITIAL_SETUP_TOKEN || '').trim();
+    if (!requiredSetupToken && process.env.NODE_ENV === 'production') {
+      return res.status(403).json({
+        success: false,
+        code: 'SETUP_TOKEN_NOT_CONFIGURED',
+        error: 'Set INITIAL_SETUP_TOKEN in the server .env file, restart the backend, then complete setup with that token.',
+      });
+    }
     if (requiredSetupToken) {
       const providedToken = String(req.body?.setupToken || req.headers['x-setup-token'] || '').trim();
-      const providedBuf = Buffer.from(providedToken, 'utf8');
-      const expectedBuf = Buffer.from(requiredSetupToken, 'utf8');
-      if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+      if (!secretsMatch(providedToken, requiredSetupToken)) {
         return res.status(403).json({
           success: false,
           error: 'Forbidden: Valid initial setup token is required.',
@@ -158,15 +188,15 @@ authRouter.post('/superadmin/request-otp', async (req: AuthenticatedRequest, res
 
     let user: any = null;
     if (isEmail) {
-      user = await User.findOne({ email: rawInput.toLowerCase(), role: 'super_admin' });
+      user = await User.findOne({ email: rawInput.toLowerCase(), role: { $in: PLATFORM_ROLES } });
     } else if (cleanDigits.length === 10) {
-      user = await User.findOne({ phone: { $regex: new RegExp(cleanDigits + '$') }, role: 'super_admin' });
+      user = await User.findOne({ phone: { $regex: new RegExp(cleanDigits + '$') }, role: { $in: PLATFORM_ROLES } });
     }
 
     if (!user) {
       // Fallback search across all super admins
       user = await User.findOne({
-        role: 'super_admin',
+        role: { $in: PLATFORM_ROLES },
         $or: [
           { email: rawInput.toLowerCase() },
           { phone: { $regex: new RegExp(cleanDigits + '$') } },
@@ -174,29 +204,27 @@ authRouter.post('/superadmin/request-otp', async (req: AuthenticatedRequest, res
       });
     }
 
-    const totalSuperAdmins = await User.countDocuments({ role: 'super_admin' });
-
-    // Initial bootstrap: Only if ZERO super admins exist in the system, allow first bootstrap
-    if (!user && totalSuperAdmins === 0) {
-      user = await User.create({
-        email: isEmail ? rawInput.toLowerCase() : (process.env.SUPERADMIN_EMAIL || 'superadmin@acs.local'),
-        phone: cleanDigits.length === 10 ? `+91${cleanDigits}` : (process.env.SUPERADMIN_PHONE || '+919999999999'),
-        fullName: process.env.SUPERADMIN_NAME || 'Super Administrator',
-        role: 'super_admin',
-        permissions: ['SUPERADMIN_ALL'],
-        status: 'active',
+    if (!user && (await User.countDocuments({ role: 'super_admin' })) === 0) {
+      return res.status(403).json({
+        success: false,
+        code: 'SETUP_REQUIRED',
+        error: 'No Super Administrator exists yet. Complete the initial setup first.',
       });
     }
 
     if (!user || user.status !== 'active') {
       return res.status(403).json({
         success: false,
-        error: `Access Denied: '${rawInput}' is not registered as an authorized Super Administrator. Only registered Super Admins under Global Users & Access Control can log in.`,
+        error: `Access Denied: '${rawInput}' has no platform or company admin login.`,
       });
     }
 
+    if (!(await consumeOtpRequest(user._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
+    }
+
     // Generate secure dynamic 6-digit OTP
-    const dynamicOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    const dynamicOtp = generateOtp();
     const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
     await User.updateOne(
       { _id: user._id },
@@ -218,15 +246,16 @@ authRouter.post('/superadmin/request-otp', async (req: AuthenticatedRequest, res
 
     // 2. Send dynamic OTP via WhatsApp Web Multi-Device
     let waSuccess = false;
-    const dispatchPhone = user.phone || process.env.SUPERADMIN_PHONE || '+919999999999';
+    const dispatchPhone = user.phone || process.env.SUPERADMIN_PHONE || '';
     try {
-      const waResult = await WhatsAppService.sendOtpMessage(dispatchPhone, dynamicOtp, user.fullName, 'Super Admin Control Plane');
-      waSuccess = waResult.success;
+      // Without a saved number the code goes by email only, never to a made-up number.
+      if (dispatchPhone) {
+        const waResult = await WhatsAppService.sendOtpMessage(dispatchPhone, dynamicOtp, user.fullName, user.role === 'company_admin' ? 'Company admin' : 'Super admin');
+        waSuccess = waResult.success;
+      }
     } catch (err: any) {
       console.warn('[SuperAdmin Auth] WhatsApp OTP dispatch warning:', err.message);
     }
-
-    console.log(`[SuperAdmin Auth] 🔑 Dynamic OTP for ${user.email} (${dispatchPhone}): ${dynamicOtp}`);
 
     const maskedEmail = user.email ? user.email.replace(/(.{2})(.*)(@.*)/, '$1***$3') : '';
     const maskedPhone = user.phone ? user.phone.replace(/(\+?\d{2,4})\d+(\d{4})/, '$1******$2') : '';
@@ -261,14 +290,14 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
 
     let user: any = null;
     if (isEmail) {
-      user = await User.findOne({ email: rawInput.toLowerCase(), role: 'super_admin' });
+      user = await User.findOne({ email: rawInput.toLowerCase(), role: { $in: PLATFORM_ROLES } });
     } else if (cleanDigits.length === 10) {
-      user = await User.findOne({ phone: { $regex: new RegExp(cleanDigits + '$') }, role: 'super_admin' });
+      user = await User.findOne({ phone: { $regex: new RegExp(cleanDigits + '$') }, role: { $in: PLATFORM_ROLES } });
     }
 
     if (!user) {
       user = await User.findOne({
-        role: 'super_admin',
+        role: { $in: PLATFORM_ROLES },
         $or: [
           { email: rawInput.toLowerCase() },
           { phone: { $regex: new RegExp(cleanDigits + '$') } },
@@ -276,27 +305,30 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
       });
     }
 
-    if (!user) return res.status(401).json({ success: false, error: 'Invalid super administrator credentials' });
+    if (!user || user.status !== 'active') {
+      return res.status(401).json({ success: false, error: 'Invalid credentials' });
+    }
+    if (!(await consumeLoginAttempt(user._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
+    }
 
     // Strictly verify against user.otpCode in database or password fallback
     const cleanOtp = String(otp || '').trim();
-    let isOtpValid = Boolean(user.otpCode && user.otpCode === cleanOtp);
-
-    if (isOtpValid && user.otpExpiresAt && new Date() > user.otpExpiresAt) {
-      return res.status(401).json({ success: false, error: 'OTP code has expired. Please request a new code.' });
-    }
+    let authenticated = isOtpValid(user, cleanOtp);
 
     // Password fallback if user enters their configured password
-    if (!isOtpValid && user.passwordHash) {
+    if (!authenticated && user.passwordHash) {
       const isPasswordMatch = await bcrypt.compare(cleanOtp, user.passwordHash);
       if (isPasswordMatch) {
-        isOtpValid = true;
+        authenticated = true;
       }
     }
 
-    if (!isOtpValid) {
-      return res.status(401).json({ success: false, error: 'Invalid OTP code or password. Please enter the 6-digit code received or your Super Admin password.' });
+    if (!authenticated) {
+      return res.status(401).json({ success: false, error: 'Invalid OTP code or password. Please enter the 6-digit code received or your password.' });
     }
+    if (await TwoStep.stops(user, req.body, res)) return;
+    await clearLoginAttempts(user._id.toString());
 
     const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() || req.socket?.remoteAddress || req.ip || '127.0.0.1';
     const userAgent = (req.headers['user-agent'] as string) || '';
@@ -313,14 +345,14 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
       userId: user._id.toString(),
       email: user.email,
       role: user.role,
-      permissions: user.permissions || ['SUPERADMIN_ALL'],
+      permissions: user.permissions || [],
     });
 
     await recordAuditLog({
       actorId: user._id.toString(),
       actorEmail: user.email,
       actorRole: user.role,
-      action: 'SUPER_ADMIN_LOGIN',
+      action: user.role === 'company_admin' ? 'COMPANY_ADMIN_LOGIN' : 'SUPER_ADMIN_LOGIN',
       targetResource: 'ControlPlane',
       targetId: user._id.toString(),
       correlationId: req.correlationId || `sa_login_${Date.now()}`,
@@ -338,6 +370,8 @@ authRouter.post('/superadmin/verify-otp', async (req: AuthenticatedRequest, res:
         fullName: user.fullName,
         role: user.role,
         permissions: user.permissions,
+        companyId: user.companyId,
+        companyName: user.companyId ? (await Company.findById(user.companyId).select('name').lean())?.name : undefined,
       },
     });
   } catch (error: any) {
@@ -413,7 +447,7 @@ async function dispatchOperatorOtp(inputVal: string, slug?: string) {
           opUser = await User.create({
             tenantId: t._id,
             email: t.owner?.email || `admin@${t.slug}.local`,
-            phone: t.owner?.phone || (last10Digits ? `+91${last10Digits}` : '+919999999999'),
+            phone: t.owner?.phone || (last10Digits ? `+91${last10Digits}` : ''),
             fullName: t.owner?.name || t.displayName || 'Operator Admin',
             role: 'operator_admin',
             permissions: ['CUSTOMER_ALL', 'DEVICE_ALL', 'GIS_ALL', 'AI_ALL', 'TECH_ALL'],
@@ -512,32 +546,41 @@ async function dispatchOperatorOtp(inputVal: string, slug?: string) {
     };
   }
 
-  const dynamicOtp = Math.floor(100000 + Math.random() * 900000).toString();
+  if (operatorUser.status !== 'active') {
+    return {
+      statusCode: 403,
+      payload: { success: false, error: 'Operator account is suspended or inactive. Please contact your administrator.' },
+    };
+  }
+  if (!(await consumeOtpRequest(operatorUser._id.toString()))) {
+    return { statusCode: 429, payload: TOO_MANY_ATTEMPTS };
+  }
+
+  const dynamicOtp = generateOtp();
   await User.updateOne(
     { _id: operatorUser._id },
     {
       $set: {
         otpCode: dynamicOtp,
         otpExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
-        status: 'active',
       },
     }
   );
 
-  console.log(`[Operator Auth] 🔑 Dynamic OTP for ${operatorUser.email || operatorUser.phone} (${operatorUser.fullName}): ${dynamicOtp}`);
-
-  const dispatchPhone = operatorUser.phone || (last10Digits ? `+91${last10Digits}` : '+919999999999');
+  const dispatchPhone = operatorUser.phone || (last10Digits ? `+91${last10Digits}` : '');
   let waDelivered = false;
   let waMessageId: string | undefined;
   try {
-    const waResult = await WhatsAppService.sendOtpMessage(
-      dispatchPhone,
-      dynamicOtp,
-      operatorUser.fullName,
-      targetTenant?.displayName || 'Primary ISP'
-    );
-    waDelivered = waResult.success;
-    waMessageId = waResult.messageId;
+    if (dispatchPhone) {
+      const waResult = await WhatsAppService.sendOtpMessage(
+        dispatchPhone,
+        dynamicOtp,
+        operatorUser.fullName,
+        targetTenant?.displayName || 'Primary ISP'
+      );
+      waDelivered = waResult.success;
+      waMessageId = waResult.messageId;
+    }
   } catch (waErr: any) {
     console.warn('[Operator Auth] WhatsApp dispatch warning:', waErr.message);
   }
@@ -557,7 +600,7 @@ async function dispatchOperatorOtp(inputVal: string, slug?: string) {
     statusCode: 200,
     payload: {
       success: true,
-      message: `OTP sent successfully to ${maskedPhone}${operatorUser.email ? ' and ' + operatorUser.email : ''}`,
+      message: `OTP sent successfully to ${[maskedPhone, operatorUser.email].filter(Boolean).join(' and ')}`,
       destinationMasked: maskedPhone,
       emailDelivered,
       whatsappDelivered: waDelivered,
@@ -643,12 +686,16 @@ authRouter.post('/operator/reset-password', async (req: AuthenticatedRequest, re
     }
 
     const cleanOtp = String(otp).trim();
-    if (!operatorUser.otpCode || operatorUser.otpCode !== cleanOtp) {
-      return res.status(401).json({ success: false, error: 'Invalid OTP code. Please check WhatsApp/Email and try again.' });
+    if (operatorUser.status !== 'active') {
+      return res.status(403).json({ success: false, error: 'Operator account is suspended or inactive.' });
     }
-    if (operatorUser.otpExpiresAt && new Date() > operatorUser.otpExpiresAt) {
-      return res.status(401).json({ success: false, error: 'OTP has expired. Please request a new reset OTP.' });
+    if (!(await consumeLoginAttempt(operatorUser._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
     }
+    if (!isOtpValid(operatorUser, cleanOtp)) {
+      return res.status(401).json({ success: false, error: 'Invalid or expired OTP code. Please check WhatsApp/Email and try again.' });
+    }
+    await clearLoginAttempts(operatorUser._id.toString());
 
     operatorUser.passwordHash = await bcrypt.hash(String(newPassword), 10);
     operatorUser.otpCode = undefined;
@@ -720,25 +767,31 @@ authRouter.post('/operator/verify-otp', async (req: AuthenticatedRequest, res: R
     }
 
     const cleanOtp = String(otp).trim();
-    let isOtpValid = Boolean(operatorUser.otpCode && operatorUser.otpCode === cleanOtp);
+    if (operatorUser.status !== 'active') {
+      return res.status(403).json({ success: false, error: 'Operator account is suspended or inactive.' });
+    }
+    if (!(await consumeLoginAttempt(operatorUser._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
+    }
+    let authenticated = isOtpValid(operatorUser, cleanOtp);
 
-    // Password Fallback: allow operators with configured password to authenticate
-    if (!isOtpValid && operatorUser.passwordHash) {
+    // The same box also accepts the account password, unless the super admin turned passwords off
+    const policy = await SystemSetting.findOne({ key: 'global_config' }).select('operatorAuth').lean();
+    if (!authenticated && operatorUser.passwordHash && policy?.operatorAuth?.allowPassword !== false) {
       try {
         const isPassMatch = await bcrypt.compare(cleanOtp, operatorUser.passwordHash);
         if (isPassMatch) {
-          isOtpValid = true;
+          authenticated = true;
         }
       } catch {}
     }
 
-    if (!isOtpValid) {
+    if (!authenticated) {
       return res.status(401).json({ success: false, error: 'Invalid WhatsApp OTP or login password. Please enter the dynamic 6-digit code or your account password.' });
     }
+    if (await TwoStep.stops(operatorUser, req.body, res)) return;
 
-    if (operatorUser.otpCode === cleanOtp && operatorUser.otpExpiresAt && new Date() > operatorUser.otpExpiresAt) {
-      return res.status(401).json({ success: false, error: 'OTP has expired. Please request a new code.' });
-    }
+    await clearLoginAttempts(operatorUser._id.toString());
 
     const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() || req.socket?.remoteAddress || req.ip || '127.0.0.1';
     const userAgent = (req.headers['user-agent'] as string) || '';
@@ -841,34 +894,41 @@ authRouter.post('/operator/login', async (req: AuthenticatedRequest, res: Respon
       return res.status(400).json({ success: false, error: 'Email or phone and password are required for operator login.' });
     }
 
-    const tenantSlug = slug || (req.headers['x-tenant-slug'] as string) || 'apex';
+    const isEmail = identifier.includes('@');
+    const last10 = identifier.replace(/[^0-9]/g, '').slice(-10);
+    const staffQuery: any = { role: { $nin: ['customer', 'super_admin'] } };
+    if (!isEmail && last10.length === 10) {
+      staffQuery.$or = [{ phone: { $regex: new RegExp(last10 + '$') } }, { email: identifier.toLowerCase() }];
+    } else {
+      staffQuery.email = identifier.toLowerCase();
+    }
 
-    const tenant = await Tenant.findOne({ slug: tenantSlug.toLowerCase() });
-    if (!tenant) {
-      return res.status(404).json({ success: false, error: `ISP Tenant '${tenantSlug}' not found.` });
+    const tenantSlug = String(slug || req.headers['x-tenant-slug'] || '').trim().toLowerCase();
+    let tenant: any = null;
+    if (tenantSlug) {
+      tenant = await Tenant.findOne({ slug: tenantSlug });
+      if (!tenant) {
+        return res.status(404).json({ success: false, error: `ISP '${tenantSlug}' was not found. Check the ISP code.` });
+      }
+    } else {
+      // No ISP code given: work it out from the account, unless the person belongs to several ISPs.
+      const tenantIds = await User.distinct('tenantId', staffQuery);
+      if (tenantIds.length > 1) {
+        return res.status(400).json({
+          success: false,
+          code: 'ISP_CODE_REQUIRED',
+          error: 'This account is linked to more than one ISP. Enter the ISP code and try again.',
+        });
+      }
+      tenant = tenantIds.length === 1 ? await Tenant.findById(tenantIds[0]) : null;
+      if (!tenant) return res.status(401).json({ success: false, error: 'Invalid operator credentials.' });
     }
 
     if (tenant.status === 'suspended') {
       return res.status(403).json({ success: false, error: 'Tenant account is suspended.' });
     }
 
-    const isEmail = identifier.includes('@');
-    const cleanDigits = identifier.replace(/[^0-9]/g, '');
-    const last10 = cleanDigits.slice(-10);
-
-    let query: any = { tenantId: tenant._id };
-    if (isEmail) {
-      query.email = identifier.toLowerCase();
-    } else if (last10.length === 10) {
-      query.$or = [
-        { phone: { $regex: new RegExp(last10 + '$') } },
-        { email: identifier.toLowerCase() },
-      ];
-    } else {
-      query.email = identifier.toLowerCase();
-    }
-
-    const user = await User.findOne(query);
+    const user = await User.findOne({ ...staffQuery, tenantId: tenant._id });
 
     if (!user) {
       return res.status(401).json({ success: false, error: 'Invalid operator credentials.' });
@@ -878,23 +938,21 @@ authRouter.post('/operator/login', async (req: AuthenticatedRequest, res: Respon
       return res.status(403).json({ success: false, error: 'Operator account is suspended or inactive.' });
     }
 
-    // Secure bcrypt password verification
-    if (user.passwordHash) {
-      const isMatch = await bcrypt.compare(password, user.passwordHash);
-      if (!isMatch) {
-        return res.status(401).json({ success: false, error: 'Invalid operator credentials.' });
-      }
-    } else {
-      // Legacy user initial password setup: set passwordHash if meeting strength requirement (>= 8 chars)
-      if (password.length >= 8) {
-        user.passwordHash = await bcrypt.hash(password, 10);
-      } else {
-        return res.status(401).json({
-          success: false,
-          error: 'Password not established. Please sign in with WhatsApp OTP or provide a secure password (min 8 characters).',
-        });
-      }
+    if (!(await consumeLoginAttempt(user._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
     }
+    if (!user.passwordHash) {
+      return res.status(401).json({
+        success: false,
+        code: 'PASSWORD_NOT_SET',
+        error: 'No password is set for this account. Sign in with OTP, or use "Forgot password" to set one.',
+      });
+    }
+    if (!(await bcrypt.compare(String(password), user.passwordHash))) {
+      return res.status(401).json({ success: false, error: 'Invalid operator credentials.' });
+    }
+    if (await TwoStep.stops(user, req.body, res)) return;
+    await clearLoginAttempts(user._id.toString());
 
     const token = generateToken({
       userId: user._id.toString(),
@@ -984,7 +1042,10 @@ authRouter.post('/technician/request-otp', async (req: AuthenticatedRequest, res
       return res.status(401).json({ success: false, error: 'No active technician account matches this phone number.' });
     }
 
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    if (!(await consumeOtpRequest(techUser._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
+    }
+    const otpCode = generateOtp();
     techUser.otpCode = otpCode;
     techUser.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
     await techUser.save();
@@ -1053,15 +1114,12 @@ authRouter.post('/technician/login', async (req: AuthenticatedRequest, res: Resp
     if (techUser.status !== 'active') {
       return res.status(403).json({ success: false, error: 'Technician account is inactive or suspended.' });
     }
+    if (!(await consumeLoginAttempt(techUser._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
+    }
 
     if (otp) {
-      const cleanOtp = String(otp).trim();
-      const isOtpValid = Boolean(
-        techUser.otpCode &&
-        techUser.otpCode === cleanOtp &&
-        (!techUser.otpExpiresAt || new Date() <= techUser.otpExpiresAt)
-      );
-      if (!isOtpValid) {
+      if (!isOtpValid(techUser, otp)) {
         return res.status(401).json({ success: false, error: 'Invalid or expired technician verification OTP.' });
       }
       techUser.otpCode = undefined;
@@ -1078,6 +1136,7 @@ authRouter.post('/technician/login', async (req: AuthenticatedRequest, res: Resp
         return res.status(401).json({ success: false, error: 'Invalid technician credentials.' });
       }
     }
+    if (await TwoStep.stops(techUser, req.body, res)) return;
 
     const token = generateToken({
       userId: techUser._id.toString(),
@@ -1087,6 +1146,7 @@ authRouter.post('/technician/login', async (req: AuthenticatedRequest, res: Resp
       permissions: techUser.permissions,
     });
 
+    await clearLoginAttempts(techUser._id.toString());
     await User.updateOne(
       { _id: techUser._id },
       {
@@ -1117,12 +1177,13 @@ authRouter.post('/technician/login', async (req: AuthenticatedRequest, res: Resp
 
 async function resolveCustomerAndTenant(identifier: string, explicitTenantSlug?: string) {
   const escaped = identifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const cleanDigits = identifier.replace(/[^0-9]/g, '').slice(-10);
+  // Only a full mobile number may match by phone, so an account number never matches someone's last digits.
+  const cleanDigits = /^\+?[\d\s-]+$/.test(identifier) ? identifier.replace(/[^0-9]/g, '').slice(-10) : '';
   const custQuery = {
     $or: [
       { accountNumber: new RegExp(`^${escaped}$`, 'i') },
       { serviceId: new RegExp(`^${escaped}$`, 'i') },
-      ...(cleanDigits.length >= 6 ? [{ phone: new RegExp(cleanDigits + '$') }] : []),
+      ...(cleanDigits.length === 10 ? [{ phone: new RegExp(cleanDigits + '$') }] : []),
       { email: identifier.toLowerCase() },
       { 'wanConfig.pppoeUsername': new RegExp(`^${escaped}$`, 'i') },
     ],
@@ -1158,6 +1219,33 @@ async function resolveCustomerAndTenant(identifier: string, explicitTenantSlug?:
 }
 
 /**
+ * Portal login for a subscriber. Only ever matches role "customer": a subscriber record that shares
+ * an email or phone with a staff member must not sign in as that staff member.
+ */
+async function findOrCreateCustomerUser(tenant: any, customer: any) {
+  const existing = await User.findOne({
+    tenantId: tenant._id,
+    role: 'customer',
+    $or: [{ customerId: customer._id }, { accountNumber: customer.accountNumber }],
+  });
+  if (existing) return existing;
+
+  const email = String(customer.email || '').trim().toLowerCase();
+  const emailTaken = !email || Boolean(await User.exists({ tenantId: tenant._id, email }));
+  return User.create({
+    tenantId: tenant._id,
+    email: emailTaken ? `${customer._id}@customer.isp.local` : email,
+    phone: customer.phone,
+    fullName: customer.fullName,
+    role: 'customer',
+    accountNumber: customer.accountNumber,
+    customerId: customer._id,
+    permissions: ['read:own_profile', 'update:own_wifi', 'read:own_invoices'],
+    status: customer.status === 'suspended' ? 'suspended' : 'active',
+  });
+}
+
+/**
  * Customer Self-Service OTP Dispatch (WhatsApp & Email)
  */
 authRouter.post('/customer/request-otp', async (req: AuthenticatedRequest, res: Response) => {
@@ -1175,32 +1263,12 @@ authRouter.post('/customer/request-otp', async (req: AuthenticatedRequest, res: 
     }
 
     // Generate 6-digit numeric OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = generateOtp();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
-    // Find or create user for this customer
-    let custUser = await User.findOne({
-      tenantId: tenant._id,
-      $or: [
-        { customerId: customer._id },
-        { accountNumber: customer.accountNumber },
-        { phone: customer.phone },
-        { email: customer.email },
-      ],
-    });
-
-    if (!custUser) {
-      custUser = new User({
-        tenantId: tenant._id,
-        email: customer.email || `${customer.phone.replace(/[^0-9]/g, '')}@customer.isp.local`,
-        phone: customer.phone,
-        fullName: customer.fullName,
-        role: 'customer',
-        accountNumber: customer.accountNumber,
-        customerId: customer._id,
-        permissions: ['read:own_profile', 'update:own_wifi', 'read:own_invoices'],
-        status: customer.status === 'suspended' ? 'suspended' : 'active',
-      });
+    const custUser = await findOrCreateCustomerUser(tenant, customer);
+    if (!(await consumeOtpRequest(custUser._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
     }
 
     custUser.otpCode = otp;
@@ -1208,8 +1276,6 @@ authRouter.post('/customer/request-otp', async (req: AuthenticatedRequest, res: 
     custUser.accountNumber = customer.accountNumber;
     custUser.customerId = customer._id;
     await custUser.save();
-
-    console.log(`[CUSTOMER AUTH] 🔑 Generated Login OTP for ${customer.accountNumber} (${customer.fullName}): [${otp}]`);
 
     // 1. Dispatch OTP via WhatsApp if connected
     let whatsappDelivered = false;
@@ -1255,7 +1321,6 @@ authRouter.post('/customer/request-otp', async (req: AuthenticatedRequest, res: 
       destinationMasked: maskedPhone,
       whatsappDelivered,
       emailDelivered,
-      demoOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -1288,45 +1353,16 @@ authRouter.post('/customer/login', async (req: AuthenticatedRequest, res: Respon
       return res.status(403).json({ success: false, error: 'Subscriber account has been deactivated.' });
     }
 
-    let custUser = await User.findOne({
-      tenantId: tenant._id,
-      $or: [
-        { customerId: customer._id },
-        { accountNumber: customer.accountNumber },
-        { phone: customer.phone },
-      ],
-    });
-
-    if (!custUser) {
-      custUser = new User({
-        tenantId: tenant._id,
-        email: customer.email || `${customer.phone.replace(/[^0-9]/g, '')}@customer.isp.local`,
-        phone: customer.phone,
-        fullName: customer.fullName,
-        role: 'customer',
-        accountNumber: customer.accountNumber,
-        customerId: customer._id,
-        permissions: ['read:own_profile', 'update:own_wifi', 'read:own_invoices'],
-        status: 'active',
-      });
+    const custUser = await findOrCreateCustomerUser(tenant, customer);
+    if (!(await consumeLoginAttempt(custUser._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
     }
 
     // A. Strict OTP Verification Path (no hardcoded demo bypass)
     if (otp) {
-      const cleanOtp = String(otp).trim();
-      const isOtpValid = Boolean(
-        custUser.otpCode &&
-        custUser.otpCode === cleanOtp &&
-        custUser.otpExpiresAt &&
-        custUser.otpExpiresAt > new Date()
-      );
-
-      if (!isOtpValid) {
+      if (!isOtpValid(custUser, otp)) {
         return res.status(401).json({ success: false, error: 'Invalid or expired OTP. Please request a valid 6-digit OTP.' });
       }
-
-      custUser.otpCode = undefined;
-      custUser.otpExpiresAt = undefined;
     }
     // B. Strict Password Verification Path
     else if (password) {
@@ -1343,9 +1379,11 @@ authRouter.post('/customer/login', async (req: AuthenticatedRequest, res: Respon
       }
     }
 
+    await clearLoginAttempts(custUser._id.toString());
     await User.updateOne(
       { _id: custUser._id },
       {
+        ...(otp ? { $unset: { otpCode: 1, otpExpiresAt: 1 } } : {}),
         $set: {
           lastLoginAt: new Date(),
           accountNumber: customer.accountNumber,
@@ -1404,8 +1442,8 @@ authRouter.post('/customer/set-password', async (req: AuthenticatedRequest, res:
     if (!identifier || !cleanOtp || !cleanPass) {
       return res.status(400).json({ success: false, error: 'Customer ID/phone, 6-digit OTP, and new password are required.' });
     }
-    if (cleanPass.length < 6) {
-      return res.status(400).json({ success: false, error: 'New password must be at least 6 characters.' });
+    if (cleanPass.length < 8) {
+      return res.status(400).json({ success: false, error: 'New password must be at least 8 characters.' });
     }
 
     const { tenant, customer } = await resolveCustomerAndTenant(identifier, tenantSlug);
@@ -1413,35 +1451,27 @@ authRouter.post('/customer/set-password', async (req: AuthenticatedRequest, res:
       return res.status(404).json({ success: false, error: `No subscriber account found matching "${identifier}".` });
     }
 
-    const custUser = await User.findOne({
-      tenantId: tenant._id,
-      $or: [{ customerId: customer._id }, { accountNumber: customer.accountNumber }, { phone: customer.phone }],
-    });
-
-    const isOtpValid = Boolean(
-      custUser?.otpCode &&
-      custUser.otpCode === cleanOtp &&
-      custUser.otpExpiresAt &&
-      custUser.otpExpiresAt > new Date()
-    );
-
-    if (!custUser || !isOtpValid) {
+    const custUser = await findOrCreateCustomerUser(tenant, customer);
+    if (!(await consumeLoginAttempt(custUser._id.toString()))) {
+      return res.status(429).json(TOO_MANY_ATTEMPTS);
+    }
+    if (!isOtpValid(custUser, cleanOtp)) {
       return res.status(401).json({ success: false, error: 'Invalid or expired OTP. Please request a fresh OTP first.' });
     }
 
-    custUser.passwordHash = await bcrypt.hash(cleanPass, 10);
-    custUser.otpCode = undefined;
-    custUser.otpExpiresAt = undefined;
     await User.updateOne(
       { _id: custUser._id },
       {
+        $unset: { otpCode: 1, otpExpiresAt: 1 },
         $set: {
+          passwordHash: await bcrypt.hash(cleanPass, 10),
           lastLoginAt: new Date(),
           accountNumber: customer.accountNumber,
           customerId: customer._id,
         },
       }
     );
+    await clearLoginAttempts(custUser._id.toString());
 
     const token = generateToken({
       userId: custUser._id.toString(),
@@ -1481,6 +1511,28 @@ authRouter.post('/customer/set-password', async (req: AuthenticatedRequest, res:
   }
 });
 
+/** Second step of sign-in: a code from an authenticator app. Each person switches it on for themself. */
+const twoStep = (work: (req: AuthenticatedRequest) => Promise<object>) => async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!(await consumeLoginAttempt(`two-step:${req.user!.id}`))) return res.status(429).json(TOO_MANY_ATTEMPTS);
+    const result = await work(req);
+    await clearLoginAttempts(`two-step:${req.user!.id}`);
+    return res.json({ success: true, ...result });
+  } catch (error: any) {
+    return res.status(error instanceof TwoStepError ? 400 : 500).json({ success: false, error: error.message });
+  }
+};
+authRouter.get('/two-step', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  const user: any = await User.findById(req.user!.id).select('twoFactorEnabled twoStepRecovery').lean();
+  return res.json({ success: true, on: Boolean(user?.twoFactorEnabled), recoveryLeft: user?.twoStepRecovery?.length || 0 });
+});
+authRouter.post('/two-step/start', authenticateToken, twoStep((req) => TwoStep.start(req.user!.id)));
+authRouter.post('/two-step/confirm', authenticateToken, twoStep(async (req) => ({ recoveryCodes: await TwoStep.confirm(req.user!.id, req.body?.code) })));
+authRouter.post('/two-step/off', authenticateToken, twoStep(async (req) => {
+  await TwoStep.off(req.user!.id, req.body?.code);
+  return {};
+}));
+
 /**
  * Get Current User Profile & Tenant Info
  */
@@ -1494,8 +1546,11 @@ authRouter.get('/me', authenticateToken, async (req: AuthenticatedRequest, res: 
       tenant = await Tenant.findById(user.tenantId);
     }
 
+    const company = user.companyId ? await Company.findById(user.companyId).select('name status').lean() : null;
+
     return res.json({
       success: true,
+      company: company ? { id: company._id, name: company.name } : null,
       user: {
         id: user._id,
         email: user.email,
@@ -1504,6 +1559,7 @@ authRouter.get('/me', authenticateToken, async (req: AuthenticatedRequest, res: 
         role: user.role,
         permissions: user.permissions,
         tenantId: user.tenantId,
+        companyId: user.companyId,
       },
       tenant: tenant
         ? {

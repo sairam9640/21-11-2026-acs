@@ -21,6 +21,7 @@ services:
       EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
       EVOLUTION_INSTANCE_NAME: ${EVOLUTION_INSTANCE_NAME:-ai-isp-os}
       JWT_SECRET: ${JWT_SECRET:-}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
       METRICS_BEARER_TOKEN: ${METRICS_BEARER_TOKEN:-}
       PAYMENT_SECRET_MASTER_KEY: ${PAYMENT_SECRET_MASTER_KEY:-}
       PAYMENT_SECRET_SALT: ${PAYMENT_SECRET_SALT:-}
@@ -28,7 +29,29 @@ services:
       WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
-      DEMO_MODE: ${DEMO_MODE:-false}
+      INITIAL_SETUP_TOKEN: ${INITIAL_SETUP_TOKEN:-}
+      CWMP_DEFAULT_PASSWORD: ${CWMP_DEFAULT_PASSWORD:-}
+      CWMP_CONN_REQ_USER: ${CWMP_CONN_REQ_USER:-}
+      CWMP_CONN_REQ_PASS: ${CWMP_CONN_REQ_PASS:-}
+      CWMP_RECOMMENDED_INFORM_INTERVAL: ${CWMP_RECOMMENDED_INFORM_INTERVAL:-300}
+      ACS_HOST: ${ACS_HOST:-}
+      # Address of this server on the internet, shown to operators who connect their own domain
+      PUBLIC_IP: ${PUBLIC_IP:-}
+      APP_URL: ${APP_URL:-}
+      RADIUS_PUBLIC_HOST: ${RADIUS_PUBLIC_HOST:-}
+      SPEEDTEST_SERVERS: ${SPEEDTEST_SERVERS:-}
+      RADIUS_ENABLED: ${RADIUS_ENABLED:-true}
+      FIRMWARE_DOWNLOAD_SECRET: ${FIRMWARE_DOWNLOAD_SECRET:-}
+      CASHFREE_WEBHOOK_SECRET: ${CASHFREE_WEBHOOK_SECRET:-}
+      PHONEPE_SALT_KEY: ${PHONEPE_SALT_KEY:-}
+      PAYTM_MERCHANT_KEY: ${PAYTM_MERCHANT_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # The container runs without root, so it cannot bind port 162 itself; the mapping below exposes it.
+      SNMP_TRAP_PORT: 1162
     dns:
       - 8.8.8.8
       - 1.1.1.1
@@ -37,9 +60,16 @@ services:
       - "0.0.0.0:7547:7547"
       - "0.0.0.0:9090:9090"
       - "0.0.0.0:3478:3478/udp"
+      - "0.0.0.0:162:1162/udp"
+      # RADIUS for the operators' MikroTiks (sign-in and usage)
+      - "0.0.0.0:1812:1812/udp"
+      - "0.0.0.0:1813:1813/udp"
     volumes:
       - firmware_data:/app/uploads/firmware
+      - mobile_data:/app/uploads/mobile
       - wa_session_data:/app/data
+      # Only to show when the last backup was made
+      - ./backups:/backups:ro
     depends_on:
       - mongodb
       - redis
@@ -70,6 +100,26 @@ services:
       - "127.0.0.1:27017:27017"
     volumes:
       - mongo_data:/data/db
+    networks:
+      - ai-isp-os-net
+
+  # One full database copy a day into ./backups (keeps BACKUP_KEEP_DAYS days)
+  mongodb-backup:
+    image: mongo:7.0
+    container_name: ai-isp-os-backup
+    restart: always
+    entrypoint: ["sh", "/backup.sh"]
+    environment:
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongodb:27017/ai_isp_os_db}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      # Set BACKUP_SECOND_PATH to a folder on another disk or server for a second copy
+      BACKUP_SECOND_DIR: ${BACKUP_SECOND_PATH:+/second}
+    volumes:
+      - ./backups:/backups
+      - ${BACKUP_SECOND_PATH:-./backups}:/second
+      - ./deploy/backup.sh:/backup.sh:ro
+    depends_on:
+      - mongodb
     networks:
       - ai-isp-os-net
 
@@ -110,7 +160,7 @@ services:
       - AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES=true
       - DATABASE_ENABLED=true
       - DATABASE_PROVIDER=postgresql
-      - DATABASE_CONNECTION_URI=postgresql://evolution:${POSTGRES_PASSWORD:-evolution_wa_secure_2026}@postgres:5432/evolution?schema=public
+      - DATABASE_CONNECTION_URI=postgresql://evolution:${POSTGRES_PASSWORD:?}@postgres:5432/evolution?schema=public
       - DATABASE_CONNECTION_CLIENT_NAME=evolution_api
       - CACHE_REDIS_ENABLED=true
       - CACHE_REDIS_URI=redis://redis:6379/2
@@ -131,7 +181,7 @@ services:
     restart: always
     environment:
       POSTGRES_USER: evolution
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-evolution_wa_secure_2026}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: evolution
     volumes:
       - postgres_evolution_data:/var/lib/postgresql/data
@@ -142,6 +192,7 @@ volumes:
   mongo_data:
   redis_data:
   firmware_data:
+  mobile_data:
   wa_session_data:
   evolution_instances:
   postgres_evolution_data:

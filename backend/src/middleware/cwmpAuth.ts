@@ -95,13 +95,10 @@ export async function cwmpDigestAuthMiddleware(
 
   const authHeader = req.headers['authorization'];
 
-  // If Authorization header is a Bearer token (JWT REST API authentication), pass through immediately
-  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
-    return next();
-  }
-
-  // CWMP authentication is required if explicitly enabled via CWMP_REQUIRE_AUTH=true
-  const isAuthRequired = process.env.CWMP_REQUIRE_AUTH === 'true';
+  // Required when CWMP_REQUIRE_AUTH=true, and by default in production unless explicitly set to false.
+  const isAuthRequired =
+    process.env.CWMP_REQUIRE_AUTH === 'true' ||
+    (process.env.NODE_ENV === 'production' && process.env.CWMP_REQUIRE_AUTH !== 'false');
 
   // If no auth required globally (dev only) and CPE sent no credentials, allow through (e.g. initial ZTP discovery)
   if (!isAuthRequired && !authHeader) {
@@ -170,6 +167,7 @@ export async function cwmpDigestAuthMiddleware(
 
   const expectedPassword = (process.env.CWMP_DEFAULT_PASSWORD || '').trim();
   const configuredSecrets: string[] = [];
+  let oldPassword: { tenantId: any; value: string; lastUsedAt?: Date } | null = null;
 
   try {
     let scopedTenant: any = null;
@@ -177,7 +175,7 @@ export async function cwmpDigestAuthMiddleware(
       scopedTenant = await Tenant.findOne({
         $or: candidateSlugs.flatMap((s) => [{ slug: s }, { subdomain: hostHeader }]),
       })
-        .select('slug cwmpPassword')
+        .select('slug cwmpPassword previousCwmpPassword previousCwmpPasswordLastUsedAt')
         .lean();
     }
 
@@ -199,13 +197,22 @@ export async function cwmpDigestAuthMiddleware(
     }
 
     if (!scopedTenant && dev?.tenantId) {
-      scopedTenant = await Tenant.findById(dev.tenantId).select('slug cwmpPassword').lean();
+      scopedTenant = await Tenant.findById(dev.tenantId).select('slug cwmpPassword previousCwmpPassword previousCwmpPasswordLastUsedAt').lean();
     }
 
     if (scopedTenant?.cwmpPassword) {
       configuredSecrets.push(String(scopedTenant.cwmpPassword));
     } else if (scopedTenant?.slug && !expectedPassword) {
       configuredSecrets.push(deriveTenantCwmpPassword(String(scopedTenant.slug).toLowerCase()));
+    }
+
+    if (scopedTenant?.previousCwmpPassword) {
+      oldPassword = {
+        tenantId: scopedTenant._id,
+        value: String(scopedTenant.previousCwmpPassword),
+        lastUsedAt: scopedTenant.previousCwmpPasswordLastUsedAt,
+      };
+      configuredSecrets.push(oldPassword.value);
     }
   } catch (err: any) {
     console.warn('[CWMP Auth] Database credential lookup error:', err.message);
@@ -228,21 +235,22 @@ export async function cwmpDigestAuthMiddleware(
     return md5(`${ha1}:${digest.nonce}:${ha2}`);
   };
 
-  // In automated test environments only, allow test fallback credentials
-  const testFallbacks = process.env.NODE_ENV === 'test' ? ['admin123'] : [];
   const candidatePasswords = Array.from(
     new Set([
       ...configuredSecrets,
       expectedPassword,
-      ...testFallbacks,
     ].filter(Boolean))
   );
 
-  const isValidAuth = candidatePasswords.some((pwd) =>
+  const matchedPassword = candidatePasswords.find((pwd) =>
     uriCandidates.some((uri) => computeDigestResponse(pwd, uri) === digest.response)
   );
 
-  if (isValidAuth) {
+  if (matchedPassword) {
+    // Tells the administrator when no router needs the old password any more
+    if (oldPassword?.value === matchedPassword && Date.now() - Number(oldPassword.lastUsedAt || 0) > 10 * 60_000) {
+      Tenant.updateOne({ _id: oldPassword.tenantId }, { $set: { previousCwmpPasswordLastUsedAt: new Date() } }).catch(() => undefined);
+    }
     (req as any).cwmpUser = digest.username;
     (req as any).cwmpAuthenticated = true;
     return next();

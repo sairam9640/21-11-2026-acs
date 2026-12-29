@@ -1,155 +1,96 @@
-import React, { useEffect, useState } from 'react';
-import { Smartphone, Pause, Play, Shield, Wifi } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Cable, Pause, Play, Wifi } from 'lucide-react';
 import { MobileShell } from '../../components/layout/MobileShell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
-import { Badge } from '../../components/ui/Badge.js';
 import { Button } from '../../components/ui/Button.js';
+import { DataUse } from '../../components/device/DataUse.js';
+import { RouterTimers } from '../../components/device/RouterTimers.js';
 import { WlanSignalMap3D } from '../../components/device/WlanSignalMap3D.js';
+import { confirmDialog, toast } from '../../components/ui/Feedback.js';
+import { useLanguage } from '../../context/LanguageContext.js';
 import { api } from '../../services/api.js';
+import { aboutMetres } from '../../utils/wifiDistance.js';
+
+const isOnline = (d: any) => d.connected !== false && d.active !== false && d.status !== 'Offline';
 
 export const CustomerDevices: React.FC = () => {
-  const [devices, setDevices] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const { lang } = useLanguage();
+  const tt = (en: string, te: string) => (lang === 'te' ? te : en);
+  const [devices, setDevices] = useState<any[] | null>(null);
+  const [canBlock, setCanBlock] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyMac, setBusyMac] = useState('');
 
-  const fetchDevices = async () => {
-    setIsLoading(true);
-    const res = await api.getCustomerDevices();
-    setIsLoading(false);
-    if (res.success) setDevices(res.devices || []);
-  };
-
-  useEffect(() => {
-    fetchDevices();
+  const load = useCallback(async () => {
+    const res: any = await api.getCustomerDevices();
+    if (!res.success) return setError(res.error || 'Could not load the devices');
+    setError(null);
+    setDevices(res.devices || []);
+    setCanBlock(res.canBlock !== false);
   }, []);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => document.visibilityState !== 'hidden' && void load(), 60_000);
+    return () => clearInterval(timer);
+  }, [load]);
 
-  const handleToggleBlock = async (mac: string, isBlocked: boolean) => {
-    const res = await api.blockCustomerClient(mac, !isBlocked);
-    if (res.success) {
-      fetchDevices();
-    } else {
-      alert(res.error || 'Failed to pause device');
-    }
+  const nameOf = (d: any) => d.hostname || d.name || tt('Device without a name', 'పేరు లేని డివైజ్');
+  const block = async (d: any) => {
+    const stop = !d.isBlocked;
+    if (stop && !(await confirmDialog({ title: tt(`Stop the internet for ${nameOf(d)}?`, `${nameOf(d)} కి నెట్ ఆపాలా?`), message: tt('You can give it back at any time. Do not stop the phone you are using now.', 'ఎప్పుడైనా మళ్ళీ ఇవ్వొచ్చు. మీరు ఇప్పుడు వాడుతున్న ఫోన్‌ను ఆపకండి.'), confirmLabel: tt('Stop', 'ఆపు'), danger: true }))) return;
+    setBusyMac(d.mac);
+    const res: any = await api.blockCustomerClient(d.mac, stop);
+    setBusyMac('');
+    if (!res.success) return toast.error(res.error || 'The router did not take the change');
+    toast.success(stop ? tt('Internet stopped for this device.', 'ఈ డివైజ్‌కు నెట్ ఆపాం.') : tt('Internet is back for this device.', 'ఈ డివైజ్‌కు నెట్ మళ్ళీ ఇచ్చాం.'));
+    void load();
   };
 
-  const activeDevices = devices.filter((d) => !d.isBlocked);
-  const blockedDevices = devices.filter((d) => Boolean(d.isBlocked));
+  const row = (d: any, i: number) => {
+    const band = d.band || d.interfaceType || '';
+    const wired = /eth|lan/i.test(band);
+    const metres = wired ? null : aboutMetres(d.rssiSupported === false ? null : d.signalDbm, band);
+    return (
+      <li key={d.mac || i} className="flex items-center justify-between gap-3 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">{wired ? <Cable className="h-4 w-4" /> : <Wifi className="h-4 w-4" />}</span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium text-slate-900">{nameOf(d)}</p>
+            <p className="text-xs text-slate-600">
+              {[wired ? tt('Cable', 'కేబుల్') : band.replace('GHz', ' GHz'), metres !== null && isOnline(d) ? `${d.signalDbm} dBm · ${tt(`about ${metres} m away`, `సుమారు ${metres} మీ దూరం`)}` : '', d.linkSpeedMbps > 0 && isOnline(d) ? `${d.linkSpeedMbps} Mbps` : ''].filter(Boolean).join(' · ')}
+            </p>
+            <p className="font-mono text-xs text-slate-500">{[d.ip || d.ipAddress, d.mac].filter(Boolean).join(' · ')}</p>
+          </div>
+        </div>
+        {(canBlock || d.isBlocked) && d.mac && (
+          <Button size="sm" variant={d.isBlocked ? 'success' : 'secondary'} icon={d.isBlocked ? Play : Pause} isLoading={busyMac === d.mac} onClick={() => block(d)}>{d.isBlocked ? tt('Allow', 'ఇవ్వు') : tt('Stop', 'ఆపు')}</Button>
+        )}
+      </li>
+    );
+  };
+  const list = devices || [];
+  const blocked = list.filter((d) => d.isBlocked);
+  const now = list.filter((d) => !d.isBlocked && isOnline(d));
+  const before = list.filter((d) => !d.isBlocked && !isOnline(d));
+  const group = (title: string, items: any[], empty?: string) =>
+    items.length || empty ? (
+      <section className="rounded-xl border border-slate-200 bg-white">
+        <h3 className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-slate-900">{title} ({items.length})</h3>
+        {items.length ? <ul className="divide-y divide-slate-100">{items.map(row)}</ul> : <p className="px-4 py-4 text-sm text-slate-500">{empty}</p>}
+      </section>
+    ) : null;
 
   return (
-    <MobileShell portalType="customer" title="Connected Home Devices">
-      <StateWrapper isLoading={isLoading} isEmpty={devices.length === 0} emptyTitle="No Devices Connected">
+    <MobileShell portalType="customer" title="Devices">
+      <StateWrapper isLoading={!devices && !error} hasData={Boolean(devices)} error={error} onRetry={load}>
         <div className="space-y-4">
-          <WlanSignalMap3D clients={devices} compact routerLabel="Home Wi-Fi Router" />
-
-          {/* Active Devices */}
-          <div className="space-y-2.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A] px-1">
-              Active Devices ({activeDevices.length})
-            </h3>
-            {activeDevices.map((d, idx) => (
-            <div
-              key={d.mac || d.ip || idx}
-              className="p-3.5 bg-white border border-[#E2E8F0] rounded-2xl flex items-center justify-between shadow-xs hover:border-slate-300 transition"
-            >
-              <div className="flex items-center space-x-3">
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${d.interfaceType === '5GHz' ? 'bg-sky-50 text-sky-600' : d.interfaceType === 'Ethernet' ? 'bg-slate-100 text-slate-700' : 'bg-purple-50 text-purple-600'}`}>
-                  {d.interfaceType === 'Ethernet' ? <Shield className="w-4 h-4" /> : <Wifi className="w-4 h-4" />}
-                </div>
-                <div>
-                  <div className="flex items-center flex-wrap gap-1.5">
-                    <p className="text-xs font-bold text-[#0F172A]">{d.hostname || d.name || 'Connected Device'}</p>
-                    <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
-                      (d.band || d.interfaceType) === '5GHz'
-                        ? 'bg-violet-50 text-violet-700 border border-violet-200'
-                        : (d.band || d.interfaceType) === 'Ethernet'
-                        ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    }`}>
-                      {d.band || d.interfaceType || '2.4GHz'}
-                    </span>
-                    {d.rssiSupported && d.signalDbm != null && (
-                      <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
-                        d.signalDbm >= -55
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : d.signalDbm >= -70
-                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                          : 'bg-rose-50 text-rose-700 border border-rose-200'
-                      }`}>
-                        {d.signalDbm} dBm{d.signalRange ? ` • ${d.signalRange}` : ''}
-                      </span>
-                    )}
-                    {d.linkSpeedMbps != null && d.linkSpeedMbps > 0 && (
-                      <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
-                        {d.linkSpeedMbps} Mbps
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-[#64748B] font-mono mt-0.5">{d.ip || d.ipAddress} • {d.mac}</p>
-                </div>
-              </div>
-
-              <div className="flex items-center space-x-2">
-                <Button
-                  size="sm"
-                  variant={d.isBlocked ? 'success' : 'outline'}
-                  onClick={() => handleToggleBlock(d.mac, d.isBlocked)}
-                  className="text-xs"
-                >
-                  {d.isBlocked ? (
-                    <>
-                      <Play className="w-3.5 h-3.5 mr-1" />
-                      <span>Unpause</span>
-                    </>
-                  ) : (
-                    <>
-                      <Pause className="w-3.5 h-3.5 mr-1 text-[#B45309]" />
-                      <span>Pause</span>
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-          ))}
-          </div>
-
-          {/* Dedicated Blocked / Paused Devices Section */}
-          <div className="space-y-2.5 pt-2 border-t border-[#E2E8F0]">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#991B1B] px-1">
-              Blocked / Paused Devices ({blockedDevices.length})
-            </h3>
-            {blockedDevices.length > 0 ? (
-              <div className="space-y-2.5">
-                {blockedDevices.map((d, idx) => (
-                  <div
-                    key={`blocked-${d.mac || idx}`}
-                    className="p-3.5 bg-rose-50/60 border border-rose-200 rounded-2xl flex items-center justify-between shadow-xs"
-                  >
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <p className="text-xs font-bold text-[#0F172A]">{d.hostname || d.name || 'Paused Device'}</p>
-                        <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
-                          BLOCKED
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#64748B] font-mono mt-0.5">
-                        {d.ip || d.ipAddress || '—'} • {d.mac}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="success"
-                      onClick={() => handleToggleBlock(d.mac, true)}
-                      className="text-xs shrink-0"
-                    >
-                      <Play className="w-3.5 h-3.5 mr-1" />
-                      <span>Unblock</span>
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[#64748B] px-1">No devices are currently paused or blocked.</p>
-            )}
-          </div>
+          {group(tt('Connected now', 'ఇప్పుడు కనెక్ట్ అయినవి'), now, tt('No device is connected now.', 'ఇప్పుడు ఏ డివైజ్ కనెక్ట్ కాలేదు.'))}
+          {!canBlock && list.length > 0 && <p className="px-1 text-xs text-slate-500">{tt('This router cannot stop a single device. You can set a time for a whole Wi-Fi name below.', 'ఈ రూటర్ ఒక్క డివైజ్‌ను ఆపలేదు. కింద మొత్తం Wi-Fi పేరుకు టైమ్ పెట్టొచ్చు.')}</p>}
+          {group(tt('Stopped by you', 'మీరు ఆపినవి'), blocked)}
+          {group(tt('Seen before', 'ఇంతకుముందు వాడినవి'), before)}
+          {now.length > 0 && <WlanSignalMap3D clients={list} compact routerLabel={tt('Your router', 'మీ రూటర్')} />}
+          <RouterTimers />
+          <DataUse />
         </div>
       </StateWrapper>
     </MobileShell>

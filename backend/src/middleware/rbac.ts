@@ -2,6 +2,16 @@ import { Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from './tenantIsolation.js';
 import { UserRole } from '../models/User.js';
 
+/** Everyone who works for an ISP. Customers have their own pages and never read network data. */
+export const STAFF_ROLES: UserRole[] = [
+  'operator_admin',
+  'noc_operator',
+  'fiber_planner',
+  'technician',
+  'support_agent',
+  'accountant',
+];
+
 export const requireRole = (allowedRoles: UserRole[]) => {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (!req.user) {

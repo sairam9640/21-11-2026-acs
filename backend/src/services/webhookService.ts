@@ -20,12 +20,8 @@ export class WebhookService {
     const envKey = `${provider}_WEBHOOK_SECRET`;
     const secret = (process.env[envKey] || '').trim();
     if (!secret) {
-      if (process.env.NODE_ENV === 'production') {
-        console.warn(`[WebhookService] Optional secret ${envKey} is not configured in production; incoming ${provider} webhooks are rejected.`);
-        return '';
-      }
-      // Isolated test suite mock secret (only permitted in non-production/test environments)
-      return `whsec_${provider.toLowerCase()}_master_secret_2026`;
+      console.warn(`[WebhookService] Optional secret ${envKey} is not configured; incoming ${provider} webhooks are rejected.`);
+      return '';
     }
     return secret;
   }

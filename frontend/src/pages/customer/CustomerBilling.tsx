@@ -1,21 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import {
-  CreditCard,
-  CheckCircle2,
-  Calendar,
-  Download,
-  AlertCircle,
-  Clock,
-  Shield,
-  Zap,
-  ArrowRight,
-} from 'lucide-react';
+import { Download } from 'lucide-react';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { Card } from '../../components/ui/Card.js';
 import { Button } from '../../components/ui/Button.js';
-import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
+import { toast } from '../../components/ui/Feedback.js';
+import { BillBadge, billState, dayText, modeText, rupees } from '../../components/billing/BillsAndPayments.js';
+import { Checkout, type PayItem } from '../../components/billing/Checkout.js';
+import { useLanguage } from '../../context/LanguageContext.js';
 import { api } from '../../services/api.js';
 
 export const CustomerBilling: React.FC = () => {
@@ -25,31 +18,32 @@ export const CustomerBilling: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Pay Modal
-  const [isPayModalOpen, setIsPayModalOpen] = useState(false);
-  const [selectedGateway, setSelectedGateway] = useState('UPI_INSTANT');
-  const [isProcessingPay, setIsProcessingPay] = useState(false);
-  const [activeTxn, setActiveTxn] = useState<any>(null);
+  const [items, setItems] = useState<PayItem[]>([]);
+  const [waiting, setWaiting] = useState<any>(null);
+  const [paying, setPaying] = useState<(PayItem & { changePlanId?: string }) | null>(null);
+  const [other, setOther] = useState<{ mode: string; plans: any[] }>({ mode: 'off', plans: [] });
+  const [asking, setAsking] = useState('');
 
   const fetchBillingData = async (silent = false) => {
     if (!silent) setIsLoading(true);
     setError(null);
     try {
-      const [homeRes, invRes, gwRes]: any = await Promise.all([
+      const [homeRes, invRes, gwRes, planRes]: any = await Promise.all([
         api.getCustomerHome(),
         api.getCustomerInvoices(),
         api.getCustomerPaymentGateways(),
+        api.get('/customer/plan-options'),
       ]);
 
       if (!silent) setIsLoading(false);
+      if (planRes.success) setOther(planRes);
       if (homeRes.success) setData(homeRes);
+      else if (!silent) setError(homeRes.error || 'Failed to fetch billing info');
       if (invRes.success) setInvoices(invRes.invoices || []);
       if (gwRes.success) {
-        const gwList = gwRes.gateways?.length > 0 ? gwRes.gateways : [
-          { gateway: 'UPI_INSTANT', displayName: 'Instant UPI / QR & NetBanking (Zero Fee)', isEnabled: true },
-        ];
-        setGateways(gwList);
-        setSelectedGateway(gwList[0].gateway);
+        setGateways(gwRes.gateways || []);
+        setItems(gwRes.items || []);
+        setWaiting(gwRes.waiting || null);
       }
     } catch (err: any) {
       if (!silent) {
@@ -63,134 +57,119 @@ export const CustomerBilling: React.FC = () => {
     fetchBillingData();
   }, []);
 
-  const handleInitiatePayment = async () => {
-    setIsProcessingPay(true);
-    try {
-      const res: any = await api.initiateCustomerPayment({
-        gateway: selectedGateway,
-        amount: data?.customer?.plan?.monthlyFee || data?.customer?.plan?.price || 699,
-        planName: data?.customer?.plan?.name || 'Broadband 100M',
-        validityDays: 30,
-      });
-
-      if (res.success) {
-        if (selectedGateway === 'UPI_INSTANT') {
-          setActiveTxn(res);
-        } else {
-          setIsProcessingPay(false);
-          setIsPayModalOpen(false);
-          alert(`Payment initiated with ${selectedGateway}! Transaction: ${res.transactionId}`);
-          fetchBillingData();
-        }
-      } else {
-        alert(res.error || 'Failed to initiate payment.');
-      }
-    } catch (err: any) {
-      alert('Payment initiation failed: ' + err.message);
-    } finally {
-      setIsProcessingPay(false);
-    }
-  };
-
-  const handleConfirmInstantPay = async () => {
-    setIsProcessingPay(true);
-    try {
-      const res: any = await api.confirmCustomerInstantPayment({
-        transactionId: activeTxn?.transactionId,
-        amount: activeTxn?.amount || data?.customer?.plan?.monthlyFee || 699,
-        planName: data?.customer?.plan?.name || 'Broadband 100M',
-        validityDays: 30,
-      });
-      setIsProcessingPay(false);
-      if (res.success) {
-        setIsPayModalOpen(false);
-        setActiveTxn(null);
-        alert(res.message || 'Recharge successful! Your broadband validity has been extended.');
-        fetchBillingData();
-      } else {
-        alert(res.error || 'Payment confirmation failed.');
-      }
-    } catch (err: any) {
-      setIsProcessingPay(false);
-      alert('Confirmation error: ' + err.message);
-    }
-  };
-
   const plan = data?.customer?.plan;
+  const { lang } = useLanguage();
+  const tt = (en: string, te: string) => (lang === 'te' ? te : en);
 
   return (
     <Shell
       portalType="customer"
-      title="My Broadband Billing & Receipts"
+      title="Billing"
       breadcrumbs={[{ label: 'Home', href: '/customer' }, { label: 'Billing & Invoices' }]}
     >
       <StateWrapper isLoading={isLoading && !data} hasData={Boolean(data)} error={error} onRetry={() => fetchBillingData(false)}>
         <div className="space-y-6 max-w-5xl mx-auto pb-12">
           {/* Active Plan Card */}
-          <Card className="p-6 bg-gradient-to-br from-slate-900 to-sky-950 text-white rounded-2xl shadow-md space-y-4">
+          <div className="p-6 text-white rounded-xl shadow-card space-y-4 bg-slate-900">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div>
-                <span className="text-xs uppercase font-bold text-sky-400 tracking-wider">Subscribed FTTH Package</span>
-                <h2 className="text-2xl font-black mt-1">{plan?.name || 'GigaFast 100 Mbps Unlimited'}</h2>
+                <span className="text-xs font-semibold text-slate-300">Your plan</span>
+                <h2 className="text-2xl font-semibold mt-1">{plan?.name || 'No plan assigned'}</h2>
                 <p className="text-xs text-slate-300 font-mono mt-0.5">Account #: {data?.customer?.accountNumber}</p>
               </div>
 
-              <div className="flex items-center space-x-3">
-                <div className="text-right">
-                  <span className="text-3xl font-black font-mono text-emerald-400">₹{plan?.monthlyFee || plan?.price || 699}</span>
-                  <span className="text-xs text-slate-400 block">/month</span>
-                </div>
-                <Button
-                  onClick={() => setIsPayModalOpen(true)}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-4 py-2.5 shadow-sm"
-                >
-                  Pay Online
-                </Button>
-              </div>
+              {plan?.endDate && <p className="text-sm text-slate-300">{tt('Ends on', 'గడువు')} {dayText(plan.endDate)}</p>}
             </div>
+          </div>
+
+          <Card className="overflow-hidden">
+            <h3 className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-slate-900">{tt('To pay', 'కట్టాల్సినవి')}</h3>
+            {waiting && (
+              <p className="bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                {tt(`Your payment of ₹${waiting.amount} (${waiting.reference}) is being checked. Do not pay it again.`, `మీ ₹${waiting.amount} పేమెంట్ (${waiting.reference}) చూస్తున్నారు. అదే మళ్ళీ కట్టకండి.`)}
+              </p>
+            )}
+            <ul className="divide-y divide-slate-100">
+              {items.map((item) => (
+                <li key={item.invoiceId || 'plan'} className="flex items-center justify-between gap-3 px-4 py-4">
+                  <div>
+                    <p className="text-lg font-semibold tabular-nums text-slate-900">{rupees(item.amount)}</p>
+                    <p className="text-sm text-slate-700">{item.label}</p>
+                    <p className="text-xs text-slate-500">{item.invoiceId ? `${item.number} · ${tt('due', 'గడువు')} ${dayText(item.dueDate)}` : tt('Next period, paid in advance', 'తర్వాతి నెల, ముందుగా')}</p>
+                  </div>
+                  <Button onClick={() => setPaying(item)}>{tt('Pay', 'కట్టండి')}</Button>
+                </li>
+              ))}
+              {items.length === 0 && <li className="px-4 py-6 text-center text-sm text-slate-500">{tt('Nothing to pay now.', 'ఇప్పుడు కట్టాల్సింది ఏమీ లేదు.')}</li>}
+            </ul>
           </Card>
 
+          {other.mode !== 'off' && other.plans.length > 0 && (
+            <Card className="overflow-hidden">
+              <h3 className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-slate-900">{tt('Change the plan', 'ప్లాన్ మార్చుకోండి')}</h3>
+              <ul className="divide-y divide-slate-100">
+                {other.plans.map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-4">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">{p.name}</p>
+                      <p className="text-sm text-slate-700">{[p.down ? `${p.down} Mbps` : '', p.dataGb ? `${p.dataGb} GB` : '', `${rupees(p.price)} / ${p.days} ${tt('days', 'రోజులు')}`].filter(Boolean).join(' · ')}</p>
+                      {p.extraDays > 0 && <p className="text-xs text-emerald-700">{tt(`Your unused days give ${p.extraDays} extra days on this plan.`, `మీ పాత ప్లాన్‌లో మిగిలిన రోజులకు ఇందులో ${p.extraDays} రోజులు అదనంగా వస్తాయి.`)}</p>}
+                    </div>
+                    {other.mode === 'pay' ? (
+                      <Button variant="secondary" disabled={Boolean(waiting)} onClick={() => setPaying({ label: p.name, amount: p.price, changePlanId: p.id })}>{tt('Pay and change', 'కట్టి మార్చుకో')}</Button>
+                    ) : (
+                      <Button variant="secondary" isLoading={asking === p.id} onClick={async () => {
+                        setAsking(p.id);
+                        const res: any = await api.post('/customer/plan-request', { planId: p.id });
+                        setAsking('');
+                        res.success ? toast.success(tt(`We got your request (${res.ticketNumber}). We will call you.`, `మీ రిక్వెస్ట్ అందింది (${res.ticketNumber}). మేము కాల్ చేస్తాం.`)) : toast.error(res.error);
+                      }}>{tt('Ask for it', 'ఇది కావాలి')}</Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
           {/* Invoices Ledger */}
-          <Card className="overflow-hidden border border-slate-200 bg-white rounded-2xl shadow-xs">
+          <Card className="overflow-hidden border border-slate-200 bg-white rounded-xl shadow-xs">
             <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 text-sm">Tax Invoices & Official Payment Receipts</h3>
-              <Badge variant="info">GST Tax Compliant</Badge>
+              <h3 className="font-semibold text-slate-900 text-sm">Invoices and receipts</h3>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold ">
                     <th className="py-3 px-4">Invoice #</th>
                     <th className="py-3 px-4">Description</th>
                     <th className="py-3 px-4">Amount</th>
                     <th className="py-3 px-4">Payment Mode</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4 text-right">Download Receipt</th>
+                    <th className="py-3 px-4 text-right">PDF</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-sans">
                   {invoices.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-400 italic">
+                      <td colSpan={7} className="py-8 text-center text-slate-400 ">
                         No past invoices available.
                       </td>
                     </tr>
                   ) : (
                     invoices.map((inv: any) => {
-                      const isPaid = /paid|success|settled/i.test(String(inv.status || ''));
                       return (
                         <tr key={inv.invoiceId || inv.transactionId} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">{inv.invoiceId}</td>
+                          <td className="py-3 px-4 font-mono font-semibold text-slate-900">{inv.invoiceId}</td>
                           <td className="py-3 px-4 font-semibold text-slate-800">{inv.planName}</td>
-                          <td className="py-3 px-4 font-mono font-black text-emerald-700">₹{inv.amount}</td>
-                          <td className="py-3 px-4 text-slate-600 font-mono">{inv.paymentMode}</td>
+                          <td className="py-3 px-4 font-mono font-semibold text-emerald-700">{rupees(inv.amount)}</td>
+                          <td className="py-3 px-4 text-slate-600 font-mono">{inv.paymentMode === 'INVOICE' ? '-' : modeText(inv.paymentMode)}</td>
                           <td className="py-3 px-4">
-                            <Badge variant={isPaid ? 'success' : 'warning'}>{inv.status || 'PAID'}</Badge>
+                            <BillBadge state={/success|settled/i.test(String(inv.status)) ? 'paid' : billState(inv.status, inv.dueDate)} />
                           </td>
-                          <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
-                            {new Date(inv.date).toLocaleDateString()}
+                          <td className="py-3 px-4 font-mono text-slate-500 text-xs">
+                            {dayText(inv.date)}
                           </td>
                           <td className="py-3 px-4 text-right">
                             <button
@@ -198,17 +177,17 @@ export const CustomerBilling: React.FC = () => {
                               onClick={async () => {
                                 try {
                                   await api.openInvoiceReceipt(
-                                    inv.receiptUrl || `/api/v1/customer/invoices/${inv.rawInvoiceId || inv.transactionId || inv.invoiceId}/download`,
+                                    `${inv.receiptUrl || `/api/v1/customer/invoices/${inv.rawInvoiceId || inv.transactionId || inv.invoiceId}/download`}?format=pdf`,
                                     inv.invoiceId
                                   );
                                 } catch (err: any) {
-                                  alert(err?.message || 'Unable to download invoice');
+                                  toast.error(err?.message || 'Unable to download invoice');
                                 }
                               }}
-                              className="inline-flex items-center text-xs font-bold text-sky-700 hover:underline cursor-pointer"
+                              className="inline-flex items-center text-xs font-semibold text-brand-700 hover:underline cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5 mr-1" />
-                              Print / Download
+                              PDF
                             </button>
                           </td>
                         </tr>
@@ -222,90 +201,21 @@ export const CustomerBilling: React.FC = () => {
         </div>
       </StateWrapper>
 
-      {/* MODAL: CHOOSE GATEWAY & PAY */}
-      <Modal
-        isOpen={isPayModalOpen}
-        onClose={() => { setIsPayModalOpen(false); setActiveTxn(null); }}
-        title={activeTxn ? 'Complete Instant UPI Recharge' : 'Pay Broadband Bill Online'}
-        subtitle={activeTxn ? 'Scan with any UPI App or click confirm to recharge.' : 'Instant renewal with zero transaction fee.'}
-      >
-        <div className="space-y-4">
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
-            <span className="text-slate-600 font-semibold">Total Payable Amount:</span>
-            <span className="font-mono font-black text-xl text-emerald-700">₹{plan?.monthlyFee || plan?.price || 699}</span>
-          </div>
-
-          {!activeTxn ? (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-2">Select Payment Gateway</label>
-              <div className="space-y-2">
-                {gateways.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic">Loading active payment gateways...</p>
-                ) : (
-                  gateways.map((gw: any) => (
-                    <label
-                      key={gw.gateway}
-                      className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
-                        selectedGateway === gw.gateway ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500' : 'border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center space-x-2.5">
-                        <input
-                          type="radio"
-                          name="gateway"
-                          value={gw.gateway}
-                          checked={selectedGateway === gw.gateway}
-                          onChange={() => setSelectedGateway(gw.gateway)}
-                          className="text-emerald-600"
-                        />
-                        <span className="font-bold text-xs text-slate-900">{gw.displayName}</span>
-                      </div>
-                      <Badge variant="success" className="text-[10px] font-mono">UPI / Instant</Badge>
-                    </label>
-                  ))
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3.5 p-3.5 bg-emerald-50/60 border border-emerald-200 rounded-xl text-center">
-              <span className="text-xs font-bold text-emerald-800 block">Scan to Pay via PhonePe, GPay, Paytm or BHIM</span>
-              <div className="p-3 bg-white inline-block rounded-xl border border-emerald-200 shadow-xs font-mono text-[11px] text-slate-700 break-all select-all">
-                {activeTxn.upiQrString || `upi://pay?pa=ispbilling@upi&am=${activeTxn.amount}&pn=Broadband`}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Transaction ID: <span className="font-mono font-bold text-slate-700">{activeTxn.transactionId}</span>
-              </p>
-            </div>
-          )}
-
-          <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => { setIsPayModalOpen(false); setActiveTxn(null); }}
-              className="text-xs"
-            >
-              Cancel
-            </Button>
-            {!activeTxn ? (
-              <Button
-                onClick={handleInitiatePayment}
-                disabled={isProcessingPay || gateways.length === 0}
-                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-              >
-                {isProcessingPay ? 'Connecting Gateway...' : 'Proceed to Pay ₹' + (plan?.monthlyFee || plan?.price || 699)}
-              </Button>
-            ) : (
-              <Button
-                onClick={handleConfirmInstantPay}
-                disabled={isProcessingPay}
-                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-              >
-                {isProcessingPay ? 'Activating Plan...' : '✓ Confirm & Renew Subscription (30 Days)'}
-              </Button>
-            )}
-          </div>
-        </div>
+      <Modal isOpen={Boolean(paying)} onClose={() => setPaying(null)} title={paying?.changePlanId ? tt('Change your plan', 'ప్లాన్ మార్చుకోండి') : tt('Pay your bill', 'మీ బిల్ కట్టండి')}>
+        {paying && (
+          <Checkout
+            item={paying}
+            gateways={gateways}
+            provider={data?.customer?.ispName || tt('Your internet provider', 'మీ ఇంటర్నెట్ సంస్థ')}
+            prefill={{ name: data?.customer?.fullName, contact: data?.customer?.phone, email: data?.customer?.email }}
+            te={lang === 'te'}
+            start={(gateway, invoiceId) => api.initiateCustomerPayment({ gateway, invoiceId, changePlanId: paying.changePlanId })}
+            reference={(transactionId, reference) => api.submitPaymentReference({ transactionId, reference })}
+            check={(transactionId) => api.checkCustomerPayment(transactionId)}
+            onBack={() => setPaying(null)}
+            onDone={() => { setPaying(null); void fetchBillingData(true); }}
+          />
+        )}
       </Modal>
     </Shell>
   );

@@ -1,3 +1,14 @@
+import { PlanChange } from '../services/planChange.js';
+import { ClientBlock } from '../services/clientBlock.js';
+import { RouterTimers, TimerError } from '../services/routerTimers.js';
+import { UsageHistory } from '../services/usageHistory.js';
+import { clientCounts, connectedNow } from '../utils/clientCounts.js';
+import { CheckoutService } from '../services/checkoutService.js';
+import { InvoiceService, sendInvoiceFile } from '../services/invoiceService.js';
+import { opticalLevels, opticalStatusOf } from '../services/opticalLevels.js';
+import { nextNumber } from '../utils/sequence.js';
+import { isValidVlanId, readRouterVlan } from '../services/wanVlan.js';
+import crypto from 'crypto';
 import { Router, Response } from 'express';
 import { Types } from 'mongoose';
 import bcrypt from 'bcryptjs';
@@ -5,6 +16,9 @@ import { AuthenticatedRequest, requireTenant } from '../middleware/tenantIsolati
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
 import { Customer } from '../models/Customer.js';
+import { CustomerPlan } from '../models/CustomerPlan.js';
+import { PaymentTransaction } from '../models/PaymentTransaction.js';
+import { Tenant } from '../models/Tenant.js';
 import { User } from '../models/User.js';
 import { Device } from '../models/Device.js';
 import { DeviceCommand } from '../models/DeviceCommand.js';
@@ -122,11 +136,7 @@ function extractLiveConnectedClients(device: any): any[] {
     Device.findByIdAndUpdate(device._id, {
       $set: {
         connectedClients: extracted,
-        wifiClients24: extracted.filter((c) => c.band === '2.4GHz' || c.interfaceType === '2.4GHz').length,
-        wifiClients5: extracted.filter((c) => c.band === '5GHz' || c.interfaceType === '5GHz').length,
-        lanClients: extracted.filter((c) => c.band === 'Ethernet' || c.interfaceType === 'Ethernet').length,
-        totalClientsConnected: extracted.length,
-        lanHostCount: extracted.length,
+        ...clientCounts(extracted),
       },
     }).catch(() => {});
   }
@@ -206,18 +216,18 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
           return {
             ssid: String(sVal),
             password: storedPass || rawPass || pendingPass || addEntry?.password || '',
-            channel: !isNaN(chanNum) ? chanNum : (stored?.channel ?? (band === '5GHz' ? 44 : 6)),
+            channel: !isNaN(chanNum) ? chanNum : (stored?.channel ?? null),
             enabled: enKey ? !(rawParams[enKey] === '0' || rawParams[enKey] === false || rawParams[enKey] === 'false') : (stored?.enabled ?? true),
-            securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : (stored?.securityMode || 'WPA2-PSK'),
+            securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : (stored?.securityMode || null),
           };
         }
       }
       return {
         ssid: stored?.ssid || addEntry?.ssid || '',
         password: storedPass || pendingPass || addEntry?.password || '',
-        channel: stored?.channel ?? addEntry?.channel ?? (band === '5GHz' ? 44 : 6),
+        channel: stored?.channel ?? addEntry?.channel ?? null,
         enabled: stored?.enabled ?? (addEntry?.enabled ?? true),
-        securityMode: stored?.securityMode || addEntry?.securityMode || 'WPA2-PSK',
+        securityMode: stored?.securityMode || addEntry?.securityMode || null,
       };
     };
 
@@ -247,9 +257,9 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         ssid: sVal,
         password: pass,
         passwordConfigured: Boolean(pass || addMatch?.passwordConfigured),
-        channel: !isNaN(chanNum) ? chanNum : (band === '5GHz' ? 44 : 6),
+        channel: !isNaN(chanNum) ? chanNum : null,
         enabled,
-        securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : 'WPA2-PSK',
+        securityMode: (secKey && rawParams[secKey]) ? String(rawParams[secKey]) : null,
       });
     }
     if (wifi24Data.ssid && !allSsidsMap.has(`2.4GHz:${wifi24Data.ssid}`)) {
@@ -279,9 +289,9 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
             ssid: extra.ssid,
             password: extra.password || '',
             passwordConfigured: Boolean(extra.password || extra.passwordConfigured),
-            channel: extra.channel || (b === '5GHz' ? 44 : 6),
+            channel: extra.channel ?? null,
             enabled: extra.enabled !== false,
-            securityMode: extra.securityMode || 'WPA2-PSK',
+            securityMode: extra.securityMode || null,
           });
         }
       }
@@ -295,13 +305,17 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
       wanList.find((p: any) => p.serviceType !== 'TR069' && !p.isProtected) ||
       wanList[0];
 
-    const resolvedVlanId = internetWan?.vlanId ?? devAny?.wanVlan ?? customer.wanConfig?.vlanId ?? null;
-    const isVlanTagged = Boolean(
-      resolvedVlanId &&
-      Number(resolvedVlanId) > 0 &&
-      customer.wanConfig?.vlanMode !== 'UNTAG' &&
-      internetWan?.vlanMode !== 'UNTAG'
-    );
+    // What the router reports wins; then what we stored for this connection; then the customer record.
+    const wanPath = String(internetWan?.cpeObjectPath || '').replace(/\.$/, '');
+    const reported = wanPath ? readRouterVlan(wanPath, rawParams) : undefined;
+    const recordWan: any = customer.wanConfig || {};
+    const fallbackWan = [internetWan, recordWan].find((w: any) => w?.vlanMode === 'UNTAG' || isValidVlanId(w?.vlanId));
+    const resolvedVlanId = reported?.reported
+      ? reported.vlanId ?? null
+      : fallbackWan && fallbackWan.vlanMode !== 'UNTAG'
+        ? Number(fallbackWan.vlanId)
+        : null;
+    const isVlanTagged = resolvedVlanId !== null;
 
     let liveRawPppUser = '';
     for (const k of rawKeys) {
@@ -318,8 +332,8 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
     }
 
     const liveClients = extractLiveConnectedClients(devAny);
-    const activeClientsOnly = liveClients.filter((c) => c.connected !== false && c.active !== false && c.status !== 'Offline');
-    const connectedCount = activeClientsOnly.length > 0 ? activeClientsOnly.length : (devAny?.lanHostCount || 0);
+    const activeClientsOnly = connectedNow(liveClients);
+    const connectedCount = liveClients.length > 0 ? activeClientsOnly.length : devAny?.status === 'online' ? devAny?.lanHostCount || 0 : 0;
 
     const decodeCustomerSecret = (rawVal?: any): string => {
       if (!rawVal || typeof rawVal !== 'string') return '';
@@ -361,11 +375,11 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         plan: customer.servicePlan,
       },
       connection: {
-        status: devAny?.status || 'online',
-        uptimeHours: Math.round((devAny?.uptimeSeconds || (devAny?.systemUptime || 86400)) / 3600),
+        status: devAny?.status || 'offline',
+        uptimeHours: Math.round((devAny?.uptimeSeconds || devAny?.systemUptime || 0) / 3600),
         opticalPowerDbm: rx,
         opticalTxPowerDbm: tx,
-        opticalStatus: devAny?.opticalStatus || (rx && rx < -27 ? 'critical' : rx && rx < -24.5 ? 'warning' : 'normal'),
+        opticalStatus: rx == null ? (devAny?.opticalStatus === 'loss_of_signal' ? 'loss_of_signal' : null) : opticalStatusOf(rx, await opticalLevels(customer.tenantId)),
         lastReported: devAny?.lastInform,
         periodicInformIntervalSeconds: periodicIntervalSec,
       },
@@ -399,9 +413,9 @@ customerRouter.get('/home', async (req: AuthenticatedRequest, res: Response) => 
         passwordConfigured: Boolean(resolvedPppPass),
         ipAddress: internetWan?.ipAddress || devAny?.ipAddress || '',
         vlanId: resolvedVlanId,
-        vlanMode: isVlanTagged ? 'TAG' : 'UNTAG',
+        vlanMode: isVlanTagged ? 'TAG' : reported?.reported || fallbackWan ? 'UNTAG' : null,
         vlanEnabled: isVlanTagged,
-        status: internetWan?.status || (devAny?.status === 'online' ? 'Connected' : 'Disconnected'),
+        status: internetWan?.status || 'Unknown',
       },
       connectedDevicesCount: connectedCount,
       maintenanceBanner: null,
@@ -450,7 +464,7 @@ customerRouter.post('/wifi', async (req: AuthenticatedRequest, res: Response) =>
     // Dispatched connection request to push immediately
     triggerGenieAcsConnectionRequest(device.serialNumber, req.tenantId).catch(() => {});
 
-    return res.json({ success: true, result, message: 'Wi-Fi configuration queued and pushed to router via TR-069.' });
+    return res.json({ success: true, result, message: 'Saved. The router is changing it now.' });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
   }
@@ -506,7 +520,7 @@ customerRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
     if (!device) return res.json({ success: true, devices: [] });
 
     const clients = extractLiveConnectedClients(device);
-    return res.json({ success: true, devices: clients });
+    return res.json({ success: true, devices: clients, canBlock: ClientBlock.possible(device) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -514,7 +528,6 @@ customerRouter.get('/devices', async (req: AuthenticatedRequest, res: Response) 
 
 customerRouter.post('/devices/block', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { mac, block } = req.body;
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
 
@@ -527,23 +540,50 @@ customerRouter.post('/devices/block', async (req: AuthenticatedRequest, res: Res
     }
     if (!device) return res.status(400).json({ success: false, error: 'No router assigned' });
 
-    await Device.updateOne(
-      { _id: device._id, 'connectedClients.mac': mac },
-      { $set: { 'connectedClients.$.isBlocked': Boolean(block) } }
-    ).catch(() => {});
-
-    const result = await DeviceManagementService.queueAndExecuteCommand({
-      tenantId: req.tenantId!,
-      deviceId: device._id,
-      action: block ? 'BLOCK_CLIENT' : 'UNBLOCK_CLIENT',
-      parameters: { mac },
-      user: req.user!,
-      correlationId: req.correlationId!,
-    });
-
-    return res.json({ success: true, verified: result?.verified ?? true, result });
+    const result = await ClientBlock.set(device, req.body?.mac, Boolean(req.body?.block), req.user!, req.correlationId);
+    return res.json({ success: true, result });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+const ownRouter = async (req: AuthenticatedRequest) => {
+  const customer = await getAuthenticatedCustomer(req);
+  if (!customer) return null;
+  const device =
+    (customer.assignedDeviceId && (await Device.findOne({ _id: customer.assignedDeviceId, tenantId: customer.tenantId }).lean())) ||
+    (await Device.findOne({ customerId: customer._id, tenantId: customer.tenantId }).lean());
+  return device ? { customer, device: device as any } : null;
+};
+
+/** Times at which a Wi-Fi name or a device has no internet. The night restart is the operator's to set. */
+customerRouter.get('/timers', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const own = await ownRouter(req);
+    if (!own) return res.status(404).json({ success: false, error: 'No router is linked to your account.' });
+    return res.json({ success: true, timers: RouterTimers.view(own.device) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+customerRouter.put('/timers', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const own = await ownRouter(req);
+    if (!own) return res.status(404).json({ success: false, error: 'No router is linked to your account.' });
+    return res.json({ success: true, timers: await RouterTimers.save(own.device, req.body, req.user!, false) });
+  } catch (error: any) {
+    return res.status(error instanceof TimerError ? 400 : 500).json({ success: false, error: error.message });
+  }
+});
+
+customerRouter.get('/data-use', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    const own = await ownRouter(req);
+    return res.json({ success: true, use: await UsageHistory.days(customer.tenantId, customer._id, own?.device._id) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -555,8 +595,24 @@ customerRouter.get('/tickets', async (req: AuthenticatedRequest, res: Response) 
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.json({ success: true, tickets: [] });
 
-    const tickets = await Ticket.find({ customerId: customer._id }).sort({ createdAt: -1 });
-    return res.json({ success: true, tickets });
+    const tickets = await Ticket.find({ customerId: customer._id }).sort({ createdAt: -1 }).lean();
+    // Notes for staff and staff e-mail addresses are not for the customer
+    return res.json({
+      success: true,
+      tickets: tickets.map((t: any) => ({
+        _id: t._id,
+        ticketNumber: t.ticketNumber,
+        subject: t.subject,
+        description: t.description,
+        category: t.category,
+        status: t.status,
+        createdAt: t.createdAt,
+        closedAt: t.closedAt,
+        comments: (t.comments || [])
+          .filter((c: any) => !c.isInternalOnly)
+          .map((c: any) => ({ message: c.message, createdAt: c.createdAt, fromCustomer: c.authorRole === 'customer' })),
+      })),
+    });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -564,19 +620,27 @@ customerRouter.get('/tickets', async (req: AuthenticatedRequest, res: Response) 
 
 customerRouter.post('/tickets', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { subject, description, category } = req.body;
+    const subject = String(req.body?.subject || '').trim().slice(0, 150);
+    const description = String(req.body?.description || '').trim().slice(0, 2000);
+    const category = ['NO_INTERNET', 'SLOW_SPEED', 'WIFI_ISSUE', 'BILLING', 'RELOCATION', 'GENERAL'].includes(req.body?.category) ? req.body.category : 'GENERAL';
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(400).json({ success: false, error: 'Customer not found' });
+    if (!subject) return res.status(400).json({ success: false, error: 'Write what the problem is.' });
+    if ((await Ticket.countDocuments({ customerId: customer._id, status: { $nin: ['resolved', 'closed'] } })) >= 5) {
+      return res.status(409).json({ success: false, error: 'You already have 5 open complaints. We are working on them.' });
+    }
 
-    const ticketNumber = `TICK-${Math.floor(100000 + Math.random() * 900000)}`;
+    const ticketNumber = await nextNumber(customer.tenantId, 'TICK', (value) =>
+      Ticket.exists({ tenantId: customer.tenantId, ticketNumber: value })
+    );
     const ticket = await Ticket.create({
       tenantId: customer.tenantId,
       ticketNumber,
       customerId: customer._id,
       subject,
       description,
-      category: category || 'NO_INTERNET',
-      priority: 'medium',
+      category,
+      priority: category === 'NO_INTERNET' ? 'high' : 'medium',
       status: 'open',
       slaDueDate: new Date(Date.now() + 24 * 3600 * 1000),
     });
@@ -587,27 +651,49 @@ customerRouter.post('/tickets', async (req: AuthenticatedRequest, res: Response)
   }
 });
 
+/** Guided help built only from what the customer's own router last reported. */
+const answerSupportQuestion = (lower: string, device: any): { reply: string; suggestedAction: string | null } => {
+  const rx = device?.currentRxPowerDbm;
+  const line = !device
+    ? 'No router is linked to your account yet.'
+    : device.status !== 'online'
+      ? 'Your router is not reaching our network right now.'
+      : rx && rx < -27
+        ? `Your router is online, but the fiber signal is weak (${Number(rx).toFixed(1)} dBm).`
+        : rx
+          ? `Your router is online and the fiber signal is normal (${Number(rx).toFixed(1)} dBm).`
+          : 'Your router is online.';
+
+  if (/slow|buffer|speed/.test(lower)) {
+    return { reply: `${line} Run a speed test near the router. If Wi-Fi is slow only in far rooms, use the 5 GHz network when you are close to the router.`, suggestedAction: 'SPEEDTEST' };
+  }
+  if (/password|wi-?fi name|change wi-?fi|ssid/.test(lower)) {
+    return { reply: 'You can change your Wi-Fi name and password from the Wi-Fi tab.', suggestedAction: 'NAVIGATE_WIFI' };
+  }
+  if (/down|red light|\blos\b|no internet|not working|offline/.test(lower)) {
+    return { reply: `${line} Check that the router has power and that the thin yellow fiber cable is not bent or loose. If the red light stays on, raise a service ticket.`, suggestedAction: 'CREATE_TICKET' };
+  }
+  if (/bill|pay|due|renew/.test(lower)) {
+    return { reply: 'Your plan, bills and payment options are in the Billing tab.', suggestedAction: 'NAVIGATE_BILLING' };
+  }
+  return { reply: `${line} I can help with slow speed, no internet, Wi-Fi password and bills. For anything else, raise a service ticket.`, suggestedAction: null };
+};
+
 /**
  * AI Assistant Chatbot for Home Troubleshooting
  */
 customerRouter.post('/ai/chat', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { message } = req.body;
-    const lower = (message || '').toLowerCase();
-
-    let reply = 'I have checked your home optical line. Your fiber connection is healthy with optimal signal (-21.4 dBm).';
-    let suggestedAction = null;
-
-    if (lower.includes('slow') || lower.includes('buffering')) {
-      reply = 'I notice your device is connected to the 2.4 GHz Wi-Fi band which is experiencing local interference. Connecting to the 5 GHz band will increase your speeds up to 100 Mbps.';
-      suggestedAction = 'SWITCH_TO_5GHZ';
-    } else if (lower.includes('password') || lower.includes('change wifi')) {
-      reply = 'You can change your Wi-Fi name and password instantly from the Wi-Fi tab.';
-      suggestedAction = 'NAVIGATE_WIFI';
-    } else if (lower.includes('down') || lower.includes('red light') || lower.includes('los')) {
-      reply = 'If your router shows a blinking red LOS light, please ensure the thin yellow fiber patch cord is not bent or detached. I can also generate a priority service ticket for our technician.';
-      suggestedAction = 'CREATE_TICKET';
-    }
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    const device = await Device.findOne({
+      tenantId: customer.tenantId,
+      $or: [{ _id: customer.assignedDeviceId || null }, { customerId: customer._id }],
+    })
+      .select('status currentRxPowerDbm lastInform periodicInformInterval opticalStatus offlineReason')
+      .lean();
+    const lower = String(req.body?.message || '').toLowerCase();
+    const { reply, suggestedAction } = answerSupportQuestion(lower, device);
 
     return res.json({
       success: true,
@@ -785,22 +871,9 @@ customerRouter.get('/device/parameters', async (req: AuthenticatedRequest, res: 
  */
 customerRouter.get('/gateways', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { PaymentGatewayService } = await import('../services/paymentGatewayService.js');
-    const all = await PaymentGatewayService.getTenantGateways(req.tenantId!);
-    const enabled = all.filter((g) => g.isEnabled);
-
-    // Guaranteed fallback: If no third-party gateway credentials configured, offer Instant UPI / QR
-    const list = [...enabled];
-    if (list.length === 0) {
-      list.push({
-        gateway: 'UPI_INSTANT',
-        displayName: 'Instant UPI / QR & NetBanking (Zero Fee)',
-        isEnabled: true,
-        supportedMethods: ['UPI', 'CARD', 'NETBANKING'],
-      } as any);
-    }
-
-    return res.json({ success: true, gateways: list });
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    return res.json({ success: true, gateways: await CheckoutService.methods(customer.tenantId), ...(await CheckoutService.toPay(customer)) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -808,185 +881,57 @@ customerRouter.get('/gateways', async (req: AuthenticatedRequest, res: Response)
 
 customerRouter.post('/pay/initiate', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { gateway = 'UPI_INSTANT', amount, planId, planName, validityDays } = req.body;
-
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
-
-    const payAmount = Number(amount || customer.servicePlan?.price || 699);
-
-    if (gateway.toUpperCase() === 'UPI_INSTANT') {
-      const { PaymentTransaction } = await import('../models/PaymentTransaction.js');
-      const txnId = `TXN_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
-      const newTxn = await PaymentTransaction.create({
-        tenantId: customer.tenantId,
-        customerId: customer._id,
-        transactionId: txnId,
-        orderId: `ORD_${Date.now()}`,
-        amount: payAmount,
-        currency: 'INR',
-        gateway: 'UPI_INSTANT',
-        paymentMode: 'UPI_QR',
-        status: 'PENDING',
-        customerName: customer.fullName,
-        accountNumber: customer.accountNumber,
-        customerPhone: customer.phone,
-        metadata: {
-          planName: planName || customer.servicePlan?.name || 'Fiber Broadband Package',
-          validityDays: validityDays || 30,
-        },
-      });
-
-      return res.json({
-        success: true,
-        gateway: 'UPI_INSTANT',
-        transactionId: newTxn.transactionId,
-        orderId: newTxn.orderId,
-        amount: payAmount,
-        currency: 'INR',
-        customer: {
-          name: customer.fullName,
-          phone: customer.phone,
-          accountNumber: customer.accountNumber,
-        },
-        upiQrString: `upi://pay?pa=ispbilling@upi&pn=${encodeURIComponent(customer.fullName)}&am=${payAmount}&cu=INR&tn=${encodeURIComponent(txnId)}`,
-      });
-    }
-
-    const { PaymentGatewayService } = await import('../services/paymentGatewayService.js');
-    const orderResult = await PaymentGatewayService.createPaymentOrder({
-      tenantId: req.tenantId!,
-      customerId: customer._id.toString(),
-      gateway: gateway.toUpperCase() as any,
-      amount: payAmount,
-      planId: planId || customer.servicePlan?.name,
-      planName: planName || customer.servicePlan?.name || 'Broadband Renewal',
-      validityDays: validityDays || 30,
-    });
-
-    return res.json(orderResult);
+    return res.json(await CheckoutService.start(customer, req.body?.gateway, req.body?.invoiceId, req.body?.changePlanId));
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
   }
 });
 
-/**
- * 12.5.1 Instant Subscriber Plan Renewal & Validity Extension
- */
-customerRouter.post('/pay/confirm-instant', async (req: AuthenticatedRequest, res: Response) => {
+/** Other plans the customer may change to, if the ISP allows it */
+customerRouter.get('/plan-options', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_INSTANT_PAY !== 'true') {
-      return res.status(403).json({
-        success: false,
-        error: 'Self-confirmed instant recharge is disabled in production. Complete payment via a verified gateway checkout.',
-      });
-    }
-
-    const { transactionId, planName, validityDays = 30 } = req.body;
     const customer = await getAuthenticatedCustomer(req);
     if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
-
-    const { PaymentTransaction } = await import('../models/PaymentTransaction.js');
-    const { Invoice } = await import('../models/Invoice.js');
-    const { BillingEngineService } = await import('../services/billingEngineService.js');
-
-    if (!transactionId || typeof transactionId !== 'string') {
-      return res.status(400).json({ success: false, error: 'A valid initiated transactionId is required.' });
-    }
-
-    const txn = await PaymentTransaction.findOne({
-      tenantId: customer.tenantId,
-      customerId: customer._id,
-      transactionId: transactionId.trim(),
-    });
-    if (!txn) {
-      return res.status(404).json({ success: false, error: 'Initiated payment transaction not found for your account.' });
-    }
-
-    // Use server-side authoritative transaction amount & cycle days
-    const payAmount = Number(txn.amount || customer.servicePlan?.monthlyFee || customer.servicePlan?.price || 699);
-    const cycleDays = Math.min(365, Math.max(1, Number(txn.metadata?.validityDays || validityDays || 30)));
-    if (txn.status !== 'SUCCESS') {
-      txn.status = 'SUCCESS';
-      await txn.save();
-    }
-
-    // Extend customer validity
-    const currentEnd = customer.servicePlan?.renewalDate ? new Date(customer.servicePlan.renewalDate) : new Date();
-    const newEnd = new Date(Math.max(Date.now(), currentEnd.getTime()) + cycleDays * 86400000);
-    if (!customer.servicePlan) {
-      customer.servicePlan = {
-        name: planName || 'Broadband Package',
-        downloadSpeedMbps: 100,
-        uploadSpeedMbps: 100,
-        monthlyFee: payAmount,
-        dataLimitGb: 0,
-        currentCycleUsageGb: 0,
-        billingStatus: 'paid',
-        renewalDate: newEnd,
-      };
-    } else {
-      customer.servicePlan.renewalDate = newEnd;
-      customer.servicePlan.endDate = newEnd;
-      customer.servicePlan.billingStatus = 'paid';
-      customer.servicePlan.status = 'active';
-      customer.servicePlan.lastPaymentDate = new Date();
-      customer.servicePlan.lastPaymentAmount = payAmount;
-      customer.servicePlan.paymentReference = txn.transactionId;
-    }
-    customer.status = 'active';
-    await customer.save();
-
-    // Generate official tax invoice with all required schema fields
-    const invNumber = `INV-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
-    const resolvedPlanName = txn.metadata?.planName || planName || customer.servicePlan?.name || `Fiber Broadband Package (${cycleDays} Days)`;
-    await Invoice.findOneAndUpdate(
-      { tenantId: customer.tenantId, 'paymentDetails.transactionReference': txn.transactionId },
-      {
-        $setOnInsert: {
-          tenantId: customer.tenantId,
-          customerId: customer._id,
-          accountNumber: customer.accountNumber,
-          invoiceNumber: invNumber,
-          invoiceId: invNumber,
-          billingPeriod: { start: new Date(), end: newEnd },
-          issuedAt: new Date(),
-          dueDate: new Date(Date.now() + 7 * 86400000),
-          paidAt: new Date(),
-          subtotal: payAmount,
-          discountAmount: 0,
-          taxRatePercent: 0,
-          taxAmount: 0,
-          totalPayable: payAmount,
-          status: 'PAID',
-          lineItems: [
-            {
-              description: resolvedPlanName,
-              quantity: 1,
-              unitPrice: payAmount,
-              total: payAmount,
-            },
-          ],
-          paymentDetails: {
-            paymentMethod: txn.paymentMode || 'UPI_INSTANT',
-            transactionReference: txn.transactionId,
-            amountPaid: payAmount,
-          },
-        },
-      },
-      { upsert: true, new: true }
-    );
-    void BillingEngineService;
-
-    return res.json({
-      success: true,
-      message: 'Plan successfully recharged! Your broadband service validity has been extended.',
-      transactionId: txn.transactionId,
-      receiptUrl: `/api/v1/customer/invoices/${txn.transactionId}/download`,
-      validUntil: newEnd,
-    });
+    return res.json({ success: true, ...(await PlanChange.options(customer)) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
+  }
+});
+customerRouter.post('/plan-request', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    const ticket = await PlanChange.ask(customer, req.body?.planId);
+    return res.status(201).json({ success: true, ticketNumber: ticket.ticketNumber });
+  } catch (error: any) {
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * Subscriber reports the UPI reference after paying. The plan is renewed only once the operator
+ * has confirmed the money arrived.
+ */
+customerRouter.post('/pay/submit-reference', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    return res.json(await CheckoutService.reference(customer, req.body?.transactionId, req.body?.reference));
+  } catch (error: any) {
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
+  }
+});
+
+/** Asks the gateway whether the payment arrived, so the customer does not wait for its message. */
+customerRouter.post('/pay/check', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const customer = await getAuthenticatedCustomer(req);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    return res.json(await CheckoutService.check(customer, req.body?.transactionId));
+  } catch (error: any) {
+    return res.status(error.statusCode || 500).json({ success: false, error: error.message });
   }
 });
 
@@ -1024,12 +969,15 @@ customerRouter.get('/invoices', async (req: AuthenticatedRequest, res: Response)
         amount: inv.totalPayable,
         paymentMode: inv.paymentDetails?.paymentMethod || 'INVOICE',
         status: inv.status,
+        dueDate: inv.dueDate,
         receiptUrl: `/api/v1/customer/invoices/${inv.invoiceId}/download`,
       });
     }
 
     for (const t of transactions) {
       if (seenRefs.has(t.transactionId)) continue;
+      // A payment that was started and never finished is not a receipt
+      if (!['SUCCESS', 'SETTLED', 'REFUNDED'].includes(t.status)) continue;
       invoices.push({
         invoiceId: `INV-${t.transactionId}`,
         transactionId: t.transactionId,
@@ -1052,88 +1000,12 @@ customerRouter.get('/invoices', async (req: AuthenticatedRequest, res: Response)
 
 customerRouter.get('/invoices/:id/download', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { id } = req.params;
-    const { PaymentTransaction } = await import('../models/PaymentTransaction.js');
-    const { Invoice } = await import('../models/Invoice.js');
-    const { BillingEngineService } = await import('../services/billingEngineService.js');
-
-    const authCustomer = await getAuthenticatedCustomer(req);
-    const isOperatorViewer = ['operator_admin', 'noc_operator', 'super_admin'].includes(req.user?.role || '');
-
-    let txn = await PaymentTransaction.findOne({
-      tenantId: new Types.ObjectId(req.tenantId),
-      $or: [{ transactionId: id }, { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined }],
-    });
-
-    let invDoc = null;
-    if (!txn) {
-      invDoc = await Invoice.findOne({
-        tenantId: new Types.ObjectId(req.tenantId),
-        $or: [
-          { invoiceId: id },
-          { invoiceNumber: id },
-          { 'paymentDetails.transactionReference': id },
-          { _id: Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined },
-        ],
-      });
-    }
-
-    if (!txn && !invDoc) {
-      const custMatch = authCustomer &&
-        (authCustomer.servicePlan?.paymentReference === id ||
-          id === `REC-${authCustomer.accountNumber}-01` ||
-          id === `ACT-${authCustomer.accountNumber}`);
-      if (!custMatch || !authCustomer) {
-        return res.status(404).json({ success: false, error: 'Invoice not found' });
-      }
-      const html = BillingEngineService.renderInvoiceHtml({
-        invoiceId: id,
-        invoiceDate: new Date(authCustomer.servicePlan?.lastPaymentDate || authCustomer.createdAt || Date.now()).toLocaleDateString(),
-        status: (authCustomer.servicePlan?.billingStatus || 'PAID').toUpperCase(),
-        customerName: authCustomer.fullName,
-        accountNumber: authCustomer.accountNumber,
-        phone: authCustomer.phone || 'N/A',
-        address: [authCustomer.address?.street, authCustomer.address?.city].filter(Boolean).join(', '),
-        gateway: 'ACS Billing Engine',
-        paymentMode: authCustomer.servicePlan?.paymentReference ? 'ONLINE' : 'CASH / UPI',
-        planName: authCustomer.servicePlan?.name || 'Fiber Broadband Service',
-        amount: Number(authCustomer.servicePlan?.lastPaymentAmount || authCustomer.servicePlan?.monthlyFee || authCustomer.servicePlan?.price || 699),
-      });
-      res.setHeader('Content-Type', 'text/html');
-      return res.send(html);
-    }
-
-    const ownerCustomerId = (txn ? txn.customerId : invDoc?.customerId)?.toString();
-    if (!isOperatorViewer && (!authCustomer || authCustomer._id.toString() !== ownerCustomerId)) {
-      return res.status(403).json({ success: false, error: 'Forbidden: Invoice belongs to another subscriber.' });
-    }
-
-    const customer = ownerCustomerId ? await Customer.findById(ownerCustomerId) : null;
-    const invoiceHtml = BillingEngineService.renderInvoiceHtml({
-      invoiceId: txn ? txn.transactionId : (invDoc?.invoiceNumber || invDoc?.invoiceId || id),
-      invoiceDate: txn
-        ? new Date(txn.createdAt).toLocaleDateString()
-        : invDoc?.issuedAt
-        ? new Date(invDoc.issuedAt).toLocaleDateString()
-        : new Date().toLocaleDateString(),
-      status: txn ? txn.status : invDoc?.status || 'PAID',
-      customerName: customer?.fullName || txn?.customerName || 'Subscriber',
-      accountNumber: customer?.accountNumber || txn?.accountNumber || invDoc?.accountNumber || 'N/A',
-      phone: customer?.phone || txn?.customerPhone || 'N/A',
-      address: [customer?.address?.street, customer?.address?.city].filter(Boolean).join(', '),
-      gateway: txn ? txn.gateway : 'ACS Billing Engine',
-      paymentMode: txn ? txn.paymentMode || 'ONLINE' : invDoc?.paymentDetails?.paymentMethod || 'ONLINE / UPI',
-      planName: txn?.metadata?.planName || invDoc?.lineItems?.[0]?.description || customer?.servicePlan?.name || 'Fiber Broadband Service',
-      subtotal: invDoc?.subtotal,
-      taxAmount: invDoc?.taxAmount,
-      taxRatePercent: invDoc?.taxRatePercent,
-      amount: txn ? txn.amount : invDoc?.totalPayable ?? 0,
-    });
-
-    res.setHeader('Content-Type', 'text/html');
-    return res.send(invoiceHtml);
+    const operator = ['operator_admin', 'noc_operator', 'super_admin'].includes(req.user?.role || '');
+    const customer = operator ? null : await getAuthenticatedCustomer(req);
+    if (!operator && !customer) return res.status(404).json({ success: false, error: 'Customer account not found' });
+    return await sendInvoiceFile(res, await InvoiceService.find(req.tenantId, req.params.id, customer?._id), req.query.format);
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: 'Error generating invoice' });
+    return res.status(error.statusCode || 500).json({ success: false, error: error.statusCode ? error.message : 'The invoice could not be opened.' });
   }
 });
 

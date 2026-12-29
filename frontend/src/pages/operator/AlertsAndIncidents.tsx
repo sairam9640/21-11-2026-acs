@@ -6,6 +6,7 @@ import { DataTable, Column } from '../../components/ui/DataTable.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
 
 export const AlertsAndIncidents: React.FC = () => {
@@ -43,40 +44,40 @@ export const AlertsAndIncidents: React.FC = () => {
     if (res.success) {
       setIsDispatchModalOpen(false);
       fetchIncidents();
-      alert('Technician work order dispatched successfully.');
+      toast.success('Technician work order dispatched successfully.');
     } else {
-      alert(res.error || 'Failed to dispatch technician');
+      toast.error(res.error || 'Failed to dispatch technician');
     }
   };
 
   const columns: Column<any>[] = [
     {
-      header: 'Incident / Outage',
+      header: 'Outage',
       accessor: (inc) => (
         <div>
           <div className="flex items-center space-x-2">
-            <span className="font-bold text-[#0F172A]">{inc.title}</span>
+            <span className="font-semibold text-slate-900">{inc.title}</span>
             <Badge variant={inc.severity === 'critical' ? 'danger' : 'warning'}>
               {inc.severity}
             </Badge>
           </div>
-          <p className="text-xs text-[#64748B] mt-0.5 font-mono">{inc.incidentNumber}</p>
+          <p className="text-xs text-slate-500 mt-0.5 font-mono">{inc.incidentNumber}</p>
         </div>
       ),
     },
     {
-      header: 'Affected Scope',
+      header: 'Customers affected',
       accessor: (inc) => (
-        <span className="text-xs font-semibold text-[#1E293B]">
-          {inc.affectedCustomersCount || 1} Subscribers
+        <span className="text-xs font-semibold text-slate-800">
+          {inc.affectedCustomersCount ?? 0} customers
         </span>
       ),
     },
     {
-      header: 'Assigned Tech',
+      header: 'Technician',
       accessor: (inc) => (
-        <span className="text-xs text-[#334155]">
-          {inc.assignedTechnicianId?.fullName || <span className="text-[#94A3B8] italic">Unassigned</span>}
+        <span className="text-xs text-slate-700">
+          {inc.assignedTechnicianId?.fullName || <span className="text-slate-400 ">Unassigned</span>}
         </span>
       ),
     },
@@ -101,7 +102,7 @@ export const AlertsAndIncidents: React.FC = () => {
           }}
         >
           <Wrench className="w-3.5 h-3.5 mr-1" />
-          <span>Dispatch Tech</span>
+          <span>Send technician</span>
         </Button>
       ),
     },
@@ -110,30 +111,30 @@ export const AlertsAndIncidents: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Alert & Incident Operations Workbench"
-      breadcrumbs={[{ label: 'Incidents' }]}
+      title="Outages"
+      breadcrumbs={[{ label: 'Problems' }]}
     >
       <StateWrapper isLoading={isLoading} error={error} onRetry={fetchIncidents}>
-        <DataTable columns={columns} data={incidents} keyExtractor={(inc) => inc._id} />
+        <DataTable columns={columns} data={incidents} keyExtractor={(inc) => inc._id} emptyMessage="No outages now." />
       </StateWrapper>
 
       {/* Dispatch Technician Modal */}
       <Modal
         isOpen={isDispatchModalOpen}
         onClose={() => setIsDispatchModalOpen(false)}
-        title="Dispatch Field Technician"
+        title="Send a technician"
         subtitle={`Assign work order for incident: ${selectedIncident?.incidentNumber}`}
       >
         <form onSubmit={handleDispatch} className="space-y-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-[#334155]">Select Field Technician</label>
+            <label className="block text-xs font-semibold text-slate-700">Technician</label>
             <select
               required
-              className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-sky-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500"
               value={dispatchTechId}
               onChange={(e) => setDispatchTechId(e.target.value)}
             >
-              <option value="">-- Choose Field Tech --</option>
+              <option value="">Choose</option>
               {technicians.map((t) => (
                 <option key={t._id} value={t._id}>
                   {t.fullName} ({t.phone})
@@ -142,12 +143,12 @@ export const AlertsAndIncidents: React.FC = () => {
             </select>
           </div>
 
-          <div className="flex justify-end space-x-3 pt-4 border-t border-[#E2E8F0]">
+          <div className="flex justify-end space-x-3 pt-4 border-t border-slate-200">
             <Button type="button" variant="outline" onClick={() => setIsDispatchModalOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" variant="primary">
-              Confirm & Dispatch Work Order
+              Send technician
             </Button>
           </div>
         </form>

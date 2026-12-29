@@ -3,224 +3,124 @@ import { Router, Request, Response, NextFunction } from 'express';
 
 export const speedtestRouter = Router();
 
-// Pre-generated 1 MB incompressible cryptographically-random pool so proxies/gzip cannot fake higher throughput
-const RANDOM_POOL_SIZE = 1024 * 1024;
-const CHUNK_SIZE = 64 * 1024; // 64 KB
-const randomPool = crypto.randomBytes(RANDOM_POOL_SIZE);
+// Random data, so nothing on the way can compress it and show a speed that is too high
+const POOL = crypto.randomBytes(1024 * 1024);
+const CHUNK = 64 * 1024;
+const MAX_BYTES = 64 * 1024 * 1024;
 
-interface OoklaServerRef {
-  id: string;
-  name: string;
-  sponsor: string;
-  country: string;
-  host: string;
-  distanceKm?: number;
-  url?: string;
+// These addresses are open to everyone, so one visitor must not be able to use up the whole server line.
+// Customers behind the ISP's shared address are counted together, which is why the limit is not lower.
+const MAX_STREAMS_PER_IP = 48;
+const MAX_STREAMS = 400;
+const streams = new Map<string, number>();
+let totalStreams = 0;
+
+function takeStream(req: Request, res: Response): boolean {
+  const ip = req.ip || 'unknown';
+  const mine = streams.get(ip) || 0;
+  if (mine >= MAX_STREAMS_PER_IP || totalStreams >= MAX_STREAMS) {
+    res.setHeader('Retry-After', '20');
+    res.status(429).json({ success: false, error: 'Many speed tests are running right now. Please try again in a moment.' });
+    return false;
+  }
+  streams.set(ip, mine + 1);
+  totalStreams++;
+  res.once('close', () => {
+    totalStreams--;
+    const left = (streams.get(ip) || 1) - 1;
+    if (left > 0) streams.set(ip, left);
+    else streams.delete(ip);
+  });
+  return true;
 }
 
-let cachedOoklaServers: OoklaServerRef[] = [];
-let cachedOoklaAt = 0;
-
-async function fetchNearestOoklaReferenceServers(): Promise<OoklaServerRef[]> {
-  if (cachedOoklaServers.length > 0 && Date.now() - cachedOoklaAt < 10 * 60 * 1000) {
-    return cachedOoklaServers;
-  }
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 2500);
-    const resp = await fetch('https://www.speedtest.net/api/js/servers?engine=js&https_functional=true&limit=6', {
-      signal: ctrl.signal,
-      headers: { 'User-Agent': 'AI-ISP-OS-Speedtest/2.5' },
-    });
-    clearTimeout(timer);
-    if (resp.ok) {
-      const list = (await resp.json()) as any[];
-      if (Array.isArray(list) && list.length > 0) {
-        cachedOoklaServers = list.slice(0, 6).map((s) => ({
-          id: String(s.id || s.host),
-          name: String(s.name || 'Ookla Edge'),
-          sponsor: String(s.sponsor || 'Ookla Speedtest Network'),
-          country: String(s.country || ''),
-          host: String(s.host || ''),
-          distanceKm: s.distance ? Number(s.distance) : undefined,
-          url: s.url ? String(s.url) : undefined,
-        }));
-        cachedOoklaAt = Date.now();
-        return cachedOoklaServers;
-      }
+/**
+ * More places to measure to, nearer to the customers than the ACS server: "Hyderabad=https://speed.example.in, Office=https://..."
+ * Each one runs this same code (npm run speedtest:server). The browser picks the one that answers fastest.
+ */
+export const extraSpeedServers = (text = process.env.SPEEDTEST_SERVERS || ''): Array<{ name: string; url: string }> =>
+  text.split(',').map((part) => part.trim()).flatMap((part) => {
+    const at = part.indexOf('=');
+    if (at < 1) return [];
+    try {
+      const url = new URL(part.slice(at + 1).trim());
+      return ['https:', 'http:'].includes(url.protocol) ? [{ name: part.slice(0, at).trim(), url: url.origin }] : [];
+    } catch {
+      return [];
     }
-  } catch {
-    // Non-fatal: fallback gracefully to built-in ACS NOC server
-  }
-  return cachedOoklaServers;
-}
+  });
 
-function getClientIp(req: Request): string {
-  const xff = req.headers['x-forwarded-for'];
-  const rawIp = Array.isArray(xff) ? xff[0] : (xff ? String(xff).split(',')[0].trim() : req.socket.remoteAddress || '127.0.0.1');
-  return rawIp.replace(/^::ffff:/i, '');
-}
-
-// Permissive CORS + zero-buffering headers for speedtest endpoints across web & mobile app builds
 speedtestRouter.use((req: Request, res: Response, next: NextFunction) => {
+  // Used by the website and by the mobile app, which runs on another origin. No cookies or accounts are involved.
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Cache-Control, Pragma');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
+  res.setHeader('Access-Control-Max-Age', '600');
+  res.setHeader('Timing-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'no-store, no-transform');
   res.setHeader('X-Accel-Buffering', 'no');
-  if (req.method === 'OPTIONS') {
-    return res.status(204).end();
-  }
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  res.socket?.setNoDelay?.(true);
   return next();
 });
 
-/**
- * GET /api/speedtest/config
- * Returns primary ACS edge server metadata, client IP, and nearest Ookla reference PoPs
- */
-speedtestRouter.get('/config', async (req: Request, res: Response) => {
-  const clientIp = getClientIp(req);
-  const ooklaServers = await fetchNearestOoklaReferenceServers();
-  const hostHeader = req.get('host') || req.hostname || 'localhost';
-
-  return res.json({
+speedtestRouter.get('/config', (req: Request, res: Response) => {
+  res.json({
     success: true,
-    engine: 'Ookla-Compatible Multi-Stream HTTP Engine v2.5',
-    server: {
-      id: 'acs-core-noc',
-      name: 'ACS High-Speed Core NOC',
-      sponsor: 'Local ISP Fiber Core',
-      host: hostHeader,
-      location: 'Primary ISP NOC Edge',
-      protocol: 'HTTP/1.1 & HTTP/2 Multi-Stream',
-      maxDownloadMb: 64,
-      maxUploadMb: 32,
-      streams: 4,
-    },
-    ooklaReferenceServers: ooklaServers,
-    client: {
-      ip: clientIp,
-      isp: process.env.ISP_NAME || 'Fiber Broadband Subscriber',
-    },
-    timestamp: Date.now(),
+    server: { host: req.get('host') || req.hostname },
+    servers: extraSpeedServers(),
+    client: { ip: String(req.ip || '').replace(/^::ffff:/i, '') },
   });
 });
 
-/**
- * GET /api/speedtest/servers
- * Lists primary ACS Core NOC + live Ookla reference PoPs
- */
-speedtestRouter.get('/servers', async (req: Request, res: Response) => {
-  const hostHeader = req.get('host') || req.hostname || 'localhost';
-  const ooklaServers = await fetchNearestOoklaReferenceServers();
-  return res.json({
-    success: true,
-    primary: {
-      id: 'acs-core-noc',
-      name: 'ACS High-Speed Core NOC',
-      sponsor: 'ISP Core Gateway (CORS Direct)',
-      host: hostHeader,
-      directSupported: true,
-    },
-    ooklaReferenceServers: ooklaServers,
-  });
+/** Smallest possible answer, for measuring delay */
+speedtestRouter.get('/ping', (_req: Request, res: Response) => {
+  res.json({ pong: true });
 });
 
-/**
- * GET /api/speedtest/ping
- * Zero-overhead endpoint for latency, jitter & packet loss probes
- */
-speedtestRouter.get('/ping', (req: Request, res: Response) => {
-  res.socket?.setNoDelay?.(true);
-  const clientTime = req.query.t ? Number(req.query.t) : Date.now();
-  const serverTime = Date.now();
-  return res.json({
-    pong: true,
-    clientTime,
-    serverTime,
-    diffMs: serverTime - clientTime,
-  });
-});
-
-/**
- * GET /api/speedtest/download
- * Streams incompressible random bytes across multi-stream Ookla-style download workers
- */
 speedtestRouter.get('/download', (req: Request, res: Response) => {
-  res.socket?.setNoDelay?.(true);
-  const requestedBytes = Math.min(
-    Math.max(Number(req.query.bytes) || 24 * 1024 * 1024, 256 * 1024),
-    64 * 1024 * 1024
-  );
-
+  if (!takeStream(req, res)) return;
+  const total = Math.min(Math.max(Math.floor(Number(req.query.bytes)) || 24 * 1024 * 1024, 64 * 1024), MAX_BYTES);
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('Content-Encoding', 'identity');
-  res.setHeader('Content-Length', String(requestedBytes));
+  res.setHeader('Content-Length', String(total));
 
-  let sentBytes = 0;
-  let offset = Math.floor(Math.random() * 16) * CHUNK_SIZE;
-  let aborted = false;
-
-  req.on('close', () => {
-    aborted = true;
+  let sent = 0;
+  let offset = Math.floor(Math.random() * 16) * CHUNK;
+  let closed = false;
+  res.once('close', () => {
+    closed = true;
   });
 
-  function sendNextChunk() {
-    while (!aborted && sentBytes < requestedBytes) {
-      const remaining = requestedBytes - sentBytes;
-      const poolRemaining = RANDOM_POOL_SIZE - offset;
-      const chunkSize = Math.min(remaining, CHUNK_SIZE, poolRemaining);
-      const chunk = randomPool.subarray(offset, offset + chunkSize);
-
-      sentBytes += chunkSize;
-      offset = (offset + chunkSize) % RANDOM_POOL_SIZE;
-
-      const canContinue = res.write(chunk);
-      if (!canContinue) {
-        res.once('drain', sendNextChunk);
+  const send = () => {
+    while (!closed && sent < total) {
+      const size = Math.min(total - sent, CHUNK, POOL.length - offset);
+      const more = res.write(POOL.subarray(offset, offset + size));
+      sent += size;
+      offset = (offset + size) % POOL.length;
+      if (!more) {
+        res.once('drain', send);
         return;
       }
     }
-    if (!aborted) {
-      res.end();
-    }
-  }
-
-  sendNextChunk();
+    if (!closed) res.end();
+  };
+  send();
 });
 
-/**
- * POST /api/speedtest/upload
- * Zero-copy consumer for parallel Ookla-style upload streams
- */
 speedtestRouter.post('/upload', (req: Request, res: Response) => {
-  res.socket?.setNoDelay?.(true);
-  const startTime = process.hrtime.bigint();
-  let receivedBytes = 0;
-
+  if (!takeStream(req, res)) return;
+  const started = process.hrtime.bigint();
+  let received = 0;
   req.on('data', (chunk: Buffer) => {
-    receivedBytes += chunk.length;
+    received += chunk.length;
+    if (received > MAX_BYTES + CHUNK) req.destroy();
   });
-
   req.on('end', () => {
-    const elapsedNs = Number(process.hrtime.bigint() - startTime);
-    const durationMs = Math.max(elapsedNs / 1_000_000, 1);
-    const speedBps = (receivedBytes * 8) / (durationMs / 1000);
-    const speedMbps = Number((speedBps / 1_000_000).toFixed(2));
-
-    return res.json({
-      success: true,
-      receivedBytes,
-      durationMs: Number(durationMs.toFixed(2)),
-      speedMbps,
-    });
+    const durationMs = Math.max(Number(process.hrtime.bigint() - started) / 1e6, 0.001);
+    res.json({ success: true, receivedBytes: received, durationMs, speedMbps: Number(((received * 8) / (durationMs * 1000)).toFixed(2)) });
   });
-
-  req.on('error', (err) => {
-    if (!res.headersSent) {
-      res.status(500).json({ success: false, error: err.message });
-    }
+  req.on('error', () => {
+    // the visitor stopped the test
   });
 });

@@ -64,7 +64,7 @@ export const IptvManagement: React.FC = () => {
   const columns: Column<any>[] = [
     {
       header: 'Device Serial',
-      accessor: (r) => <span className="font-mono font-semibold text-[#0F172A]">{r.serialNumber}</span>,
+      accessor: (r) => <span className="font-mono font-semibold text-slate-900">{r.serialNumber}</span>,
     },
     {
       header: 'MAC Address',
@@ -94,12 +94,12 @@ export const IptvManagement: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="IPTV & Multicast WAN Service Matrix"
-      subtitle="Inspect ONTs carrying IPTV / IGMP / Bridge VLAN services discovered via TR-069"
+      title="IPTV"
+      subtitle="Routers that carry TV channels"
       breadcrumbs={[{ label: 'IPTV' }]}
       primaryAction={
         <Button size="sm" variant="secondary" icon={RefreshCw} isLoading={isLoading} onClick={loadDevices}>
-          Refresh Fleet
+          Refresh
         </Button>
       }
     >
@@ -111,9 +111,9 @@ export const IptvManagement: React.FC = () => {
         </div>
 
         <DataTable
-          title="Subscriber ONT IPTV / Multicast Readiness"
+          title="Routers ready for IPTV"
           subtitle="Discovered from real WAN & IGMP TR-069 parameters; configure dedicated bridge/IPTV WAN profiles per ONT."
-          headerIcon={<Globe className="w-4 h-4 text-[#2563EB]" />}
+          headerIcon={<Globe className="w-4 h-4 text-brand-600" />}
           columns={columns}
           data={filtered}
           keyExtractor={(r) => r._id}

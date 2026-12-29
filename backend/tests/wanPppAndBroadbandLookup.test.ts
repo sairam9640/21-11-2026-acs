@@ -11,6 +11,10 @@ import { generateToken } from '../src/middleware/auth.js';
 import { CwmpService } from '../src/services/cwmpService.js';
 import { DeviceManagementService } from '../src/services/deviceManagementService.js';
 import { evaluateDeviceLiveness } from '../src/utils/deviceLiveness.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
 
 describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () => {
   const testSlug = 'wan_ppp_lookup_test';
@@ -84,8 +88,8 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
     </cwmp:Inform>
   </soapenv:Body>
 </soapenv:Envelope>`;
-    const infRes = await CwmpService.handleInform(informXml, '103.88.24.77', undefined, testSlug, '103.88.24.77:51001');
-    await CwmpService.checkPendingRpcOrPoll('103.88.24.77', infRes.sessionId, undefined, testSlug, '103.88.24.77:51001');
+    const infRes = await CwmpService.handleInform(informXml, '203.0.113.77', undefined, testSlug, '203.0.113.77:51001');
+    await CwmpService.checkPendingRpcOrPoll('203.0.113.77', infRes.sessionId, undefined, testSlug, '203.0.113.77:51001');
 
     const gpvXml = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
@@ -101,7 +105,7 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
         <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.X_CT-COM_ServiceList</Name><Value>INTERNET</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Username</Name><Value>cust_multislot@ftth.isp.in</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.ConnectionStatus</Name><Value>Connected</Value></ParameterValueStruct>
-        <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.ExternalIPAddress</Name><Value>103.88.24.77</Value></ParameterValueStruct>
+        <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.ExternalIPAddress</Name><Value>203.0.113.77</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.X_CT-COM_VlanID</Name><Value>502</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Enable</Name><Value>1</Value></ParameterValueStruct>
       </ParameterList>
@@ -109,16 +113,16 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
   </soapenv:Body>
 </soapenv:Envelope>`;
 
-    await CwmpService.handleParameterValuesResponse(gpvXml, '103.88.24.77', infRes.sessionId, undefined, testSlug, '103.88.24.77:51001');
+    await CwmpService.handleParameterValuesResponse(gpvXml, '203.0.113.77', infRes.sessionId, undefined, testSlug, '203.0.113.77:51001');
 
     const updated = await Device.findOne({ serialNumber: serialTr098 }).lean();
     expect(updated?.pppoeUsername).toBe('cust_multislot@ftth.isp.in');
-    expect(updated?.externalIpAddress).toBe('103.88.24.77');
+    expect(updated?.externalIpAddress).toBe('203.0.113.77');
     expect((updated as any)?.wanVlan).toBe(502);
     expect(updated?.wanProfiles?.length).toBe(2);
 
-    const inf2 = await CwmpService.handleInform(informXml, '103.88.24.77', undefined, testSlug, '103.88.24.77:51002');
-    await CwmpService.checkPendingRpcOrPoll('103.88.24.77', inf2.sessionId, undefined, testSlug, '103.88.24.77:51002');
+    const inf2 = await CwmpService.handleInform(informXml, '203.0.113.77', undefined, testSlug, '203.0.113.77:51002');
+    await CwmpService.checkPendingRpcOrPoll('203.0.113.77', inf2.sessionId, undefined, testSlug, '203.0.113.77:51002');
 
     const partialDisconnectXml = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
@@ -132,7 +136,7 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
   </soapenv:Body>
 </soapenv:Envelope>`;
 
-    await CwmpService.handleParameterValuesResponse(partialDisconnectXml, '103.88.24.77', inf2.sessionId, undefined, testSlug, '103.88.24.77:51002');
+    await CwmpService.handleParameterValuesResponse(partialDisconnectXml, '203.0.113.77', inf2.sessionId, undefined, testSlug, '203.0.113.77:51002');
 
     const afterDisconnect = await Device.findOne({ serialNumber: serialTr098 }).lean();
     expect(afterDisconnect?.wanProfiles?.length).toBe(2);
@@ -217,7 +221,7 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
               connectionType: 'PPPoE',
               serviceType: 'INTERNET',
               pppoeUsername: 'untagged_cust@ftth.bsnl.in',
-              ipAddress: '103.88.24.99',
+              ipAddress: '203.0.113.99',
               status: 'Connected',
             },
           ],
@@ -260,7 +264,7 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
     expect(res.body.internetAndWifi.lastReportingTime).toBe('2026-12-05T10:15:35.000Z');
     expect(res.body.internetAndWifi.deviceLastInform).toBe('2026-12-05T10:15:30.000Z');
     expect(res.body.internetAndWifi.pppoeUsername).toBe('untagged_cust@ftth.bsnl.in');
-    expect(res.body.internetAndWifi.wanIp).toBe('103.88.24.99');
+    expect(res.body.internetAndWifi.wanIp).toBe('203.0.113.99');
     expect(res.body.internetAndWifi.wanConnectionType).toBe('PPPoE');
     expect(res.body.internetAndWifi.connectedClientsCount).toBe(1);
     expect(res.body.internetAndWifi.pppProfiles.length).toBe(2);
@@ -277,10 +281,10 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
       offlineReason: 'DYING_GASP',
       missedInformCount: 3,
       periodicInformInterval: 300,
-      wifi24: { ssid: 'Home_24G', password: 'RealPassword123', enabled: true, channel: 6, channelAuto: true, bandwidthMhz: 20, securityMode: 'WPA2-PSK', txPowerPercent: 100 },
+      wifi24: { ssid: 'Home_24G', password: secret1, enabled: true, channel: 6, channelAuto: true, bandwidthMhz: 20, securityMode: 'WPA2-PSK', txPowerPercent: 100 },
       rawParameters: {
         'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID': 'Home_24G',
-        'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase': 'RealPassword123',
+        'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase': secret1,
       },
     });
 
@@ -296,7 +300,7 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
 
     const reloadedAfterMask = await Device.findById(devWifi._id).lean();
     expect(reloadedAfterMask?.wifi24?.ssid).toBe('Home_Updated');
-    expect(reloadedAfterMask?.wifi24?.password).toBe('RealPassword123');
+    expect(reloadedAfterMask?.wifi24?.password).toBe(secret1);
 
     const cmdMask = await DeviceCommand.findOne({ deviceId: devWifi._id, correlationId: 'corr_masked_guard' }).lean();
     const sentPathsMask = ((cmdMask?.parameters as any)?.tr069ParamValues || []).map((t: any) => t[0]);
@@ -311,7 +315,7 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
       status: 'sent',
       affectedParameterPaths: ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase'],
       verificationTargetValues: {
-        'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase': 'NewStrongPass99',
+        'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase': secret2,
       },
       queuedAt: new Date(),
     });
@@ -325,7 +329,7 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
     </cwmp:Inform>
   </soapenv:Body>
 </soapenv:Envelope>`;
-    const infRec = await CwmpService.handleInform(informRecoveryXml, '103.88.24.55', undefined, testSlug, '103.88.24.55:52001');
+    const infRec = await CwmpService.handleInform(informRecoveryXml, '203.0.113.55', undefined, testSlug, '203.0.113.55:52001');
     expect(infRec.sessionId).toBeTruthy();
 
     const recoveredDev = await Device.findById(devWifi._id).lean();
@@ -337,10 +341,12 @@ describe('WAN PPPoE Multi-Slot / TR-181 Sync & Broadband Lookup Telemetry', () =
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
   <soapenv:Body><cwmp:SetParameterValuesResponse><Status>0</Status></cwmp:SetParameterValuesResponse></soapenv:Body>
 </soapenv:Envelope>`;
-    await CwmpService.handleParameterValuesResponse(spvRespXml, '103.88.24.55', infRec.sessionId, undefined, testSlug, '103.88.24.55:52001');
+    await CwmpService.handleParameterValuesResponse(spvRespXml, '203.0.113.55', infRec.sessionId, undefined, testSlug, '203.0.113.55:52001');
 
     const verifiedPassCmd = await DeviceCommand.findById(passCmd._id).lean();
-    expect(verifiedPassCmd?.status).toBe('verified');
+    // Routers never show a password back, so this is "accepted", not "checked".
+    expect(verifiedPassCmd?.status).toBe('success');
+    expect(verifiedPassCmd?.verificationResult?.verified).toBe(false);
 
     await Device.deleteOne({ _id: devWifi._id });
     await DeviceCommand.deleteMany({ deviceId: devWifi._id });

@@ -64,8 +64,8 @@ export class OperationsCenterService {
       Device.find({ tenantId: tId }),
       Incident.find({ tenantId: tId, status: { $in: ['open', 'in_progress'] } }),
       Ticket.find({ tenantId: tId, status: { $in: ['open', 'assigned', 'in_progress'] } }),
-      TechnicianJob.find({ tenantId: tId }),
-      ApprovalRequest.countDocuments({ tenantId: tId, status: 'PENDING' }),
+      TechnicianJob.find({ tenantId: tId }).select('-evidence.photoUrls'),
+      ApprovalRequest.countDocuments({ tenantId: tId, status: { $in: ['pending', 'PENDING'] } }),
     ]);
 
     // Compute device fleet and optical metrics
@@ -77,7 +77,8 @@ export class OperationsCenterService {
     for (const dev of devices) {
       if (dev.status === 'online') onlineDev++;
 
-      const rx = dev.currentRxPowerDbm || -20.0;
+      const rx = dev.currentRxPowerDbm;
+      if (rx == null || rx === 0) continue;
       if (rx >= -24.0 && rx <= -14.0) {
         optOptimal++;
       } else if (rx < -24.0 && rx >= -27.0) {
@@ -87,7 +88,7 @@ export class OperationsCenterService {
       }
     }
 
-    const onlinePercentage = devices.length > 0 ? Number(((onlineDev / devices.length) * 100).toFixed(1)) : 100;
+    const onlinePercentage = devices.length > 0 ? Number(((onlineDev / devices.length) * 100).toFixed(1)) : 0;
 
     // Compute incident impact
     let criticalInc = 0;

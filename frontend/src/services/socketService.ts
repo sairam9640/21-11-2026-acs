@@ -45,7 +45,7 @@ export function subscribeTenantRealtime(
   }
   socket.on('connect', joinRoom);
 
-  const events = ['cwmp:inform', 'fleet:liveness', 'snmp:update', 'snmp:alarm'];
+  const events = ['cwmp:inform', 'fleet:liveness', 'snmp:update', 'snmp:alarm', 'network:alarm'];
   const listeners = events.map((evt) => {
     const fn = (data: any) => onEvent(evt, data);
     socket.on(evt, fn);

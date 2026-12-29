@@ -1,7 +1,9 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { protectSecrets } from '../utils/fieldSecrets.js';
 
 export type UserRole =
   | 'super_admin'
+  | 'company_admin'
   | 'operator_admin'
   | 'noc_operator'
   | 'fiber_planner'
@@ -21,7 +23,8 @@ export interface IUserSession {
 
 export interface IUser extends Document {
   _id: Types.ObjectId;
-  tenantId?: Types.ObjectId; // null for super_admin
+  tenantId?: Types.ObjectId; // null for super_admin and company_admin
+  companyId?: Types.ObjectId; // company_admin only
   email: string;
   phone: string;
   fullName: string;
@@ -32,6 +35,9 @@ export interface IUser extends Document {
   otpCode?: string;
   otpExpiresAt?: Date;
   twoFactorEnabled: boolean;
+  twoStepAuthKey?: string;
+  twoStepLast?: number;
+  twoStepRecovery?: string[];
   accountNumber?: string;
   customerId?: Types.ObjectId;
   status: 'active' | 'inactive' | 'suspended';
@@ -44,6 +50,7 @@ export interface IUser extends Document {
 const UserSchema = new Schema<IUser>(
   {
     tenantId: { type: Schema.Types.ObjectId, ref: 'Tenant', index: true },
+    companyId: { type: Schema.Types.ObjectId, ref: 'Company', index: true },
     email: { type: String, required: true, lowercase: true, trim: true, index: true },
     phone: { type: String, required: true, index: true },
     fullName: { type: String, required: true, trim: true },
@@ -51,6 +58,7 @@ const UserSchema = new Schema<IUser>(
       type: String,
       enum: [
         'super_admin',
+        'company_admin',
         'operator_admin',
         'noc_operator',
         'fiber_planner',
@@ -76,6 +84,9 @@ const UserSchema = new Schema<IUser>(
       index: true,
     },
     lastLoginAt: { type: Date },
+    twoStepAuthKey: { type: String },
+    twoStepLast: { type: Number },
+    twoStepRecovery: { type: [String], default: undefined },
     activeSessions: [
       {
         sessionId: { type: String, required: true },
@@ -87,10 +98,26 @@ const UserSchema = new Schema<IUser>(
       },
     ],
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    toJSON: {
+      transform: (_doc, ret: any) => {
+        ret.hasPassword = Boolean(ret.passwordHash);
+        delete ret.passwordHash;
+        delete ret.otpCode;
+        delete ret.otpExpiresAt;
+        delete ret.twoStepAuthKey;
+        delete ret.twoStepLast;
+        delete ret.twoStepRecovery;
+        delete ret.activeSessions;
+        return ret;
+      },
+    },
+  }
 );
 
 UserSchema.index({ tenantId: 1, email: 1 }, { unique: true });
 UserSchema.index({ tenantId: 1, phone: 1 });
 
 export const User = model<IUser>('User', UserSchema);
+protectSecrets(User);

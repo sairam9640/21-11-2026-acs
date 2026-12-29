@@ -32,7 +32,7 @@ export const AnimatedCounter: React.FC<AnimatedCounterProps> = ({
   return (
     <span
       className={`inline-block transition-all duration-300 transform ${
-        isChanging ? 'scale-105 text-emerald-300 font-extrabold filter drop-shadow-sm' : ''
+        isChanging ? 'scale-105 text-emerald-300 font-semibold filter drop-shadow-sm' : ''
       } ${className}`}
     >
       {formatter(displayValue)}

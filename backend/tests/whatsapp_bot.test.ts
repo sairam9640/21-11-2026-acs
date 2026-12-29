@@ -9,6 +9,10 @@ import { CustomerLead } from '../src/models/CustomerLead.js';
 import { WhatsAppChatMessage } from '../src/models/WhatsAppChatMessage.js';
 import { WhatsAppBotSession } from '../src/models/WhatsAppBotSession.js';
 import { WhatsAppBotService } from '../src/services/whatsAppBotService.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
 
 describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests', () => {
   let testTenant: any;
@@ -58,7 +62,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
       currentTxPowerDbm: 2.1,
       wifi24: {
         ssid: 'FastNet_2.4G',
-        password: 'InitialPassword123',
+        password: secret1,
         enabled: true,
         channel: 6,
         channelAuto: true,
@@ -68,7 +72,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
       },
       wifi5g: {
         ssid: 'FastNet_5G',
-        password: 'InitialPassword123',
+        password: secret1,
         enabled: true,
         channel: 36,
         channelAuto: true,
@@ -201,7 +205,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
     expect(res.handled).toBe(true);
     expect(res.replyText).toContain('FastNet_2.4G');
     expect(res.replyText).toContain('FastNet_5G');
-    expect(res.replyText).toContain('InitialPassword123');
+    expect(res.replyText).toContain(secret1);
     expect(res.replyText).toContain('-19.2 dBm');
   });
 
@@ -222,7 +226,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
       messageText: 'Vikram_Fiber_Ultra',
     });
     expect(updated.sessionState).toBe('MAIN_MENU');
-    expect(updated.replyText).toContain('Wi-Fi Name Successfully Updated');
+    expect(updated.replyText).toContain('New Wi-Fi name sent to your router');
     expect(updated.replyText).toContain('Vikram_Fiber_Ultra');
 
     // Verify Device & TR-069 Command
@@ -236,7 +240,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
       action: 'SET_WIFI_CONFIG',
     });
     expect(cmd).toBeDefined();
-    expect(cmd?.parameters?.ssid).toBe('Vikram_Fiber_Ultra');
+    expect(cmd?.parameters?.wifi24?.ssid).toBe('Vikram_Fiber_Ultra');
   });
 
   it('5. Self-Service Option 3: should update Wi-Fi Password and dispatch TR-069 command to ONT', async () => {
@@ -252,14 +256,14 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
     const updated = await WhatsAppBotService.handleInboundMessage({
       tenantId: testTenant._id.toString(),
       fromPhone: registeredPhone,
-      messageText: 'SuperSecret@2026',
+      messageText: secret2,
     });
     expect(updated.sessionState).toBe('MAIN_MENU');
-    expect(updated.replyText).toContain('Wi-Fi Password Successfully Updated');
+    expect(updated.replyText).toContain('New Wi-Fi password sent to your router');
 
     const dev = await Device.findById(testDevice._id);
-    expect(dev?.wifi24.password).toBe('SuperSecret@2026');
-    expect(dev?.wifi5g.password).toBe('SuperSecret@2026');
+    expect(dev?.wifi24.password).toBe(secret2);
+    expect(dev?.wifi5g.password).toBe(secret2);
   });
 
   it('6. Self-Service Option 4: should list connected devices from TR-069 host table', async () => {
@@ -274,35 +278,22 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
     expect(res.replyText).toContain('iPhone-15');
   });
 
-  it('7. Self-Service Option 5: should block/unblock a client device via TR-069 access rule', async () => {
-    // Prompt for block
-    const prompt = await WhatsAppBotService.handleInboundMessage({
-      tenantId: testTenant._id.toString(),
-      fromPhone: registeredPhone,
-      messageText: '5',
-    });
-    expect(prompt.sessionState).toBe('AWAITING_BLOCK_DEVICE');
-
-    // Block device #1 (MacBook-Pro)
-    const blocked = await WhatsAppBotService.handleInboundMessage({
-      tenantId: testTenant._id.toString(),
-      fromPhone: registeredPhone,
-      messageText: '1',
-    });
-    expect(blocked.sessionState).toBe('MAIN_MENU');
-    expect(blocked.replyText).toContain('Blocked 🚫');
-    expect(blocked.replyText).toContain('MacBook-Pro');
-
+  it('7. Self-Service Option 5: a device is removed by changing the Wi-Fi password, never by a mark that does nothing', async () => {
+    const say = (messageText: string) =>
+      WhatsAppBotService.handleInboundMessage({ tenantId: testTenant._id.toString(), fromPhone: registeredPhone, messageText });
+    const prompt = await say('5');
+    expect(prompt.sessionState).toBe('AWAITING_NEW_PASSWORD');
+    expect(prompt.replyText).toContain('change your Wi-Fi password');
+    expect((await say('short')).sessionState).toBe('AWAITING_NEW_PASSWORD');
+    expect((await say('menu')).sessionState).toBe('MAIN_MENU');
+    expect(await DeviceCommand.countDocuments({ deviceId: testDevice._id, action: 'BLOCK_CLIENT' })).toBe(0);
     const dev = await Device.findById(testDevice._id);
-    expect(dev?.connectedClients[0]?.isBlocked).toBe(true);
+    expect(dev?.connectedClients.some((c: any) => c.isBlocked)).toBe(false);
 
-    const cmd = await DeviceCommand.findOne({
-      tenantId: testTenant._id,
-      deviceId: testDevice._id,
-      action: 'BLOCK_CLIENT',
-    });
-    expect(cmd).toBeDefined();
-    expect(cmd?.parameters?.macAddress).toBe('F4:D4:88:5A:21:40');
+    // The password typed in the chat is not kept where the office reads the chat
+    const chat = await WhatsAppChatMessage.find({ tenantId: testTenant._id }).lean();
+    expect(JSON.stringify(chat)).not.toContain(secret2);
+    expect(JSON.stringify(chat)).not.toContain(secret1);
   });
 
   it('8. Self-Service Option 6: should dispatch TR-069 Remote ONT Reboot command', async () => {
@@ -312,7 +303,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
       messageText: '6',
     });
 
-    expect(res.replyText).toContain('Remote ONT Reboot Command Dispatched');
+    expect(res.replyText).toContain('Restart sent to your router');
     expect(res.replyText).toContain(testDevice.serialNumber);
 
     const rebootCmd = await DeviceCommand.findOne({
@@ -321,7 +312,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
       action: 'REBOOT_DEVICE',
     });
     expect(rebootCmd).toBeDefined();
-    expect(rebootCmd?.status).toBe('queued');
+    expect(rebootCmd?.status).toBe('pending');
   });
 
   // =========================================================================

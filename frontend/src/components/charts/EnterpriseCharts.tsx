@@ -80,32 +80,32 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
   const hovered = hoverIdx !== null && displayData[hoverIdx] ? displayData[hoverIdx] : null;
 
   return (
-    <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between h-full">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card flex flex-col justify-between h-full">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2">
         <div className="flex items-center space-x-2">
-          <div className="w-7 h-7 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center text-[#2563EB]">
+          <div className="w-7 h-7 rounded-lg bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-600">
             <Activity className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-[#0F172A]">
+            <h3 className="text-sm font-semibold text-slate-900">
               {title}{' '}
-              <span className="text-xs font-normal text-[#64748B]">
+              <span className="text-xs font-normal text-slate-500">
                 ({timeframe === '1H' ? 'Last Hour' : timeframe === '24H' ? 'Last 24 Hours' : `Window: ${timeframe}`})
               </span>
             </h3>
           </div>
         </div>
 
-        <div className="flex items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-0.5 self-start sm:self-auto">
+        <div className="flex items-center bg-slate-50 border border-slate-200 rounded-lg p-0.5 self-start sm:self-auto">
           {(['1H', '24H', '7D', '30D'] as const).map((tf) => (
             <button
               key={tf}
               type="button"
               onClick={() => onTimeframeChange?.(tf)}
-              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition ${
+              className={`px-2.5 py-1 text-xs font-semibold rounded-md transition ${
                 timeframe === tf
-                  ? 'bg-[#2563EB] text-white shadow-2xs'
-                  : 'text-[#64748B] hover:text-[#0F172A]'
+                  ? 'bg-brand-600 text-white shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               {tf}
@@ -120,40 +120,40 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
           type="button"
           onClick={() => setVisibleSeries((s) => ({ ...s, informs: !s.informs }))}
           className={`inline-flex items-center space-x-1.5 transition ${
-            visibleSeries.informs ? 'text-[#334155] font-medium' : 'text-[#94A3B8] line-through'
+            visibleSeries.informs ? 'text-slate-700 font-medium' : 'text-slate-400 line-through'
           }`}
         >
-          <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB]" />
+          <span className="w-2.5 h-2.5 rounded-full bg-[#1A52D6]" />
           <span>Informs</span>
         </button>
         <button
           type="button"
           onClick={() => setVisibleSeries((s) => ({ ...s, rpcs: !s.rpcs }))}
           className={`inline-flex items-center space-x-1.5 transition ${
-            visibleSeries.rpcs ? 'text-[#334155] font-medium' : 'text-[#94A3B8] line-through'
+            visibleSeries.rpcs ? 'text-slate-700 font-medium' : 'text-slate-400 line-through'
           }`}
         >
-          <span className="w-2.5 h-2.5 rounded-full bg-[#10B981]" />
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
           <span>CWMP RPCs</span>
         </button>
         <button
           type="button"
           onClick={() => setVisibleSeries((s) => ({ ...s, latency: !s.latency }))}
           className={`inline-flex items-center space-x-1.5 transition ${
-            visibleSeries.latency ? 'text-[#334155] font-medium' : 'text-[#94A3B8] line-through'
+            visibleSeries.latency ? 'text-slate-700 font-medium' : 'text-slate-400 line-through'
           }`}
         >
-          <span className="w-2.5 h-2.5 rounded-full bg-[#8B5CF6]" />
+          <span className="w-2.5 h-2.5 rounded-full bg-violet-500" />
           <span>Avg Latency (ms)</span>
         </button>
       </div>
 
       {!hasSignal ? (
-        <div className="h-[200px] flex flex-col items-center justify-center border border-dashed border-[#E2E8F0] rounded-lg bg-[#F8FAFC]/60 text-center px-4 mt-1">
-          <Activity className="w-6 h-6 text-[#94A3B8] mb-1.5" />
-          <p className="text-xs font-medium text-[#334155]">No CWMP telemetry recorded yet</p>
-          <p className="text-[11px] text-[#64748B] mt-0.5">
-            Real Inform, RPC execution, and session latency series will render automatically as CPEs check in.
+        <div className="h-[200px] flex flex-col items-center justify-center border border-dashed border-slate-200 rounded-lg bg-slate-50/60 text-center px-4 mt-1">
+          <Activity className="w-6 h-6 text-slate-400 mb-1.5" />
+          <p className="text-xs font-medium text-slate-700">No CWMP telemetry recorded yet</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            The chart fills up as routers check in.
           </p>
         </div>
       ) : (
@@ -182,7 +182,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                     x={pad.left - 8}
                     y={y + 3}
                     textAnchor="end"
-                    className="fill-[#94A3B8] text-[10px] tabular-nums"
+                    className="fill-slate-400 text-2xs tabular-nums"
                   >
                     {countVal}
                   </text>
@@ -190,7 +190,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                     x={width - pad.right + 8}
                     y={y + 3}
                     textAnchor="start"
-                    className="fill-[#94A3B8] text-[10px] tabular-nums"
+                    className="fill-slate-400 text-2xs tabular-nums"
                   >
                     {latVal}
                   </text>
@@ -206,7 +206,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                   x={getX(idx)}
                   y={height - 6}
                   textAnchor="middle"
-                  className="fill-[#64748B] text-[10px] tabular-nums"
+                  className="fill-slate-500 text-2xs tabular-nums"
                 >
                   {d.label}
                 </text>
@@ -218,7 +218,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                 <path
                   d={buildPath((d) => d.informs, getYCount)}
                   fill="none"
-                  stroke="#2563EB"
+                  stroke="#1A52D6"
                   strokeWidth="2.2"
                   strokeLinejoin="round"
                 />
@@ -228,7 +228,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                     cx={getX(idx)}
                     cy={getYCount(d.informs)}
                     r={hoverIdx === idx ? 4.5 : 2.5}
-                    fill="#2563EB"
+                    fill="#1A52D6"
                     stroke="#FFFFFF"
                     strokeWidth="1"
                   />
@@ -288,7 +288,7 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
                 y1={pad.top}
                 x2={getX(hoverIdx)}
                 y2={pad.top + plotH}
-                stroke="#CBD5E1"
+                stroke="#C3CDDB"
                 strokeDasharray="3 3"
               />
             )}
@@ -310,12 +310,12 @@ export const PerformanceLineChart: React.FC<PerformanceLineChartProps> = ({
           </svg>
 
           {hovered && (
-            <div className="mt-1 px-3 py-1.5 bg-[#0F172A] text-white rounded-lg text-[11px] flex items-center justify-between shadow-sm">
+            <div className="mt-1 px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs flex items-center justify-between shadow-sm">
               <span className="font-semibold font-mono">{hovered.label} UTC</span>
               <div className="flex items-center space-x-3 tabular-nums">
-                <span className="text-blue-300">Informs: <strong>{hovered.informs}</strong></span>
+                <span className="text-brand-300">Informs: <strong>{hovered.informs}</strong></span>
                 <span className="text-emerald-300">RPCs: <strong>{hovered.rpcs}</strong></span>
-                <span className="text-purple-300">Latency: <strong>{hovered.avgLatencyMs} ms</strong></span>
+                <span className="text-violet-300">Latency: <strong>{hovered.avgLatencyMs} ms</strong></span>
                 {hovered.faults ? <span className="text-rose-300">Faults: <strong>{hovered.faults}</strong></span> : null}
               </div>
             </div>
@@ -346,21 +346,21 @@ export const DeviceHealthDonutChart: React.FC<DeviceHealthDonutProps> = ({
   const circumference = 2 * Math.PI * radius;
 
   const segments = [
-    { label: 'Online', value: online, color: '#10B981', dot: 'bg-[#10B981]' },
-    { label: 'Offline', value: offline, color: '#EF4444', dot: 'bg-[#EF4444]' },
-    { label: 'Provisioning', value: provisioning, color: '#F59E0B', dot: 'bg-[#F59E0B]' },
-    { label: 'Error', value: error, color: '#8B5CF6', dot: 'bg-[#8B5CF6]' },
+    { label: 'Online', value: online, color: '#10B981', dot: 'bg-emerald-600' },
+    { label: 'Offline', value: offline, color: '#EF4444', dot: 'bg-rose-600' },
+    { label: 'Provisioning', value: provisioning, color: '#F59E0B', dot: 'bg-amber-500' },
+    { label: 'Error', value: error, color: '#8B5CF6', dot: 'bg-violet-500' },
   ];
 
   let cumulativeOffset = 0;
 
   return (
-    <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between h-full">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card flex flex-col justify-between h-full">
       <div className="flex items-center space-x-2 pb-2">
-        <span className="w-6 h-6 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#10B981] text-xs font-bold">
+        <span className="w-6 h-6 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 text-xs font-semibold">
           ♥
         </span>
-        <h3 className="text-sm font-semibold text-[#0F172A]">{title}</h3>
+        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
       </div>
 
       <div className="flex items-center justify-between gap-4 my-auto py-2">
@@ -397,10 +397,10 @@ export const DeviceHealthDonutChart: React.FC<DeviceHealthDonutProps> = ({
               })}
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="text-2xl font-bold text-[#0F172A] tabular-nums leading-none">
+            <span className="text-2xl font-semibold text-slate-900 tabular-nums leading-none">
               {total.toLocaleString()}
             </span>
-            <span className="text-xs text-[#64748B] mt-1">Total</span>
+            <span className="text-xs text-slate-500 mt-1">Total</span>
           </div>
         </div>
 
@@ -411,11 +411,11 @@ export const DeviceHealthDonutChart: React.FC<DeviceHealthDonutProps> = ({
               <div key={seg.label} className="flex items-center justify-between text-xs">
                 <div className="flex items-center space-x-2 min-w-0">
                   <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${seg.dot}`} />
-                  <span className="text-[#334155] font-medium truncate">{seg.label}</span>
+                  <span className="text-slate-700 font-medium truncate">{seg.label}</span>
                 </div>
-                <span className="font-semibold text-[#0F172A] tabular-nums shrink-0">
+                <span className="font-semibold text-slate-900 tabular-nums shrink-0">
                   {seg.value}{' '}
-                  <span className="text-[#64748B] font-normal">({pct}%)</span>
+                  <span className="text-slate-500 font-normal">({pct}%)</span>
                 </span>
               </div>
             );
@@ -457,7 +457,7 @@ export const OpticalPowerGauge: React.FC<OpticalPowerGaugeProps> = ({
   const strokeDash = clamped !== null ? `${(ratio * arcLen).toFixed(1)} ${arcLen}` : `0 ${arcLen}`;
   const arcColor =
     clamped === null
-      ? '#CBD5E1'
+      ? '#C3CDDB'
       : clamped >= -24.5
       ? '#10B981'
       : clamped >= -27
@@ -465,13 +465,13 @@ export const OpticalPowerGauge: React.FC<OpticalPowerGaugeProps> = ({
       : '#EF4444';
 
   return (
-    <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between h-full">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card flex flex-col justify-between h-full">
       <div className="flex items-center justify-between pb-2">
-        <h3 className="text-sm font-semibold text-[#0F172A] flex items-center space-x-2">
-          <span className="inline-flex items-end space-x-0.5 text-[#10B981]">
-            <span className="w-1 h-2 bg-[#10B981] rounded-xs" />
-            <span className="w-1 h-3 bg-[#10B981] rounded-xs" />
-            <span className="w-1 h-4 bg-[#10B981] rounded-xs" />
+        <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
+          <span className="inline-flex items-end space-x-0.5 text-emerald-600">
+            <span className="w-1 h-2 bg-emerald-600 rounded-xs" />
+            <span className="w-1 h-3 bg-emerald-600 rounded-xs" />
+            <span className="w-1 h-4 bg-emerald-600 rounded-xs" />
           </span>
           <span>Optical Power Monitoring</span>
         </h3>
@@ -479,7 +479,7 @@ export const OpticalPowerGauge: React.FC<OpticalPowerGaugeProps> = ({
           <button
             type="button"
             onClick={onViewDetails}
-            className="text-xs font-medium text-[#2563EB] hover:text-[#1D4ED8] flex items-center space-x-1"
+            className="text-xs font-medium text-brand-600 hover:text-brand-700 flex items-center space-x-1"
           >
             <span>View Details</span>
             <ArrowRight className="w-3 h-3" />
@@ -494,7 +494,7 @@ export const OpticalPowerGauge: React.FC<OpticalPowerGaugeProps> = ({
             <path
               d="M 16 84 A 66 66 0 0 1 148 84"
               fill="none"
-              stroke="#E2E8F0"
+              stroke="#DDE3EC"
               strokeWidth="14"
               strokeLinecap="round"
             />
@@ -508,52 +508,52 @@ export const OpticalPowerGauge: React.FC<OpticalPowerGaugeProps> = ({
             />
           </svg>
           <div className="absolute bottom-2 text-center">
-            <p className="text-xl font-bold text-[#0F172A] tabular-nums">
+            <p className="text-xl font-semibold text-slate-900 tabular-nums">
               {typeof avgRxDbm === 'number' ? `${avgRxDbm.toFixed(1)} dBm` : 'N/A'}
             </p>
-            <p className="text-[11px] text-[#64748B]">Avg RX</p>
+            <p className="text-xs text-slate-500">Avg RX</p>
           </div>
         </div>
 
         {/* Tier Breakdown + Proportional Bars */}
         <div className="flex-1 space-y-2 min-w-0">
           <div className="flex items-center justify-between text-xs">
-            <span className="flex items-center space-x-1.5 text-[#334155]">
-              <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+            <span className="flex items-center space-x-1.5 text-slate-700">
+              <span className="w-2 h-2 rounded-full bg-emerald-600" />
               <span>Good Signal</span>
             </span>
-            <span className="font-semibold text-[#0F172A] tabular-nums">
-              {goodPct}% <span className="text-[#64748B] font-normal">({goodCount})</span>
+            <span className="font-semibold text-slate-900 tabular-nums">
+              {goodPct}% <span className="text-slate-500 font-normal">({goodCount})</span>
             </span>
           </div>
           <div className="flex items-center justify-between text-xs">
-            <span className="flex items-center space-x-1.5 text-[#334155]">
-              <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
+            <span className="flex items-center space-x-1.5 text-slate-700">
+              <span className="w-2 h-2 rounded-full bg-amber-500" />
               <span>Low Signal</span>
             </span>
-            <span className="font-semibold text-[#0F172A] tabular-nums">
-              {warnPct}% <span className="text-[#64748B] font-normal">({warningCount})</span>
+            <span className="font-semibold text-slate-900 tabular-nums">
+              {warnPct}% <span className="text-slate-500 font-normal">({warningCount})</span>
             </span>
           </div>
           <div className="flex items-center justify-between text-xs">
-            <span className="flex items-center space-x-1.5 text-[#334155]">
-              <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+            <span className="flex items-center space-x-1.5 text-slate-700">
+              <span className="w-2 h-2 rounded-full bg-rose-600" />
               <span>Very Low / LOS</span>
             </span>
-            <span className="font-semibold text-[#0F172A] tabular-nums">
-              {critPct}% <span className="text-[#64748B] font-normal">({criticalCount})</span>
+            <span className="font-semibold text-slate-900 tabular-nums">
+              {critPct}% <span className="text-slate-500 font-normal">({criticalCount})</span>
             </span>
           </div>
 
           <div className="pt-1 flex items-end space-x-1.5 h-8">
-            <div className="flex-1 bg-[#ECFDF5] rounded-xs h-full flex items-end overflow-hidden">
-              <div className="w-full bg-[#10B981] transition-all" style={{ height: `${goodPct}%` }} />
+            <div className="flex-1 bg-emerald-50 rounded-xs h-full flex items-end overflow-hidden">
+              <div className="w-full bg-emerald-600 transition-all" style={{ height: `${goodPct}%` }} />
             </div>
-            <div className="flex-1 bg-[#FFFBEB] rounded-xs h-full flex items-end overflow-hidden">
-              <div className="w-full bg-[#F59E0B] transition-all" style={{ height: `${warnPct}%` }} />
+            <div className="flex-1 bg-amber-50 rounded-xs h-full flex items-end overflow-hidden">
+              <div className="w-full bg-amber-500 transition-all" style={{ height: `${warnPct}%` }} />
             </div>
-            <div className="flex-1 bg-[#FEF2F2] rounded-xs h-full flex items-end overflow-hidden">
-              <div className="w-full bg-[#EF4444] transition-all" style={{ height: `${critPct}%` }} />
+            <div className="flex-1 bg-rose-50 rounded-xs h-full flex items-end overflow-hidden">
+              <div className="w-full bg-rose-600 transition-all" style={{ height: `${critPct}%` }} />
             </div>
           </div>
         </div>
@@ -591,17 +591,17 @@ export const NetworkTopologyChain: React.FC<NetworkTopologyChainProps> = ({
   const extraOlts = olts && olts.length > 1 ? olts.length - 1 : 0;
 
   return (
-    <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex flex-col justify-between h-full">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-card flex flex-col justify-between h-full">
       <div className="flex items-center justify-between pb-2">
-        <h3 className="text-sm font-semibold text-[#0F172A] flex items-center space-x-2">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#10B981]" />
+        <h3 className="text-sm font-semibold text-slate-900 flex items-center space-x-2">
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
           <span>Network Topology</span>
         </h3>
         {onOpenNetwork && (
           <button
             type="button"
             onClick={onOpenNetwork}
-            className="text-xs font-medium text-[#2563EB] hover:text-[#1D4ED8]"
+            className="text-xs font-medium text-brand-600 hover:text-brand-700"
           >
             OLT Map &rarr;
           </button>
@@ -611,45 +611,45 @@ export const NetworkTopologyChain: React.FC<NetworkTopologyChainProps> = ({
       <div className="flex items-center justify-around gap-2 my-auto py-4">
         {/* Upstream / Core */}
         <div className="flex flex-col items-center text-center max-w-[92px]">
-          <div className="w-12 h-12 rounded-full bg-[#EFF6FF] border border-[#93C5FD] flex items-center justify-center text-[#2563EB]">
+          <div className="w-12 h-12 rounded-full bg-brand-50 border border-brand-300 flex items-center justify-center text-brand-600">
             <Globe className="w-6 h-6" />
           </div>
-          <p className="text-xs font-semibold text-[#0F172A] mt-2 truncate w-full">{tenantName}</p>
-          <p className="text-[10px] text-[#64748B]">Core ACS</p>
+          <p className="text-xs font-semibold text-slate-900 mt-2 truncate w-full">{tenantName}</p>
+          <p className="text-2xs text-slate-500">Core ACS</p>
         </div>
 
-        <ArrowRight className="w-4 h-4 text-[#2563EB] shrink-0" />
+        <ArrowRight className="w-4 h-4 text-brand-600 shrink-0" />
 
         {/* OLT Node */}
         <div className="flex flex-col items-center text-center max-w-[110px]">
-          <div className="w-16 h-10 rounded-lg bg-[#0F172A] border border-[#334155] flex items-center justify-between px-2 text-white shadow-2xs">
-            <Server className="w-4 h-4 text-[#38BDF8]" />
+          <div className="w-16 h-10 rounded-lg bg-slate-900 border border-slate-700 flex items-center justify-between px-2 text-white shadow-2xs">
+            <Server className="w-4 h-4 text-brand-400" />
             <div className="flex space-x-1">
               <span className={`w-1.5 h-1.5 rounded-full ${primaryOlt?.status === 'offline' ? 'bg-rose-400' : 'bg-emerald-400'}`} />
               <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
             </div>
           </div>
-          <p className="text-xs font-semibold text-[#0F172A] mt-2 truncate w-full">
+          <p className="text-xs font-semibold text-slate-900 mt-2 truncate w-full">
             {primaryOlt ? primaryOlt.name : 'No OLT Added'}
           </p>
-          <p className="text-[10px] text-[#64748B] font-mono truncate w-full">
+          <p className="text-2xs text-slate-500 font-mono truncate w-full">
             {primaryOlt?.ipAddress
               ? `(${primaryOlt.ipAddress})${extraOlts > 0 ? ` +${extraOlts}` : ''}`
               : 'Add in Network'}
           </p>
         </div>
 
-        <ArrowRight className="w-4 h-4 text-[#2563EB] shrink-0" />
+        <ArrowRight className="w-4 h-4 text-brand-600 shrink-0" />
 
         {/* ONTs */}
         <div className="flex flex-col items-center text-center max-w-[92px]">
-          <div className="w-12 h-12 rounded-xl bg-[#EFF6FF] border border-[#93C5FD] flex items-center justify-center text-[#2563EB]">
+          <div className="w-12 h-12 rounded-xl bg-brand-50 border border-brand-300 flex items-center justify-center text-brand-600">
             <Home className="w-6 h-6" />
           </div>
-          <p className="text-xs font-semibold text-[#0F172A] mt-2">
+          <p className="text-xs font-semibold text-slate-900 mt-2">
             ONTs ({totalOnts.toLocaleString()})
           </p>
-          <p className="text-[10px] text-[#10B981] font-medium tabular-nums">
+          <p className="text-2xs text-emerald-600 font-medium tabular-nums">
             {onlineOnts.toLocaleString()} online
           </p>
         </div>

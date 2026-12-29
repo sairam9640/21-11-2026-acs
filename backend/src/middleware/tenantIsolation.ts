@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { companyStopped } from '../models/Company.js';
 import { Tenant, ITenant } from '../models/Tenant.js';
 
 export interface AuthenticatedRequest extends Request {
@@ -9,6 +10,8 @@ export interface AuthenticatedRequest extends Request {
     email: string;
     role: string;
     tenantId?: string;
+    /** Set for a company admin, also while they work inside one of their operators */
+    companyId?: string;
     permissions: string[];
   };
   correlationId?: string;
@@ -27,7 +30,7 @@ export const resolveTenantContext = async (
     // 1. Check x-tenant-slug header
     let slug = req.headers['x-tenant-slug'] as string;
 
-    // 2. If not in header, check hostname (e.g. "rudra.ai-ispos.com" -> slug "rudra")
+    // 2. If not in header, check hostname (e.g. "alpha.ai-ispos.com" -> slug "alpha")
     if (!slug && req.hostname) {
       const parts = req.hostname.split('.');
       if (parts.length > 2 && parts[0] !== 'www' && parts[0] !== 'api' && parts[0] !== 'admin') {
@@ -43,7 +46,7 @@ export const resolveTenantContext = async (
     if (slug) {
       const tenant = await Tenant.findOne({ slug: slug.toLowerCase() });
       if (tenant) {
-        if (tenant.status === 'suspended') {
+        if (tenant.status === 'suspended' || tenant.status === 'archived' || (await companyStopped(tenant.companyId))) {
           return res.status(403).json({
             success: false,
             error: 'Tenant account is currently suspended. Please contact administrator.',

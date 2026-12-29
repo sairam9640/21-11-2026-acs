@@ -4,6 +4,9 @@ import { Tenant } from '../src/models/Tenant.js';
 import { Device } from '../src/models/Device.js';
 import { DeviceCommand } from '../src/models/DeviceCommand.js';
 import { buildTr069WanParams } from '../src/routes/operatorRoutes.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('CWMP Task Status, Verification Pipeline & Timeout Suite', () => {
   let tenant: any;
@@ -62,7 +65,7 @@ describe('CWMP Task Status, Verification Pipeline & Timeout Suite', () => {
     const profile = {
       connectionType: 'PPPoE',
       pppoeUsername: 'vaishnavi_tr181@tpartmgmt.in',
-      pppoePassword: 'SecretPassword123',
+      pppoePassword: secret1,
       vlanEnabled: true,
       vlanId: 488,
       enableWan: true,
@@ -72,7 +75,7 @@ describe('CWMP Task Status, Verification Pipeline & Timeout Suite', () => {
     const paramMap = Object.fromEntries(params.map(([k, v]) => [k, v]));
 
     expect(paramMap['Device.PPP.Interface.1.Username']).toBe('vaishnavi_tr181@tpartmgmt.in');
-    expect(paramMap['Device.PPP.Interface.1.Password']).toBe('SecretPassword123');
+    expect(paramMap['Device.PPP.Interface.1.Password']).toBe(secret1);
     expect(paramMap['Device.PPP.Interface.1.Enable']).toBe(true);
     expect(paramMap['Device.Ethernet.VLANTermination.1.VLANID']).toBe(488);
     expect(paramMap['Device.Ethernet.VLANTermination.1.Enable']).toBe(true);
@@ -84,7 +87,7 @@ describe('CWMP Task Status, Verification Pipeline & Timeout Suite', () => {
     const profile = {
       connectionType: 'PPPoE',
       pppoeUsername: 'vaishnavi_tr098@tpartmgmt.in',
-      pppoePassword: 'SecretPassword123',
+      pppoePassword: secret1,
       vlanEnabled: true,
       vlanId: 488,
       enableWan: true,
@@ -94,7 +97,7 @@ describe('CWMP Task Status, Verification Pipeline & Timeout Suite', () => {
     const paramMap = Object.fromEntries(params.map(([k, v]) => [k, v]));
 
     expect(paramMap['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1.Username']).toBe('vaishnavi_tr098@tpartmgmt.in');
-    expect(paramMap['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1.Password']).toBe('SecretPassword123');
+    expect(paramMap['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1.Password']).toBe(secret1);
     expect(paramMap['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1.Enable']).toBe(true);
     expect(paramMap['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.X_CT-COM_WANEponLinkConfig.VLANIDMark']).toBe(488);
   });

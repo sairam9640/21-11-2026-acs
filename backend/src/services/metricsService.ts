@@ -10,17 +10,12 @@ export class MetricsService {
   private static aiInquiriesTotal = 0;
   private static notificationDispatchesTotal = 0;
   private static cwmpInformsTotal = 0;
-  private static ztpProvisionsTotal = 0;
   private static firmwareUpgradesTotal = 0;
   private static tenantMismatchesTotal = 0;
   private static quarantinedDevicesTotal = 0;
 
   static recordCwmpInform() {
     this.cwmpInformsTotal += 1;
-  }
-
-  static recordZtpProvision() {
-    this.ztpProvisionsTotal += 1;
   }
 
   static recordFirmwareUpgrade() {
@@ -102,9 +97,6 @@ export class MetricsService {
       '# HELP acs_cwmp_informs_total Total TR-069 Inform messages ingested from CPEs',
       '# TYPE acs_cwmp_informs_total counter',
       `acs_cwmp_informs_total ${this.cwmpInformsTotal}`,
-      '# HELP acs_ztp_provisions_total Total Zero-Touch Provisioning actions dispatched',
-      '# TYPE acs_ztp_provisions_total counter',
-      `acs_ztp_provisions_total ${this.ztpProvisionsTotal}`,
       '# HELP acs_firmware_upgrades_total Total firmware upgrade operations executed',
       '# TYPE acs_firmware_upgrades_total counter',
       `acs_firmware_upgrades_total ${this.firmwareUpgradesTotal}`,

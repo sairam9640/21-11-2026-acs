@@ -22,7 +22,7 @@ describe('TR-369 / USP Controller & TR-181 Device:2 Test Suite', () => {
       name: 'USP Test Fibernet',
       displayName: 'USP Fibernet',
       slug: 'usp_test_tenant',
-      subdomain: 'usptest.ciniplay.in',
+      subdomain: 'usptest.example.net',
       operatorKey: 'op_usp_test',
       status: 'active',
       owner: { name: 'USP Admin', email: 'uspadmin@test.com', phone: '+919999988888' },
@@ -71,8 +71,8 @@ describe('TR-369 / USP Controller & TR-181 Device:2 Test Suite', () => {
         parameters: testParams,
         mtp: 'HTTP',
       },
-      '202.62.75.90',
-      'usptest.ciniplay.in:7547'
+      '192.0.2.90',
+      'usptest.example.net:7547'
     );
 
     expect(result.success).toBe(true);

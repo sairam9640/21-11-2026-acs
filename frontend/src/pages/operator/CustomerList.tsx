@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Users, Search, Plus, Eye, Radio, Signal, CheckCircle2, AlertTriangle, Edit, Trash2 } from 'lucide-react';
+import { BrandLogo } from '../../components/device/BrandLogo.js';
 import { Shell } from '../../components/layout/Shell.js';
 import { StateWrapper } from '../../components/ui/StateWrapper.js';
 import { DataTable, Column } from '../../components/ui/DataTable.js';
@@ -8,7 +9,11 @@ import { Badge } from '../../components/ui/Badge.js';
 import { Button, Input } from '../../components/ui/Button.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { StatCard } from '../../components/ui/StatCard.js';
+import { toast } from '../../components/ui/Feedback.js';
 import { api } from '../../services/api.js';
+import { formatDbm } from '../../utils/format.js';
+
+const STATUS_NAMES: Record<string, string> = { active: 'Active', pending_install: 'Waiting for installation', suspended: 'Suspended', cancelled: 'Cancelled', churned: 'Left' };
 
 export const CustomerList: React.FC = () => {
   const [customers, setCustomers] = useState<any[]>([]);
@@ -89,10 +94,10 @@ export const CustomerList: React.FC = () => {
         setEditingCustomer(null);
         await fetchCustomers(true);
       } else {
-        alert(res.error || 'Failed to update customer');
+        toast.error(res.error || 'Failed to update customer');
       }
     } catch (err: any) {
-      alert(err.message || 'Error saving changes');
+      toast.error(err.message || 'Error saving changes');
     } finally {
       setIsSavingEdit(false);
     }
@@ -107,10 +112,10 @@ export const CustomerList: React.FC = () => {
         setDeletingCustomer(null);
         await fetchCustomers(true);
       } else {
-        alert(res.error || 'Failed to delete customer');
+        toast.error(res.error || 'Failed to delete customer');
       }
     } catch (err: any) {
-      alert(err.message || 'Error deleting customer');
+      toast.error(err.message || 'Error deleting customer');
     } finally {
       setIsDeleting(false);
     }
@@ -118,12 +123,12 @@ export const CustomerList: React.FC = () => {
 
   const columns: Column<any>[] = [
     {
-      header: 'Subscriber / Account',
+      header: 'Customer',
       accessor: (c) => (
         <div>
-          <p className="font-semibold text-[#0F172A]">{c.fullName}</p>
-          <div className="flex items-center space-x-2 text-xs text-[#64748B]">
-            <span className="font-mono text-[#1677FF]">{c.accountNumber}</span>
+          <p className="font-semibold text-slate-900">{c.fullName}</p>
+          <div className="flex items-center space-x-2 text-xs text-slate-500">
+            <span className="font-mono text-brand-600">{c.accountNumber}</span>
             <span>•</span>
             <span>{c.phone}</span>
           </div>
@@ -131,45 +136,48 @@ export const CustomerList: React.FC = () => {
       ),
     },
     {
-      header: 'Service Plan',
+      header: 'Plan',
       accessor: (c) => (
         <div>
-          <p className="text-xs font-semibold text-[#1E293B]">{c.servicePlan?.name || 'Broadband'}</p>
-          <p className="text-[11px] text-[#64748B]">
+          <p className="text-xs font-semibold text-slate-800">{c.servicePlan?.name || 'Broadband'}</p>
+          <p className="text-xs text-slate-500">
             {c.servicePlan?.downloadSpeedMbps} Mbps | ₹{c.servicePlan?.monthlyFee}/mo
           </p>
         </div>
       ),
     },
     {
-      header: 'Assigned ONT Device',
+      header: 'Router',
       accessor: (c) => {
         const dev = c.assignedDeviceId;
-        if (!dev) return <span className="text-xs text-[#94A3B8] italic">No Device Assigned</span>;
+        if (!dev) return <span className="text-xs text-slate-400 ">No router linked</span>;
         return (
           <div className="flex items-center space-x-2">
-            <Radio className={`w-3.5 h-3.5 ${dev.status === 'online' ? 'text-[#047857]' : 'text-[#94A3B8]'}`} />
+            <BrandLogo size="sm" vendor={dev.manufacturer} model={dev.modelName} serial={dev.serialNumber} />
             <div>
-              <p className="text-xs font-mono text-[#1E293B]">{dev.serialNumber}</p>
-              <p className="text-[10px] text-[#64748B]">{dev.manufacturer} {dev.modelName}</p>
+              <p className="flex items-center gap-1.5 text-sm text-slate-900">
+                <span className={`h-2 w-2 shrink-0 rounded-full ${dev.status === 'online' ? 'bg-emerald-500' : 'bg-rose-500'}`} title={dev.status === 'online' ? 'Online' : 'Offline'} />
+                {dev.serialNumber}
+              </p>
+              <p className="text-xs text-slate-500">{dev.modelName}</p>
             </div>
           </div>
         );
       },
     },
     {
-      header: 'Optical RX Signal',
+      header: 'Signal',
       accessor: (c) => {
         const dev = c.assignedDeviceId;
-        if (!dev || !dev.currentRxPowerDbm) return <span className="text-xs text-[#94A3B8]">-</span>;
+        if (!dev || !dev.currentRxPowerDbm) return <span className="text-xs text-slate-400">-</span>;
         const pwr = dev.currentRxPowerDbm;
         let variant: 'success' | 'warning' | 'danger' = 'success';
         if (pwr < -27) variant = 'danger';
-        else if (pwr < -24) variant = 'warning';
+        else if (pwr < -25) variant = 'warning';
 
         return (
           <Badge variant={variant} dot>
-            {pwr} dBm
+            {formatDbm(pwr)}
           </Badge>
         );
       },
@@ -177,8 +185,8 @@ export const CustomerList: React.FC = () => {
     {
       header: 'Status',
       accessor: (c) => (
-        <Badge variant={c.status === 'active' ? 'success' : 'warning'} dot>
-          {c.status}
+        <Badge variant={c.status === 'active' ? 'success' : c.status === 'suspended' ? 'danger' : 'warning'} dot>
+          {STATUS_NAMES[c.status] || c.status}
         </Badge>
       ),
     },
@@ -193,18 +201,18 @@ export const CustomerList: React.FC = () => {
               e.stopPropagation();
               navigate(`/operator/customers/${c._id}`);
             }}
-            title="Open Customer 360 Cockpit"
+            title="Open customer"
           >
-            <Eye className="w-3.5 h-3.5 mr-1 text-sky-600" />
-            <span>360</span>
+            <Eye className="w-3.5 h-3.5 mr-1 text-brand-600" />
+            <span>Open</span>
           </Button>
 
           <Button
             size="sm"
             variant="outline"
             onClick={(e) => handleOpenEdit(c, e)}
-            className="text-slate-600 hover:text-blue-600 hover:border-blue-300"
-            title="Edit Subscriber Profile"
+            className="text-slate-600 hover:text-brand-600 hover:border-brand-300"
+            title="Edit customer" aria-label="Edit customer"
           >
             <Edit className="w-3.5 h-3.5" />
           </Button>
@@ -217,7 +225,7 @@ export const CustomerList: React.FC = () => {
               setDeletingCustomer(c);
             }}
             className="text-rose-600 hover:bg-rose-50 hover:border-rose-300"
-            title="Delete Subscriber"
+            title="Delete customer" aria-label="Delete customer"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </Button>
@@ -229,58 +237,58 @@ export const CustomerList: React.FC = () => {
   return (
     <Shell
       portalType="operator"
-      title="Subscriber Directory & Customer 360"
+      title="Customers"
       breadcrumbs={[{ label: 'Customers' }]}
       primaryAction={
-        <Button onClick={() => navigate('/operator/customers/new')} variant="primary" size="sm" className="bg-[#1877F2] hover:bg-blue-700 text-white font-bold">
+        <Button onClick={() => navigate('/operator/customers/new')} variant="primary" size="sm" className="bg-brand-600 hover:bg-brand-700 text-white font-semibold">
           <Plus className="w-4 h-4 mr-1.5" />
-          <span>Provision New Customer</span>
+          <span>New customer</span>
         </Button>
       }
     >
       <div className="space-y-4">
         {/* Top 4 Enterprise KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <StatCard
-            title="Total Subscribers"
+            title="All customers"
             value={customers.length.toLocaleString()}
-            subtitle="Provisioned billing accounts"
+            subtitle="In your company"
             icon={Users}
             variant="sky"
           />
           <StatCard
-            title="Active Subscribers"
+            title="Active"
             value={customers.filter((c) => c.status === 'active').length.toLocaleString()}
             percentage={
               customers.length > 0
                 ? `${Math.round((customers.filter((c) => c.status === 'active').length / customers.length) * 100)}%`
                 : '0%'
             }
-            subtitle="Active broadband plans"
+            subtitle="Plan is running"
             icon={CheckCircle2}
             variant="emerald"
           />
           <StatCard
-            title="Pending Install"
+            title="Waiting for installation"
             value={customers.filter((c) => c.status === 'pending_install').length.toLocaleString()}
-            subtitle="Technician dispatch queue"
+            subtitle="A technician must visit"
             icon={Signal}
             variant="purple"
           />
           <StatCard
-            title="Suspended / Past Due"
+            title="Suspended"
             value={customers.filter((c) => c.status === 'suspended').length.toLocaleString()}
-            subtitle="Billing review required"
+            subtitle="Stopped, mostly for payment"
             icon={AlertTriangle}
             variant="amber"
           />
         </div>
 
         {/* Search & Status Toolbar */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 border border-[#E2E8F0] rounded-xl">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 border border-slate-200 rounded-xl">
           <form onSubmit={handleSearchSubmit} className="w-full sm:w-80">
             <Input
-              placeholder="Search by name, phone, account #..."
+              placeholder="Name, phone, account or PPPoE user"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               icon={Search}
@@ -288,18 +296,17 @@ export const CustomerList: React.FC = () => {
           </form>
 
           <div className="flex items-center space-x-2 w-full sm:w-auto">
-            <span className="text-xs text-[#64748B]">Filter:</span>
-            {['all', 'active', 'pending_install', 'suspended'].map((st) => (
+                        {['all', 'active', 'pending_install', 'suspended'].map((st) => (
               <button
                 key={st}
                 onClick={() => setStatusFilter(st)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
                   statusFilter === st
-                    ? 'bg-sky-600 text-white'
-                    : 'bg-[#F1F5F9] text-[#64748B] hover:text-[#1E293B]'
+                    ? 'bg-brand-600 text-white'
+                    : 'bg-slate-100 text-slate-500 hover:text-slate-800'
                 }`}
               >
-                {st}
+                {st === 'all' ? 'All' : STATUS_NAMES[st]}
               </button>
             ))}
           </div>
@@ -310,9 +317,9 @@ export const CustomerList: React.FC = () => {
           isLoading={isLoading && customers.length === 0}
           hasData={customers.length > 0}
           isEmpty={customers.length === 0}
-          emptyTitle="No Subscribers Found"
-          emptyMessage="No customers match the current filter. Click Provision to onboard a new subscriber."
-          emptyActionLabel="Provision Customer"
+          emptyTitle="No customers found"
+          emptyMessage="Nobody matches this search. Add a new customer, or clear the search."
+          emptyActionLabel="New customer"
           onEmptyAction={() => navigate('/operator/customers/new')}
           error={error}
           onRetry={() => fetchCustomers(false)}
@@ -330,14 +337,14 @@ export const CustomerList: React.FC = () => {
         <Modal
           isOpen={Boolean(editingCustomer)}
           onClose={() => setEditingCustomer(null)}
-          title={`Edit Subscriber: ${editingCustomer?.accountNumber || ''}`}
-          subtitle="Modify subscriber contact details, address, or service status."
+          title={`Edit customer: ${editingCustomer?.accountNumber || ''}`}
+          subtitle="Contact details, address and status"
           maxWidth="lg"
         >
           <form onSubmit={handleSaveEdit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
                 <Input
                   value={editFormData.fullName}
                   onChange={(e) => setEditFormData({ ...editFormData, fullName: e.target.value })}
@@ -346,7 +353,7 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Mobile Phone</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Mobile Phone</label>
                 <Input
                   value={editFormData.phone}
                   onChange={(e) => setEditFormData({ ...editFormData, phone: e.target.value })}
@@ -355,7 +362,7 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
                 <Input
                   type="email"
                   value={editFormData.email}
@@ -364,21 +371,21 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Account Status</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Account Status</label>
                 <select
                   value={editFormData.status}
                   onChange={(e) => setEditFormData({ ...editFormData, status: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white font-medium focus:ring-2 focus:ring-sky-500 focus:outline-hidden"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white font-medium focus:ring-2 focus:ring-brand-500 focus:outline-hidden"
                 >
                   <option value="active">Active</option>
-                  <option value="pending_install">Pending Install</option>
+                  <option value="pending_install">Waiting for installation</option>
                   <option value="suspended">Suspended</option>
                   <option value="cancelled">Cancelled</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Street Address</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Street Address</label>
                 <Input
                   value={editFormData.street}
                   onChange={(e) => setEditFormData({ ...editFormData, street: e.target.value })}
@@ -386,7 +393,7 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Area / Neighborhood</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Area / Neighborhood</label>
                 <Input
                   value={editFormData.area}
                   onChange={(e) => setEditFormData({ ...editFormData, area: e.target.value })}
@@ -394,7 +401,7 @@ export const CustomerList: React.FC = () => {
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">City / Region</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">City / Region</label>
                 <Input
                   value={editFormData.city}
                   onChange={(e) => setEditFormData({ ...editFormData, city: e.target.value })}
@@ -406,8 +413,8 @@ export const CustomerList: React.FC = () => {
               <Button type="button" variant="outline" onClick={() => setEditingCustomer(null)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" disabled={isSavingEdit} className="bg-blue-600 hover:bg-blue-700 text-white font-bold">
-                {isSavingEdit ? 'Saving Changes...' : 'Save Profile Changes'}
+              <Button type="submit" variant="primary" disabled={isSavingEdit} className="bg-brand-600 hover:bg-brand-700 text-white font-semibold">
+                {isSavingEdit ? 'Saving…' : 'Save'}
               </Button>
             </div>
           </form>
@@ -417,18 +424,18 @@ export const CustomerList: React.FC = () => {
         <Modal
           isOpen={Boolean(deletingCustomer)}
           onClose={() => setDeletingCustomer(null)}
-          title="Delete Subscriber Account"
-          subtitle="Carefully confirm deletion of subscriber record."
+          title="Delete customer"
+          subtitle="This cannot be undone"
           maxWidth="md"
         >
           <div className="space-y-4">
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-start space-x-2">
               <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">Permanent Deletion Warning</p>
+                <p className="font-semibold">The customer will be removed for good</p>
                 <p className="mt-0.5">
-                  Are you sure you want to delete subscriber <strong>{deletingCustomer?.fullName}</strong> ({deletingCustomer?.accountNumber})?
-                  Any ONT currently bound to this subscriber will be automatically unlinked and returned to available inventory.
+                  Delete <strong>{deletingCustomer?.fullName}</strong> ({deletingCustomer?.accountNumber})?
+                  Their router will be unlinked and kept in your router list.
                 </p>
               </div>
             </div>
@@ -442,9 +449,9 @@ export const CustomerList: React.FC = () => {
                 variant="primary"
                 onClick={handleDeleteConfirm}
                 disabled={isDeleting}
-                className="bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                className="bg-rose-600 hover:bg-rose-700 text-white font-semibold"
               >
-                {isDeleting ? 'Deleting Subscriber...' : 'Yes, Delete Subscriber'}
+                {isDeleting ? 'Deleting…' : 'Delete customer'}
               </Button>
             </div>
           </div>

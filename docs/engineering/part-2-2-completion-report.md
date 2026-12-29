@@ -13,10 +13,10 @@
 1. **8-State Command Engine Lifecycle** (Section 10):
    - Formally updated `DeviceCommand.ts` to track states: `created`, `authorized`, `queued`, `dispatching`, `sent`, `acknowledged`, `verifying`, `verified` (and terminal states `failed`, `timed_out`, `cancelled`, `rolled_back`).
 2. **Background Worker Queue Engine** (Section 11):
-   - Implemented in [`workerQueueService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/workerQueueService.ts).
+   - Implemented in [`workerQueueService.ts`](/backend/src/services/workerQueueService.ts).
    - Manages asynchronous job dispatching, retry with exponential backoff, attempt counting, and dead-letter routing across 7 system queues (`device-commands`, `device-verification`, `telemetry`, `notifications`, `reports`, `ai-jobs`, `reconciliation`).
 3. **Risk-Tiered Authorization Engine** (Section 5):
-   - Implemented in [`riskTierMiddleware.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/middleware/riskTierMiddleware.ts).
+   - Implemented in [`riskTierMiddleware.ts`](/backend/src/middleware/riskTierMiddleware.ts).
    - Enforces Low, Medium, High, and Critical risk policies with confirmation header checks (`X-Confirm-Action: true`) and approval gates.
 4. **Unified API Conventions & Observability** (Sections 6, 7, 28):
    - Enforces standard JSON formatting, UTC ISO-8601 timestamps, opaque UUIDs, error envelopes, and correlation tracking.

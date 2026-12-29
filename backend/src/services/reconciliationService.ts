@@ -1,6 +1,8 @@
+import { PaymentGatewayService } from './paymentGatewayService.js';
 import { Types } from 'mongoose';
 import { PaymentTransaction, IPaymentTransaction, PaymentStatus } from '../models/PaymentTransaction.js';
 import { recordAuditLog } from '../middleware/audit.js';
+import { escapeRegex } from '../utils/regex.js';
 
 export interface IDailyCollectionsSummary {
   date: string;
@@ -136,12 +138,12 @@ export class ReconciliationService {
     if (params.search) {
       const s = String(params.search).trim();
       query.$or = [
-        { transactionId: new RegExp(s, 'i') },
-        { orderId: new RegExp(s, 'i') },
-        { gatewayTransactionId: new RegExp(s, 'i') },
-        { accountNumber: new RegExp(s, 'i') },
-        { customerName: new RegExp(s, 'i') },
-        { customerPhone: new RegExp(s, 'i') },
+        { transactionId: new RegExp(escapeRegex(s), 'i') },
+        { orderId: new RegExp(escapeRegex(s), 'i') },
+        { gatewayTransactionId: new RegExp(escapeRegex(s), 'i') },
+        { accountNumber: new RegExp(escapeRegex(s), 'i') },
+        { customerName: new RegExp(escapeRegex(s), 'i') },
+        { customerPhone: new RegExp(escapeRegex(s), 'i') },
       ];
     }
 
@@ -170,22 +172,31 @@ export class ReconciliationService {
   static async syncTransactionStatus(
     tenantId: string | Types.ObjectId,
     transactionId: string,
-    forcedStatus?: PaymentStatus
+    actor: { id: string; email: string; role: string },
+    manual?: { received: boolean; reference?: string }
   ): Promise<IPaymentTransaction> {
-    const tId = new Types.ObjectId(tenantId);
-    const txn = await PaymentTransaction.findOne({ tenantId: tId, transactionId });
+    const query = { tenantId: new Types.ObjectId(tenantId), transactionId };
+    const txn = await PaymentTransaction.findOne(query);
     if (!txn) throw new Error('Transaction not found');
+    if (txn.status !== 'INITIATED' && txn.status !== 'PENDING' && txn.status !== 'FAILED') return txn;
 
-    if (forcedStatus) {
-      txn.status = forcedStatus;
-    } else if (txn.status === 'INITIATED' || txn.status === 'PENDING') {
-      // In live deployment, calls gateway status API; default fallback resolves to SUCCESS if order exists
-      txn.status = 'SUCCESS';
-      txn.settlementStatus = 'PENDING';
+    if (txn.gateway === 'UPI_DIRECT') {
+      // Money goes straight to the operator's bank, so only a person who has seen it arrive can confirm it.
+      if (!manual) throw new Error('Check your bank or UPI app for this payment, then mark it as received or not received.');
+      if (manual.received) {
+        const reference = String(manual.reference || txn.gatewayTransactionId || '').trim();
+        if (!reference) throw new Error('Enter the UPI reference (UTR) number shown in your bank or UPI app.');
+        await PaymentGatewayService.settleTransaction(txn, { gatewayTransactionId: reference, paymentMode: 'UPI' }, actor);
+      } else {
+        await PaymentTransaction.updateOne(
+          { ...query, status: { $in: ['INITIATED', 'PENDING'] } },
+          { $set: { status: 'FAILED', failureReason: 'Payment not received by the operator' } }
+        );
+      }
+    } else {
+      await PaymentGatewayService.refreshFromGateway(txn, actor);
     }
-
-    await txn.save();
-    return txn;
+    return (await PaymentTransaction.findOne(query))!;
   }
 
   /**
