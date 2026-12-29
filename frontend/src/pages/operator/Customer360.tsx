@@ -2350,7 +2350,7 @@ export const Customer360: React.FC = () => {
             <img src={selectedPhoto} alt="Preview" className="max-w-full max-h-[85vh] object-contain rounded-xl" />
             <button
               onClick={() => setSelectedPhoto(null)}
-              className="absolute top-4 right-4 bg-white/20 hover:bg-white/40 text-white rounded-full p-2 text-xs font-semibold"
+              className="absolute top-4 right-4 bg-[#fff]/20 hover:bg-[#fff]/40 text-white rounded-full p-2 text-xs font-semibold"
             >
               ✕ Close
             </button>

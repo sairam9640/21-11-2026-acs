@@ -766,7 +766,7 @@ export const ONTList: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setIsBulkDeleteOpen(true)}
-                className="px-3 py-1.5 text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-[#FEE2E2] rounded-lg flex items-center justify-center space-x-1.5 transition"
+                className="px-3 py-1.5 text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-lg flex items-center justify-center space-x-1.5 transition"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Delete Selected ({selectedDeviceIds.length})</span>

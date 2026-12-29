@@ -1,4 +1,5 @@
 import { CompanyService } from '../services/companyService.js';
+import { networkMap } from '../services/networkMap.js';
 import { lineView, type LineFacts } from '../services/lineView.js';
 import { countOffline, MonthlyReport } from '../services/monthlyReport.js';
 import { placeFrom, savePlace } from '../services/customerPlace.js';
@@ -470,6 +471,15 @@ operatorRouter.get('/dashboard/numbers', async (req: AuthenticatedRequest, res: 
         ...(money ? { collected: n.collected, unpaid: n.unpaid } : {}),
       },
     });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** OLTs, PON ports and how many routers are online on each, for the 3D picture on the dashboard */
+operatorRouter.get('/dashboard/network', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json({ success: true, network: await networkMap(new Types.ObjectId(req.tenantId)) });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }

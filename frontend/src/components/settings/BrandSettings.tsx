@@ -59,7 +59,7 @@ export const BrandFields: React.FC<{ value: BrandValue; onChange: (value: BrandV
         <div>
           <p className="text-sm font-medium text-slate-700">{tt('Logo', 'లోగో')}</p>
           <div className="mt-1.5 flex items-center gap-3">
-            {logo && <img src={logo} alt={tt('Logo', 'లోగో')} className="h-12 w-12 rounded-lg border border-slate-200 bg-white object-contain" />}
+            {logo && <img src={logo} alt={tt('Logo', 'లోగో')} className="h-12 w-12 rounded-lg border border-slate-200 bg-[#fff] object-contain" />}
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 focus-within:border-brand-600 hover:bg-slate-50">
               <ImagePlus className="h-4 w-4" />{logo ? tt('Change', 'మార్చండి') : tt('Choose', 'ఎంచుకోండి')}
               <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => void pick(e.target)} />

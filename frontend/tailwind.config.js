@@ -1,6 +1,9 @@
+import theme from './theme.cjs';
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
+  darkMode: 'class',
   theme: {
     extend: {
       fontFamily: {
@@ -20,24 +23,31 @@ export default {
         '2xl': ['1.5rem', '1.9rem'],
       },
       colors: {
-        // Cool greys that all lean the same way
-        slate: {
-          50: '#f5f7fa', 100: '#ecf0f5', 200: '#dde3ec', 300: '#c3cddb', 400: '#8d9bb0', 500: '#5b6b82',
-          600: '#43526a', 700: '#2f3c52', 800: '#1d293d', 900: '#111b2e', 950: '#0a1220',
-        },
+        slate: theme.slate,
         // The values are in index.css; an operator with an own colour changes them while the page runs
         brand: Object.fromEntries([50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map((n) => [n, `rgb(var(--brand-${n}) / <alpha-value>)`])),
-        ink: { 700: '#24365a', 800: '#182644', 900: '#101b34', 950: '#0b1428' },
+        ink: { 700: '#24365a', 800: '#182644', 900: '#0b1733', 950: '#071026' },
       },
+      // Surfaces, letters and lines each have their own dark look: see theme.cjs
+      backgroundColor: theme.scale.bg,
+      gradientColorStops: theme.scale.bg,
+      textColor: theme.scale.tx,
+      placeholderColor: theme.scale.tx,
+      fill: theme.scale.tx,
+      stroke: theme.scale.tx,
+      borderColor: theme.scale.bd,
+      divideColor: theme.scale.bd,
+      ringColor: theme.scale.bd,
       boxShadow: {
-        '2xs': 'none', xs: 'none', sm: 'none', subtle: 'none', card: 'none',
-        elevated: '0 12px 32px -8px rgba(11, 20, 40, 0.22), 0 2px 6px rgba(11, 20, 40, 0.06)',
+        '2xs': 'none', xs: 'none', sm: 'none', subtle: 'none',
+        card: 'var(--shadow-card)',
+        elevated: 'var(--shadow-elevated)',
       },
-      borderRadius: { xs: '2px', md: '5px', lg: '7px', xl: '9px', '2xl': '12px', '3xl': '14px' },
+      borderRadius: { xs: '2px', md: '6px', lg: '9px', xl: '12px', '2xl': '14px', '3xl': '18px' },
       backdropBlur: { xs: '2px' },
       keyframes: { fadeIn: { from: { opacity: '0' }, to: { opacity: '1' } } },
       animation: { fadeIn: 'fadeIn 150ms ease-out' },
     },
   },
-  plugins: [],
+  plugins: [({ addBase }) => addBase({ ':root': theme.light, '.dark': theme.dark })],
 };

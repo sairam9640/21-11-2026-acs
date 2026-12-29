@@ -1641,8 +1641,8 @@ export const DeviceDetail: React.FC = () => {
             )}
 
             {fetchParamsMsg && (
-              <div className="p-3.5 bg-[#EEF2FF] border border-[#C7D2FE] rounded-xl text-xs font-semibold text-[#3730A3] flex items-center space-x-2 animate-fadeIn">
-                <CheckCircle2 className="w-4 h-4 text-[#4F46E5] shrink-0" />
+              <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl text-xs font-semibold text-indigo-800 flex items-center space-x-2 animate-fadeIn">
+                <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
                 <span>{fetchParamsMsg}</span>
               </div>
             )}
@@ -2444,7 +2444,7 @@ export const DeviceDetail: React.FC = () => {
                         <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
                         <div className="text-xs space-y-1">
                           <p className="font-semibold">Are you sure you want to disable and delete this SSID?</p>
-                          <p className="text-[#7F1D1D]">
+                          <p className="text-rose-900">
                             This action will remove WLAN instance <strong>WLAN {deleteSsidConfirm.instance}</strong> ({deleteSsidConfirm.ssid}) without affecting other Wi-Fi bands or the ONT device.
                           </p>
                         </div>
@@ -3612,7 +3612,7 @@ export const DeviceDetail: React.FC = () => {
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-4">
                   <div>
                     <div className="flex items-center space-x-2">
-                      <ListOrdered className="w-5 h-5 text-[#E05638]" />
+                      <ListOrdered className="w-5 h-5 text-orange-600" />
                       <h3 className="text-sm font-semibold text-slate-900">Asynchronous TR-069 Configuration Updates & Queue</h3>
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">

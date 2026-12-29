@@ -65,7 +65,7 @@ function MultiSeriesOpticalSvg({
 }) {
   if (!points.length) {
     return (
-      <div className="h-52 flex flex-col items-center justify-center bg-[#F8FBFF] border border-dashed border-brand-200 rounded-xl text-xs text-slate-500">
+      <div className="h-52 flex flex-col items-center justify-center bg-slate-50 border border-dashed border-brand-200 rounded-xl text-xs text-slate-500">
         <Activity className="w-6 h-6 text-brand-300 mb-1.5" />
         <span>No historical optical readings recorded in this time window yet.</span>
       </div>
@@ -486,7 +486,7 @@ export const NocOntProfilePage: React.FC = () => {
                           type="button"
                           onClick={() => setRange(r)}
                           className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
-                            range === r ? 'bg-white text-brand-700' : 'bg-white/10 text-brand-100 hover:bg-white/20'
+                            range === r ? 'bg-white text-brand-700' : 'bg-[#fff]/10 text-brand-100 hover:bg-[#fff]/20'
                           }`}
                         >
                           {r}

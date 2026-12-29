@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Checkout, type PayItem } from '../components/billing/Checkout.js';
 import { Button } from '../components/ui/Button.js';
+import { ThemeButton } from '../context/ThemeContext.js';
 import { useLanguage } from '../context/LanguageContext.js';
 import { api } from '../services/api.js';
 
@@ -29,11 +30,14 @@ export const PayPage: React.FC = () => {
 
   const provider = data?.provider;
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-6 sm:py-12">
+    <div className="min-h-screen bg-page px-4 py-6 sm:py-12">
       <main className="mx-auto max-w-md">
         <div className="mb-5 flex items-center justify-between gap-3">
           <h1 className="text-xl font-semibold text-slate-900">{provider?.name || tt('Pay your bill', 'మీ బిల్ కట్టండి')}</h1>
-          <button type="button" onClick={() => setLang(te ? 'en' : 'te')} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-100">{te ? 'English' : 'తెలుగు'}</button>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => setLang(te ? 'en' : 'te')} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-100">{te ? 'English' : 'తెలుగు'}</button>
+            <ThemeButton />
+          </div>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
           {!data && !error && <div className="mx-auto my-10 h-8 w-8 animate-spin rounded-full border-2 border-brand-600 border-t-transparent" role="status" aria-label="Loading" />}

@@ -19,7 +19,7 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const base =
-    'inline-flex items-center justify-center whitespace-nowrap font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+    'inline-flex items-center justify-center whitespace-nowrap font-medium rounded-lg transition duration-150 active:translate-y-px disabled:opacity-50 disabled:cursor-not-allowed';
 
   const sizes = {
     sm: 'px-3 py-[7px] text-xs',
@@ -28,7 +28,7 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const variants = {
-    primary: 'bg-brand-600 hover:bg-brand-700 text-white',
+    primary: 'bg-brand-600 hover:bg-brand-700 text-white shadow-card',
     secondary: 'bg-white hover:bg-slate-50 text-slate-900 border border-slate-300',
     danger: 'bg-rose-600 hover:bg-rose-700 text-white',
     success: 'bg-emerald-600 hover:bg-emerald-700 text-white',

@@ -401,7 +401,7 @@ export const WanConfigurationPage: React.FC = () => {
                 <div>
                   <div className="flex items-center space-x-2">
                     <span className="font-mono text-sm font-semibold">{selectedDevice.serialNumber}</span>
-                    <span className="text-xs px-2 py-0.5 rounded bg-white/10 text-slate-200 font-medium">
+                    <span className="text-xs px-2 py-0.5 rounded bg-[#fff]/10 text-slate-200 font-medium">
                       {selectedDevice.manufacturer || 'ONT'} {selectedDevice.modelName || ''}
                     </span>
                     <span

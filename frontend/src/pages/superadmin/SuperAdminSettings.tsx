@@ -354,7 +354,7 @@ export const SuperAdminSettings: React.FC = () => {
             onClick={() => setActiveTab('alerts')}
             className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'alerts'
-                ? 'bg-amber-500 text-slate-900 shadow-card'
+                ? 'bg-amber-500 text-[#071026] shadow-card'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -369,7 +369,7 @@ export const SuperAdminSettings: React.FC = () => {
             onClick={() => setActiveTab('smtp')}
             className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'smtp'
-                ? 'bg-brand-500 text-slate-900 shadow-card'
+                ? 'bg-brand-600 text-white shadow-card'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -384,7 +384,7 @@ export const SuperAdminSettings: React.FC = () => {
             onClick={() => setActiveTab('whatsapp')}
             className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'whatsapp'
-                ? 'bg-emerald-500 text-slate-900 shadow-card'
+                ? 'bg-emerald-500 text-[#071026] shadow-card'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -844,7 +844,7 @@ export const SuperAdminSettings: React.FC = () => {
                 {/* Official WhatsApp Web QR Scanner Interface */}
                 {waStatus === 'CONNECTED' ? (
                   <div className="p-8 rounded-xl border border-emerald-200 text-center space-y-5 shadow-sm bg-slate-50">
-                    <div className="w-20 h-20 rounded-full bg-[#D1FAE5] border-2 border-emerald-400 flex items-center justify-center mx-auto text-emerald-700 shadow-card">
+                    <div className="w-20 h-20 rounded-full bg-emerald-100 border-2 border-emerald-400 flex items-center justify-center mx-auto text-emerald-700 shadow-card">
                       <Smartphone className="w-10 h-10" />
                     </div>
                     <div>

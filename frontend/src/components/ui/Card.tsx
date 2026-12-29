@@ -7,7 +7,7 @@ export interface CardProps {
 }
 
 export const Card: React.FC<CardProps> = ({ children, className = '', onClick }) => (
-  <div onClick={onClick} className={`rounded-xl border border-slate-200 bg-white ${className}`}>
+  <div onClick={onClick} className={`rounded-xl border border-slate-200 bg-white shadow-card ${className}`}>
     {children}
   </div>
 );

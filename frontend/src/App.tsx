@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { LanguageProvider } from './context/LanguageContext.js';
+import { ThemeProvider } from './context/ThemeContext.js';
 import { BrandProvider, useBrand } from './context/BrandContext.js';
 import { FeedbackHost } from './components/ui/Feedback.js';
 import { TwoStepQuestion } from './components/settings/TwoStep.js';
@@ -84,13 +85,13 @@ const CompanyPages = lazy(() => import('./pages/company/CompanyPages.js').then((
 const Companies = lazy(() => import('./pages/superadmin/Companies.js').then((m) => ({ default: m.Companies })));
 
 const PageLoader: React.FC = () => (
-  <div className="min-h-screen bg-slate-50 flex items-center justify-center" role="status" aria-label="Loading">
+  <div className="min-h-screen bg-page flex items-center justify-center" role="status" aria-label="Loading">
     <div className="w-8 h-8 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
   </div>
 );
 
 const NoAccess: React.FC = () => (
-  <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+  <div className="min-h-screen bg-page flex items-center justify-center p-6">
     <div className="max-w-sm text-center">
       <h1 className="text-lg font-semibold text-slate-900">You don't have access to this page</h1>
       <p className="mt-2 text-sm text-slate-500">Ask your operator admin if you need it for your work.</p>
@@ -191,6 +192,7 @@ export function App() {
   return (
     <AuthProvider>
       <LanguageProvider>
+      <ThemeProvider>
       <BrandProvider>
         <BrowserRouter>
         <FeedbackHost />
@@ -826,6 +828,7 @@ export function App() {
         </Suspense>
       </BrowserRouter>
       </BrandProvider>
+      </ThemeProvider>
       </LanguageProvider>
     </AuthProvider>
   );

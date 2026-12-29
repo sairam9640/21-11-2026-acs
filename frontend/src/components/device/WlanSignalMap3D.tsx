@@ -834,7 +834,7 @@ export const WlanSignalMap3D: React.FC<WlanSignalMap3DProps> = ({
               onClick={() => setBandFilter(b)}
               className={`px-2.5 py-1 rounded-lg text-2xs font-semibold transition border ${
                 bandFilter === b
-                  ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold'
+                  ? 'bg-emerald-500 text-[#071026] border-emerald-400 font-bold'
                   : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
               }`}
             >

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Zap } from 'lucide-react';
 import { api } from '../services/api.js';
 import { useAuth } from './AuthContext.js';
+import { useTheme } from './ThemeContext.js';
 
 interface BrandInfo { kind: 'operator' | 'company'; slug?: string; name: string; logoUrl: string; color: string }
 interface BrandState {
@@ -24,9 +25,20 @@ const light = (rgb: number[]) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
+/** The dark look: pale surfaces become deep ones, dark letters become light ones. The defaults are in theme.cjs. */
+const CARD = [13, 31, 43];
+const toward = (from: number[], to: number[], part: number) => from.map((v, i) => Math.round(v + (to[i] - v) * part));
+const NIGHT: Array<[string, (c: number[]) => number[]]> = [
+  ...([[50, 0.13], [100, 0.2], [200, 0.32], [300, 0.45]] as const).map(([n, p]) => [`--bg-brand-${n}`, (c: number[]) => toward(CARD, c, p)] as [string, (c: number[]) => number[]]),
+  ...([[50, 0.24], [100, 0.28], [200, 0.38], [300, 0.52]] as const).map(([n, p]) => [`--bd-brand-${n}`, (c: number[]) => toward(CARD, c, p)] as [string, (c: number[]) => number[]]),
+  ...([[500, 0.3], [600, 0.42], [700, 0.56], [800, 0.72], [900, 0.84], [950, 0.92]] as const).map(([n, p]) => [`--tx-brand-${n}`, (c: number[]) => mix(c, 255, p)] as [string, (c: number[]) => number[]]),
+];
+
 /** All shades from one colour. A light colour is made darker until white letters on it can be read. */
-function paint(color: string) {
+function paint(color: string, dark: boolean) {
   const style = document.documentElement.style;
+  NIGHT.forEach(([key]) => style.removeProperty(key));
+  document.documentElement.toggleAttribute('data-own-colour', /^#[0-9a-f]{6}$/i.test(color));
   if (!/^#[0-9a-f]{6}$/i.test(color)) {
     [...LIGHTER, ...DARKER].forEach(([n]) => style.removeProperty(`--brand-${n}`));
     return;
@@ -35,6 +47,11 @@ function paint(color: string) {
   while (1.05 / (light(main) + 0.05) < 4.5) main = mix(main, 0, 0.06);
   LIGHTER.forEach(([n, part]) => style.setProperty(`--brand-${n}`, mix(main, 255, part).join(' ')));
   DARKER.forEach(([n, part]) => style.setProperty(`--brand-${n}`, mix(main, 0, part).join(' ')));
+  if (!dark) return;
+  // Letters in the operator's colour stay readable on the dark card
+  let bright = main;
+  while ((light(mix(bright, 255, 0.42)) + 0.05) / (light(CARD) + 0.05) < 4.5) bright = mix(bright, 255, 0.08);
+  NIGHT.forEach(([key, shade]) => style.setProperty(key, shade(key.startsWith('--tx') ? bright : main).join(' ')));
 }
 
 /** Kept so that the next page opens in the right colour at once, not blue first */
@@ -80,15 +97,16 @@ export const BrandProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [slug, companyId, isLoading, version]);
 
   const brand = inside || site;
+  const { theme } = useTheme();
+  useEffect(() => paint(brand?.color || '', theme === 'dark'), [brand?.color, theme]);
   useEffect(() => {
-    paint(brand?.color || '');
     document.title = brand?.name || 'AI ISP OS';
     let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (brand?.logoUrl) {
       if (!icon) document.head.append((icon = Object.assign(document.createElement('link'), { rel: 'icon' })));
       icon.href = brand.logoUrl;
     } else icon?.remove();
-  }, [brand?.color, brand?.name, brand?.logoUrl]);
+  }, [brand?.name, brand?.logoUrl]);
 
   return <BrandContext.Provider value={{ brand, ownSite: site?.kind || null, siteSlug: site?.slug || '', ready }}>{children}</BrandContext.Provider>;
 };
@@ -96,7 +114,7 @@ export const BrandProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 export const BrandMark: React.FC<{ className?: string; fallback?: React.ReactNode }> = ({ className = 'h-8 w-8', fallback }) => {
   const { brand } = useBrand();
   const [broken, setBroken] = useState('');
-  if (brand?.logoUrl && broken !== brand.logoUrl) return <img src={brand.logoUrl} alt="" onError={() => setBroken(brand.logoUrl)} className={`${className} rounded-md bg-white object-contain`} />;
+  if (brand?.logoUrl && broken !== brand.logoUrl) return <img src={brand.logoUrl} alt="" onError={() => setBroken(brand.logoUrl)} className={`${className} rounded-md bg-[#fff] object-contain`} />;
   if (fallback !== undefined) return <>{fallback}</>;
   return <span className={`${className} flex items-center justify-center rounded-lg bg-brand-600 text-white`}><Zap className="h-4 w-4" /></span>;
 };

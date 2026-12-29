@@ -36,6 +36,7 @@ import {
   OpticalPowerGauge,
   NetworkTopologyChain,
 } from '../../components/charts/EnterpriseCharts.js';
+import { NetworkCard } from '../../components/three/NetworkCard.js';
 import { LiveTelemetryStrip } from '../../components/charts/LiveTelemetryStrip.js';
 import { api } from '../../services/api.js';
 import { subscribeTenantRealtime } from '../../services/socketService.js';
@@ -363,7 +364,7 @@ export const OperatorDashboard: React.FC = () => {
                 [tt('Still to collect', 'రావాల్సింది'), rupees(numbers.unpaid), '', '/operator/billing/invoices'],
               ]),
             ] as Array<[string, string | number, string, string]>).map(([label, value, small, to]) => (
-              <button key={label} type="button" onClick={() => navigate(to)} className="flex-1 bg-white px-5 py-4 text-left hover:bg-slate-50 focus-visible:outline-offset-[-2px]">
+              <button key={label} type="button" onClick={() => navigate(to)} className="flex-1 bg-white px-5 py-4 text-left last:max-sm:col-span-2 hover:bg-slate-50 focus-visible:outline-offset-[-2px]">
                 <span className="block text-xs text-slate-500">{label}</span>
                 <span className="mt-1 block text-xl font-semibold tabular-nums text-slate-900">{value}</span>
                 {small && <span className="block text-xs text-slate-500">{small}</span>}
@@ -420,6 +421,83 @@ export const OperatorDashboard: React.FC = () => {
           />
         </div>
 
+        {/* The network in 3D, and what needs attention */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-8"><NetworkCard /></div>
+
+          {/* Recent Alerts Panel */}
+          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl shadow-card flex flex-col justify-between overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-500">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-semibold text-slate-900">Recent Alerts</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/operator/incidents')}
+                className="text-xs font-medium text-brand-600 hover:text-brand-700 flex items-center space-x-1"
+              >
+                <span>View All</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+
+            <div className="divide-y divide-slate-100 flex-1">
+              {recentAlerts.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto mb-1.5" />
+                  <p className="font-medium text-slate-700">No active network incidents</p>
+                  <p className="mt-0.5 text-xs">All OLT/ONT alarms are clear.</p>
+                </div>
+              ) : (
+                recentAlerts.slice(0, 5).map((al) => {
+                  const sev = String(al.severity || 'info').toLowerCase();
+                  const isCrit = sev === 'critical' || sev === 'high';
+                  const isWarn = sev === 'medium' || sev === 'warning';
+                  return (
+                    <div
+                      key={al._id}
+                      onClick={() => navigate('/operator/incidents')}
+                      className="px-4 py-2.5 hover:bg-slate-50 transition cursor-pointer flex items-start justify-between gap-2.5"
+                    >
+                      <div className="flex items-start space-x-2.5 min-w-0">
+                        <span
+                          className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                            isCrit
+                              ? 'bg-rose-50 text-rose-600'
+                              : isWarn
+                              ? 'bg-amber-50 text-amber-500'
+                              : 'bg-brand-50 text-brand-600'
+                          }`}
+                        >
+                          {isCrit ? (
+                            <AlertCircle className="w-3.5 h-3.5" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 truncate">
+                            {al.title || al.type || 'Network Alert'}
+                          </p>
+                          <p className="text-xs text-slate-500 truncate">
+                            {al.description || 'Device state notification recorded'}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-xs text-slate-400 tabular-nums shrink-0">
+                        {formatTimeShort(al.createdAt)}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
         {/* ROW 2: Network Performance Line Chart (8 cols) + Device Health Donut (4 cols) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           <div className="lg:col-span-8">
@@ -441,9 +519,9 @@ export const OperatorDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* ROW 3: ONT Inventory Table (8 cols) + Recent Alerts Feed (4 cols) */}
+        {/* ROW 3: ONT Inventory Table */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl shadow-card overflow-hidden flex flex-col">
+          <div className="lg:col-span-12 bg-white border border-slate-200 rounded-xl shadow-card overflow-hidden flex flex-col">
             <div className="px-4 py-3 border-b border-slate-100 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
               <div className="flex items-center space-x-2">
                 <div className="w-7 h-7 rounded-lg bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-600">
@@ -647,77 +725,6 @@ export const OperatorDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Recent Alerts Panel */}
-          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl shadow-card flex flex-col justify-between overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-500">
-                  <Bell className="w-4 h-4" />
-                </div>
-                <h3 className="text-sm font-semibold text-slate-900">Recent Alerts</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/operator/incidents')}
-                className="text-xs font-medium text-brand-600 hover:text-brand-700 flex items-center space-x-1"
-              >
-                <span>View All</span>
-                <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            <div className="divide-y divide-slate-100 flex-1">
-              {recentAlerts.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
-                  <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto mb-1.5" />
-                  <p className="font-medium text-slate-700">No active network incidents</p>
-                  <p className="mt-0.5 text-xs">All OLT/ONT alarms are clear.</p>
-                </div>
-              ) : (
-                recentAlerts.slice(0, 5).map((al) => {
-                  const sev = String(al.severity || 'info').toLowerCase();
-                  const isCrit = sev === 'critical' || sev === 'high';
-                  const isWarn = sev === 'medium' || sev === 'warning';
-                  return (
-                    <div
-                      key={al._id}
-                      onClick={() => navigate('/operator/incidents')}
-                      className="px-4 py-2.5 hover:bg-slate-50 transition cursor-pointer flex items-start justify-between gap-2.5"
-                    >
-                      <div className="flex items-start space-x-2.5 min-w-0">
-                        <span
-                          className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
-                            isCrit
-                              ? 'bg-rose-50 text-rose-600'
-                              : isWarn
-                              ? 'bg-amber-50 text-amber-500'
-                              : 'bg-brand-50 text-brand-600'
-                          }`}
-                        >
-                          {isCrit ? (
-                            <AlertCircle className="w-3.5 h-3.5" />
-                          ) : (
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 truncate">
-                            {al.title || al.type || 'Network Alert'}
-                          </p>
-                          <p className="text-xs text-slate-500 truncate">
-                            {al.description || 'Device state notification recorded'}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="text-xs text-slate-400 tabular-nums shrink-0">
-                        {formatTimeShort(al.createdAt)}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
         </div>
 
         {/* ROW 4: Recent CWMP Tasks (4) + Optical Power Monitoring (4) + Network Topology (4) */}
@@ -898,7 +905,7 @@ export const OperatorDashboard: React.FC = () => {
                     {(olt.downlinks || []).map((p: any) => {
                       const active = p.operStatus === 'up' || p.hasLiveTraffic;
                       return (
-                        <div key={p.ifIndex} className={`p-2 rounded-lg border text-xs ${active ? 'bg-white border-[#34D399]' : 'bg-slate-50 border-slate-200'}`}>
+                        <div key={p.ifIndex} className={`p-2 rounded-lg border text-xs ${active ? 'bg-white border-emerald-300' : 'bg-slate-50 border-slate-200'}`}>
                           <div className="flex items-center justify-between font-mono font-semibold text-slate-900">
                             <span>{p.name}</span>
                             <span className="text-2xs text-emerald-700">{p.portMedia || 'ethernet'}</span>

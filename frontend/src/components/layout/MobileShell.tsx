@@ -5,6 +5,7 @@ import { TwoStepButton } from '../settings/TwoStep.js';
 import { BrandMark } from '../../context/BrandContext.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
+import { ThemeButton } from '../../context/ThemeContext.js';
 
 export interface MobileShellProps {
   children: React.ReactNode;
@@ -38,8 +39,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({ children, portalType, 
   const active = (path: string) => location.pathname === path || location.pathname.startsWith(`${path}/`);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="sticky top-0 z-30 bg-ink-900 text-white">
+    <div className="min-h-screen bg-page text-slate-900">
+      <header className="sticky top-0 z-30 bg-rail text-white">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
           <BrandMark className="h-9 w-9 shrink-0" fallback={null} />
           <div className="min-w-0 flex-1">
@@ -47,15 +48,16 @@ export const MobileShell: React.FC<MobileShellProps> = ({ children, portalType, 
             <h1 className="truncate text-base font-semibold">{title}</h1>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <button type="button" onClick={() => setLang(te ? 'en' : 'te')} className="rounded-lg px-2.5 py-2 text-sm text-slate-200 hover:bg-white/10">{te ? 'English' : 'తెలుగు'}</button>
-            {portalType === 'technician' && <TwoStepButton icon className="rounded-lg p-2.5 text-slate-200 hover:bg-white/10" />}
+            <button type="button" onClick={() => setLang(te ? 'en' : 'te')} className="rounded-lg px-2.5 py-2 text-sm text-slate-200 hover:bg-[#fff]/10">{te ? 'English' : 'తెలుగు'}</button>
+            <ThemeButton className="text-slate-200 hover:bg-[#fff]/10" />
+            {portalType === 'technician' && <TwoStepButton icon className="rounded-lg p-2.5 text-slate-200 hover:bg-[#fff]/10" />}
             <button
               type="button"
               onClick={() => {
                 logout();
                 navigate(portalType === 'technician' ? '/tech/login' : '/customer/login');
               }}
-              className="rounded-lg p-2.5 text-slate-200 hover:bg-white/10"
+              className="rounded-lg p-2.5 text-slate-200 hover:bg-[#fff]/10"
               title={`${te ? 'లాగౌట్' : 'Sign out'} (${user?.fullName || ''})`}
               aria-label={te ? 'లాగౌట్' : 'Sign out'}
             >

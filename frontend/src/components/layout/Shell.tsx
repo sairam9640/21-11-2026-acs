@@ -4,6 +4,7 @@ import { ArrowLeft, Bell, ChevronRight, Eye, LogOut, Menu, Search, X } from 'luc
 import { BrandMark, useBrand } from '../../context/BrandContext.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useLanguage } from '../../context/LanguageContext.js';
+import { ThemeButton } from '../../context/ThemeContext.js';
 import { api } from '../../services/api.js';
 import { canOpenOperatorPage } from '../../config/access.js';
 import { COMPANY_AREAS, CUSTOMER_AREAS, OPERATOR_AREAS, SUPERADMIN_AREAS, pageMatch, type NavArea } from '../../config/navigation.js';
@@ -125,7 +126,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
           type="button"
           onClick={() => setLang(code)}
           aria-pressed={lang === code}
-          className={`rounded-md px-2 py-1 text-xs font-medium ${lang === code ? 'bg-ink-900 text-white' : 'text-slate-500 hover:text-slate-900'}`}
+          className={`rounded-md px-2 py-1 text-xs font-medium ${lang === code ? 'bg-brand-600 text-white' : 'text-slate-500 hover:text-slate-900'}`}
         >
           {code === 'en' ? 'EN' : 'తెలుగు'}
         </button>
@@ -134,9 +135,9 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
   );
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-50 font-sans text-slate-900">
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-page font-sans text-slate-900">
       {isImpersonating && (
-        <div className="z-50 flex shrink-0 items-center justify-between gap-3 bg-amber-400 px-4 py-1.5 text-xs text-slate-950">
+        <div className="z-50 flex shrink-0 items-center justify-between gap-3 bg-amber-400 px-4 py-1.5 text-xs text-[#071026]">
           <span className="flex min-w-0 items-center gap-2">
             <Eye className="h-4 w-4 shrink-0" />
             <span className="truncate">
@@ -160,7 +161,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
 
       <div className="flex min-h-0 flex-1">
         {/* Areas */}
-        <nav aria-label={te ? 'విభాగాలు' : 'Areas'} className="hidden w-[84px] shrink-0 flex-col bg-ink-900 lg:flex">
+        <nav aria-label={te ? 'విభాగాలు' : 'Areas'} className="hidden w-[84px] shrink-0 flex-col bg-rail lg:flex">
           <Link to={HOME[portalType]} className="flex h-14 shrink-0 items-center justify-center" title={company}>
             <Logo />
           </Link>
@@ -173,7 +174,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
                   to={area.groups[0].pages[0].path}
                   aria-current={on ? 'true' : undefined}
                   className={`flex flex-col items-center gap-1 rounded-lg px-0 py-2 text-center text-2xs leading-tight transition-colors ${
-                    on ? 'bg-white/[0.13] font-medium text-white' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'
+                    on ? 'bg-[#fff]/[0.13] font-medium text-white' : 'text-slate-300 hover:bg-[#fff]/[0.07] hover:text-white'
                   }`}
                 >
                   <area.icon className="h-5 w-5" />
@@ -203,12 +204,12 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
         {menuOpen && (
           <div className="fixed inset-0 z-50 flex lg:hidden">
             <aside className="flex h-full w-[86%] max-w-sm flex-col bg-white shadow-elevated">
-              <div className="flex h-14 shrink-0 items-center justify-between bg-ink-900 px-4 text-white">
+              <div className="flex h-14 shrink-0 items-center justify-between bg-rail px-4 text-white">
                 <span className="flex min-w-0 items-center gap-2.5">
                   <Logo />
                   <span className="truncate text-sm font-semibold">{company}</span>
                 </span>
-                <button type="button" onClick={() => setMenuOpen(false)} aria-label={te ? 'మెనూ మూసేయండి' : 'Close menu'} className="rounded-md p-1.5 hover:bg-white/10">
+                <button type="button" onClick={() => setMenuOpen(false)} aria-label={te ? 'మెనూ మూసేయండి' : 'Close menu'} className="rounded-md p-1.5 hover:bg-[#fff]/10">
                   <X className="h-5 w-5" />
                 </button>
               </div>
@@ -271,6 +272,7 @@ export const Shell: React.FC<ShellProps> = ({ children, portalType, title, subti
                 </Link>
               )}
               <div className="hidden sm:block">{languages}</div>
+              <ThemeButton />
               {(portalType === 'superadmin' || mayOpen(alertsPath)) && (
                 <Link to={alertsPath} title={te ? 'హెచ్చరికలు' : 'Alerts'} aria-label={te ? 'హెచ్చరికలు' : 'Alerts'} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100">
                   <Bell className="h-[18px] w-[18px]" />

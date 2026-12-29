@@ -252,7 +252,7 @@ export const OperatorReports: React.FC = () => {
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs">
                       <thead>
-                        <tr className="border-b border-[#D1FAE5] text-left text-slate-500">
+                        <tr className="border-b border-emerald-100 text-left text-slate-500">
                           <th className="py-1.5">Port</th>
                           <th className="py-1.5">Media</th>
                           <th className="py-1.5">State</th>

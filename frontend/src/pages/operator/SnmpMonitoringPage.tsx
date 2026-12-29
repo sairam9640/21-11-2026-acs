@@ -1152,7 +1152,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                             PON SFP Slots ({groupedInterfaces.pon.length})
                           </div>
                           {groupedInterfaces.pon.length === 0 ? (
-                            <div className="text-xs text-slate-500 ">No PON ports detected yet.</div>
+                            <div className="text-xs text-slate-400 ">No PON ports detected yet.</div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.pon.map((p) => {
@@ -1205,7 +1205,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                             </div>
                           </div>
                           {groupedInterfaces.uplink.length === 0 ? (
-                            <div className="text-xs text-slate-500 ">No Uplink ports classified yet.</div>
+                            <div className="text-xs text-slate-400 ">No Uplink ports classified yet.</div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.uplink.map((g) => {
@@ -1274,7 +1274,7 @@ export const SnmpMonitoringPage: React.FC = () => {
                             </div>
                           </div>
                           {groupedInterfaces.downlink.length === 0 ? (
-                            <div className="text-xs text-slate-500 ">No Downlink Ethernet ports classified yet.</div>
+                            <div className="text-xs text-slate-400 ">No Downlink Ethernet ports classified yet.</div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {groupedInterfaces.downlink.map((g) => {

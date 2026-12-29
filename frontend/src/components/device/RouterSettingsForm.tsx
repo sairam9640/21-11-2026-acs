@@ -28,7 +28,7 @@ const Value: React.FC<{ field: Field; value: string; onChange: (v: string) => vo
     return (
       <button id={id} type="button" role="switch" aria-checked={on} aria-label={field.label} disabled={disabled} onClick={() => onChange(onOff(field, !on))} className="flex items-center gap-2 py-1.5 disabled:opacity-50">
         <span className={`relative h-5 w-9 rounded-full transition-colors ${on ? 'bg-brand-600' : 'bg-slate-300'}`}>
-          <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${on ? 'translate-x-4' : ''}`} />
+          <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-[#fff] transition-transform ${on ? 'translate-x-4' : ''}`} />
         </span>
         <span className="text-sm text-slate-700">{on ? 'On' : 'Off'}</span>
       </button>

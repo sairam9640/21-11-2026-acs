@@ -59,7 +59,7 @@ export const BrandLogo: React.FC<{ vendor?: string | null; model?: string | null
   const text = brand?.text || (/^(?:unknown|generic|n\/a)?$/i.test(plain) ? '' : plain.slice(0, 12));
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center overflow-hidden border border-slate-200 bg-white px-1.5 ${box} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden border border-slate-200 bg-[#fff] px-1.5 ${box} ${className}`}
       title={brand?.name || plain || 'Router'}
     >
       {file ? (

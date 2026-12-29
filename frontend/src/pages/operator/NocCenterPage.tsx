@@ -625,7 +625,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                     <Activity className="w-4 h-4 text-brand-300" />
                     <span>OLT Availability</span>
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500 text-white">
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-700 text-white">
                     {oltAvailPct}%
                   </span>
                 </div>
@@ -838,7 +838,7 @@ export const NocCenterPage: React.FC<{ section: NocSection }> = ({ section }) =>
                           <div className="flex items-center space-x-2">
                             <Server className="w-4 h-4 text-brand-300 shrink-0" />
                             <h3 className="text-sm font-semibold truncate">{o.name}</h3>
-                            <span className="px-2 py-0.5 rounded bg-white/15 text-2xs font-semibold">
+                            <span className="px-2 py-0.5 rounded bg-[#fff]/15 text-2xs font-semibold">
                               {o.vendor} • {o.oltType || 'EPON'}
                             </span>
                           </div>

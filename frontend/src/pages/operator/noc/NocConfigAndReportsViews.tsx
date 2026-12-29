@@ -96,7 +96,7 @@ export const NocAlertsThresholdsView: React.FC<{ olts: any[]; canWrite: boolean 
             <select
               value={severityFilter}
               onChange={(e) => setSeverityFilter(e.target.value)}
-              className="bg-white/15 text-white text-xs font-semibold rounded-lg px-2 py-1 border border-white/25"
+              className="bg-[#fff]/15 text-white text-xs font-semibold rounded-lg px-2 py-1 border border-white/25"
             >
               <option value="all" className="text-slate-900">All Severities</option>
               <option value="critical" className="text-slate-900">Critical</option>
@@ -106,7 +106,7 @@ export const NocAlertsThresholdsView: React.FC<{ olts: any[]; canWrite: boolean 
             <select
               value={ackFilter}
               onChange={(e) => setAckFilter(e.target.value as any)}
-              className="bg-white/15 text-white text-xs font-semibold rounded-lg px-2 py-1 border border-white/25"
+              className="bg-[#fff]/15 text-white text-xs font-semibold rounded-lg px-2 py-1 border border-white/25"
             >
               <option value="false" className="text-slate-900">Unacknowledged</option>
               <option value="true" className="text-slate-900">Acknowledged</option>
@@ -115,7 +115,7 @@ export const NocAlertsThresholdsView: React.FC<{ olts: any[]; canWrite: boolean 
             <button
               type="button"
               onClick={load}
-              className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 transition"
+              className="p-1.5 rounded-lg bg-[#fff]/15 hover:bg-[#fff]/25 transition"
               title="Refresh"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -184,7 +184,7 @@ export const NocAlertsThresholdsView: React.FC<{ olts: any[]; canWrite: boolean 
             <Sliders className="w-4 h-4 text-brand-300" />
             <h3 className="text-xs sm:text-sm font-semibold">Configurable Optical Power Thresholds</h3>
           </div>
-          {msg && <span className="text-xs bg-emerald-500 text-white px-2 py-0.5 rounded-full font-semibold">{msg}</span>}
+          {msg && <span className="text-xs bg-emerald-700 text-white px-2 py-0.5 rounded-full font-semibold">{msg}</span>}
         </div>
         <form onSubmit={handleSaveThresholds} className="p-4 space-y-3 text-xs">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -594,7 +594,7 @@ export const NocSnmpConfigSchedulerView: React.FC<{ canWrite: boolean }> = ({ ca
           <Clock className="w-4 h-4 text-brand-300" />
           <h3 className="text-xs sm:text-sm font-semibold">Multi-Tier SNMP & SSH Collection Scheduler</h3>
         </div>
-        {msg && <span className="text-xs bg-emerald-500 text-white px-2.5 py-0.5 rounded-full font-semibold">{msg}</span>}
+        {msg && <span className="text-xs bg-emerald-700 text-white px-2.5 py-0.5 rounded-full font-semibold">{msg}</span>}
       </div>
       <form onSubmit={save} className="p-4 space-y-4 text-xs">
         {loading ? (
@@ -801,7 +801,7 @@ export const NocCollectionLogsView: React.FC<{ olts: any[] }> = ({ olts }) => {
           <select
             value={targetId}
             onChange={(e) => setTargetId(e.target.value)}
-            className="bg-white/15 text-white text-xs rounded-lg px-2 py-1 border border-white/25"
+            className="bg-[#fff]/15 text-white text-xs rounded-lg px-2 py-1 border border-white/25"
           >
             <option value="" className="text-slate-900">All OLTs</option>
             {olts.map((o) => (
@@ -813,14 +813,14 @@ export const NocCollectionLogsView: React.FC<{ olts: any[] }> = ({ olts }) => {
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            className="bg-white/15 text-white text-xs rounded-lg px-2 py-1 border border-white/25"
+            className="bg-[#fff]/15 text-white text-xs rounded-lg px-2 py-1 border border-white/25"
           >
             <option value="" className="text-slate-900">All Statuses</option>
             <option value="SUCCESS" className="text-slate-900">SUCCESS</option>
             <option value="PARTIAL" className="text-slate-900">PARTIAL</option>
             <option value="FAILED" className="text-slate-900">FAILED</option>
           </select>
-          <button type="button" onClick={load} className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25">
+          <button type="button" onClick={load} className="p-1.5 rounded-lg bg-[#fff]/15 hover:bg-[#fff]/25">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
