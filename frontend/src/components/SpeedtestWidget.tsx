@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ExternalLink, Play, RotateCw, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ExternalLink, Play, RotateCw, Square } from 'lucide-react';
 import type SpeedTest from '@cloudflare/speedtest';
 import { useLanguage } from '../context/LanguageContext.js';
+import { LONGEST_TEST, MEASUREMENTS, timeLeft } from '../utils/speedPlan.js';
 
 type State = 'idle' | 'running' | 'done' | 'stopped' | 'failed';
+type Clock = { share: number; left: number; spent: number };
 type Numbers = { down?: number; up?: number; ping?: number; jitter?: number };
 
 const mbps = (bps?: number) => {
@@ -23,11 +25,14 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
   const [phase, setPhase] = useState<'ping' | 'down' | 'up'>('ping');
   const [numbers, setNumbers] = useState<Numbers>({});
   const [busy, setBusy] = useState(false);
+  const [clock, setClock] = useState<Clock>({ share: 0, left: 0, spent: 0 });
+  const timer = useRef<number>();
   const engine = useRef<SpeedTest | null>(null);
   const run = useRef(0);
 
   const halt = () => {
     run.current += 1;
+    window.clearInterval(timer.current);
     engine.current?.pause();
     engine.current = null;
   };
@@ -39,12 +44,23 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
     setNumbers({});
     setBusy(false);
     setPhase('ping');
+    setClock({ share: 0, left: 25, spent: 0 });
     setState('running');
     try {
       const { default: Engine } = await import('@cloudflare/speedtest');
       if (mine !== run.current) return;
-      const test = new Engine({ autoStart: false, abortRequestDuration: 20000, abortTestDuration: 60000 });
+      const test = new Engine({ autoStart: false, measurements: MEASUREMENTS, abortRequestDuration: 20000, abortTestDuration: LONGEST_TEST });
       engine.current = test;
+      const began = performance.now();
+      let end = began + 25_000;
+      const tick = () => {
+        const now = performance.now();
+        const spent = now - began;
+        const left = Math.max(1000, end - now);
+        // The guess gets better as the test runs, so the bar may pause but never moves back.
+        setClock((was) => ({ share: Math.max(was.share, Math.min(0.98, spent / (spent + left))), left: Math.ceil(left / 1000), spent: spent / 1000 }));
+      };
+      timer.current = window.setInterval(tick, 250);
       const read = () =>
         setNumbers({
           down: test.results.getDownloadBandwidth(),
@@ -57,6 +73,9 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
         if (type === 'download') setPhase('down');
         if (type === 'upload') setPhase('up');
         read();
+        const r = test.results;
+        const now = performance.now();
+        end = Math.min(began + LONGEST_TEST, now + timeLeft(r.getDownloadBandwidthPoints(), r.getUploadBandwidthPoints(), r.getDownloadBandwidth(), r.getUploadBandwidth()));
       };
       test.onError = (_message, status) => {
         if (mine === run.current && status === 429) setBusy(true);
@@ -66,24 +85,35 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
         read();
         // A failed direction comes back as 0 or nothing; showing it would look like a dead line.
         const whole = Boolean(test.results.getDownloadBandwidth() && test.results.getUploadBandwidth());
+        window.clearInterval(timer.current);
+        setClock({ share: 1, left: 0, spent: (performance.now() - began) / 1000 });
         setState(whole ? 'done' : 'failed');
       };
       test.play();
     } catch {
-      if (mine === run.current) setState('failed');
+      if (mine === run.current) {
+        halt();
+        setState('failed');
+      }
     }
   };
 
   const running = state === 'running';
+  const stages = [
+    { key: 'ping', label: te ? 'పింగ్' : 'Ping' },
+    { key: 'down', label: te ? 'డౌన్‌లోడ్' : 'Download' },
+    { key: 'up', label: te ? 'అప్‌లోడ్' : 'Upload' },
+  ];
+  const at = stages.findIndex((stage) => stage.key === phase);
   const status = running
     ? { ping: te ? 'పింగ్ చూస్తున్నాం' : 'Checking ping', down: te ? 'డౌన్‌లోడ్ కొలుస్తున్నాం' : 'Measuring download', up: te ? 'అప్‌లోడ్ కొలుస్తున్నాం' : 'Measuring upload' }[phase]
     : state === 'done'
-      ? te ? 'టెస్ట్ పూర్తయింది' : 'Test finished'
+      ? te ? 'ఫైనల్ రిజల్ట్' : 'Final result'
       : state === 'stopped'
         ? te ? 'టెస్ట్ ఆపేశారు; ఇవి పూర్తి అంకెలు కావు' : 'Stopped early; these are not full results'
-        : '';
+        : te ? 'సుమారు అర నిమిషం పడుతుంది' : 'Takes about half a minute';
 
-  const speed = (label: string, value: number | undefined, active: boolean, Icon: typeof ArrowDown, bar: string) => (
+  const speed = (label: string, value: number | undefined, step: number, Icon: typeof ArrowDown, bar: string) => (
     <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-4">
       <div className="flex items-center gap-1.5 text-sm text-slate-600">
         <Icon className="h-4 w-4" aria-hidden="true" />
@@ -94,8 +124,20 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
         <span className="text-sm text-slate-500">Mbps</span>
       </div>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200">
-        <div className={`h-full rounded-full transition-[width] duration-500 ${bar} ${active ? 'animate-pulse' : ''}`} style={{ width: `${share(value)}%` }} />
+        <div className={`h-full rounded-full transition-[width] duration-500 ${bar} ${running && at === step ? 'animate-pulse' : ''}`} style={{ width: `${share(value)}%` }} />
       </div>
+      {(running || state === 'done') && (
+        <p className={`mt-2 flex items-center gap-1 text-xs font-medium ${state === 'done' || at > step ? 'text-emerald-700' : at === step ? 'text-brand-700' : 'text-slate-500'}`}>
+          {state === 'done' || at > step ? (
+            <>
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              {te ? 'పూర్తయింది' : 'Done'}
+            </>
+          ) : at === step ? (
+            te ? 'కొలుస్తున్నాం' : 'Measuring'
+          ) : te ? 'తర్వాత మొదలవుతుంది' : 'Next'}
+        </p>
+      )}
     </div>
   );
 
@@ -107,9 +149,43 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
           : 'Stand near the router, connect to its Wi-Fi and switch mobile data off before you test.'}
       </p>
 
+      {(running || state === 'done') && (
+        <div className="mt-4">
+          <div className="flex items-baseline justify-between gap-3 text-sm">
+            <span className="font-medium text-slate-900" role="status">{status}</span>
+            <span className="shrink-0 tabular-nums text-slate-600">
+              {running
+                ? te ? `ఇంకా సుమారు ${clock.left} సె.` : `about ${clock.left} s left`
+                : te ? `${Math.round(clock.spent)} సెకన్లలో` : `in ${Math.round(clock.spent)} s`}
+            </span>
+          </div>
+          <div
+            className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200"
+            role="progressbar"
+            aria-label={te ? 'స్పీడ్ టెస్ట్ ఎంత అయింది' : 'Speed test progress'}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(clock.share * 100)}
+          >
+            <div className="h-full rounded-full bg-brand-600 transition-[width] duration-300 ease-linear" style={{ width: `${clock.share * 100}%` }} />
+          </div>
+          <ol className="mt-2 flex justify-between text-xs">
+            {stages.map((stage, i) => {
+              const past = !running || i < at;
+              return (
+                <li key={stage.key} className={`flex items-center gap-1 ${running && i === at ? 'font-semibold text-brand-700' : past ? 'text-slate-700' : 'text-slate-500'}`}>
+                  {past && <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />}
+                  {stage.label}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+
       <div className="mt-4 grid grid-cols-2 gap-3">
-        {speed(te ? 'డౌన్‌లోడ్' : 'Download', numbers.down, running && phase === 'down', ArrowDown, 'bg-brand-600')}
-        {speed(te ? 'అప్‌లోడ్' : 'Upload', numbers.up, running && phase === 'up', ArrowUp, 'bg-violet-500')}
+        {speed(te ? 'డౌన్‌లోడ్' : 'Download', numbers.down, 1, ArrowDown, 'bg-brand-600')}
+        {speed(te ? 'అప్‌లోడ్' : 'Upload', numbers.up, 2, ArrowUp, 'bg-violet-500')}
       </div>
       <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
         <div className="flex gap-2"><dt className="text-slate-500">{te ? 'పింగ్' : 'Ping'}</dt><dd className="font-medium tabular-nums text-slate-900">{ms(numbers.ping)}</dd></div>
@@ -125,7 +201,7 @@ export const SpeedtestWidget: React.FC<{ compact?: boolean }> = ({ compact = fal
           {running ? <Square className="h-4 w-4" aria-hidden="true" /> : state === 'idle' ? <Play className="h-4 w-4" aria-hidden="true" /> : <RotateCw className="h-4 w-4" aria-hidden="true" />}
           {running ? (te ? 'ఆపండి' : 'Stop') : state === 'idle' ? (te ? 'టెస్ట్ మొదలుపెట్టండి' : 'Start test') : te ? 'మళ్ళీ టెస్ట్ చేయండి' : 'Test again'}
         </button>
-        <span className="text-sm text-slate-600" role="status">{status}</span>
+        {(state === 'idle' || state === 'stopped') && <span className="text-sm text-slate-600" role="status">{status}</span>}
       </div>
 
       {state === 'failed' && (
