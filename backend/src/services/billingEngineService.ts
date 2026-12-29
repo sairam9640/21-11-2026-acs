@@ -71,6 +71,7 @@ export class BillingEngineService {
       const open = await openBill(new Types.ObjectId(tenantId), new Types.ObjectId(customerId));
       if (open) throw new InvoiceError(`This customer already has an unpaid bill (${open.invoiceNumber}). Send it again, or cancel it first.`, 409);
     }
+    const first = charge || periodStart ? null : await this.firstPeriod(tenantId, customerId);
     const invoice = await InvoiceService.create({
       tenantId,
       customerId,
@@ -78,6 +79,7 @@ export class BillingEngineService {
       taxRatePercent,
       periodStart,
       periodEnd,
+      ...(first || {}),
       ...(charge ? { price: Number(amount), description: String(description).trim().slice(0, 200), renewsPlan: false } : {}),
     });
     await EventBusService.publish({
@@ -87,6 +89,17 @@ export class BillingEngineService {
       payload: { invoiceId: invoice.invoiceId, invoiceNumber: invoice.invoiceNumber, totalPayable: invoice.totalPayable, status: 'ISSUED' },
     });
     return this.plain(invoice);
+  }
+
+  /** A new customer's first bill is for the period that runs now; paying it must not add another one. */
+  private static async firstPeriod(tenantId: Types.ObjectId | string, customerId: Types.ObjectId | string) {
+    const customer = await Customer.findOne({ _id: customerId, tenantId }).lean();
+    const plan: any = customer?.servicePlan;
+    if (plan?.billingStatus !== 'pending' || !plan.startDate || !plan.endDate || new Date(plan.endDate) <= new Date()) return null;
+    const billed = await Invoice.findOne({ tenantId: customer!.tenantId, customerId: customer!._id, status: { $nin: ['CANCELLED', 'VOID'] }, 'billingPeriod.start': { $lt: new Date(plan.endDate) }, 'billingPeriod.end': { $gt: new Date(plan.startDate) } }).lean();
+    if (billed && ['ISSUED', 'PENDING'].includes(billed.status)) throw new InvoiceError(`This customer already has an unpaid bill (${billed.invoiceNumber}). Send it again, or cancel it first.`, 409);
+    if (billed || plan.lastPaymentDate) return null;
+    return { periodStart: new Date(plan.startDate), periodEnd: new Date(plan.endDate), dueDate: new Date(Date.now() + 7 * 24 * 3600_000), renewsPlan: false };
   }
 
   /**

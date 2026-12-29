@@ -33,7 +33,7 @@ describe('Invoices, sending and payment links', () => {
     Customer.create({
       tenantId: tenant._id, accountNumber: `INVC-${++n}-${Date.now()}`, serviceId: `S-${n}-${Date.now()}`, fullName: 'Ravi Kumar', phone: '9812345670', status: 'active',
       address: { door: '4-12', street: 'Main Road', area: 'Gandhi Nagar', city: 'Vijayawada', state: 'Andhra Pradesh', pincode: '520003' },
-      servicePlan: { name: 'Fibre 100', price: 590, monthlyFee: 590, downloadSpeedMbps: 100, startDate: new Date(Date.now() - 27 * DAY), endDate: new Date(Date.now() + 3 * DAY), status: 'active', ...plan },
+      servicePlan: { name: 'Fibre 100', price: 590, monthlyFee: 590, downloadSpeedMbps: 100, startDate: new Date(Date.now() - 27 * DAY), endDate: new Date(Date.now() + 3 * DAY), status: 'active', billingStatus: 'paid', ...plan },
       ...extra,
     });
 
@@ -124,6 +124,23 @@ describe('Invoices, sending and payment links', () => {
     const all = await Invoice.find({ customerId: customer._id });
     expect(all).toHaveLength(2);
     expect(all.every((i) => i.status === 'PAID' && i.totalPayable === 590)).toBe(true);
+  });
+
+  it('bills a new customer for the month that runs now, once, and does not add a month when it is paid', async () => {
+    const customer = await person();
+    customer.servicePlan.billingStatus = 'pending';
+    await customer.save();
+    const { startDate, endDate } = customer.servicePlan as any;
+    const make = () => BillingEngineService.generateInvoice({ tenantId: tenant._id, customerId: customer._id });
+    const bill = await make();
+    expect(new Date(bill.billingPeriod.start).getTime()).toBe(startDate.getTime());
+    await expect(make()).rejects.toThrow(/already has an unpaid bill/);
+    await BillingEngineService.settleInvoicePayment({ tenantId: tenant._id, invoiceId: bill.invoiceId, paymentMethod: 'CASH', actor });
+    const after = (await Customer.findById(customer._id))!;
+    expect(after.servicePlan.endDate!.getTime()).toBe(endDate.getTime());
+    expect(after.servicePlan.billingStatus).toBe('paid');
+    // The next one is for the next month
+    expect(new Date((await make()).billingPeriod.start).getTime()).toBe(endDate.getTime());
   });
 
   it('bills an extra charge without extending the plan', async () => {

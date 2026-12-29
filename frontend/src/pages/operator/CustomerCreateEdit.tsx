@@ -164,7 +164,7 @@ export const CustomerCreateEdit: React.FC = () => {
       fullName: formData.fullName,
       phone: formData.phone,
       ...(formData.gstin.trim() ? { gstin: formData.gstin.trim().toUpperCase() } : {}),
-      email: formData.email || `${formData.phone.replace(/[^0-9]/g, '')}@customer.isp.local`,
+      email: formData.email,
       ...(formData.portalPassword.trim() ? { portalPassword: formData.portalPassword.trim() } : {}),
       address: {
         door: formData.door,

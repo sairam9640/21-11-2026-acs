@@ -3398,11 +3398,11 @@ export const DeviceDetail: React.FC = () => {
                           })
                           .map((param: any, idx: number) => (
                             <tr key={idx} className="hover:bg-slate-50">
-                              <td className="p-3 text-brand-700 font-semibold">{param.path}</td>
+                              <td className="p-3 min-w-[16rem] text-brand-700 font-semibold break-all">{param.path}</td>
                               <td className="p-3">
                                 <Badge variant="info">{param.category || 'OTHER'}</Badge>
                               </td>
-                              <td className="p-3 text-slate-900 font-semibold break-all">{String(param.value)}</td>
+                              <td className="p-3 min-w-[12rem] text-slate-900 font-semibold break-words">{String(param.value)}</td>
                               <td className="p-3 text-slate-500">{param.type}</td>
                               <td className="p-3">
                                 <Badge variant={param.writable ? 'warning' : 'neutral'}>

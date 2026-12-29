@@ -848,7 +848,7 @@ operatorRouter.post('/customers', async (req: AuthenticatedRequest, res: Respons
       serviceId,
       fullName,
       phone,
-      email: email || `${phone}@customer.ai-ispos.com`,
+      email: email || '',
       address: address || {},
       ...(kyc ? { kyc } : {}),
       servicePlan: resolvedServicePlan,
@@ -6799,7 +6799,7 @@ operatorRouter.post('/devices/:id/assign-subscriber', async (req: AuthenticatedR
       serviceId,
       fullName: fullName.trim(),
       phone: `+91${cleanPhone.slice(-10)}`,
-      email: email ? String(email).trim().toLowerCase() : `${cleanPhone.slice(-10)}@customer.${process.env.BASE_DOMAIN || 'isp.local'}`,
+      email: email ? String(email).trim().toLowerCase() : '',
       address: address || {},
       servicePlan: {
         ...(catalogPlan ? { planId: String(catalogPlan._id) } : {}),

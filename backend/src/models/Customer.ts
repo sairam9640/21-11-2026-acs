@@ -234,6 +234,8 @@ const CustomerSchema = new Schema<ICustomer>(
     timestamps: true,
     toJSON: {
       transform: (doc, ret: any) => {
+        // Older versions made up an address when none was given
+        if (/@customer\.(isp\.local|ai-ispos\.com)$/.test(ret.email || '')) ret.email = '';
         if (ret.wanConfig) {
           ret.wanConfig.passwordConfigured = Boolean(ret.wanConfig.pppoePasswordEncrypted || ret.wanConfig.pppoePassword);
           delete ret.wanConfig.pppoePasswordEncrypted;
