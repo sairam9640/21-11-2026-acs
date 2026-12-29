@@ -27,6 +27,7 @@ import { RouterTimers } from './services/routerTimers.js';
 import { operatorRouter, reconcileFleetLiveness } from './routes/operatorRoutes.js';
 import { technicianRouter } from './routes/technicianRoutes.js';
 import { customerRouter } from './routes/customerRoutes.js';
+import { serverSecret } from './utils/serverSecret.js';
 import { speedtestRouter } from './routes/speedtestRoutes.js';
 import { MetricsService } from './services/metricsService.js';
 import { WebhookService } from './services/webhookService.js';
@@ -58,15 +59,8 @@ const PORT = process.env.PORT || 4000;
 const CWMP_PORT = process.env.CWMP_PORT ? parseInt(process.env.CWMP_PORT, 10) : 7547;
 const CWMP_ALT_PORT = process.env.CWMP_ALT_PORT ? parseInt(process.env.CWMP_ALT_PORT, 10) : 9090;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ai_isp_os_db';
-const JWT_SECRET = process.env.JWT_SECRET || (
-  process.env.NODE_ENV === 'production'
-    ? (() => { throw new Error('FATAL: JWT_SECRET environment variable must be set in production!'); })()
-    : 'ai-isp-os-dev-only-secret-key-2026'
-);
-const METRICS_BEARER_TOKEN = (
-  process.env.METRICS_BEARER_TOKEN ||
-  (process.env.NODE_ENV === 'production' ? '' : 'metrics_telemetry_secure_token_2026')
-).trim();
+const JWT_SECRET = serverSecret();
+const METRICS_BEARER_TOKEN = (process.env.METRICS_BEARER_TOKEN || '').trim();
 
 // 1. Production CORS Configuration (Strict Origin / Host Verification — Never Reflect Untrusted Origins)
 const parseAllowedOriginEntry = (rawEntry: string): { exactOrigin?: string; hostname: string } | null => {
@@ -610,6 +604,12 @@ export const startServer = async () => {
       const missing = requiredProductionVars.filter((v) => !process.env[v]);
       if (missing.length > 0) {
         throw new Error(`FATAL: Mandatory production security environment variables are missing: ${missing.join(', ')}`);
+      }
+
+      // .env.example is public, so a key copied from it unchanged is known to everyone.
+      const copied = Object.keys(process.env).filter((name) => /(SECRET|KEY|TOKEN|PASSWORD|SALT|PASS)$/.test(name) && /^generate_/.test(process.env[name] || ''));
+      if (copied.length > 0) {
+        console.error(`[SECURITY WARNING] Still set to the public example text: ${copied.join(', ')}. Put your own random values in .env.`);
       }
 
       const recommendedVars = [

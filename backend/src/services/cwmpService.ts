@@ -1377,7 +1377,7 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
       }
     }
 
-    // 2. Strict Dedicated Endpoint Resolution: Dedicated URL path slug (/tr069/:slug) or Subdomain (:slug.ciniplay.in)
+    // 2. Strict Dedicated Endpoint Resolution: Dedicated URL path slug (/tr069/:slug) or Subdomain (:slug.example.net)
     let incomingSlug: string | undefined;
     if (pathOrQuerySlug) {
       incomingSlug = pathOrQuerySlug.toLowerCase().trim();
@@ -1412,7 +1412,7 @@ ${paths.map((p) => `        <string>${escapeXml(p)}</string>`).join('\n')}
       if (tenant) return tenant;
     }
 
-    // If dedicated subdomain or custom domain (e.g. operator1.ciniplay.in:7547), check active tenant domain
+    // If dedicated subdomain or custom domain (e.g. operator1.example.net:7547), check active tenant domain
     if (hostHeader) {
       const hostClean = hostHeader.split(':')[0].toLowerCase().trim();
       const isIpAddress = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostClean);

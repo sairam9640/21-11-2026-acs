@@ -16,6 +16,9 @@ import {
   ATTR, CODE, VENDOR, answerCheckOk, attribute, buildAccessRequest, buildAnswer, buildCheckedRequest, chapResponse, checkSignature, md4, msChapV2, papCipher, parsePacket, requestCheckOk, textOf, vendorAttribute, vendorOut,
   type Out,
 } from '../src/utils/radiusPacket.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 const uri = process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27118/acs_test_5';
 const DAY = 86400_000;
@@ -50,7 +53,7 @@ describe('PPPoE sign-in and cutting', () => {
   const customer = (name: string, extra: any = {}, plan: any = {}) =>
     Customer.create({
       tenantId: tenant._id, accountNumber: `R-${name}-${stamp}`, serviceId: `RS-${name}-${stamp}`, fullName: name, phone: '9812345678', status: 'active', address: { street: 'x', city: 'y', state: 'z', pincode: '520001' },
-      wanConfig: { connectionType: 'PPPoE', pppoeUsername: name, pppoePasswordEncrypted: 'pass-word-9' }, servicePlan: { name: 'P', price: 500, monthlyFee: 500, downloadSpeedMbps: 100, uploadSpeedMbps: 50, startDate: new Date(), endDate: new Date(Date.now() + 10 * DAY), status: 'active', ...plan }, ...extra,
+      wanConfig: { connectionType: 'PPPoE', pppoeUsername: name, pppoePasswordEncrypted: secret1 }, servicePlan: { name: 'P', price: 500, monthlyFee: 500, downloadSpeedMbps: 100, uploadSpeedMbps: 50, startDate: new Date(), endDate: new Date(Date.now() + 10 * DAY), status: 'active', ...plan }, ...extra,
     });
   const ask = async (name: string, password: string, how: 'pap' | 'chap' | 'ms' = 'pap', o: { signed?: boolean; secret?: string; ip?: string } = {}) => {
     const secret = o.secret ?? (await secretOf());
@@ -107,7 +110,7 @@ describe('PPPoE sign-in and cutting', () => {
 
   it('accepts the right password in every way a router may send it, with the speed of the plan', async () => {
     for (const how of ['pap', 'chap', 'ms'] as const) {
-      const yes = await ask('ravi', 'pass-word-9', how);
+      const yes = await ask('ravi', secret1, how);
       expect(yes!.ok, how).toBe(true);
       expect(yes!.rate).toBe('50000k/100000k');
       expect((await ask('ravi', 'wrong', how))!.ok, how).toBe(false);
@@ -118,10 +121,10 @@ describe('PPPoE sign-in and cutting', () => {
   });
 
   it('answers nobody it does not know, and says why a known router gets no answer', async () => {
-    expect(await ask('ravi', 'pass-word-9', 'pap', { ip: '10.99.0.77' })).toBeNull();
-    expect(await ask('ravi', 'pass-word-9', 'pap', { secret: 'guess' })).toBeNull();
+    expect(await ask('ravi', secret1, 'pap', { ip: '10.99.0.77' })).toBeNull();
+    expect(await ask('ravi', secret1, 'pap', { secret: 'guess' })).toBeNull();
     expect((await RadiusNas.findById(nas._id))!.lastProblem).toBe('WRONG_SECRET');
-    expect(await ask('ravi', 'pass-word-9', 'pap', { signed: false })).toBeNull();
+    expect(await ask('ravi', secret1, 'pap', { signed: false })).toBeNull();
     expect((await RadiusNas.findById(nas._id))!.lastProblem).toBe('NOT_SIGNED');
   });
 
@@ -132,17 +135,17 @@ describe('PPPoE sign-in and cutting', () => {
 
   it('leaves an ended plan alone until cutting is on, and asks with the number first', async () => {
     await customer('late', {}, { endDate: new Date(Date.now() - 5 * DAY) });
-    expect((await ask('late', 'pass-word-9'))!.mode).toBe('full');
+    expect((await ask('late', secret1))!.mode).toBe('full');
     const first = await api('put', '/settings').send({ cutExpired: true, whenExpired: 'limit', graceDays: 1 });
     expect(first.status).toBe(409);
     expect(first.body).toMatchObject({ code: 'CONFIRM_CUT', count: 1 });
     expect((await api('put', '/settings').send({ cutExpired: true, whenExpired: 'limit', graceDays: 1, confirmCount: 1 })).status).toBe(200);
-    const slow = await ask('late', 'pass-word-9');
+    const slow = await ask('late', secret1);
     expect(slow).toMatchObject({ ok: true, mode: 'limited', rate: '256k/256k' });
-    expect((await ask('ravi', 'pass-word-9'))!.mode).toBe('full');
-    expect(attribute((await ask('ravi', 'pass-word-9'))!.packet, ATTR.SESSION_TIMEOUT)!.readUInt32BE(0)).toBeGreaterThan(9 * 86400);
+    expect((await ask('ravi', secret1))!.mode).toBe('full');
+    expect(attribute((await ask('ravi', secret1))!.packet, ATTR.SESSION_TIMEOUT)!.readUInt32BE(0)).toBeGreaterThan(9 * 86400);
     expect((await cut({ whenExpired: 'stop' })).status).toBe(200);
-    expect((await ask('late', 'pass-word-9'))!.ok).toBe(false);
+    expect((await ask('late', secret1))!.ok).toBe(false);
   });
 
   it('counts real usage once, also beyond 4 GB and when a message comes twice', async () => {
@@ -182,21 +185,21 @@ describe('PPPoE sign-in and cutting', () => {
     await CustomerPlanService.renewCustomerPlan({ tenantId: tenant._id, customerId: late._id, paymentAmount: 500, paymentMode: 'UPI' });
     await RadiusService.matchSessions();
     expect(heard).toEqual(['late']);
-    expect((await ask('late', 'pass-word-9'))!.mode).toBe('full');
+    expect((await ask('late', secret1))!.mode).toBe('full');
     // Another plan: the line starts again with the new speed
-    const given = (await ask('ravi', 'pass-word-9'))!.given;
+    const given = (await ask('ravi', secret1))!.given;
     expect(given).toBe('full:100x50');
     await account(1, 'ravi', 's9', [[ATTR.CLASS, given]]);
     await Customer.updateOne({ tenantId: tenant._id, 'wanConfig.pppoeUsername': 'ravi' }, { $set: { 'servicePlan.downloadSpeedMbps': 200 } });
     await RadiusService.matchSessions();
     expect(heard).toEqual(['late', 'ravi']);
-    expect((await ask('ravi', 'pass-word-9'))!.rate).toBe('50000k/200000k');
+    expect((await ask('ravi', secret1))!.rate).toBe('50000k/200000k');
     heard.length = 1;
     // A blocked customer goes off at once, the others stay
     await Customer.updateOne({ tenantId: tenant._id, 'wanConfig.pppoeUsername': 'ravi' }, { $set: { status: 'suspended' } });
     await RadiusService.matchSessions();
     expect(heard).toEqual(['late', 'ravi']);
-    expect((await ask('ravi', 'pass-word-9'))!.ok).toBe(false);
+    expect((await ask('ravi', secret1))!.ok).toBe(false);
     mikrotik.close();
     await RadiusNas.updateOne({ _id: nas._id }, { $set: { ip: own } });
     nas.ip = own;

@@ -4,12 +4,9 @@ import { AuthenticatedRequest } from './tenantIsolation.js';
 import { User } from '../models/User.js';
 import { companyStopped } from '../models/Company.js';
 import { Tenant } from '../models/Tenant.js';
+import { serverSecret } from '../utils/serverSecret.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || (
-  process.env.NODE_ENV === 'production'
-    ? (() => { throw new Error('FATAL: JWT_SECRET environment variable must be set in production!'); })()
-    : 'ai-isp-os-dev-only-secret-key-2026'
-);
+const JWT_SECRET = serverSecret();
 
 export interface TokenPayload {
   userId: string;

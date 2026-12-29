@@ -140,14 +140,14 @@ sequenceDiagram
     %% Flow 1: Tenant Onboarding
     rect rgb(240, 245, 255)
     Note over SA,Platform: Flow 1: Tenant Onboarding
-    SA->>Platform: Create Tenant (Name: "Rudra Fiber", Slug: "rudra", Plan: Enterprise)
-    Platform-->>SA: Tenant Created & Subdomain Provisioned (rudra.ai-ispos.com)
+    SA->>Platform: Create Tenant (Name: "Alpha Fiber", Slug: "alpha", Plan: Enterprise)
+    Platform-->>SA: Tenant Created & Subdomain Provisioned (alpha.ai-ispos.com)
     end
 
     %% Flow 2: Operator Login & Customer Provisioning
     rect rgb(245, 255, 240)
     Note over OP,Platform: Flow 2: Customer & Device Provisioning
-    OP->>Platform: Login to Tenant Context ("rudra")
+    OP->>Platform: Login to Tenant Context ("alpha")
     OP->>Platform: Create Customer & Assign Fiber Drop (FAT-04, Port 2)
     OP->>Platform: Provision ONT (Vendor: Huawei, Serial: HWTC-7890)
     Platform->>GIS: Link ONT to Fiber Segment & PON Port
@@ -157,7 +157,7 @@ sequenceDiagram
     %% Flow 3: Capability-Aware Asynchronous Device Action
     rect rgb(255, 250, 240)
     Note over OP,ACS: Flow 3: Private-IP Asynchronous Wi-Fi Change
-    OP->>Platform: Change Wi-Fi Password (SSID: "Rudra-5G", Pass: "Secret@123")
+    OP->>Platform: Change Wi-Fi Password (SSID: "Alpha-5G", Pass: "Secret@123")
     Platform->>Platform: Validate Capability & Enqueue Command (PENDING)
     Platform->>ACS: Push Parameter RPC on Next Inform / STUN Trigger
     ACS->>Platform: Device Acknowledges & Returns Applied Config

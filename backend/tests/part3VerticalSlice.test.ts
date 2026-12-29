@@ -8,6 +8,9 @@ import { OLT, FiberNode } from '../src/models/FiberTopology.js';
 import { OpticalBudgetService } from '../src/services/opticalBudgetService.js';
 import { AiTroubleshootingService } from '../src/services/aiTroubleshootingService.js';
 import { recordAuditLog } from '../middleware/audit.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('AI ISP OS Part 3.1 — Master Production Vertical Slice E2E Test Suite', () => {
   let tenant: any;
@@ -38,7 +41,7 @@ describe('AI ISP OS Part 3.1 — Master Production Vertical Slice E2E Test Suite
       fullName: 'NOC Lead Operator',
       email: `noc_${rand}@apexglobal.com`,
       phone: '+919988114455',
-      passwordHash: 'argon2_hashed_secret',
+      passwordHash: secret1,
       role: 'noc_operator',
       permissions: ['ALL'],
       status: 'active',

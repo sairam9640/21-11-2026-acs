@@ -1,3 +1,4 @@
+import { real } from './invoiceService.js';
 import makeWASocketPkg, {
   useMultiFileAuthState,
   makeCacheableSignalKeyStore,
@@ -1633,7 +1634,7 @@ export class WhatsAppService {
     const text =
       `🌐 *${tenantName} — Customer Notification*\n\n` +
       `${message}\n\n` +
-      `📞 Support: ${tenant?.branding?.supportPhone || tenant?.owner?.phone || 'Customer Care'}`;
+      `📞 Support: ${real(tenant?.branding?.supportPhone) || tenant?.owner?.phone || 'Customer Care'}`;
     const result = await this.sendFromOperator(tenantId, recipientPhone, text);
     await NotificationLog.create({
       tenantId: tenant?._id,

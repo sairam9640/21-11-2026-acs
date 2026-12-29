@@ -11,13 +11,13 @@
 ## 1. Requirements Implemented
 
 1. **Optical Budget Attenuation Modeling** (Section 13):
-   - Implemented in [`opticalBudgetService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/opticalBudgetService.ts).
+   - Implemented in [`opticalBudgetService.ts`](/backend/src/services/opticalBudgetService.ts).
    - Computes theoretical link attenuation ($\text{Loss} = d \cdot \alpha + \text{Splices} + \text{Splitter Insertion Loss} + \text{Margin}$) and evaluates health against observed ONT RX telemetry.
 2. **OTDR Break Distance Projection & GPS Pinning** (Sections 15–16):
-   - Implemented in [`otdrLocalizationService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/otdrLocalizationService.ts).
+   - Implemented in [`otdrLocalizationService.ts`](/backend/src/services/otdrLocalizationService.ts).
    - Projects OTDR measured pulse test distances along physical cable vectors with $\pm 25\text{m}$ uncertainty radii and nearest access point resolution.
 3. **Topology Validation Engine & Data Quality Scoring** (Sections 24–25):
-   - Implemented in [`topologyValidationService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/topologyValidationService.ts).
+   - Implemented in [`topologyValidationService.ts`](/backend/src/services/topologyValidationService.ts).
    - Detects orphan nodes, dangling drop wires, and missing coordinates, computing a transparent 0–100 Data Quality Score.
 4. **Deterministic Graph Path Tracing & Downstream Impact Engine** (Sections 10–14):
    - Formalized parent-pointer graph traversal and downstream customer outage calculations.

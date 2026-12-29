@@ -25,7 +25,7 @@ class _LoginScreenState extends State<LoginScreen> {
   List<Map<String, dynamic>> _tenants = [];
   String? _destMasked;
 
-  bool _showServer = false;
+  bool _showServer = NocApi.defaultServerUrl.isEmpty;
   bool _obscure = true;
   bool _loading = false;
   String? _error;
@@ -300,7 +300,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         controller: _slugCtrl,
                         decoration: InputDecoration(
                           labelText: 'ISP Tenant Slug (optional for OTP)',
-                          hintText: 'e.g. apex or rudra',
+                          hintText: 'e.g. apex or alpha',
                           prefixIcon: const Icon(Icons.apartment_rounded, size: 20),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                           isDense: true,

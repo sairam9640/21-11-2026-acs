@@ -40,14 +40,14 @@ describe('AI ISP OS — Tenant Isolation Security Tests', () => {
       status: 'active',
     });
 
-    // Create Tenant B (Rudra)
+    // Create Tenant B (Alpha)
     tenantB = await Tenant.create({
-      name: 'Rudra Fiber',
-      displayName: 'Rudra Fiber',
-      slug: 'rudra',
-      subdomain: 'rudra.ai-ispos.com',
-      operatorKey: 'opk_rudra_222',
-      owner: { name: 'Admin B', email: 'admin@rudra.com', phone: '222' },
+      name: 'Alpha Fiber',
+      displayName: 'Alpha Fiber',
+      slug: 'alpha',
+      subdomain: 'alpha.ai-ispos.com',
+      operatorKey: 'opk_alpha_222',
+      owner: { name: 'Admin B', email: 'admin@alpha.com', phone: '222' },
       status: 'active',
     });
 
@@ -62,9 +62,9 @@ describe('AI ISP OS — Tenant Isolation Security Tests', () => {
 
     const userB = await User.create({
       tenantId: tenantB._id,
-      email: 'admin@rudra.com',
+      email: 'admin@alpha.com',
       phone: '222',
-      fullName: 'Rudra Admin',
+      fullName: 'Alpha Admin',
       role: 'operator_admin',
       permissions: ['CUSTOMER_ALL', 'DEVICE_ALL'],
     });
@@ -127,7 +127,7 @@ describe('AI ISP OS — Tenant Isolation Security Tests', () => {
     const res = await request(app)
       .get('/api/v1/operator/customers')
       .set('Authorization', `Bearer ${tokenB}`)
-      .set('x-tenant-slug', 'rudra');
+      .set('x-tenant-slug', 'alpha');
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);

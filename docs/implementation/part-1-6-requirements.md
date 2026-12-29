@@ -16,7 +16,7 @@
 - **Integration:** All client applications (Web, Mobile, External)
 - **Realtime:** Realtime error broadcast format
 - **Audit:** Records error correlation IDs
-- **Test:** [`backend/tests/apiStandards.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/apiStandards.test.ts)
+- **Test:** [`backend/tests/apiStandards.test.ts`](/backend/tests/apiStandards.test.ts)
 - **Acceptance Criteria:** Every error response strictly adheres to the standard error envelope with `requestId` and `correlationId`.
 
 ---
@@ -27,7 +27,7 @@
 - **Database:** `DeviceCapability`, `DeviceCommand`
 - **Permission:** Internal service
 - **Integration:** Huawei, ZTE, Nokia, Netlink, TR-069 ACS, TR-369 USP
-- **Test:** [`backend/tests/vendorAdapterContract.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/vendorAdapterContract.test.ts)
+- **Test:** [`backend/tests/vendorAdapterContract.test.ts`](/backend/tests/vendorAdapterContract.test.ts)
 - **Acceptance Criteria:** Driver adapters implement all interface methods and return structured errors.
 
 ---
@@ -40,7 +40,7 @@
 - **Permission:** Public with HMAC SHA-256 signature verification
 - **Integration:** WhatsApp Cloud API, Stripe, Razorpay
 - **Audit:** Records webhook event ID, provider, and processing status
-- **Test:** [`backend/tests/webhooks.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/webhooks.test.ts)
+- **Test:** [`backend/tests/webhooks.test.ts`](/backend/tests/webhooks.test.ts)
 - **Acceptance Criteria:** Verifies HMAC-SHA256 signature and skips duplicate event IDs (`x-event-id`) idempotently.
 
 ---
@@ -53,5 +53,5 @@
 - **Permission:** `operator_admin`, `super_admin`
 - **Integration:** ACS device inventory, billing ledger, GIS topology
 - **Audit:** Records mismatch count and generates operator repair tasks
-- **Test:** [`backend/tests/reconciliationEngine.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/reconciliationEngine.test.ts)
+- **Test:** [`backend/tests/reconciliationEngine.test.ts`](/backend/tests/reconciliationEngine.test.ts)
 - **Acceptance Criteria:** Detects and flags orphaned devices, unassigned ONTs with active optical signal, and billing mismatches.

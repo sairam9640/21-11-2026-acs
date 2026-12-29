@@ -1,3 +1,4 @@
+import { serverSecret } from '../utils/serverSecret.js';
 import { CustomerPlan } from '../models/CustomerPlan.js';
 import crypto from 'crypto';
 import { Types } from 'mongoose';
@@ -26,20 +27,15 @@ export class WebhookSignatureError extends Error {
 
 // 1. AES-256-GCM Encryption / Decryption Utilities
 export class GatewayCrypto {
-  private static serverSecret(): string {
-    const secret = (process.env.JWT_SECRET || '').trim();
-    if (!secret) throw new Error('FATAL: PAYMENT_SECRET_MASTER_KEY or JWT_SECRET must be set in production.');
-    return process.env.JWT_SECRET!;
+  private static seed(): string {
+    // Untrimmed on purpose: stored gateway keys were locked with the value exactly as it was written.
+    return process.env.JWT_SECRET?.trim() ? process.env.JWT_SECRET : serverSecret();
   }
 
   private static getMasterKey(): string {
     const key = (process.env.PAYMENT_SECRET_MASTER_KEY || '').trim();
     if (!key || key === 'ai-acs-os-master-aes-256-secret-key-32b!') {
-      if (process.env.NODE_ENV === 'production') {
-        const seed = this.serverSecret();
-        return crypto.createHmac('sha256', seed).update('payment-gateway-master-key-seed').digest('hex');
-      }
-      return 'ai-acs-os-dev-only-aes-256-key-32b!';
+      return crypto.createHmac('sha256', this.seed()).update('payment-gateway-master-key-seed').digest('hex');
     }
     return key;
   }
@@ -47,11 +43,7 @@ export class GatewayCrypto {
   private static getSalt(): string {
     const salt = (process.env.PAYMENT_SECRET_SALT || '').trim();
     if (!salt || salt === 'ai-acs-salt-2026') {
-      if (process.env.NODE_ENV === 'production') {
-        const seed = this.serverSecret();
-        return crypto.createHmac('sha256', seed).update('payment-gateway-salt-seed').digest('hex').slice(0, 32);
-      }
-      return 'ai-acs-dev-salt-isolated-2026';
+      return crypto.createHmac('sha256', this.seed()).update('payment-gateway-salt-seed').digest('hex').slice(0, 32);
     }
     return salt;
   }

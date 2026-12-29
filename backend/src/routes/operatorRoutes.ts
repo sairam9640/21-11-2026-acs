@@ -1127,7 +1127,7 @@ operatorRouter.post('/customers/:id/documents', async (req: AuthenticatedRequest
     const doc = await CustomerService.addCustomerDocument(
       req.params.id,
       { name, category: category || 'OTHER', url, fileSizeBytes },
-      { id: req.user?.id || 'admin', email: req.user?.email || 'operator@isp.com', role: req.user?.role || 'operator_admin' }
+      { id: req.user?.id || 'admin', email: req.user?.email || 'system', role: req.user?.role || 'operator_admin' }
     );
 
     return res.json({ success: true, document: doc });
@@ -1144,7 +1144,7 @@ operatorRouter.delete('/customers/:id/documents/:docId', async (req: Authenticat
     const result = await CustomerService.removeCustomerDocument(
       req.params.id,
       req.params.docId,
-      { id: req.user?.id || 'admin', email: req.user?.email || 'operator@isp.com', role: req.user?.role || 'operator_admin' }
+      { id: req.user?.id || 'admin', email: req.user?.email || 'system', role: req.user?.role || 'operator_admin' }
     );
     return res.json(result);
   } catch (error: any) {
@@ -1160,7 +1160,7 @@ operatorRouter.post('/customers/:id/assets/assign', async (req: AuthenticatedReq
     const asset = await CustomerService.assignCustomerAsset(
       req.params.id,
       req.body,
-      { id: req.user?.id || 'admin', email: req.user?.email || 'operator@isp.com', role: req.user?.role || 'operator_admin' }
+      { id: req.user?.id || 'admin', email: req.user?.email || 'system', role: req.user?.role || 'operator_admin' }
     );
     return res.json({ success: true, asset });
   } catch (error: any) {
@@ -1287,7 +1287,7 @@ operatorRouter.post('/customers/:id/unmask-audit', async (req: AuthenticatedRequ
     const result = await CustomerService.logUnmaskAudit(
       req.params.id,
       fieldName || 'CREDENTIALS',
-      { id: req.user?.id || 'admin', email: req.user?.email || 'operator@isp.com', role: req.user?.role || 'operator_admin' },
+      { id: req.user?.id || 'admin', email: req.user?.email || 'system', role: req.user?.role || 'operator_admin' },
       clientIp
     );
     return res.json(result);
@@ -4020,7 +4020,7 @@ operatorRouter.post('/devices/:id/wan/sync-live', async (req: AuthenticatedReque
       requestedBy: {
         userId: req.user?.id || 'system',
         role: req.user?.role || 'operator',
-        email: req.user?.email || 'admin@ai-isp.com',
+        email: req.user?.email || 'system',
       },
       queuedAt: new Date(),
       correlationId: `sync_live_wan_${Date.now()}`,
@@ -4290,7 +4290,7 @@ operatorRouter.delete('/devices/:id/wan/profiles/:profileId', async (req: Authen
       requestedBy: {
         userId: req.user?.id || 'system',
         role: req.user?.role || 'operator',
-        email: req.user?.email || 'admin@ai-isp.com',
+        email: req.user?.email || 'system',
       },
       queuedAt: new Date(),
       correlationId: `wan_delete_${Date.now()}`,
@@ -6079,7 +6079,7 @@ operatorRouter.get('/devices/:id/workspace', async (req: AuthenticatedRequest, r
           ],
         }).sort({ timestamp: -1 }).limit(50).lean()).map((log: any) => ({
           timestamp: log.timestamp,
-          user: log.actorEmail || 'operator@isp.local',
+          user: log.actorEmail || 'system',
           action: log.action,
           correlationId: log.correlationId || `audit_${log._id}`,
           result: log.status || 'SUCCESS',
@@ -9058,24 +9058,6 @@ operatorRouter.get('/migration/reconcile', async (req: AuthenticatedRequest, res
 /**
  * Part 1.4: Virtual CPE Certification Lab
  */
-operatorRouter.post('/device-lab/simulate-inform', async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const { manufacturer, modelName, serialNumber, rxPowerDbm } = req.body;
-    if (!serialNumber) return res.status(400).json({ success: false, error: 'serialNumber is required' });
-
-    const result = DeviceLabService.simulateCpeInform({
-      manufacturer,
-      modelName,
-      serialNumber,
-      rxPowerDbm,
-    });
-
-    return res.json({ success: true, result });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
-});
-
 operatorRouter.post('/device-lab/certify', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { manufacturer = 'Huawei' } = req.body;
@@ -9788,7 +9770,7 @@ operatorRouter.post('/whatsapp/conversations/:phone/reply', async (req: Authenti
 
     const operator = {
       id: req.user?.id || 'operator_1',
-      email: req.user?.email || 'operator@isp.com',
+      email: req.user?.email || 'system',
       name: req.user?.email?.split('@')[0] || 'Support Desk',
     };
 
@@ -9834,7 +9816,7 @@ operatorRouter.post('/leads/:id/convert', async (req: AuthenticatedRequest, res:
 
     const actor = {
       id: req.user?.id || 'operator_1',
-      email: req.user?.email || 'operator@isp.com',
+      email: req.user?.email || 'system',
     };
 
     const newCustomer = await WhatsAppBotService.convertLeadToCustomer(

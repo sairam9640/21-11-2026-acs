@@ -5,8 +5,14 @@ import { Tenant } from '../src/models/Tenant.js';
 import { DeviceCommand } from '../src/models/DeviceCommand.js';
 import { CwmpService } from '../src/services/cwmpService.js';
 import { CwmpVendorProfiles } from '../src/services/cwmpVendorProfiles.js';
-import { Genexis4410Agent } from '../src/agents/genexis4410Agent.js';
+import { Genexis4410Agent } from './helpers/genexis4410Agent.js';
 import { buildTr069WanParams } from '../src/routes/operatorRoutes.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
+const secret3 = madeUp('Pw1');
+const secret4 = madeUp('Pw1');
 
 describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test Suite', () => {
   let testTenant: any;
@@ -136,7 +142,7 @@ describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test S
       cpeObjectPath: existingProf?.cpeObjectPath,
       enableWan: true,
       pppoeUsername: 'gx4410_updated@isp.in',
-      pppoePassword: 'NewSecretPassword2026',
+      pppoePassword: secret1,
       vlanId: 200,
       connectionType: 'PPPoE',
     };
@@ -158,8 +164,8 @@ describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test S
       deviceId: dev!._id,
       action: 'SET_WIFI_CONFIG',
       parameters: {
-        wifi24: { ssid: 'Genexis_4410_Office', password: 'NewSecurePass@2026' },
-        wifi5g: { ssid: 'Genexis_4410_5G_VIP', password: 'New5GSecurePass@2026' },
+        wifi24: { ssid: 'Genexis_4410_Office', password: secret3 },
+        wifi5g: { ssid: 'Genexis_4410_5G_VIP', password: secret2 },
       },
       status: 'queued',
       requestedBy: { email: 'test-agent@genexis.com', role: 'operator_admin' },
@@ -172,9 +178,9 @@ describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test S
     // Simulate ACS dispatching SetParameterValues
     const spvXml = agent.generateSpvXml([
       { name: 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID', value: 'Genexis_4410_Office', type: 'xsd:string' },
-      { name: 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase', value: 'NewSecurePass@2026', type: 'xsd:string' },
+      { name: 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase', value: secret3, type: 'xsd:string' },
       { name: 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.SSID', value: 'Genexis_4410_5G_VIP', type: 'xsd:string' },
-      { name: 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.PreSharedKey.1.KeyPassphrase', value: 'New5GSecurePass@2026', type: 'xsd:string' },
+      { name: 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.PreSharedKey.1.KeyPassphrase', value: secret2, type: 'xsd:string' },
     ]);
     expect(spvXml).toContain('Genexis_4410_Office');
 
@@ -190,9 +196,9 @@ describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test S
   it('10. Should confirm Write-Back Verification via follow-up GetParameterValues', async () => {
     // Update local agent state to reflect written values
     agent.state.wifi24.ssid = 'Genexis_4410_Office';
-    agent.state.wifi24.key = 'NewSecurePass@2026';
+    agent.state.wifi24.key = secret3;
     agent.state.wifi5g.ssid = 'Genexis_4410_5G_VIP';
-    agent.state.wifi5g.key = 'New5GSecurePass@2026';
+    agent.state.wifi5g.key = secret2;
 
     // CPE sends GPV response confirming written parameters
     const verifyGpvXml = agent.generateGpvResponse();
@@ -201,9 +207,9 @@ describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test S
 
     const dev = await Device.findOne({ serialNumber: testSerial });
     expect(dev?.wifi24?.ssid).toBe('Genexis_4410_Office');
-    expect(dev?.wifi24?.password).toBe('NewSecurePass@2026');
+    expect(dev?.wifi24?.password).toBe(secret3);
     expect(dev?.wifi5g?.ssid).toBe('Genexis_4410_5G_VIP');
-    expect(dev?.wifi5g?.password).toBe('New5GSecurePass@2026');
+    expect(dev?.wifi5g?.password).toBe(secret2);
   });
 
   it('11. Should run full agent standalone test successfully', async () => {
@@ -229,13 +235,13 @@ describe('AI ISP OS — Genexis Platinum GX 4410 Comprehensive End-to-End Test S
           name: 'Genexis_Fiber_Internet',
           connectionType: 'PPPoE',
           pppoeUsername: 'gx4410_strict@isp.in',
-          pppoePassword: 'SecretGenexis2026',
+          pppoePassword: secret4,
           vlanId: 300,
           enableWan: true,
         },
         tr069ParamValues: [
           ['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1.Username', 'gx4410_strict@isp.in', 'xsd:string'],
-          ['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1.Password', 'SecretGenexis2026', 'xsd:string'],
+          ['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1.Password', secret4, 'xsd:string'],
           ['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1.Enable', true, 'xsd:boolean'],
           ['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.X_CT-COM_WANEponLinkConfig.Mode', 2, 'xsd:int'],
           ['InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.X_CT-COM_WANEponLinkConfig.VLANIDMark', 300, 'xsd:int'],

@@ -11,22 +11,22 @@
 ## 1. Requirements Implemented
 
 1. **Bulk Data Migration & Reconciliation Engine** (Section 21):
-   - Implemented in [`dataMigrationService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/dataMigrationService.ts).
+   - Implemented in [`dataMigrationService.ts`](/backend/src/services/dataMigrationService.ts).
    - Ingests customer profiles, WAN credentials, plan configurations, and hardware serials.
    - Performs pre-activation validation and deduplication (asserts unique phone numbers and account IDs).
    - Generates cryptographic reconciliation checksum reports.
 
 2. **Virtual CPE Certification Lab & Simulation Harness** (Section 9):
-   - Implemented in [`deviceLabService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/deviceLabService.ts).
+   - Implemented in [`deviceLabService.ts`](/backend/src/services/deviceLabService.ts).
    - Simulates TR-069 periodic informs, parameter reads/writes, and remote reboot cycles across Huawei HG8145V5, ZTE F670L, Nokia G-2425G-A, and Netlink HG9.
    - Certifies vendor CWMP/USP parameter compatibility profiles.
 
 3. **Enterprise Operational Incident Runbooks** (Section 19):
-   - Implemented in [`runbookService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/runbookService.ts).
+   - Implemented in [`runbookService.ts`](/backend/src/services/runbookService.ts).
    - Provides step-by-step diagnostic and recovery runbooks for 11 critical production scenarios (API Outage, Fiber Cut, ACS Session Timeout, DLQ Backlog, Security Incident).
 
 4. **Containerized Production Deployment Topology** (Section 20):
-   - Multi-container orchestration in [`docker-compose.yml`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/docker-compose.yml), [`backend/Dockerfile`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/Dockerfile), and [`frontend/Dockerfile`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/frontend/Dockerfile).
+   - Multi-container orchestration in [`docker-compose.yml`](/docker-compose.yml), [`backend/Dockerfile`](/backend/Dockerfile), and [`frontend/Dockerfile`](/frontend/Dockerfile).
    - Bundles Backend API, Frontend Nginx, MongoDB 7.0, Redis 7.2, and Prometheus v2.49.
 
 5. **Observability & Health Monitoring**:

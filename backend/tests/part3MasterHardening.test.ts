@@ -10,6 +10,9 @@ import { WorkOrderService } from '../src/services/workOrderService.js';
 import { BillingEngineService } from '../src/services/billingEngineService.js';
 import { CustomerPortalService } from '../src/services/customerPortalService.js';
 import { OperationsCenterService } from '../src/services/operationsCenterService.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('AI ISP OS Part 3.6 — Master Production Hardening & Full Lifecycle Test Suite', () => {
   let tenant: any;
@@ -42,7 +45,7 @@ describe('AI ISP OS Part 3.6 — Master Production Hardening & Full Lifecycle Te
       fullName: 'NOC Lead Engineer',
       email: `lead_${rand}@apexenterprise.com`,
       phone: '+919988112233',
-      passwordHash: 'argon2_hashed_secret',
+      passwordHash: secret1,
       role: 'noc_operator',
       permissions: ['ALL'],
       status: 'active',

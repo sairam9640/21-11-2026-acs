@@ -1,3 +1,4 @@
+import { serverSecret } from '../utils/serverSecret.js';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -58,12 +59,7 @@ export class FirmwareService {
   }
 
   private static getDownloadSigningSecret(): string {
-    const explicitSecret = (process.env.FIRMWARE_DOWNLOAD_SECRET || process.env.JWT_SECRET || '').trim();
-    if (explicitSecret) return explicitSecret;
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('FATAL: FIRMWARE_DOWNLOAD_SECRET or JWT_SECRET must be set in production.');
-    }
-    return 'ai-isp-os-dev-only-secret-key-2026';
+    return (process.env.FIRMWARE_DOWNLOAD_SECRET || '').trim() || serverSecret();
   }
 
   /**
@@ -258,7 +254,7 @@ export class FirmwareService {
       requestedBy: {
         userId: (operatorId as any) || new Types.ObjectId(),
         role: 'operator_admin',
-        email: 'operator@acs.isp.net',
+        email: 'system',
       },
       correlationId: `corr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       rollbackOnFailure: false,

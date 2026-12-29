@@ -11,7 +11,7 @@
 ## 1. Requirements Implemented
 
 1. **Deterministic Billing & Subscription Engine** (Sections 13–16):
-   - Implemented in [`billingEngineService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/billingEngineService.ts).
+   - Implemented in [`billingEngineService.ts`](/backend/src/services/billingEngineService.ts).
    - Generates immutable invoices preserving pricing snapshots, discount rules, and tax calculations (e.g. 18% GST).
    - Mounted at `POST /api/v1/operator/billing/invoices/generate`, `POST /api/v1/operator/billing/invoices/:id/pay`, and `GET /api/v1/operator/billing/invoices/customer/:id`.
 2. **Automated Billing-to-Network Lifecycle Reactivation** (Sections 42–44):

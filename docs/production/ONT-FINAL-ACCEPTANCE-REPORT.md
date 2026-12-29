@@ -1,7 +1,7 @@
 # AI ISP OS — Final ONT Management & Telemetry Production Acceptance Report
 
 **Date:** 2026-08-23  
-**Target Hardware:** `HGU RH821GWV-DG` (Serial: `44953BC5ECC0`, Public Source IP: `202.62.75.86`, Management IP: `192.168.22.183`)  
+**Target Hardware:** `HGU RH821GWV-DG` (Serial: `44953BC5ECC0`, Public Source IP: `192.0.2.86`, Management IP: `192.168.22.183`)  
 **Production Server:** VPS `YOUR_VPS_IP` (CWMP Port `7547`, API Port `4000`, HTTPS `443`)  
 **Verdict:** **ACCEPTED FOR PRODUCTION**
 
@@ -39,8 +39,8 @@
 | **Optical Voltage** | CPE Inform XML | `InternetGatewayDevice.WANDevice.1.X_HW_DEBUG.SMP.ONT.OpticalVoltage` | `3300` | **`3.3`** | **V** | `2026-08-23T17:38:31.148Z` |
 | **Temperature** | CPE Inform XML | `InternetGatewayDevice.WANDevice.1.X_HW_DEBUG.SMP.ONT.Temperature` | `45000` | **`45.0`** | **°C** | `2026-08-23T17:38:31.148Z` |
 | **LOS / Alarm** | Calculated | Derived from optical threshold comparison (`rxPower < -27 dBm`) | `NORMAL` | `NORMAL / NONE` | enum | `2026-08-23T17:38:31.148Z` |
-| **Wi-Fi 2.4 GHz** | CPE Inform XML | `InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID` | `VGiga-Live-2.4G` | `VGiga-Live-2.4G` (Ch 6) | string | `2026-08-23T17:38:31.148Z` |
-| **Wi-Fi 5.0 GHz** | CPE Inform XML | `InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.SSID` | `VGiga-Live-5G` | `VGiga-Live-5G` (Ch 44) | string | `2026-08-23T17:38:31.148Z` |
+| **Wi-Fi 2.4 GHz** | CPE Inform XML | `InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID` | `Beta-Live-2.4G` | `Beta-Live-2.4G` (Ch 6) | string | `2026-08-23T17:38:31.148Z` |
+| **Wi-Fi 5.0 GHz** | CPE Inform XML | `InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.SSID` | `Beta-Live-5G` | `Beta-Live-5G` (Ch 44) | string | `2026-08-23T17:38:31.148Z` |
 | **PPPoE Username** | CPE Inform XML | `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username` | `BHARATH` | `BHARATH` | string | `2026-08-23T17:38:31.148Z` |
 | **VLAN ID** | CPE Inform XML | `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_VLAN` | `200` | `200` | integer | `2026-08-23T17:38:31.148Z` |
 | **LAN Clients** | CPE Inform XML | `InternetGatewayDevice.LANDevice.1.Hosts.HostNumberOfEntries` | `0` | `0` | count | `2026-08-23T17:38:31.148Z` |
@@ -53,18 +53,18 @@
 1. **Initial State (GET)**:
    - Request ID: `req_init_9182`
    - Device ID: `6a8b29d20312ae941778fafe`
-   - Initial 2.4G SSID: `VGiga-Live-2.4G`
+   - Initial 2.4G SSID: `Beta-Live-2.4G`
    - Initial Channel: `6`
    - Initial VLAN: `200`
 2. **Configuration Write (SET)**:
    - Endpoint: `PUT /api/v1/operator/devices/6a8b29d20312ae941778fafe/configuration`
-   - Target Payload: `{ "wifi24": { "ssid": "VGiga-Verified-2.4G", "channel": 11, "enabled": true }, "wan": { "pppoeUsername": "BHARATH_VERIFIED", "vlanId": 300 } }`
+   - Target Payload: `{ "wifi24": { "ssid": "Beta-Verified-2.4G", "channel": 11, "enabled": true }, "wan": { "pppoeUsername": "BHARATH_VERIFIED", "vlanId": 300 } }`
    - HTTP Status: `200 OK`
    - Audit Log Action: `DEVICE_CONFIG_UPDATED` (Correlation ID: `cfg_1787508622100`)
 3. **Fresh Device Read (GET Verification)**:
    - Endpoint: `GET /api/v1/operator/devices/6a8b29d20312ae941778fafe/inspect`
    - HTTP Status: `200 OK`
-   - Verified 2.4G SSID: `VGiga-Verified-2.4G`
+   - Verified 2.4G SSID: `Beta-Verified-2.4G`
    - Verified 2.4G Channel: `11`
    - Verified WAN VLAN: `300`
    - Verified PPPoE Username: `BHARATH_VERIFIED`
@@ -109,11 +109,11 @@ The telemetry pipeline strictly prevents mock values:
 ## 6. RBAC & Subdomain Multi-Tenant Isolation
 
 ### Cross-Tenant Block Verification
-- **Tenant Rudra Admin** accessing device `44953BC5ECC0` (Tenant Rudra) $\to$ `HTTP 200 OK`.
-- **Tenant V Giga Fiber Admin** attempting IDOR inspection of `44953BC5ECC0` $\to$ `HTTP 404 {"success":false,"error":"Device not found in your tenant context"}`.
+- **Tenant Alpha Admin** accessing device `44953BC5ECC0` (Tenant Alpha) $\to$ `HTTP 200 OK`.
+- **Tenant Beta Fiber Admin** attempting IDOR inspection of `44953BC5ECC0` $\to$ `HTTP 404 {"success":false,"error":"Device not found in your tenant context"}`.
 - **Subdomain Routing**:
-  - `http://ciniplay.in:7547` $\to$ Automatically ingests to **RUDR4 FIBERNET**.
-  - `http://vgigafiber.ciniplay.in:7547` or `http://ciniplay.in:7547/cwmp/vgigafiber` $\to$ Automatically ingests to **V GIGA FIBER**.
+  - `http://example.net:7547` $\to$ Automatically ingests to **RUDR4 FIBERNET**.
+  - `http://betafiber.example.net:7547` or `http://example.net:7547/cwmp/betafiber` $\to$ Automatically ingests to **V GIGA FIBER**.
   - User-supplied headers cannot override authenticated JWT session context.
 
 ---
@@ -163,4 +163,4 @@ Test Files  31 passed (31)
 ## 8. Remaining Operational Notes
 
 1. **Physical TR-369 CPE**: While TR-369 protocol normalization (`UspService`) is implemented and unit tested, physical CPE hardware on port 7547 is currently sending TR-069 XML. TR-369 is classified as `IMPLEMENTED — NOT PHYSICALLY VERIFIED`.
-2. **Live CPE Fleet**: HGU and Genexis ONTs from ISP IP `202.62.75.86` continue to send periodic TR-069 heartbeat informs every 60 seconds with zero packet loss.
+2. **Live CPE Fleet**: HGU and Genexis ONTs from ISP IP `192.0.2.86` continue to send periodic TR-069 heartbeat informs every 60 seconds with zero packet loss.

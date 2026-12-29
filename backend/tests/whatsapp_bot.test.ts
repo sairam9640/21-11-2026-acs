@@ -9,6 +9,10 @@ import { CustomerLead } from '../src/models/CustomerLead.js';
 import { WhatsAppChatMessage } from '../src/models/WhatsAppChatMessage.js';
 import { WhatsAppBotSession } from '../src/models/WhatsAppBotSession.js';
 import { WhatsAppBotService } from '../src/services/whatsAppBotService.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
 
 describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests', () => {
   let testTenant: any;
@@ -58,7 +62,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
       currentTxPowerDbm: 2.1,
       wifi24: {
         ssid: 'FastNet_2.4G',
-        password: 'InitialPassword123',
+        password: secret1,
         enabled: true,
         channel: 6,
         channelAuto: true,
@@ -68,7 +72,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
       },
       wifi5g: {
         ssid: 'FastNet_5G',
-        password: 'InitialPassword123',
+        password: secret1,
         enabled: true,
         channel: 36,
         channelAuto: true,
@@ -201,7 +205,7 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
     expect(res.handled).toBe(true);
     expect(res.replyText).toContain('FastNet_2.4G');
     expect(res.replyText).toContain('FastNet_5G');
-    expect(res.replyText).toContain('InitialPassword123');
+    expect(res.replyText).toContain(secret1);
     expect(res.replyText).toContain('-19.2 dBm');
   });
 
@@ -252,14 +256,14 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
     const updated = await WhatsAppBotService.handleInboundMessage({
       tenantId: testTenant._id.toString(),
       fromPhone: registeredPhone,
-      messageText: 'SuperSecret@2026',
+      messageText: secret2,
     });
     expect(updated.sessionState).toBe('MAIN_MENU');
     expect(updated.replyText).toContain('New Wi-Fi password sent to your router');
 
     const dev = await Device.findById(testDevice._id);
-    expect(dev?.wifi24.password).toBe('SuperSecret@2026');
-    expect(dev?.wifi5g.password).toBe('SuperSecret@2026');
+    expect(dev?.wifi24.password).toBe(secret2);
+    expect(dev?.wifi5g.password).toBe(secret2);
   });
 
   it('6. Self-Service Option 4: should list connected devices from TR-069 host table', async () => {
@@ -288,8 +292,8 @@ describe('AI ACS OS — WhatsApp Customer Self-Service & Lead Capture Bot Tests'
 
     // The password typed in the chat is not kept where the office reads the chat
     const chat = await WhatsAppChatMessage.find({ tenantId: testTenant._id }).lean();
-    expect(JSON.stringify(chat)).not.toContain('SuperSecret@2026');
-    expect(JSON.stringify(chat)).not.toContain('InitialPassword123');
+    expect(JSON.stringify(chat)).not.toContain(secret2);
+    expect(JSON.stringify(chat)).not.toContain(secret1);
   });
 
   it('8. Self-Service Option 6: should dispatch TR-069 Remote ONT Reboot command', async () => {

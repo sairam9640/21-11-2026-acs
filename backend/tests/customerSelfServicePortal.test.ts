@@ -4,6 +4,9 @@ import { Tenant } from '../src/models/Tenant.js';
 import { Customer } from '../src/models/Customer.js';
 import { Device } from '../src/models/Device.js';
 import { CustomerPortalService } from '../src/services/customerPortalService.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('AI ISP OS Part 3.5 — Customer Self-Service Portal & Knowledge Base Tests', () => {
   let tenant: any;
@@ -65,7 +68,7 @@ describe('AI ISP OS Part 3.5 — Customer Self-Service Portal & Knowledge Base T
       tenant._id,
       customer._id,
       'Sunita_Home_5G',
-      'UltraSecurePass99!'
+      secret1
     );
 
     expect(res.success).toBe(true);

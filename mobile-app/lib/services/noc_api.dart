@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Your server, given when the app is built: flutter build apk --dart-define=SERVER_URL=https://acs.example.net
+const String defaultServer = String.fromEnvironment('SERVER_URL');
+
 class NocUserSession {
   final String serverUrl;
   final String token;
@@ -36,9 +39,9 @@ class NocUserSession {
       };
 
   factory NocUserSession.fromJson(Map<String, dynamic> json) => NocUserSession(
-        serverUrl: (json['serverUrl'] ?? 'http://109.122.56.149').toString(),
+        serverUrl: (json['serverUrl'] ?? defaultServer).toString(),
         token: (json['token'] ?? '').toString(),
-        tenantSlug: (json['tenantSlug'] ?? 'apex').toString(),
+        tenantSlug: (json['tenantSlug'] ?? '').toString(),
         fullName: (json['fullName'] ?? 'NOC Operator').toString(),
         email: (json['email'] ?? '').toString(),
         role: (json['role'] ?? 'operator_admin').toString(),
@@ -46,7 +49,7 @@ class NocUserSession {
 }
 
 class NocApi {
-  static const String defaultServerUrl = 'http://109.122.56.149';
+  static const String defaultServerUrl = defaultServer;
   static const _kPrefKey = 'ai_isp_os_noc_session_v1';
 
   NocUserSession? session;

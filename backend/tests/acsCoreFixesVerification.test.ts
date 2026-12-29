@@ -7,6 +7,12 @@ import { DeviceCommand } from '../src/models/DeviceCommand.js';
 import { CwmpService } from '../src/services/cwmpService.js';
 import { CwmpVendorProfiles } from '../src/services/cwmpVendorProfiles.js';
 import { cwmpDigestAuthMiddleware } from '../src/middleware/cwmpAuth.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
+const secret3 = madeUp('Pw1');
+const secret4 = madeUp('Pw1');
 
 describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, GPN, Nokia & CWMP Auth', () => {
   let tenantA: any;
@@ -104,7 +110,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
   });
 
   it('3. Full GPN -> GPV preserves 5GHz on Channel=0 with masked KeyPassphrase fallback & Slot-2 PPPoE over Slot-1 TR069', async () => {
-    const testIp = '103.55.66.77';
+    const testIp = '198.51.100.77';
     const informXml = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
   <soapenv:Body>
@@ -177,7 +183,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID</Name><Value>SaiFiber_2.4G</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Channel</Name><Value>6</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Standard</Name><Value>b,g,n</Value></ParameterValueStruct>
-        <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase</Name><Value>Pass24Secret</Value></ParameterValueStruct>
+        <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase</Name><Value>${secret2}</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.2.SSID</Name><Value>Guest_Disabled</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.2.Enable</Name><Value>0</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.2.Channel</Name><Value>0</Value></ParameterValueStruct>
@@ -187,7 +193,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.Channel</Name><Value>0</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.Standard</Name><Value>a,n,ac</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.PreSharedKey.1.KeyPassphrase</Name><Value>******</Value></ParameterValueStruct>
-        <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.KeyPassphrase</Name><Value>Real5GSecret99</Value></ParameterValueStruct>
+        <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.KeyPassphrase</Name><Value>${secret1}</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Name</Name><Value>1_TR069_R_VID_100</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.X_CT-COM_ServiceList</Name><Value>TR069</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Name</Name><Value>2_INTERNET_R_VID_501</Value></ParameterValueStruct>
@@ -205,9 +211,9 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
     const saved: any = await Device.findOne({ serialNumber: serialDual });
     expect(saved).toBeTruthy();
     expect(saved.wifi24?.ssid).toBe('SaiFiber_2.4G');
-    expect(saved.wifi24?.password).toBe('Pass24Secret');
+    expect(saved.wifi24?.password).toBe(secret2);
     expect(saved.wifi5g?.ssid).toBe('SaiFiber_HighSpeed');
-    expect(saved.wifi5g?.password).toBe('Real5GSecret99');
+    expect(saved.wifi5g?.password).toBe(secret1);
     expect(saved.pppoeUsername).toBe('cust_9988@isp.in');
     expect(saved.externalIpAddress).toBe('103.50.10.2');
     expect(saved.periodicInformInterval).toBe(1800);
@@ -220,7 +226,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
   });
 
   it('4. OPTICAL_SENT Fault 9005 triggers stripped non-optical retry GPV in same session', async () => {
-    const testIp = '103.55.66.78';
+    const testIp = '198.51.100.78';
     const informXml = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
   <soapenv:Body>
@@ -274,7 +280,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
     expect(fallbackGpv).not.toContain('RXPower');
   });
 
-  it('5. CWMP Digest Auth does not 401-block pre-configured routers when CWMP_REQUIRE_AUTH!=true, and accepts fallback admin123 when strict', async () => {
+  it('5. CWMP Digest Auth does not 401-block pre-configured routers when CWMP_REQUIRE_AUTH!=true, and never accepts a well-known password', async () => {
     const prevEnv = process.env.CWMP_REQUIRE_AUTH;
     try {
       delete process.env.CWMP_REQUIRE_AUTH;
@@ -282,7 +288,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
         method: 'POST',
         url: '/tr069',
         originalUrl: '/tr069',
-        ip: '103.55.66.77',
+        ip: '198.51.100.77',
         params: {},
         headers: {
           authorization: 'Digest username="router", realm="ACS", nonce="stale123", uri="/tr069", response="deadbeef"',
@@ -295,7 +301,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
       expect(next).toHaveBeenCalledTimes(1);
       expect(res.status).not.toHaveBeenCalledWith(401);
 
-      // Now test strict auth with fallback admin123
+      // Now test a password that many routers ship with
       process.env.CWMP_REQUIRE_AUTH = 'true';
       const md5 = (s: string) => crypto.createHash('md5').update(s).digest('hex');
       const ha1 = md5('admin:ACS:admin123');
@@ -305,7 +311,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
         method: 'POST',
         url: '/tr069',
         originalUrl: '/tr069',
-        ip: '103.55.66.77',
+        ip: '198.51.100.77',
         params: {},
         headers: {
           authorization: `Digest username="admin", realm="ACS", nonce="validnonce", uri="/tr069", response="${validResp}"`,
@@ -315,7 +321,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
       delete process.env.CWMP_REQUIRE_AUTH;
       const next2 = vi.fn();
       await cwmpDigestAuthMiddleware(strictReq, res, next2);
-      expect(strictReq.cwmpAuthenticated).toBe(true);
+      expect(strictReq.cwmpAuthenticated).not.toBe(true);
       expect(next2).toHaveBeenCalledTimes(1);
     } finally {
       if (prevEnv === undefined) delete process.env.CWMP_REQUIRE_AUTH;
@@ -326,7 +332,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
   it('6. Nokia G-2425G-A (ALCL) vendor detection, X_ALU_COM_KeyPassphrase extraction, and write-only blanking preservation', async () => {
     expect(CwmpVendorProfiles.detectVendor('ALCL', 'G-2425G-A', 'A47B2C', 'G-2425G-A')).toBe('NOKIA');
 
-    const testIp = '103.55.66.79';
+    const testIp = '198.51.100.79';
     const informXml = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
   <soapenv:Body>
@@ -390,11 +396,11 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
       <ParameterList>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID</Name><Value>Nokia_24G_Home</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Channel</Name><Value>6</Value></ParameterValueStruct>
-        <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.X_ALU_COM_KeyPassphrase</Name><Value>Nokia24Pass!</Value></ParameterValueStruct>
+        <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.X_ALU_COM_KeyPassphrase</Name><Value>${secret3}</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.SSID</Name><Value>Nokia_5G_Home</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.Channel</Name><Value>0</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.Standard</Name><Value>a,n,ac</Value></ParameterValueStruct>
-        <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.PreSharedKey.1.X_ALU_COM_KeyPassphrase</Name><Value>Nokia5GPass!</Value></ParameterValueStruct>
+        <ParameterValueStruct><Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.PreSharedKey.1.X_ALU_COM_KeyPassphrase</Name><Value>${secret4}</Value></ParameterValueStruct>
         <ParameterValueStruct><Name>InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username</Name><Value>nokia_cust@ftth.in</Value></ParameterValueStruct>
       </ParameterList>
     </cwmp:GetParameterValuesResponse>
@@ -404,9 +410,9 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
     await CwmpService.handleParameterValuesResponse(gpvResp, testIp, infRes.sessionId, undefined, 'acs_fix_tenant');
     let updatedNokia: any = await Device.findOne({ serialNumber: serialNokia });
     expect(updatedNokia.wifi24?.ssid).toBe('Nokia_24G_Home');
-    expect(updatedNokia.wifi24?.password).toBe('Nokia24Pass!');
+    expect(updatedNokia.wifi24?.password).toBe(secret3);
     expect(updatedNokia.wifi5g?.ssid).toBe('Nokia_5G_Home');
-    expect(updatedNokia.wifi5g?.password).toBe('Nokia5GPass!');
+    expect(updatedNokia.wifi5g?.password).toBe(secret4);
     expect(updatedNokia.supportedParametersConfirmed).toBe(true);
 
     const summonAfter = await DeviceCommand.findOne({ deviceId: updatedNokia._id, action: 'SUMMON_LIVE_POLL' });
@@ -429,12 +435,12 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
 
     await CwmpService.handleParameterValuesResponse(maskedGpvResp, testIp, infRes.sessionId, undefined, 'acs_fix_tenant');
     updatedNokia = await Device.findOne({ serialNumber: serialNokia });
-    expect(updatedNokia.wifi24?.password).toBe('Nokia24Pass!');
-    expect(updatedNokia.wifi5g?.password).toBe('Nokia5GPass!');
+    expect(updatedNokia.wifi24?.password).toBe(secret3);
+    expect(updatedNokia.wifi5g?.password).toBe(secret4);
   });
 
   it('6. Inform automatically merges rawParameters & sync timestamp, throttles 60s heavy GPV floods, and dispatches SET_PERIODIC_INFORM immediately', async () => {
-    const testIp = '103.55.66.77';
+    const testIp = '198.51.100.77';
     const rapidSerial = 'ALCL_NOKIA_RAPID60';
     await Device.deleteMany({ serialNumber: rapidSerial });
 
@@ -533,7 +539,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
   });
 
   it('7. Syrotech SY-GPON-2020-WADONT: runs full GPN after sparse Inform, converts 0.1uW optical RX/TX (63 => -22.01dBm, 15849 => +2dBm), syncs DeviceInfo, Dual-Band Wi-Fi, and Route WAN Config', async () => {
-    const testIp = '103.55.66.88';
+    const testIp = '198.51.100.88';
     const syroSerial = 'SYRO_GPON_2020_FULL';
     await Device.deleteMany({ serialNumber: syroSerial });
 
@@ -659,7 +665,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
   });
 
   it('8. Auto-pushes 300s PeriodicInform & tenant-scoped ConnectionRequest credentials on first synced ONT session (with 9003 fallback)', async () => {
-    const testIp = '103.55.66.90';
+    const testIp = '198.51.100.90';
     const autoSerial = 'AUTO_ONBOARD_300_01';
     const faultSerial = 'AUTO_ONBOARD_FAULT_02';
     await Device.deleteMany({ serialNumber: { $in: [autoSerial, faultSerial] } });
@@ -800,7 +806,7 @@ describe('ACS Core Fixes Verification — 5GHz Auto-Channel, Multi-Slot PPPoE, G
       method: 'POST',
       url: '/tr069/acs_fix_tenant',
       originalUrl: '/tr069/acs_fix_tenant',
-      ip: '103.55.66.91',
+      ip: '198.51.100.91',
       params: { tenantSlug: 'acs_fix_tenant' },
       headers: {
         authorization: `Digest username="acs_fix_tenant", realm="ACS", nonce="slug_nonce_1", uri="/tr069/acs_fix_tenant", response="${validResp}"`,

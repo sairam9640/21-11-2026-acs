@@ -9,6 +9,12 @@ import { Device } from '../src/models/Device.js';
 import { CustomerPlan } from '../src/models/CustomerPlan.js';
 import { CwmpVendorProfiles } from '../src/services/cwmpVendorProfiles.js';
 import { generateToken } from '../src/middleware/auth.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
+const secret3 = madeUp('Pw1');
+const secret4 = madeUp('Pw1');
 
 describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi & Speedtest', () => {
   let tenant: any;
@@ -63,10 +69,10 @@ describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi 
       rawParameters: {
         'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID': 'Home_24G_Test',
         'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Standard': 'b,g,n',
-        'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase': 'Secret24Pass!',
+        'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase': secret3,
         'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.SSID': 'Home_5G_Test',
         'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.Standard': 'a,n,ac',
-        'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.PreSharedKey.1.KeyPassphrase': 'Secret5GPass!',
+        'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.PreSharedKey.1.KeyPassphrase': secret4,
         'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.X_CT-COM_WANEponLinkConfig.VLANIDMark': '245',
         'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Name': '2_INTERNET_R_VID_245',
         'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.X_CT-COM_ServiceList': 'INTERNET',
@@ -142,7 +148,7 @@ describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi 
         wanConfig: {
           connectionType: 'PPPoE',
           pppoeUsername: 'pppoe_vlan245@isp',
-          pppoePassword: 'PppSecretPassword245!',
+          pppoePassword: secret1,
           vlanMode: 'TAG',
           vlanEnabled: true,
           vlanId: 245,
@@ -173,8 +179,8 @@ describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi 
     expect(wanProf.vlanId).toBe(245);
     expect(wanProf.vlanMode).toBe('TAG');
     expect(wanProf.vlanEnabled).toBe(true);
-    expect(c360Res.body.data.wanCredentials.pppoePassword).toBe('PppSecretPassword245!');
-    expect(c360Res.body.data.customer.wanConfig.pppoePassword).toBe('PppSecretPassword245!');
+    expect(c360Res.body.data.wanCredentials.pppoePassword).toBe(secret1);
+    expect(c360Res.body.data.customer.wanConfig.pppoePassword).toBe(secret1);
   });
 
   it('3. Customer login strictly rejects hardcoded 123456 OTP and allows ONLY real DB OTP', async () => {
@@ -227,7 +233,7 @@ describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi 
 
     const setPwdRes = await request(app)
       .post('/api/v1/auth/customer/set-password')
-      .send({ customerNumber: accountNumber, otp, newPassword: 'MySecretPassword99!' });
+      .send({ customerNumber: accountNumber, otp, newPassword: secret2 });
     expect(setPwdRes.status).toBe(200);
     expect(setPwdRes.body.success).toBe(true);
     expect(setPwdRes.body.token).toBeTruthy();
@@ -241,7 +247,7 @@ describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi 
     // Correct password logs in
     const okPwdRes = await request(app)
       .post('/api/v1/auth/customer/login')
-      .send({ customerNumber: accountNumber, password: 'MySecretPassword99!' });
+      .send({ customerNumber: accountNumber, password: secret2 });
     expect(okPwdRes.status).toBe(200);
     expect(okPwdRes.body.success).toBe(true);
     customerToken = okPwdRes.body.token;
@@ -254,15 +260,15 @@ describe('Customer Auth (Strict OTP & Password), Plan Sync, VLAN Tagging, Wi-Fi 
 
     expect(homeRes.status).toBe(200);
     expect(homeRes.body.wifi.ssid24).toBe('Home_24G_Test');
-    expect(homeRes.body.wifi.password24).toBe('Secret24Pass!');
+    expect(homeRes.body.wifi.password24).toBe(secret3);
     expect(homeRes.body.wifi.ssid5g).toBe('Home_5G_Test');
-    expect(homeRes.body.wifi.password5g).toBe('Secret5GPass!');
+    expect(homeRes.body.wifi.password5g).toBe(secret4);
     expect(Array.isArray(homeRes.body.wifi.ssids)).toBe(true);
     expect(homeRes.body.wifi.ssids.length).toBeGreaterThanOrEqual(2);
     expect(homeRes.body.wan.vlanId).toBe(245);
     expect(homeRes.body.wan.vlanMode).toBe('TAG');
     expect(homeRes.body.wan.vlanEnabled).toBe(true);
-    expect(homeRes.body.wan.pppoePassword).toBe('PppSecretPassword245!');
+    expect(homeRes.body.wan.pppoePassword).toBe(secret1);
   });
 
   it('7. Connected client extraction separates active online devices from previously connected offline history', () => {

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import http from 'http';
 import https from 'https';
-import { CwmpVendorProfiles } from '../services/cwmpVendorProfiles.js';
+import { CwmpVendorProfiles } from '../../src/services/cwmpVendorProfiles.js';
 
 export interface Genexis4410State {
   serialNumber: string;
@@ -82,7 +82,7 @@ export class Genexis4410Agent {
       wanPppoe: {
         username: 'gx4410_user@isp.in',
         password: Genexis4410Agent.lineKey,
-        ipAddress: '103.14.77.102',
+        ipAddress: '192.0.2.102',
         status: 'Connected',
         vlanId: 100,
         natEnabled: true,
@@ -484,14 +484,4 @@ ${paramEntries}
       log: sessionLogs,
     };
   }
-}
-
-// Standalone execution entrypoint
-if (process.argv[1]?.endsWith('genexis4410Agent.ts') || process.argv[1]?.endsWith('genexis4410Agent.js')) {
-  const agent = new Genexis4410Agent();
-  agent.runFullEndToEndSession().then((res) => {
-    console.log('\n=== GENEXIS PLATINUM GX 4410 AGENT TEST RESULTS ===');
-    console.log(JSON.stringify(res, null, 2));
-    process.exit(res.success ? 0 : 1);
-  });
 }

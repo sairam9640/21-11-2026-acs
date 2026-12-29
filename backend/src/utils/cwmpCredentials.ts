@@ -1,3 +1,4 @@
+import { serverSecret } from './serverSecret.js';
 import crypto from 'crypto';
 
 export interface TenantCwmpCredentials {
@@ -30,8 +31,7 @@ export function normalizeTenantSlug(tenantSlug?: string): string {
 }
 
 function deriveTenantSecret(purpose: string, cleanSlug: string): string {
-  if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') throw new Error('FATAL: JWT_SECRET must be set in production.');
-  const key = (process.env.JWT_SECRET || 'ai-isp-os-dev-only-secret-key-2026').trim();
+  const key = serverSecret();
   return crypto.createHmac('sha256', key).update(`${purpose}:${cleanSlug}`).digest('hex').slice(0, 16);
 }
 
@@ -57,8 +57,7 @@ export function resolveTenantCwmpCredentials(tenantSlug?: string, tenantCwmpPass
   const acsPassword =
     (tenantCwmpPassword && tenantCwmpPassword.trim()) ||
     envDefaultPass ||
-    (cleanSlug ? deriveTenantCwmpPassword(cleanSlug) : '') ||
-    'cpe_cwmp_pass_2026';
+    `cwmp_${deriveTenantSecret('tr069-acs', cleanSlug)}`;
   const connectionRequestUsername = process.env.CWMP_CONN_REQ_USER || (cleanSlug ? `cpe_${cleanSlug}` : 'cpe');
   const connectionRequestPassword = process.env.CWMP_CONN_REQ_PASS || `crq_${deriveTenantSecret('tr069-connreq', cleanSlug)}`;
   const envInterval = parseInt(process.env.CWMP_RECOMMENDED_INFORM_INTERVAL || '300', 10);

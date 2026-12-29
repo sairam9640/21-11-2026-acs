@@ -186,7 +186,7 @@ export class PlanNotificationService {
       await recordAuditLog({
         tenantId: tId,
         actorId: payload.actorId || 'system_event_engine',
-        actorEmail: payload.actorEmail || 'system@ai-ispos.com',
+        actorEmail: payload.actorEmail || 'system',
         actorRole: payload.actorRole || 'SYSTEM',
         action: `PLAN_NOTIFICATION_EMITTED_${payload.eventType}`,
         targetResource: 'CustomerPlanNotification',

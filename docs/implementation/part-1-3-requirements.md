@@ -17,7 +17,7 @@
 - **Integration:** Microservices, Telemetry Ingestion, Notifications
 - **Realtime:** Dispatches WebSocket broadcasts on `CommandCompleted` and `OpticalThresholdCrossed`
 - **Audit:** Records failed event ingestion to audit log
-- **Test:** [`backend/tests/eventBus.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/eventBus.test.ts)
+- **Test:** [`backend/tests/eventBus.test.ts`](/backend/tests/eventBus.test.ts)
 - **Acceptance Criteria:** Events must carry `correlation_id`, `tenant_id`, `actor_id`, and `timestamp`. Poison messages must be routed to DLQ without crashing the process.
 
 ---
@@ -32,7 +32,7 @@
 - **Integration:** LLM Provider / AI Gateway
 - **Realtime:** Notifies UI when tool execution requires human authorization
 - **Audit:** Records all tool calls, inputs, and post-action verified states
-- **Test:** [`backend/tests/aiToolSafety.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/aiToolSafety.test.ts)
+- **Test:** [`backend/tests/aiToolSafety.test.ts`](/backend/tests/aiToolSafety.test.ts)
 - **Acceptance Criteria:** Model cannot execute direct database writes; privileged actions require explicit approval before dispatch.
 
 ---
@@ -47,7 +47,7 @@
 - **Integration:** WhatsApp Cloud API, External SMS Gateways, Remote ACS RPC endpoints
 - **Realtime:** Realtime trip event sent when error threshold exceeded
 - **Audit:** Records circuit breaker state transitions (`CLOSED` $\to$ `OPEN` $\to$ `HALF_OPEN`)
-- **Test:** [`backend/tests/circuitBreaker.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/circuitBreaker.test.ts)
+- **Test:** [`backend/tests/circuitBreaker.test.ts`](/backend/tests/circuitBreaker.test.ts)
 - **Acceptance Criteria:** Fast-fails external requests after consecutive error threshold (5 failures) and self-heals after cooldown timeout (30s).
 
 ---
@@ -62,7 +62,7 @@
 - **Integration:** Prometheus, Grafana, OpenTelemetry
 - **Realtime:** Emits latency and queue stats
 - **Audit:** Masked logging (zero credential exposure)
-- **Test:** [`backend/tests/observabilityMetrics.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/observabilityMetrics.test.ts)
+- **Test:** [`backend/tests/observabilityMetrics.test.ts`](/backend/tests/observabilityMetrics.test.ts)
 - **Acceptance Criteria:** Emits structured latency, queue depth, command success rates, and active tenant device metrics.
 
 ---
@@ -77,5 +77,5 @@
 - **Integration:** TR-069 ACS Gateway & TR-369 USP Controller
 - **Realtime:** WebSocket status stream (`queued` $\to$ `sent` $\to$ `verifying` $\to$ `success`)
 - **Audit:** Records before/after state diffs with correlation IDs
-- **Test:** [`backend/tests/commandDurability.test.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/tests/commandDurability.test.ts)
+- **Test:** [`backend/tests/commandDurability.test.ts`](/backend/tests/commandDurability.test.ts)
 - **Acceptance Criteria:** Duplicate requests with same `idempotencyKey` return identical command status without re-enqueuing duplicate hardware RPCs.

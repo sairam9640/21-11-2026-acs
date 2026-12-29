@@ -1,3 +1,4 @@
+import { serverSecret } from './serverSecret.js';
 import crypto from 'crypto';
 
 /**
@@ -33,7 +34,7 @@ const keySources = (): string[] => {
   const sources = [process.env.DATA_ENCRYPTION_KEY, process.env.PAYMENT_SECRET_MASTER_KEY, process.env.JWT_SECRET]
     .map((value) => (value || '').trim())
     .filter(Boolean);
-  return sources.length ? sources : ['ai-isp-os-dev-only-secret-key-2026'];
+  return sources.length ? sources : [serverSecret()];
 };
 
 export const isSecretName = (name: string): boolean => SECRET_NAME.test(name);

@@ -27,6 +27,9 @@ import {
   buildLivenessInfo,
 } from '../src/utils/deviceLiveness.js';
 import { buildDynamicTr098WanParams } from '../src/services/tr098WanDiscoveryService.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('AI ACS OS Comprehensive Upgrade & TR-069 v1.3 Verification', () => {
   let tenant: any;
@@ -297,7 +300,7 @@ describe('AI ACS OS Comprehensive Upgrade & TR-069 v1.3 Verification', () => {
         connectionType: 'PPPoE',
         serviceType: 'INTERNET',
         pppoeUsername: 'cust_updated@isp',
-        pppoePassword: 'NewSecret123',
+        pppoePassword: secret1,
         vlanId: 105,
         vlanEnabled: true,
         mtu: 1480,

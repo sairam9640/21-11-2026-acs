@@ -264,7 +264,7 @@ export class CustomerPlanService {
     await recordAuditLog({
       tenantId: tId,
       actorId: params.actor?.id || 'operator',
-      actorEmail: params.actor?.email || 'operator@ai-ispos.com',
+      actorEmail: params.actor?.email || 'system',
       actorRole: params.actor?.role || 'OPERATOR',
       action: 'CUSTOMER_PLAN_ACTIVATED',
       targetResource: 'CustomerPlan',
@@ -418,7 +418,7 @@ export class CustomerPlanService {
     await recordAuditLog({
       tenantId: tId,
       actorId: params.actor?.id || 'operator',
-      actorEmail: params.actor?.email || 'operator@ai-ispos.com',
+      actorEmail: params.actor?.email || 'system',
       actorRole: params.actor?.role || 'OPERATOR',
       action: 'CUSTOMER_PLAN_RENEWED',
       targetResource: 'CustomerPlan',
@@ -472,7 +472,7 @@ export class CustomerPlanService {
     await recordAuditLog({
       tenantId: tId,
       actorId: params.actor?.id || 'operator',
-      actorEmail: params.actor?.email || 'operator@ai-ispos.com',
+      actorEmail: params.actor?.email || 'system',
       actorRole: params.actor?.role || 'OPERATOR',
       action: `CUSTOMER_PLAN_NOTIFICATION_RETRIGGERED_${params.eventType}`,
       targetResource: 'CustomerPlanNotification',

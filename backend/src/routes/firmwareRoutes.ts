@@ -1,3 +1,4 @@
+import { serverSecret } from '../utils/serverSecret.js';
 import { approvalGate } from '../middleware/approvalGate.js';
 import { Router, Request, Response } from 'express';
 import { authenticateToken } from '../middleware/auth.js';
@@ -39,11 +40,8 @@ firmwareRouter.get('/firmware/download/:firmwareId', async (req: Request, res: R
       }
 
       try {
-        const jwtSecret =
-          process.env.JWT_SECRET ||
-          (process.env.NODE_ENV === 'production' ? '' : 'ai-isp-os-dev-only-secret-key-2026');
         const jwtMod = await import('jsonwebtoken');
-        const decoded: any = jwtMod.default.verify(bearerToken, jwtSecret);
+        const decoded: any = jwtMod.default.verify(bearerToken, serverSecret());
         if (
           decoded.role !== 'super_admin' &&
           (!decoded.tenantId || decoded.tenantId !== firmware.tenantId.toString())

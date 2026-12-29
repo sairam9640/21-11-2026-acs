@@ -177,12 +177,13 @@ const CustomerSchema = new Schema<ICustomer>(
       oltId: { type: Schema.Types.ObjectId, ref: 'OLT' },
     },
     servicePlan: {
-      planId: { type: String, default: 'plan_100m' },
-      name: { type: String, default: 'SuperFast 100 Mbps Unlimited' },
-      price: { type: Number, default: 699 },
-      downloadSpeedMbps: { type: Number, default: 100 },
-      uploadSpeedMbps: { type: Number, default: 100 },
-      monthlyFee: { type: Number, default: 699 },
+      // Empty until a plan is chosen, so nobody is shown or billed for a plan they never took
+      planId: { type: String, default: '' },
+      name: { type: String, default: '' },
+      price: { type: Number, default: 0 },
+      downloadSpeedMbps: { type: Number, default: 0 },
+      uploadSpeedMbps: { type: Number, default: 0 },
+      monthlyFee: { type: Number, default: 0 },
       dataLimitGb: { type: Number, default: 0 },
       currentCycleUsageGb: { type: Number, default: 0 },
       billingStatus: {

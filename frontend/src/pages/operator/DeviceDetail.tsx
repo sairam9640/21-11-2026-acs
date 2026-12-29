@@ -2031,7 +2031,7 @@ export const DeviceDetail: React.FC = () => {
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                           : 'bg-slate-100 text-slate-500 border border-slate-200'
                       }`}>
-                        {workspace.wifi?.band24?.status || 'Active'}
+                        {workspace.wifi?.band24?.status || 'Not reported'}
                       </span>
                     </div>
 
@@ -2234,7 +2234,7 @@ export const DeviceDetail: React.FC = () => {
                                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                       : 'bg-slate-100 text-slate-500 border border-slate-200'
                                   }`}>
-                                    {iface.status || 'Active'}
+                                    {iface.status || 'Not reported'}
                                   </span>
                                 </td>
                                 <td className="py-3 px-3 text-right">
@@ -2937,7 +2937,7 @@ export const DeviceDetail: React.FC = () => {
                                     <div className="font-semibold text-slate-800">{client.name || client.hostname || 'Previous Host'}</div>
                                     <div className="text-2xs text-slate-400 font-mono">{client.hostname || 'offline-client'}</div>
                                   </td>
-                                  <td className="py-3 px-3">{client.ip || client.ipAddress || 'DHCP Expired'}</td>
+                                  <td className="py-3 px-3">{client.ip || client.ipAddress || '—'}</td>
                                   <td className="py-3 px-3 font-semibold">{client.mac}</td>
                                   <td className="py-3 px-3 font-sans">
                                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
@@ -3411,7 +3411,7 @@ export const DeviceDetail: React.FC = () => {
                               </td>
                               <td className="p-3">
                                 <Badge variant={param.status === 'LIVE' ? 'success' : 'neutral'}>
-                                  {param.status || 'SUPPORTED'}
+                                  {param.status || 'Not reported'}
                                 </Badge>
                               </td>
                             </tr>
@@ -3586,8 +3586,8 @@ export const DeviceDetail: React.FC = () => {
                             </td>
                             <td className="p-3 text-slate-400 font-mono text-xs">{log.correlationId || '—'}</td>
                             <td className="p-3">
-                              <Badge variant={log.result === 'FAILED' || log.result === 'ERROR' ? 'danger' : 'success'}>
-                                {log.result || 'SUCCESS'}
+                              <Badge variant={log.result === 'FAILED' || log.result === 'ERROR' ? 'danger' : log.result ? 'success' : 'neutral'}>
+                                {log.result || 'Not recorded'}
                               </Badge>
                             </td>
                           </tr>

@@ -25,7 +25,7 @@ const day = (d?: Date | string | null) =>
 
 /** Written by the database when a new ISP is made; they belong to nobody and must not be printed on a bill */
 const PLACEHOLDERS = ['+91 1800 123 4567', 'support@example.com', 'AI ISP Operator'];
-const real = (value?: string) => (value && !PLACEHOLDERS.includes(value.trim()) ? value.trim() : '');
+export const real = (value?: string) => (value && !PLACEHOLDERS.includes(value.trim()) ? value.trim() : '');
 
 const STATE_OF_GSTIN: Record<string, string> = {
   '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan',

@@ -11,6 +11,9 @@ import { NotificationLog } from '../src/models/NotificationLog.js';
 import { WarehouseStockItem } from '../src/models/WarehouseStockItem.js';
 import { PaymentTransaction } from '../src/models/PaymentTransaction.js';
 import { CustomerService } from '../src/services/customerService.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('AI ACS OS — Customer Operations Workspace Tests', () => {
   let testTenant: any;
@@ -93,7 +96,7 @@ describe('AI ACS OS — Customer Operations Workspace Tests', () => {
       wanConfig: {
         connectionType: 'PPPoE',
         pppoeUsername: 'srinivas@wsnet',
-        pppoePassword: 'securePassword2026',
+        pppoePassword: secret1,
         vlanId: 100,
         dnsPrimary: '8.8.8.8',
         dnsSecondary: '1.1.1.1',

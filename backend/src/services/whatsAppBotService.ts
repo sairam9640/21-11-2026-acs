@@ -1,3 +1,4 @@
+import { real } from './invoiceService.js';
 import { Types } from 'mongoose';
 import { Customer } from '../models/Customer.js';
 import { Device, IConnectedClient } from '../models/Device.js';
@@ -52,7 +53,7 @@ export class WhatsAppBotService {
     if (!tenant) throw new Error('Tenant not found');
 
     const tenantName = tenant.displayName || tenant.name || 'Broadband ISP';
-    const supportPhone = tenant.branding?.supportPhone || tenant.owner?.phone || 'Customer Care';
+    const supportPhone = real(tenant.branding?.supportPhone) || tenant.owner?.phone || 'Customer Care';
 
     // 1. Look up existing Customer by phone
     const customer = await Customer.findOne({

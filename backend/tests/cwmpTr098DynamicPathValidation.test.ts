@@ -12,6 +12,9 @@ import {
   buildDynamicTr098WanParams,
 } from '../src/services/tr098WanDiscoveryService.js';
 import { CwmpService } from '../src/services/cwmpService.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
 
 describe('TR-098 Dynamic WAN Path Validation & Fault 9005 Remediation Suite', () => {
   let tenant: any;
@@ -106,14 +109,14 @@ describe('TR-098 Dynamic WAN Path Validation & Fault 9005 Remediation Suite', ()
     const rawParams = {
       'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Name': '1_TR069_R_VID_100',
       'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Enable': true,
-      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Username': 'vaishnavi_vpn@tpartmgmt.in',
+      'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Username': 'line_vpn@isp.example',
       'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Password': 'password',
       'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.ConnectionType': 'IP_Routed',
       'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.X_CT-COM_WANEponLinkConfig.VLANIDMark': 488,
     };
 
     const result = await buildDynamicTr098WanParams(
-      { connectionType: 'PPPoE', username: 'vaishnavi_vpn@tpartmgmt.in', password: 'password', vlanId: 488 },
+      { connectionType: 'PPPoE', username: 'line_vpn@isp.example', password: 'password', vlanId: 488 },
       { modelName: 'Platinum-4410' },
       rawParams
     );
@@ -326,7 +329,7 @@ describe('TR-098 Dynamic WAN Path Validation & Fault 9005 Remediation Suite', ()
     const tr181Profile = {
       connectionType: 'PPPoE',
       username: 'tr181_user@isp.in',
-      password: 'tr181password',
+      password: secret1,
       vlanId: 488,
       enableWan: true,
     };

@@ -579,7 +579,7 @@ export const SuperAdminSettings: React.FC = () => {
 
                 <div className="space-y-3 text-xs text-slate-700 leading-relaxed">
                   <p>
-                    <strong>1. 100% Deterministic:</strong> Mappings are resolved only from the explicit URL Slug (e.g. <code>/tr069/vgigafiber</code>) or Subdomain (e.g. <code>vgigafiber.isp.local</code>).
+                    <strong>1. 100% Deterministic:</strong> Mappings are resolved only from the explicit URL Slug (e.g. <code>/tr069/betafiber</code>) or Subdomain (e.g. <code>betafiber.isp.local</code>).
                   </p>
                   <p>
                     <strong>2. Zero Customer-Data Heuristics:</strong> Customer PPPoE logins, Wi-Fi SSIDs, or passwords are never used to determine operator ownership.

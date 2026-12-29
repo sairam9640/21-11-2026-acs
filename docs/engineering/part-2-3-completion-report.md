@@ -13,10 +13,10 @@
 1. **Normalized Device Model & Capability Profile Engine** (Sections 3–4):
    - Formalized capability profiles for Huawei, ZTE, Nokia, and Netlink mapping normalized operations to vendor parameter paths.
 2. **Structured Diagnostics Framework** (Sections 13, 31, 32):
-   - Implemented in [`diagnosticsService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/diagnosticsService.ts).
+   - Implemented in [`diagnosticsService.ts`](/backend/src/services/diagnosticsService.ts).
    - Asynchronous diagnostic execution for `PING`, `TRACEROUTE`, `DNS_LOOKUP`, `SPEEDTEST`, `OPTICAL_READ`, and `WIFI_SURVEY`.
 3. **Multi-Factor Network Health Scoring Engine** (Section 23):
-   - Implemented in [`networkHealthService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/networkHealthService.ts).
+   - Implemented in [`networkHealthService.ts`](/backend/src/services/networkHealthService.ts).
    - Computes weighted composite score (0–100) and letter grades ('A' through 'F') combining optical RX power, uptime, connectivity status, and thermal/CPU telemetry.
 4. **2-Phase Post-Write Verification & Optical Debouncing** (Sections 12, 16, 18):
    - Evaluates parameter readback before marking mutations `VERIFIED`. Suppresses optical power alert flapping with hysteresis cooldowns.

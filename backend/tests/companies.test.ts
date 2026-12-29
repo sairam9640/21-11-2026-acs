@@ -10,6 +10,10 @@ import { Tenant } from '../src/models/Tenant.js';
 import { User } from '../src/models/User.js';
 import { generateToken } from '../src/middleware/auth.js';
 import { planProblem } from '../src/services/tenantLifecycle.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
 
 const uri = process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27118/acs_test_5';
 const stamp = Date.now();
@@ -19,14 +23,14 @@ describe('Companies above operators', () => {
   let root = '';
   let a: any, b: any, tokenA = '', tokenB = '', opA: any, opB: any, custB: any;
   const as = (token: string) => ({ Authorization: `Bearer ${token}` });
-  const login = async (email: string) => (await request(app).post('/api/v1/auth/superadmin/verify-otp').send({ email, otp: 'Company-pass-1' })).body;
+  const login = async (email: string) => (await request(app).post('/api/v1/auth/superadmin/verify-otp').send({ email, otp: secret2 })).body;
 
   beforeAll(async () => {
     if (mongoose.connection.readyState !== 1) await mongoose.connect(uri);
     const sa = await User.create({ email: `root${stamp}@co.test`, phone: phone(), fullName: 'Root', role: 'super_admin', status: 'active', passwordHash: await bcrypt.hash('x', 4) });
     root = generateToken({ userId: String(sa._id), email: sa.email, role: 'super_admin', permissions: [] });
     const make = async (name: string) =>
-      (await request(app).post('/api/v1/superadmin/companies').set(as(root)).send({ name: `${name} ${stamp}`, limits: { operators: 2, customers: 3 }, admin: { fullName: name, email: `${name}${stamp}@co.test`, phone: phone(), password: 'Company-pass-1' } })).body.company;
+      (await request(app).post('/api/v1/superadmin/companies').set(as(root)).send({ name: `${name} ${stamp}`, limits: { operators: 2, customers: 3 }, admin: { fullName: name, email: `${name}${stamp}@co.test`, phone: phone(), password: secret2 } })).body.company;
     a = await make('ant');
     b = await make('bee');
     tokenA = (await login(`ant${stamp}@co.test`)).token;
@@ -41,7 +45,7 @@ describe('Companies above operators', () => {
   });
 
   const operator = (token: string, slug: string) =>
-    request(app).post('/api/v1/company/operators').set(as(token)).send({ name: slug, slug: `${slug}${stamp}`, owner: { name: 'O', email: `${slug}${stamp}@co.test`, phone: phone() }, ownerPassword: 'Operator-pass-1', sharePercent: 10, companyId: String(b._id) });
+    request(app).post('/api/v1/company/operators').set(as(token)).send({ name: slug, slug: `${slug}${stamp}`, owner: { name: 'O', email: `${slug}${stamp}@co.test`, phone: phone() }, ownerPassword: secret1, sharePercent: 10, companyId: String(b._id) });
 
   it('lets a company make its own operators, up to its limit, and never for another company', async () => {
     const one = await operator(tokenA, 'opa');

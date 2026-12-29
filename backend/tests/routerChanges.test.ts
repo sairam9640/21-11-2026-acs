@@ -14,6 +14,10 @@ import { parsePing } from '../src/services/serverCheck.js';
 import { FakeRouter, tr098 } from './helpers/fakeRouter.js';
 import { madeUp } from './helpers/madeUp.js';
 
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
+const secret3 = madeUp('Pw1');
+
 // The & must reach the router unchanged
 const newLogin = madeUp('a&b');
 const typedLogin = madeUp();
@@ -146,25 +150,25 @@ describe('Changes and tests on a simulated router', () => {
   it('a Wi-Fi change does not cancel a waiting PPPoE change; both reach the router', async () => {
     const wan = await internet();
     await call('put', `/devices/${device._id}/wan/profiles/${wan._id}`).send({ pppoeUsername: 'new@isp' });
-    const res = await call('put', `/devices/${device._id}/configuration`).send({ wifi24: { ssid: 'Naidu Home', password: 'wifi-pass-9' } });
+    const res = await call('put', `/devices/${device._id}/configuration`).send({ wifi24: { ssid: 'Naidu Home', password: secret3 } });
     expect(res.body.success).toBe(true);
     for (let i = 0; i < 4; i++) await router.connect();
     expect(router.values[`${PPP}Username`]).toBe('new@isp');
     expect(router.values[`${WLAN}SSID`]).toBe('Naidu Home');
-    expect(router.values[`${WLAN}PreSharedKey.1.KeyPassphrase`]).toBe('wifi-pass-9');
+    expect(router.values[`${WLAN}PreSharedKey.1.KeyPassphrase`]).toBe(secret3);
     await reload();
-    expect(device.wifi24).toMatchObject({ ssid: 'Naidu Home', password: 'wifi-pass-9' });
+    expect(device.wifi24).toMatchObject({ ssid: 'Naidu Home', password: secret3 });
   });
 
   it('puts the old Wi-Fi password back on screen when the router refuses the new one', async () => {
-    await call('put', `/devices/${device._id}/configuration`).send({ wifi24: { password: 'first-pass-1' } });
+    await call('put', `/devices/${device._id}/configuration`).send({ wifi24: { password: secret2 } });
     for (let i = 0; i < 2; i++) await router.connect();
     router.readOnly.add(`${WLAN}PreSharedKey.1.KeyPassphrase`);
-    await call('put', `/devices/${device._id}/configuration`).send({ wifi24: { password: 'second-pass-2' } });
+    await call('put', `/devices/${device._id}/configuration`).send({ wifi24: { password: secret1 } });
     for (let i = 0; i < 2; i++) await router.connect();
     await reload();
     expect((await latest('SET_WIFI_CONFIG'))!.status).toBe('failed');
-    expect(device.wifi24.password).toBe('first-pass-1');
+    expect(device.wifi24.password).toBe(secret2);
   });
 
   it('a new PPPoE login typed on the customer page reaches the router', async () => {

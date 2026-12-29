@@ -246,10 +246,13 @@ authRouter.post('/superadmin/request-otp', async (req: AuthenticatedRequest, res
 
     // 2. Send dynamic OTP via WhatsApp Web Multi-Device
     let waSuccess = false;
-    const dispatchPhone = user.phone || process.env.SUPERADMIN_PHONE || '+919999999999';
+    const dispatchPhone = user.phone || process.env.SUPERADMIN_PHONE || '';
     try {
-      const waResult = await WhatsAppService.sendOtpMessage(dispatchPhone, dynamicOtp, user.fullName, user.role === 'company_admin' ? 'Company admin' : 'Super admin');
-      waSuccess = waResult.success;
+      // Without a saved number the code goes by email only, never to a made-up number.
+      if (dispatchPhone) {
+        const waResult = await WhatsAppService.sendOtpMessage(dispatchPhone, dynamicOtp, user.fullName, user.role === 'company_admin' ? 'Company admin' : 'Super admin');
+        waSuccess = waResult.success;
+      }
     } catch (err: any) {
       console.warn('[SuperAdmin Auth] WhatsApp OTP dispatch warning:', err.message);
     }
@@ -444,7 +447,7 @@ async function dispatchOperatorOtp(inputVal: string, slug?: string) {
           opUser = await User.create({
             tenantId: t._id,
             email: t.owner?.email || `admin@${t.slug}.local`,
-            phone: t.owner?.phone || (last10Digits ? `+91${last10Digits}` : '+919999999999'),
+            phone: t.owner?.phone || (last10Digits ? `+91${last10Digits}` : ''),
             fullName: t.owner?.name || t.displayName || 'Operator Admin',
             role: 'operator_admin',
             permissions: ['CUSTOMER_ALL', 'DEVICE_ALL', 'GIS_ALL', 'AI_ALL', 'TECH_ALL'],
@@ -564,18 +567,20 @@ async function dispatchOperatorOtp(inputVal: string, slug?: string) {
     }
   );
 
-  const dispatchPhone = operatorUser.phone || (last10Digits ? `+91${last10Digits}` : '+919999999999');
+  const dispatchPhone = operatorUser.phone || (last10Digits ? `+91${last10Digits}` : '');
   let waDelivered = false;
   let waMessageId: string | undefined;
   try {
-    const waResult = await WhatsAppService.sendOtpMessage(
-      dispatchPhone,
-      dynamicOtp,
-      operatorUser.fullName,
-      targetTenant?.displayName || 'Primary ISP'
-    );
-    waDelivered = waResult.success;
-    waMessageId = waResult.messageId;
+    if (dispatchPhone) {
+      const waResult = await WhatsAppService.sendOtpMessage(
+        dispatchPhone,
+        dynamicOtp,
+        operatorUser.fullName,
+        targetTenant?.displayName || 'Primary ISP'
+      );
+      waDelivered = waResult.success;
+      waMessageId = waResult.messageId;
+    }
   } catch (waErr: any) {
     console.warn('[Operator Auth] WhatsApp dispatch warning:', waErr.message);
   }
@@ -595,7 +600,7 @@ async function dispatchOperatorOtp(inputVal: string, slug?: string) {
     statusCode: 200,
     payload: {
       success: true,
-      message: `OTP sent successfully to ${maskedPhone}${operatorUser.email ? ' and ' + operatorUser.email : ''}`,
+      message: `OTP sent successfully to ${[maskedPhone, operatorUser.email].filter(Boolean).join(' and ')}`,
       destinationMasked: maskedPhone,
       emailDelivered,
       whatsappDelivered: waDelivered,
@@ -1316,7 +1321,6 @@ authRouter.post('/customer/request-otp', async (req: AuthenticatedRequest, res: 
       destinationMasked: maskedPhone,
       whatsappDelivered,
       emailDelivered,
-      demoOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });

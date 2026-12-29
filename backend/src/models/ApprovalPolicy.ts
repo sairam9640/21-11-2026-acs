@@ -99,7 +99,7 @@ const ApprovalRequestSchema = new Schema<IApprovalRequest>(
     requestedBy: {
       userId: { type: Schema.Types.Mixed },
       fullName: { type: String, default: function(this: any) { return this.name || 'Operator'; } },
-      email: { type: String, default: 'operator@ai-ispos.com' },
+      email: { type: String, default: 'system' },
       role: { type: String, default: 'noc_operator' },
     },
     reason: { type: String, default: 'Operational maintenance request' },

@@ -24,7 +24,7 @@ describe('AI ISP OS — Gmail SMTP Email OTP & WhatsApp Operator Auth Tests', ()
       name: 'Apex Fiber Tests',
       displayName: 'Apex Fiber',
       slug: 'apex-auth-test',
-      subdomain: 'apex-auth-test.ciniplay.in',
+      subdomain: 'apex-auth-test.example.net',
       operatorKey: 'opk_apex_test',
       status: 'active',
       owner: { name: 'Vikram NOC', email: 'admin@apex-test.in', phone: '+919845000001' },

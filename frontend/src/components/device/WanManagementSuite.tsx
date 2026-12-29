@@ -842,10 +842,10 @@ export const WanManagementSuite: React.FC<WanManagementSuiteProps> = ({
           <div className="min-w-0">
             <span className="text-xs font-semibold text-slate-500 block">Primary WAN IP</span>
             <p className="text-sm font-mono font-semibold text-slate-900 truncate mt-1 tabular-nums">
-              {activeForm?.ipAddress || primaryWan?.ipAddress || 'Pending DHCP/PPP'}
+              {activeForm?.ipAddress || primaryWan?.ipAddress || 'Not reported'}
             </p>
             <span className="text-xs text-slate-500">
-              {activeForm?.status || primaryWan?.status || 'Connecting'}
+              {activeForm?.status || primaryWan?.status || 'Not reported'}
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 shrink-0">

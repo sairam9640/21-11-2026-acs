@@ -26,8 +26,8 @@ export interface ITenant extends Document {
   _id: Types.ObjectId;
   name: string;
   displayName: string;
-  slug: string; // e.g. 'rudra', 'speednet'
-  subdomain: string; // e.g. 'rudra.ai-ispos.com'
+  slug: string; // e.g. 'alpha', 'speednet'
+  subdomain: string; // e.g. 'alpha.ai-ispos.com'
   customDomain?: string;
   /** A page was already opened on its own web address */
   domainReady?: boolean;
@@ -153,8 +153,8 @@ const TenantSchema = new Schema<ITenant>(
       primaryColor: { type: String, default: '#2563eb' },
       secondaryColor: { type: String, default: '#0f172a' },
       companyName: { type: String, default: 'AI ISP Operator' },
-      supportPhone: { type: String, default: '+91 1800 123 4567' },
-      supportEmail: { type: String, default: 'support@example.com' },
+      supportPhone: { type: String, default: '' },
+      supportEmail: { type: String, default: '' },
       portalTitle: { type: String, default: 'ISP Operations Portal' },
     },
     plan: {

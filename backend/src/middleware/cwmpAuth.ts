@@ -235,13 +235,10 @@ export async function cwmpDigestAuthMiddleware(
     return md5(`${ha1}:${digest.nonce}:${ha2}`);
   };
 
-  // In automated test environments only, allow test fallback credentials
-  const testFallbacks = process.env.NODE_ENV === 'test' ? ['admin123'] : [];
   const candidatePasswords = Array.from(
     new Set([
       ...configuredSecrets,
       expectedPassword,
-      ...testFallbacks,
     ].filter(Boolean))
   );
 

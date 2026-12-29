@@ -4,6 +4,12 @@ import { Device } from '../src/models/Device.js';
 import { Tenant } from '../src/models/Tenant.js';
 import { CwmpService } from '../src/services/cwmpService.js';
 import { CwmpVendorProfiles } from '../src/services/cwmpVendorProfiles.js';
+import { madeUp } from './helpers/madeUp.js';
+
+const secret1 = madeUp('Pw1');
+const secret2 = madeUp('Pw1');
+const secret3 = madeUp('Pw1');
+const secret4 = madeUp('Pw1');
 
 describe('AI ISP OS — Section 29 Production Data Isolation & Wi-Fi Hardening Tests', () => {
   let tenantA: any;
@@ -218,7 +224,7 @@ describe('AI ISP OS — Section 29 Production Data Isolation & Wi-Fi Hardening T
         </ParameterValueStruct>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase</Name>
-          <Value xsi:type="xsd:string">PASS24_SECRET</Value>
+          <Value xsi:type="xsd:string">${secret3}</Value>
         </ParameterValueStruct>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Channel</Name>
@@ -230,7 +236,7 @@ describe('AI ISP OS — Section 29 Production Data Isolation & Wi-Fi Hardening T
         </ParameterValueStruct>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.PreSharedKey.1.KeyPassphrase</Name>
-          <Value xsi:type="xsd:string">PASS5G_SECRET</Value>
+          <Value xsi:type="xsd:string">${secret4}</Value>
         </ParameterValueStruct>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.Channel</Name>
@@ -274,11 +280,11 @@ describe('AI ISP OS — Section 29 Production Data Isolation & Wi-Fi Hardening T
     const dev = await Device.findOne({ serialNumber: 'HWTC-DUALBAND-01' });
     expect(dev).not.toBeNull();
     expect(dev?.wifi24?.ssid).toBe('MY_HOME_24G');
-    expect(dev?.wifi24?.password).toBe('PASS24_SECRET');
+    expect(dev?.wifi24?.password).toBe(secret3);
     expect(dev?.wifi24?.channel).toBe(6);
 
     expect(dev?.wifi5g?.ssid).toBe('MY_HOME_5G');
-    expect(dev?.wifi5g?.password).toBe('PASS5G_SECRET');
+    expect(dev?.wifi5g?.password).toBe(secret4);
     expect(dev?.wifi5g?.channel).toBe(44);
 
     expect(dev?.wanProfiles?.[0]?.pppoeUsername).toBe('dualband_user@isp.net');
@@ -354,7 +360,7 @@ describe('AI ISP OS — Section 29 Production Data Isolation & Wi-Fi Hardening T
         </ParameterValueStruct>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase</Name>
-          <Value xsi:type="xsd:string">GNXS_SECRET_24</Value>
+          <Value xsi:type="xsd:string">${secret1}</Value>
         </ParameterValueStruct>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Channel</Name>
@@ -366,7 +372,7 @@ describe('AI ISP OS — Section 29 Production Data Isolation & Wi-Fi Hardening T
         </ParameterValueStruct>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.PreSharedKey.1.KeyPassphrase</Name>
-          <Value xsi:type="xsd:string">GNXS_SECRET_5G</Value>
+          <Value xsi:type="xsd:string">${secret2}</Value>
         </ParameterValueStruct>
         <ParameterValueStruct>
           <Name>InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.Channel</Name>
@@ -410,11 +416,11 @@ describe('AI ISP OS — Section 29 Production Data Isolation & Wi-Fi Hardening T
     const gnxsDev = await Device.findOne({ serialNumber: 'GNXS-TEST-0099' });
     expect(gnxsDev).not.toBeNull();
     expect(gnxsDev?.wifi24?.ssid).toBe('GENEXIS_HOME_2.4G');
-    expect(gnxsDev?.wifi24?.password).toBe('GNXS_SECRET_24');
+    expect(gnxsDev?.wifi24?.password).toBe(secret1);
     expect(gnxsDev?.wifi24?.channel).toBe(1);
 
     expect(gnxsDev?.wifi5g?.ssid).toBe('GENEXIS_HOME_5G');
-    expect(gnxsDev?.wifi5g?.password).toBe('GNXS_SECRET_5G');
+    expect(gnxsDev?.wifi5g?.password).toBe(secret2);
     expect(gnxsDev?.wifi5g?.channel).toBe(48);
 
     expect(gnxsDev?.wanProfiles?.[0]?.pppoeUsername).toBe('gnxs_user@ftth.in');

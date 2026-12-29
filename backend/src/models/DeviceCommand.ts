@@ -197,7 +197,7 @@ const DeviceCommandSchema = new Schema<IDeviceCommand>(
     requestedBy: {
       userId: { type: Schema.Types.Mixed, default: () => new Types.ObjectId() },
       role: { type: String, default: 'operator_admin' },
-      email: { type: String, default: 'operator@ai-ispos.com' },
+      email: { type: String, default: 'system' },
     },
     queuedAt: { type: Date, default: Date.now },
     sentAt: { type: Date },

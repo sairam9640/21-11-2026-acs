@@ -11,7 +11,7 @@
 ## 1. Requirements Implemented
 
 1. **Structured Troubleshooting Engine & Output Contract** (Sections 6–7):
-   - Implemented in [`aiTroubleshootingService.ts`](file:///C:/Users/meese/.gemini/antigravity/scratch/ai-isp-os/backend/src/services/aiTroubleshootingService.ts).
+   - Implemented in [`aiTroubleshootingService.ts`](/backend/src/services/aiTroubleshootingService.ts).
    - Assembles multi-domain evidence (Customer 360, Device, Telemetry, Fiber GIS, Incidents) and emits canonical diagnosis JSON with `observations`, `hypotheses`, `confidence`, `recommended_actions`, `required_approval`, `tool_plan`, and `verification_plan`.
 2. **AI Tool Registry & Risk-Tiered Approval Gates** (Sections 8, 9, 10, 14, 15):
    - Enforces role permissions, input validation, and human approval interception before executing high-risk commands (e.g. reboot, WAN modification).

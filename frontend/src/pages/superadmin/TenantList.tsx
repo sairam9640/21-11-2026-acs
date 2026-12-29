@@ -604,14 +604,14 @@ export const TenantList: React.FC = () => {
               <Input
                 label="Legal Entity / Company Name"
                 required
-                placeholder="e.g. Rudra Telecom & Broadband Pvt Ltd"
+                placeholder="e.g. Alpha Telecom & Broadband Pvt Ltd"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
               />
               <Input
                 label="Network Brand / Display Name"
                 required
-                placeholder="e.g. Rudra Fiber"
+                placeholder="e.g. Alpha Fiber"
                 value={formData.displayName}
                 onChange={(e) => setFormData({ ...formData, displayName: e.target.value })}
               />
@@ -619,9 +619,9 @@ export const TenantList: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
-                label="Subdomain Slug (e.g. 'rudra')"
+                label="Subdomain Slug (e.g. 'alpha')"
                 required
-                placeholder="rudra"
+                placeholder="alpha"
                 value={formData.slug}
                 onChange={(e) =>
                   setFormData({
@@ -674,7 +674,7 @@ export const TenantList: React.FC = () => {
               <Input
                 label="Admin Full Name"
                 required
-                placeholder="Rudra Sharma"
+                placeholder="Alpha Sharma"
                 value={formData.ownerName}
                 onChange={(e) => setFormData({ ...formData, ownerName: e.target.value })}
               />
@@ -690,7 +690,7 @@ export const TenantList: React.FC = () => {
                 label="Admin Email"
                 type="email"
                 required
-                placeholder="admin@rudrafiber.in"
+                placeholder="admin@alphafiber.in"
                 value={formData.ownerEmail}
                 onChange={(e) => setFormData({ ...formData, ownerEmail: e.target.value })}
               />

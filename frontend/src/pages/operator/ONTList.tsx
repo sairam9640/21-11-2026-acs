@@ -361,10 +361,10 @@ export const ONTList: React.FC = () => {
     city: '',
     pincode: '',
     planId: '',
-    planName: 'Fiber Express 100 Mbps Unlimited',
-    downloadSpeedMbps: 100,
-    uploadSpeedMbps: 100,
-    monthlyFee: 699,
+    planName: '',
+    downloadSpeedMbps: 0,
+    uploadSpeedMbps: 0,
+    monthlyFee: 0,
     startDate: new Date().toISOString().split('T')[0],
     endDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
     pppoeUsername: '',
@@ -418,10 +418,10 @@ export const ONTList: React.FC = () => {
       city: '',
       pincode: '',
       planId: firstPlan?._id || '',
-      planName: firstPlan?.name || 'Fiber Express 100 Mbps Unlimited',
-      downloadSpeedMbps: firstPlan?.downloadSpeedMbps || 100,
-      uploadSpeedMbps: firstPlan?.uploadSpeedMbps || 100,
-      monthlyFee: firstPlan?.price ?? 699,
+      planName: firstPlan?.name || '',
+      downloadSpeedMbps: firstPlan?.downloadSpeedMbps || 0,
+      uploadSpeedMbps: firstPlan?.uploadSpeedMbps || firstPlan?.downloadSpeedMbps || 0,
+      monthlyFee: firstPlan?.price ?? 0,
       startDate: new Date().toISOString().split('T')[0],
       endDate: new Date(Date.now() + cycleDays * 86400000).toISOString().split('T')[0],
       pppoeUsername: resolvedUser,
@@ -1160,7 +1160,7 @@ export const ONTList: React.FC = () => {
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
                       <span className="text-2xs text-slate-500 block font-semibold">WAN Connection:</span>
                       <Badge variant={inspectData.wan?.connectionStatus === 'Connected' ? 'success' : 'warning'} dot className="mt-1">
-                        {inspectData.wan?.connectionStatus || 'Connecting'}
+                        {inspectData.wan?.connectionStatus || 'Not reported'}
                       </Badge>
                     </div>
                   </div>
@@ -1497,9 +1497,9 @@ export const ONTList: React.FC = () => {
                         ...subscriberForm,
                         planId: picked._id,
                         planName: picked.name,
-                        downloadSpeedMbps: picked.downloadSpeedMbps || 100,
-                        uploadSpeedMbps: picked.uploadSpeedMbps || picked.downloadSpeedMbps || 100,
-                        monthlyFee: picked.price ?? 699,
+                        downloadSpeedMbps: picked.downloadSpeedMbps || 0,
+                        uploadSpeedMbps: picked.uploadSpeedMbps || picked.downloadSpeedMbps || 0,
+                        monthlyFee: picked.price ?? 0,
                         endDate: new Date(Date.now() + cycleDays * 86400000).toISOString().split('T')[0],
                       });
                     }
@@ -1514,10 +1514,9 @@ export const ONTList: React.FC = () => {
               </div>
             ) : (
               <Input
-                label="Plan Name"
+                label="Plan name (optional; add plans under Plans to set a price)"
                 value={subscriberForm.planName}
                 onChange={(e) => setSubscriberForm({ ...subscriberForm, planName: e.target.value })}
-                required
               />
             )}
           </div>
